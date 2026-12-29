@@ -3,7 +3,7 @@
 
 import { icon } from './common.js?v=4c34d4c7f64a';
 import { isUsed, titleFor, whenLabel } from './conversations.js?v=947e6297a1d8';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { mount } from './markdown.js?v=effb0055a0a2';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=ffc0f527e727';
 
 const SEARCH_ABOVE = 8;
@@ -1174,6 +1174,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       popover: { open: () => pop !== null, close: () => closePop(true) },
       rename: { open: () => renaming !== null, close: cancelRename },
       toast: { open: () => toast !== null && toast.stays !== true, close: (byKey) => dismiss(byKey) },
+      // With the focus on it, the toast is stepped out of before the page it stands over.
+      heldToast: { open: () => toast !== null && toast.stays !== true && toastslot.contains(document.activeElement), close: (byKey) => dismiss(byKey) },
       drawer: { open: () => open, close: () => void closeMenu() },
     },
   };

@@ -4,57 +4,57 @@
 
 import './press.js?v=28a8f0ff262c';
 import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { cut, TEXT_MAX } from './formSheet.js?v=e77db784ea3c';
-import { skillSheet } from './skillSheet.js?v=f4c213e31c41';
+import { cut, TEXT_MAX } from './formSheet.js?v=f2955527f1bd';
+import { skillSheet } from './skillSheet.js?v=8706bb9ba546';
 import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
 import { linkChoice } from './linkChoice.js?v=f316173d2d7b';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=d7fb17a88e45';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=effb0055a0a2';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7ae64fc6e1f9';
-import { sourceLayers, sourceRow } from './sources.js?v=e6a8c5d3c2f3';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=a357ccb003d7';
+import { sourceLayers, sourceRow } from './sources.js?v=e19a66cf419c';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=87cea95c4638';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=ce1747597710';
 import { messageJump, startAddress, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=93a2f776b621';
-import { positionCards, positionSlot } from './positionCard.js?v=5d1bb9f9083c';
+import { positionCards, positionSlot } from './positionCard.js?v=c7b2a9df0215';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
-import { memoryPage } from './notes.js?v=59faa834548b';
-import { settingsPage } from './settings.js?v=9a4907c5b0e6';
-import { pagesPage } from './pages.js?v=b0609a52cfbc';
-import { tasksPage } from './tasks.js?v=9ffe57b49c5a';
-import { remindersPage, routinesPage } from './routines.js?v=b4a481aee919';
-import { examplesPage, skillsPage } from './skills.js?v=b7e30d2aae68';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=7d3245ebfbb0';
-import { briefBlocks, isBrief } from './brief.js?v=489be6c0d87b';
-import { feedbackForm } from './feedbackForm.js?v=5b0bd36ab564';
-import { feedbackCases } from './feedbackCases.js?v=0e33f7cbdc89';
-import { questionCards } from './questionCard.js?v=1e60ee3fbcae';
-import { questionsPage } from './questions.js?v=34f62a858f99';
-import { peoplePage } from './people.js?v=377cd3ecb349';
+import { memoryPage } from './notes.js?v=d770bcc10554';
+import { settingsPage } from './settings.js?v=61eedfa7af7d';
+import { pagesPage } from './pages.js?v=985af20df2df';
+import { tasksPage } from './tasks.js?v=ef4f75fbc122';
+import { remindersPage, routinesPage } from './routines.js?v=b8722e7133f2';
+import { examplesPage, skillsPage } from './skills.js?v=ae6cfe0fe7d7';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=f66ef116c821';
+import { briefBlocks, isBrief } from './brief.js?v=071888e973af';
+import { feedbackForm } from './feedbackForm.js?v=2a129af0f44a';
+import { feedbackCases } from './feedbackCases.js?v=257c44817343';
+import { questionCards } from './questionCard.js?v=73f45e1a96a1';
+import { questionsPage } from './questions.js?v=f926f4a5b569';
+import { peoplePage } from './people.js?v=c9fc90804ee9';
 import { chatCalls, conversationStore } from './conversations.js?v=947e6297a1d8';
-import { threadViews } from './thread.js?v=f85b0e1988db';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=c9cfac6c502a';
+import { threadViews } from './thread.js?v=971eb0f53334';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=20562218bd37';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=87f63b3259ec';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=e5c2f525f7e7';
+import { DELETE_FAILED, navigation } from './menu.js?v=5512c3f7159f';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=5802534efe90';
-import { passOn as sendInvite } from './inviteSheet.js?v=ac6c3f4fb115';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=a027b730e2be';
+import { cardsView } from './cards.js?v=633f3bced484';
+import { passOn as sendInvite } from './inviteSheet.js?v=0bd0cda8fd47';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1edc32d644de';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=e891a301c013';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=276b975d96b8';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
-export { quoteOf } from './quote.js?v=a357ccb003d7';
+export { quoteOf } from './quote.js?v=87cea95c4638';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -807,6 +807,17 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return files.length === 0 && waiting.text === '' && waiting.voice === undefined ? null : { ...waiting, files, stage: 'held', behind: undefined };
   };
 
+  /**
+   * A recording that waits and loses a file stands as a message not sent, like one that lost it on its way, so that it
+   * has Try again. `back` returns to the tray and goes along then.
+   */
+  const waitingUnsent = (back, patch = {}) => {
+    const { waiting } = state;
+    waiting.voice.lostFile = true;
+    for (const file of back) file.waitsFor = `l-${waiting.clientId}`;
+    asUnsent({ ...waiting, files: [], bar: barOn(waiting.bar) }, { waiting: null, tray: [...back, ...state.tray], ...patch });
+  };
+
   /** A recording that loses its files here takes what is added to the tray afterwards along on its next try. */
   const lostFiles = () => {
     if (state.pending.voice !== undefined) state.pending.voice.lostFile = true;
@@ -846,6 +857,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status === 410) {
       file.status = 'gone';
       if (waiting) return filesGone();
+      if (state.waiting?.voice !== undefined && state.waiting.files.includes(file)) {
+        state.waiting.files.forEach(drop);
+        return waitingUnsent([], { note: { kind: 'info', text: FILES_GONE_NOTE } });
+      }
       if (state.waiting?.files.includes(file)) return set({ waiting: waitingWithout(file), note: { kind: 'info', text: FILES_GONE_NOTE } });
       return set({ tray: state.tray.filter((item) => item !== file) });
     }
@@ -854,6 +869,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       lostFiles();
       return withdraw({ back: sentFiles(), keep: state.pending.voice !== undefined });
     }
+    if (state.waiting?.voice !== undefined && state.waiting.files.includes(file)) return waitingUnsent(state.waiting.files);
     if (state.waiting?.files.includes(file)) return set({ waiting: waitingWithout(file), tray: [file, ...state.tray] });
     return set({ tray: [...state.tray] });
   };
@@ -1094,7 +1110,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const rows = placeUnsent(held.filter((row) => row.local !== true).sort(byAge), held, state.failed);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
     // An answered send says that no details form is owed.
-    const patch = { rows, pending: null, details: false, answering: false, answered: state.answered + (answered && !known ? 1 : 0) };
+    // Taken out while the turn ran, with Undo still offered: its answers go with it.
+    const out = state.hidden?.includes(body.question.id) ? replies.map((row) => row.id) : [];
+    if (out.length > 0) cameAfter.set(body.question.id, out);
+    const patch = { ...(out.length > 0 ? { hidden: [...state.hidden, ...out] } : {}), rows, pending: null, details: false, answering: false, answered: state.answered + (answered && !known ? 1 : 0) };
     if (body.notice === 'card_in_chat') cardOwed = cardsHad;
     // A fixed line in place of an answer: the files still wait, so they return to the tray to be sent again.
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
@@ -1115,6 +1134,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     goOn();
   };
 
+  /** The answers that arrived for a question already taken out, by its id: Undo brings them back with it. */
+  const cameAfter = new Map();
   /** What was said to a card, by the bubble of the question it is in. */
   const cardWords = new Map();
   /** A change of a card is words alone: with files, picks or as a recording the message is a plain reply to the card. */
@@ -1625,28 +1646,39 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { rows } = shownState(state);
     const at = rows.findIndex((item) => String(item.id) === String(id));
     const row = rows[at];
-    if (row === undefined || !isMessage(row)) return null;
+    if (row === undefined || (!isMessage(row) && row.storedId === undefined)) return null;
+    // A question whose turn still runs goes by both of its ids: its answer may replace the bubble while Undo is offered.
+    const stored = row.storedId ?? row.id;
     const taken = [row];
     for (let next = at + 1; row.role === 'user' && next < rows.length && rows[next].role === 'rais'; next += 1) {
       // An answer without a row leaves the page with its question; the server has nothing to remove of it.
       if (isMessage(rows[next]) || rows[next].unsaved === true) taken.push(rows[next]);
     }
-    const ids = taken.map((item) => item.id);
+    const ids = [...new Set([...taken.map((item) => item.id), stored])];
     const pages = taken.flatMap((item) => (item.pageId === undefined ? [] : [item.pageId]));
     const bar = state.reply !== null && ids.includes(state.reply.messageId) ? state.reply : null;
-    const shownAgain = () => state.hidden.filter((item) => !ids.includes(item));
+    const shownAgain = () => state.hidden.filter((item) => !ids.includes(item) && !cameAfter.get(stored)?.includes(item));
     set({ hidden: [...state.hidden, ...ids], ...(bar === null ? {} : { reply: null }), menu: null, picker: null });
     return {
       ids,
+      stored,
       pages,
       undo: () => set({ hidden: shownAgain(), reply: state.reply ?? barOn(bar) }),
       async commit(keepalive) {
-        const call = api.removeMessage(row.id, keepalive);
+        const call = api.removeMessage(stored, keepalive);
         removing.add(call);
+        // A turn still under way is given up with its question: the server refuses it, which is no failed send.
+        if (state.pending?.localId === row.id) {
+          const waiting = state.waiting?.stage === 'waiting' ? { waiting: { ...state.waiting, stage: 'due' } } : {};
+          set({ pending: null, rows: state.rows.filter((item) => item.id !== row.id), ...waiting });
+          // Read anew, so that a delete the server refuses shows the stored question again.
+          mark = null;
+          goOn();
+        }
         const { status, body } = await call;
         removing.delete(call);
         if (status !== 200 || !Array.isArray(body?.removed)) return false;
-        const gone = new Set([...body.removed, ...taken.filter((item) => item.unsaved === true).map((item) => item.id)]);
+        const gone = new Set([...body.removed, row.id, ...taken.filter((item) => item.unsaved === true).map((item) => item.id)]);
         set({ rows: without(state.rows, gone), hidden: shownAgain(), reply: state.reply !== null && gone.has(state.reply.messageId) ? null : state.reply });
         return true;
       },
@@ -1978,7 +2010,8 @@ function answerTools(row, state, options) {
  * the whole row holds its place, unseen, and appears in one piece without anything moving.
  */
 function ownBar(row, state) {
-  const sending = row.local === true;
+  // On its way and not stored yet.
+  const sending = row.local === true && row.storedId === undefined;
   const action = (label, name, content, extra = {}) =>
     el('button', { class: 'ab', type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, content);
   const later = sending ? { disabled: '' } : {};
@@ -1988,7 +2021,7 @@ function ownBar(row, state) {
     // Files alone have no words to copy.
     ...(row.markdown === '' ? [] : [action('Copy', 'copy', copyIcon(state.copied === row.id), later)]),
     ...(savesAsSkill(row) ? [action('Save as skill', 'save-skill', icon('bolt'), { title: 'Save as skill', ...later })] : []),
-    ...(isMessage(row) || sending ? [action('Delete', 'delete', icon('trash'), later)] : []),
+    ...(isMessage(row) || row.local === true ? [action('Delete', 'delete', icon('trash'), later)] : []),
   );
 }
 
@@ -5230,7 +5263,7 @@ function boot() {
       { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
-      ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
+      ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename, menu.layers.heldToast]),
       ...fullPages.flatMap((page) => page.layers),
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
@@ -5458,7 +5491,7 @@ function boot() {
       for (const item of under) item.removed = removed;
     };
     mark(true);
-    const release = keepDelete(lastingStore(), row.id, entry.id, webApp?.initDataUnsafe?.user?.id);
+    const release = keepDelete(lastingStore(), taken.stored, entry.id, webApp?.initDataUnsafe?.user?.id);
     const restore = () => {
       mark(false);
       taken.undo();

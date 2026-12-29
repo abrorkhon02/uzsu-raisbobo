@@ -198,7 +198,7 @@ describe('the Notion pages in the app', () => {
     const { server, de } = await branches();
     await registered(server, MEMBER, 'DE');
     await registered(server, AMINA, 'DE');
-    const [plainPage, belowPage, list, row, hidden, belowHidden, stray, unplaced, ofUnplaced, loose, placed, ofPlaced] = Array.from({ length: 12 }, (_, n) => id(n + 60));
+    const [plainPage, belowPage, list, row, hidden, belowHidden, stray, unplaced, ofUnplaced, loose, placed, ofPlaced, joined] = Array.from({ length: 13 }, (_, n) => id(n + 60));
     const above = (at: string, title: string, parent: NotionTreeNode['parent']): NotionTreeNode => ({ ...page(at, title, parent), unlisted: true });
     de.tree!.push(
       page(plainPage!, '🔑 ACCESS  Register 2026', under(TOP)),
@@ -213,16 +213,17 @@ describe('the Notion pages in the app', () => {
       page(loose!, 'Loose', { type: 'workspace' }),
       above(placed!, 'Placed', under(TOP)),
       page(ofPlaced!, 'Below a placed one', under(placed!)),
+      page(joined!, "Access'register", under(TOP)),
     );
-    const all = [plainPage!, belowPage!, row!, belowHidden!, stray!, ofUnplaced!, loose!, ofPlaced!, placed!];
+    const all = [plainPage!, belowPage!, row!, belowHidden!, stray!, ofUnplaced!, loose!, ofPlaced!, placed!, joined!];
     const seen = async (userId: number): Promise<unknown[]> => {
       const titles = [];
       for (const at of all) titles.push(await opened(server, at, userId));
       return titles;
     };
 
-    expect(await seen(MEMBER)).toEqual([403, 403, 403, 403, 403, 403, 'Loose', 'Below a placed one', 403]);
-    expect(await seen(AMINA)).toEqual(['🔑 ACCESS Register 2026', 'Below a page', 'Row', 'Below an unlisted one', 'Its parent is not known', 'Below a trashed one', 'Loose', 'Below a placed one', 403]);
+    expect(await seen(MEMBER)).toEqual([403, 403, 403, 403, 403, 403, 'Loose', 'Below a placed one', 403, 403]);
+    expect(await seen(AMINA)).toEqual(['🔑 ACCESS Register 2026', 'Below a page', 'Row', 'Below an unlisted one', 'Its parent is not known', 'Below a trashed one', 'Loose', 'Below a placed one', 403, "Access'register"]);
     expect(server.h.logs.join('')).not.toContain('notion_access_register_missing');
 
     // The shared top page itself may stand below one Notion does not know. A branch without a register is told once a read.
@@ -488,6 +489,7 @@ describe('a page Ask Rais is pressed on', () => {
     de.texts.set(START, `Live start${'\n'.repeat(700)}`);
     expect(await opened(server, START)).toBe('Start here');
     expect(await told(START, 5)).toContain('Welcome to the team');
+    expect(pickedLines(server)[0]).toMatchObject({ truncated: true });
     de.texts.set(GALA, `Live gala${'\n'.repeat(700)}`);
     await server.h.rawStore.upsertKnowledgePage(knowledgePage({ id: GALA, text: 'Old gala', editedAt: new Date('2026-10-01T10:00:00.000Z') }));
     server.h.now.value = new Date(server.h.now.value.getTime() + 11 * MINUTE);

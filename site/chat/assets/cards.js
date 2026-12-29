@@ -1,10 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=a027b730e2be';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=1edc32d644de';
 import { kit, rehome } from './draw.js?v=69b85c810ad8';
 import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=bef54c6dbdc4';
 import { linkAttributes, webAddress } from './links.js?v=32f0c3e17614';
-import { berlin, whenOf } from './routines.js?v=b4a481aee919';
+import { berlin, whenOf } from './routines.js?v=b8722e7133f2';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
@@ -47,7 +47,7 @@ const DONE = {
   add_comment: 'Comment added in Linear', linear_invite: 'Person added in Linear', save_fact: 'Saved to the knowledge base', forget_message: 'Message forgotten',
   update_person: 'People register updated', notion_create_page: 'Page saved in Notion', notion_append: 'Added to a Notion page', notion_remove_text: 'Removed from a Notion page', notion_change_text: 'Text changed on a Notion page', notion_update_property: 'Notion page changed',
   create_poll: 'Poll posted', close_poll: 'Poll closed', pin_message: 'Message pinned', unpin_message: 'Message unpinned', chat_reminder: 'Reminder set',
-  save_routine: 'Routine saved', invite_person: 'Invite link ready', change_invite: 'Invite link ready', ask_people: 'Question sent', withdraw_question: 'Question withdrawn', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
+  save_routine: 'Routine saved', invite_person: 'Invite link ready', change_invite: 'Invite link ready', ask_people: 'Question sent', withdraw_question: 'Question withdrawn', status_round: 'Status asked', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
 };
 const TRIED = new Set(['done', 'failed', 'unconfirmed']);
 const PLACES = [[/Linear/, ' in Linear'], [/Notion/, ' in Notion'], [/meeting/i, ' in Google Calendar']];

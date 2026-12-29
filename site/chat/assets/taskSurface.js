@@ -3,11 +3,11 @@
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=6d6645595df5';
-import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { dayOf } from './feedbackShared.js?v=f164eeb75fc1';
+import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
+import { mount } from './markdown.js?v=effb0055a0a2';
 import { appear, spendTap, takeOff } from './motion.js?v=ffc0f527e727';
-import { plain } from './taskFilter.js?v=d7d5e6e03ab0';
+import { plain } from './taskFilter.js?v=bd0106d1c02b';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
 import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=100ac097b8ad';
 
@@ -263,6 +263,8 @@ export function taskSurface({ root, reduced, webApp, moved }) {
 
   // What cannot be taken for granted stands apart, behind a line of its own.
   const menuNodes = () => {
+    // Beside a window the menu of a task that is gone says so itself, with nothing left to pick.
+    if (open.mode === 'pop' && open.subject.choices()?.gone === true) return failure({ gone: true });
     const facts = open.subject.readOnly?.() === true ? [] : [...KINDS.map(entry), separator()];
     return [...facts, ...open.subject.extras().flatMap((one, at) => (one.danger && facts.length + at > 0 ? [separator(), extra(one, at)] : [extra(one, at)]))];
   };
@@ -366,7 +368,16 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       if (turned && !reduced()) appear([heading, ...(choice ? [] : open.body.children)], LIST_MS);
       land();
     } else {
+      const gone = open.menu !== undefined && open.subject.choices()?.gone === true;
+      const inside = gone && open.holder.contains(document.activeElement);
+      if (gone && open.panel !== undefined) {
+        aim.drop();
+        takeOff(open.panel);
+        open.panel = undefined;
+        open.sub = null;
+      }
       if (open.menu !== undefined) drawMenu();
+      if (inside) open.menu.querySelector('[data-close]')?.focus({ preventScroll: true });
       const land = glide(open.panel, ['left', 'top', 'height'], GLIDE_MS, reduced());
       if (open.panel !== undefined) {
         open.panel.setAttribute('aria-label', KIND_NAMES[open.sub]);

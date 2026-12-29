@@ -195,6 +195,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   save_routine: 'routines',
   ask_people: 'questions',
   withdraw_question: 'questions',
+  status_round: 'status',
   invite_person: 'invites',
   change_invite: 'invites',
   send_idea: null,

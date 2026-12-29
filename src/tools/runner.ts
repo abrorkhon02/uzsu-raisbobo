@@ -10,7 +10,8 @@ import { containsEmail, displayValue, unshownChange } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearProject, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
-import { commentBody } from '../linear/comments';
+import { commentBody, shownName } from '../linear/comments';
+import { addressName } from '../reminders/issues';
 import { decodeIdentifier, idWorkspacePrefix, storedLabel, teamHoldsIdentifier, withShownLabels, withStoredLabels } from '../linear/identifier';
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
@@ -166,6 +167,13 @@ const SHARED_ONLY_VIEW_READ = 250;
 /** Untrusted content in the turn; `replied` when it is only files of the message the turn replies to, which leaves forget_message allowed. */
 export type FileTurn = 'replied' | 'other';
 
+/** The turn holds tasks, projects or mail that others wrote. */
+function markRead({ turn }: ToolContext): void {
+  if (turn === undefined) return;
+  turn.othersText = true;
+  turn.readOthers = true;
+}
+
 /** An executive asking, and where their answer goes. */
 export interface ExecToolContext {
   tier: 'exec';
@@ -274,6 +282,8 @@ export interface TurnFacts {
    * of somebody else (Rais's answers and passed-on forwards included) found in the chat memory, a forward the message replies to.
    */
   othersText?: true;
+  /** A tool of this turn read tasks, projects or mail that others wrote: what would change something without a card asks on one. */
+  readOthers?: true;
   /** What the turn did to Rais's notes about the asker, in order. */
   notes?: NoteChange[];
   /** The notes the turn changed, each as it was right before that. */
@@ -447,6 +457,8 @@ export const TAGGED_TURN_REFUSAL =
 /** What the model hears back for status_round refused in a turn with a file, search results or another person's recording. */
 export const STATUS_ROUND_TURN_REFUSAL = 'Status rounds are not available in a turn with a file, search results or another person\'s recording. Nothing was sent.';
 
+/** What the model hears back when an officer asks to forget after others' tasks were read. */
+export const FORGET_AFTER_READING = 'Nothing was deleted: tasks or mail of others were read for this message. Ask the person to reply to the message with "forget this" alone.';
 /** What the model hears back for a second status_round in one turn. */
 export const STATUS_ROUND_ONCE_REFUSAL = 'status_round already ran in this turn. Nothing was sent.';
 
@@ -1120,10 +1132,10 @@ export class ToolRunner {
         return await this.readKnowledge(name, input, 'all', context);
       // Mail bodies and subjects are text people wrote: none of their addresses is vouched for.
       case 'search_mail':
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         return ok(await this.searchMail(input as ToolInput<'search_mail'>, context));
       case 'get_mail':
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         return ok(await this.getMail(input as ToolInput<'get_mail'>, context));
       default:
         throw new ToolInputError('not a read tool');
@@ -1163,13 +1175,15 @@ export class ToolRunner {
     if (reach !== null && reach.teamIds.size === 0 && reach.chat === true) return fail(LINEAR_LISTS_PRIVATE);
     switch (name) {
       case 'list_issues': {
+        // Titles are words of whoever wrote the tasks.
+        markRead(context);
         const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
         // Each issue's own url, from Linear; never a link inside a title or description.
         return ok(listed, listed.issues.map((issue) => issue.url));
       }
       case 'get_issue': {
         // Its title and description are words of whoever wrote the task.
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
         const fields = this.issueFields(issue, await this.mainTasks([issue]));
         const people = await this.peopleOn(issue);
@@ -1195,6 +1209,7 @@ export class ToolRunner {
         return ok({ team: team.name, ...(workspace === null ? {} : { workspace }), members });
       }
       case 'list_projects': {
+        markRead(context);
         const value = input as ToolInput<'list_projects'>;
         const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
         const projects = await this.visibleProjects({ ...(team === undefined ? {} : { teamId: team.id }), ...(value.query === undefined ? {} : { query: value.query }), ...(value.state === undefined ? {} : { state: value.state }), limit: MAX_LISTED_PROJECTS }, reach);
@@ -1202,7 +1217,7 @@ export class ToolRunner {
       }
       case 'get_project': {
         // Its description and milestones are words of whoever wrote them.
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         const project = await this.findProject((input as ToolInput<'get_project'>).project, reach, scope !== null);
         const detail = await this.options.linear.getProject(project.id);
         // A project that vanished between the list and the read, or whose teams are outside the reader's reach, answers as not found.
@@ -1866,11 +1881,13 @@ export class ToolRunner {
     const target = input.ref !== undefined ? parseRef(input.ref) : replied;
     if (target === null) throw new ToolInputError('Name the message: give its ref from search_chat_memory, or ask the person to reply to it.');
     const askAccess = context.placement.chatId < 0 ? { fresh: false, inChat: true } : { fresh: false };
-    if (replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId) {
+    const toReplied = replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId;
+    if (toReplied && context.turn?.readOthers !== true) {
       if ((await memory.forget(asker, askedIn, context.conversationId, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
       return { ...ok({ status: 'forgotten' }), changed: 'the message was deleted from my memory' };
     }
-    if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
+    // A forget card is an exec's alone to press.
+    if (context.tier === 'member') throw new ToolInputError(toReplied ? FORGET_AFTER_READING : FORGET_BY_REPLY);
     const elsewhere = input.ref === undefined ? undefined : context.turn?.otherChatRefs?.get(input.ref);
     if (elsewhere !== undefined) throw new ToolInputError(inOtherChat(elsewhere, 'forgotten'));
     const message = await memory.forgettable(asker, askedIn, context.conversationId, target.chatId, target.messageId);
@@ -3057,7 +3074,18 @@ export class ToolRunner {
     if (chatId >= 0) return fail('Status rounds are asked in a group chat, not in a private chat. Nothing was sent.');
     if (name === 'status_round_report') return this.statusRoundReport(chatId, scope);
     const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
-    return this.statusRound(input as ToolInput<'status_round'>, context, scope, chatId, askerId);
+    return this.statusRound(input as ToolInput<'status_round'>, context, scope, chatId, askerId, context);
+  }
+
+  /**
+   * The press on a status round card: the issues on it are read again, within the officer's teams as they are now.
+   * Returns how many messages were sent.
+   */
+  async statusRoundPressed(askerId: number, chatId: number, { issues, threadId }: { issues: readonly { identifier: string }[]; threadId: number }, officer: boolean): Promise<number> {
+    const scope = officer ? ((await this.options.officers?.forTelegram(askerId, { fresh: true })) ?? null) : null;
+    if (officer && scope === null) return 0;
+    const sent = await this.statusRound({ issues: issues.map(({ identifier }) => identifier) }, { placement: { chatId, threadId } }, scope, chatId, askerId);
+    return (JSON.parse(sent.content) as { asked: unknown[] }).asked.length;
   }
 
   /**
@@ -3068,10 +3096,12 @@ export class ToolRunner {
    */
   private async statusRound(
     input: ToolInput<'status_round'>,
-    context: ToolContext,
+    context: Pick<ToolContext, 'placement' | 'turn'>,
     scope: OfficerScope | null,
     chatId: number,
     askerId: number,
+    /** The call's context when the round may still be put on a card; absent on the card's press. */
+    card?: ToolContext,
   ): Promise<ToolOutcome> {
     const { store, linear, logger, clock } = this.options;
     const askedThread = normalizeThreadId(context.placement.threadId);
@@ -3108,6 +3138,15 @@ export class ToolRunner {
         const full = await linear.getIssue(basic.id);
         issues.push(full ?? basic);
       }
+    }
+    if (card?.turn?.readOthers === true && issues.length > 0) {
+      if (card.turn.statusRoundSent === true) return fail(STATUS_ROUND_ONCE_REFUSAL);
+      card.turn.statusRoundSent = true;
+      const labels = linear.workspaceLabels?.() ?? [];
+      return this.post(
+        { kind: 'status_round', askerName: card.tier === 'exec' ? card.asker.name : '', threadId: askedThread, issues: issues.map((issue) => ({ identifier: storedIdentifier(issue, labels), title: truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS) })) },
+        card,
+      );
     }
     const roles = await store.listStructureRoles();
     const topics = await store.listForumTopics(chatId);
@@ -3438,7 +3477,9 @@ export class ToolRunner {
    */
   /** The assignee of a change: an officer's team member, or for an exec anyone Rais knows in the target workspace. */
   private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null, reads: BuildReads): Promise<{ id: string; name: string }> {
-    return scope === null ? this.execAssignee(person, team, reads) : this.officerMember(person, team, scope);
+    const { id, name } = await (scope === null ? this.execAssignee(person, team, reads) : this.officerMember(person, team, scope));
+    // Linear gives somebody without a display name as their address, which no card shows.
+    return { id, name: shownName(name) ?? addressName(name) };
   }
 
   /** The Linear user an exec names; the resolved user is the one the action stores, so the write looks nobody up again. */

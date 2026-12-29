@@ -150,6 +150,21 @@ describe('forum topic names', () => {
 });
 
 describe('status_round', () => {
+  it('after list_issues asks on a card and sends nothing before the press', async () => {
+    await setupTwoTeams(h);
+    h.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12'] }), text('Confirm the card.'));
+    await h.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+
+    expect(h.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toEqual([]);
+    const card = h.tg.cardsIn(GROUP_ID).at(-1)!;
+    expect(card.text).toBe('Ask for a status?\n\nOPS-12 Book the hall for the winter meetup\nEach assignee is asked in the topic of their team.');
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toHaveLength(1);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toContain('✅ Status asked.');
+  });
+
   it('posts one plain ask per assignee in their team topic, with links, titles and one description line each', async () => {
     await setupTwoTeams(h);
     const result = await runRound(h, { issues: ['OPS-12', 'OPS-13', 'IT-7'] });

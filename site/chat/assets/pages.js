@@ -2,11 +2,11 @@
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
 import { el, icon, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf, movement } from './feedbackShared.js?v=6d6645595df5';
+import { dayOf, movement } from './feedbackShared.js?v=f164eeb75fc1';
 import { linkOf, openLink } from './links.js?v=32f0c3e17614';
-import { mount } from './markdown.js?v=d7fb17a88e45';
-import { pageAsk } from './pageAsk.js?v=096576ae26dd';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=e90cb48a348e';
+import { mount } from './markdown.js?v=effb0055a0a2';
+import { pageAsk } from './pageAsk.js?v=f0173e5f2bdf';
+import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=49fd7f2557b0';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -194,16 +194,16 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     front.known = new Map();
     if (wanted !== '') {
       if (found === null) return draw(front, slot, 'seeking', () => [rowsWait()]);
-      if (found.failed) return draw(front, slot, 'search failed', () => [failure()]);
+      if (found.failed) return draw(front, slot, ['search failed', found.failed], () => [failure(found.failed)]);
       found.items.forEach((card) => front.known.set(tokenOf(card), card));
       return draw(front, slot, found.items, () => (found.items.length > 0 ? [rowsTree(found.items)] : [nothing()]));
     }
     const branch = branchNow();
     if (branch === undefined) {
       if (missed === 'none') return draw(front, slot, 'none', () => [nothing()]);
-      return missed === null ? draw(front, slot, 'loading', () => [frontWait()]) : draw(front, slot, 'failed', () => [failure()]);
+      return missed === null ? draw(front, slot, 'loading', () => [frontWait()]) : draw(front, slot, ['failed', missed], () => [failure(missed)]);
     }
-    if (branch.down) return draw(front, slot, ['down', branch.key], () => [failure()]);
+    if (branch.down) return draw(front, slot, ['down', branch.key], () => [failure(failureWords({ status: 200 }))]);
     for (const card of [...branch.pages, ...(branch.home === null ? [] : [branch.home])]) front.known.set(tokenOf(card), card);
     for (const group of branch.groups) front.known.set(tokenOf(group), { group: true, ...group });
     // The home page opens what its card says, also where it has pages of its own.
@@ -221,7 +221,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
       } else if (status === 200 && body?.state === 'none') {
         kept = null;
         missed = 'none';
-      } else missed = 'failed';
+      } else missed = failureWords({ status, body });
       drawFront();
     });
     return reading;
@@ -239,7 +239,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
         return;
       }
       const items = status === 200 && body?.state === 'ok' ? body.items : status === 200 && body?.state === 'none' ? [] : null;
-      found = items === null ? { failed: true } : { items };
+      found = items === null ? { failed: failureWords({ status, body }) } : { items };
       drawFront();
     });
   };
@@ -318,7 +318,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
           if (status === 200 && body?.state === 'ok') {
             groups.set(card.id, body);
             failed = false;
-          } else failed = true;
+          } else failed = failureWords({ status, body });
           if (stack.includes(view)) drawGroup();
         }),
       retry: () => view.read(),
@@ -331,9 +331,9 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
       layer.known = new Map(items.map((item) => [tokenOf(item), item]));
       heading.textContent = head.title;
       mark.textContent = iconTree(head).children[0];
-      const rest = answer === undefined ? (failed ? 'failed' : 'loading') : [card.id, answer.draft, items];
+      const rest = answer === undefined ? failed || 'loading' : [card.id, answer.draft, items];
       draw(layer, slot, rest, () => {
-        if (answer === undefined) return [failed ? failure() : rowsWait()];
+        if (answer === undefined) return [failed ? failure(failed) : rowsWait()];
         return [...(answer.draft && answer.page === undefined ? [draftTree()] : []), ...(items.length > 0 ? [rowsTree(items)] : [nothing()])];
       });
       named();

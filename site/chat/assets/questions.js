@@ -5,15 +5,15 @@
 // Nothing of it is stored; a draft is kept while the app is open.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=6d6645595df5';
-import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
+import { movement } from './feedbackShared.js?v=f164eeb75fc1';
+import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
 import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { goesAlong, paintProgress } from './files.js?v=cfae48d0ae43';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { mount } from './markdown.js?v=effb0055a0a2';
 import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=e368cce8557e';
-import { watchChanges } from './sync.js?v=e5c2f525f7e7';
+import { watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { finePointer, initials } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=14d0e8bd12ce';
+import { taskSurface } from './taskSurface.js?v=ba006a528e3d';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */
@@ -527,6 +527,7 @@ export function questionsPage({ root, behind, home, initData, api, upload, viewe
     if (text === '' && !draft.files.list().some(goesAlong)) return;
     sending = true;
     draft.line = '';
+    const typing = composer.contains(document.activeElement);
     paintComposer();
     await draft.files.arrived();
     const files = draft.files.ids();
@@ -553,6 +554,11 @@ export function questionsPage({ root, behind, home, initData, api, upload, viewe
     paintComposer();
     // Whatever became of the send, the page says what the server holds now.
     if (reply !== null) await readView();
+    // The box may be gone with a question that closed, and its button is off while it sends: the focus stays on the page.
+    if (typing && current === id) {
+      if (composer.hidden) heading().focus({ preventScroll: true });
+      else if (document.activeElement === document.body) field.focus({ preventScroll: true });
+    }
     if (state === 'saved') body.scrollTop = body.scrollHeight;
   };
 

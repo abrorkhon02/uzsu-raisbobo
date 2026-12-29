@@ -9,6 +9,8 @@ import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?
 /** What a sentence of a skill or a routine holds at most, in characters. */
 export const TEXT_MAX = 1000;
 const OUT_MS = 210;
+/** A tap on the dimmed page this soon after the sheet opened is the second half of a double tap on what opened it. */
+const DOUBLE_TAP_MS = 400;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export function make(tag, attrs, ...children) {
@@ -130,11 +132,14 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
   const scrim = make('div', { class: 'scrim entering' });
   const layer = make('div', { class: 'sk-layer' }, scrim, sheet);
   let gone = false;
+  const openedAt = Date.now();
 
   // The page's own handlers hear nothing of the sheet: they would close what stands beneath it.
   layer.addEventListener('pointerdown', (event) => event.stopPropagation());
   layer.addEventListener('click', (event) => {
     event.stopPropagation();
+    // The keyboard's clicks have no count.
+    if (event.detail > 0 && event.target === scrim && Date.now() - openedAt < DOUBLE_TAP_MS) return;
     if (!gone && (event.target === scrim || (corner === null && event.target.closest('button') === x))) close();
   });
   root.append(layer);
@@ -183,6 +188,6 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
     sheet,
     leave,
     /** The controls in order, for the page to hold Tab inside. */
-    stops: () => [...sheet.querySelectorAll('button, input, textarea')].filter((node) => !node.disabled),
+    stops: () => [...sheet.querySelectorAll('button, input, textarea')].filter((node) => !node.disabled && !node.hidden),
   };
 }

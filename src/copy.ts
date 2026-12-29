@@ -1068,6 +1068,16 @@ export const withdrawCard = {
   no: 'Keep',
 } as const;
 
+/** The card of a status round that waits for a yes, as after tasks of others were read. */
+export const statusRoundCard = {
+  header: 'Ask for a status?',
+  what: 'Ask for a status',
+  note: 'Each assignee is asked in the topic of their team.',
+  done: '✅ Status asked.',
+  failed: '⚠️ Nobody was asked.',
+  interrupted: '⚠️ Interrupted, some may have been asked. Check the chat before asking again.',
+} as const;
+
 /** The cards of invites by link, made in the chat. */
 export const inviteCard = {
   header: 'Invite by link',

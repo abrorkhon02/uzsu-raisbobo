@@ -5,14 +5,14 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf, movement } from './feedbackShared.js?v=6d6645595df5';
-import { mount } from './markdown.js?v=d7fb17a88e45';
-import { taskPage } from './task.js?v=93d5a1b88451';
+import { dayOf, movement } from './feedbackShared.js?v=f164eeb75fc1';
+import { mount } from './markdown.js?v=effb0055a0a2';
+import { taskPage } from './task.js?v=879ef4947590';
 import { taskActions } from './taskActions.js?v=758a84793b32';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=d7d5e6e03ab0';
-import { taskForms } from './taskForms.js?v=dcfd07fdd7d7';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bd0106d1c02b';
+import { taskForms } from './taskForms.js?v=1daab8b6b589';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=14d0e8bd12ce';
+import { taskSurface } from './taskSurface.js?v=ba006a528e3d';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

@@ -61,7 +61,8 @@ export function mergeRows(rows, { fresh, origin }, { readAs, own }) {
   const merged = fresh.flatMap((row) => {
     const mine = sends.get(origin.get(row.id));
     if (mine !== undefined && row === mine.asked && mine.settled) return [{ ...refreshed(mine.bubble, row), id: row.id, localId: mine.bubble.id, at: row.at, markdown: row.markdown, local: undefined }];
-    if (mine !== undefined && row === mine.asked && mine.running) return [mine.bubble];
+    // Under way and stored already: the bubble knows its row, so that it can be copied and deleted before the answer.
+    if (mine !== undefined && row === mine.asked && mine.running) return [{ ...mine.bubble, storedId: row.id }];
     if (mine !== undefined && !mine.settled) return [];
     const old = held.get(row.id);
     return [old === undefined ? row : refreshed(old, row, readAs.get(row.id))];

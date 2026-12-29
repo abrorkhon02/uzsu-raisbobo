@@ -229,7 +229,10 @@ export function deckSpots(decks, rows) {
   return { hidden: new Set(rows.filter((row) => hidden.has(row.id)).map((row) => row.id)), after, tail };
 }
 
-/** A card made in part or not confirmed whose results are told: its closing line says which, so it does not stay open. */
-const counted = (item) => item.results !== undefined && (item.state === 'partly' || item.state === 'unconfirmed');
+/**
+ * A card made in part or not confirmed whose results are told, or one that found all of it so already: its closing line
+ * says which, so it does not stay open.
+ */
+const counted = (item) => item.results !== undefined && (item.state === 'partly' || item.state === 'unconfirmed' || item.results[0]?.did === 'nothing');
 export const holds = (item) => item.pending !== undefined || OPEN.has(item.state) || item.again === true || (TOLD.has(item.state) && !counted(item) && item.seen !== true && item.asked !== true);
 export const closedDeck = (deck) => !deck.items.some(holds);

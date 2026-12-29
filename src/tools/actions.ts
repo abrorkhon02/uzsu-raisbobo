@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { inviteCard, questionCopy, questionStatus, withdrawCard, actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionRemovedInPart, notionStatus, ONLY_WHEN_IT_MATTERS, peopleStatus, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus, questionLeftOut } from '../copy';
+import { inviteCard, questionCopy, questionStatus, withdrawCard, statusRoundCard, actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionRemovedInPart, notionStatus, ONLY_WHEN_IT_MATTERS, peopleStatus, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus, questionLeftOut } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDate, cardDateTime, weekdayDateTime } from '../clock';
@@ -17,6 +17,7 @@ import { lineAddresses, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
+import { MAX_STATUS_ROUND_ISSUES } from '../statusRoundRules';
 import { MAX_QUESTION_CHARS, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_FILES, MAX_QUESTION_PEOPLE } from '../questions/rules';
 import { addressName } from '../reminders/issues';
 import type { People } from '../people';
@@ -410,6 +411,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
   }),
   /** Deletes a question of the asker with its answers; `text` is what was asked, to know it by. */
   z.object({ kind: z.literal('withdraw_question'), askerName: z.string(), questionId: z.uuid(), text: z.string().min(1).max(MAX_QUESTION_CHARS) }),
+  /** Asks the assignees of these issues for a status in the chat of the card, from the topic `threadId`. */
+  z.object({ kind: z.literal('status_round'), askerName: z.string(), threadId: z.number().int(), issues: z.array(z.object({ identifier: z.string(), title: z.string() })).min(1).max(MAX_STATUS_ROUND_ISSUES) }),
   z.object({
     kind: z.literal('send_idea'),
     /** What is sent; a card of an earlier release says nothing and is an idea. */
@@ -638,6 +641,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'save_routine':
     case 'ask_people':
     case 'withdraw_question':
+    case 'status_round':
     case 'invite_person':
     case 'change_invite':
     case 'send_idea':
@@ -1164,6 +1168,8 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
       };
     case 'withdraw_question':
       return { header: withdrawCard.header, issue: escapeHtml(textBlock(payload.text)), detail: escapeHtml(withdrawCard.note), block: null };
+    case 'status_round':
+      return { header: statusRoundCard.header, issue: escapeHtml(statusRoundLines(payload).join('\n')), detail: escapeHtml(statusRoundCard.note), block: null };
     case 'invite_person':
     case 'change_invite':
       return { header: inviteHeader(payload), issue: escapeHtml(singleLine(payload.firstName)), detail: escapeHtml(inviteLines(payload, today).join('\n')), block: null };
@@ -1276,6 +1282,7 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'unpin_message':
     case 'ask_people':
     case 'withdraw_question':
+    case 'status_round':
     case 'invite_person':
     case 'change_invite':
     case 'send_idea':
@@ -1369,7 +1376,8 @@ export interface QuestionCardData {
 
 export const questionCardData = ({ people, files, leftOut }: Extract<ActionPayload, { kind: 'ask_people' }>): QuestionCardData => ({
   people: people.map(({ userId, name }) => ({ id: userId, name: shown(name) })),
-  files: files.map(({ fileId, name, kind, size }) => ({ key: fileKey(fileId), name: shown(name, MAX_TITLE_ON_CARD), kind, size })),
+  // The app cuts a long name to the width it has; a cut here as well would end it in two marks.
+  files: files.map(({ fileId, name, kind, size }) => ({ key: fileKey(fileId), name: singleLine(name), kind, size })),
   ...(leftOut === undefined ? {} : { leftOut: leftOut.map(questionLeftOut) }),
 });
 
@@ -1408,6 +1416,9 @@ function issueChangeItem(ref: { identifier: string; title: string }, change: Iss
 const textOf = (text: string | null | undefined): { text?: string } => (text == null || text.trim() === '' ? {} : { text: textBlock(text) });
 const joinedTextOf = (text: string): { text?: string } => (text.trim() === '' ? {} : { text: joinedTextBlock(text) });
 
+const statusRoundLines = ({ issues }: Extract<ActionPayload, { kind: 'status_round' }>): string[] =>
+  issues.map(({ identifier, title }) => `${identifier} ${shown(redactEmails(title), MAX_TITLE_ON_CARD)}`);
+
 /** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that; an invited address is shown to its asker in full. */
 function withoutAddresses(payload: BatchPayload): BatchPayload;
 function withoutAddresses(payload: Exclude<ActionPayload, BatchPayload>): Exclude<ActionPayload, BatchPayload>;
@@ -1440,6 +1451,8 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'pin_message':
     case 'unpin_message':
       return { ...payload, pollQuestion: payload.pollQuestion && ruled(payload.pollQuestion) };
+    case 'status_round':
+      return { ...payload, issues: payload.issues.map((issue) => ({ ...issue, title: ruled(issue.title) })) };
     case 'chat_reminder':
       return { ...payload, text: ruled(payload.text) };
     // The person's own words, shown to them alone: they save what they read, or send it. An invite holds a first name,
@@ -1614,6 +1627,8 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
       return { what: questionCopy.label, title: singleLine(payload.text), facts: [...questionFacts(payload), ...(payload.leftOut ?? []).flatMap((one) => fact('Left out', questionLeftOut(one)))] };
     case 'withdraw_question':
       return { what: withdrawCard.what, title: singleLine(payload.text), facts: [] };
+    case 'status_round':
+      return { what: statusRoundCard.what, title: statusRoundLines(payload).join(', '), facts: [] };
     case 'invite_person':
       return { what: inviteCard.header, title: singleLine(payload.firstName), facts: [...fact('Position', placeWords(payload)), ...fact('Email', payload.email)] };
     case 'change_invite':
@@ -1734,6 +1749,8 @@ function resultTarget(payload: ActionPayload): string {
     case 'ask_people':
     case 'withdraw_question':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'status_round':
+      return escapeHtml(payload.issues.map(({ identifier }) => identifier).join(', '));
     case 'invite_person':
     case 'change_invite':
       return escapeHtml(shown(payload.firstName, MAX_TITLE_ON_CARD));
@@ -1841,6 +1858,8 @@ export function cardResultText(
       return questionStatus.done(payload.people.length);
     case 'withdraw_question':
       return questionStatus.withdraw.done;
+    case 'status_round':
+      return statusRoundCard.done;
     case 'invite_person':
     case 'change_invite': {
       if (payload.kind === 'change_invite' && payload.action === 'withdraw') return `${resultTarget(payload)}: ${inviteCard.withdrawn}`;
@@ -2121,6 +2140,8 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
       return questionCardStatus(payload.people.length, state, isQuestionNote(note) ? note : undefined);
     case 'withdraw_question':
       return withdrawCardStatus(state, isQuestionNote(note) ? note : undefined);
+    case 'status_round':
+      return statusRoundCardStatus(state);
     case 'invite_person':
     case 'change_invite':
       if (state === 'failed') return isInviteLinkNote(note) ? inviteCard.rejected[note] : inviteCard.failed;
@@ -2321,6 +2342,11 @@ function withdrawCardStatus(state: CardState, note: QuestionNote | undefined): s
   if (state === 'done') return questionStatus.withdraw.done;
   if (state === 'failed') return note === undefined ? questionStatus.withdraw.failed : questionStatus.rejected[note];
   if (state === 'interrupted') return questionStatus.withdraw.interrupted;
+  return cardStatus[state];
+}
+
+function statusRoundCardStatus(state: CardState): string | null {
+  if (state === 'done' || state === 'failed' || state === 'interrupted') return statusRoundCard[state];
   return cardStatus[state];
 }
 
@@ -2606,6 +2632,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'ask_people':
     case 'withdraw_question':
       throw new Error('a question is stored by the action service, never through Linear');
+    case 'status_round':
+      throw new Error('a status round is sent by the action service, never through Linear');
     case 'send_idea':
       throw new Error('an idea is stored by the action service, never through Linear');
     case 'meeting_create':

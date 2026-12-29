@@ -97,6 +97,8 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`new-question:${plain(payload.text)}`, payload.people.map(({ userId }) => String(userId)), true);
     case 'withdraw_question':
       return one(`withdraw-question:${payload.questionId}`);
+    case 'status_round':
+      return one('status-round', payload.issues.map(({ identifier }) => identifier), true);
     case 'invite_person':
       return one(`new-position-invite:${plain(payload.firstName)}`, [], true);
     case 'change_invite':
@@ -379,6 +381,7 @@ function thingOf(step: Step): string | null {
     case 'chat_reminder':
     case 'ask_people':
     case 'withdraw_question':
+    case 'status_round':
     case 'send_idea':
     case 'meeting_create':
     case 'invite_person':

@@ -375,6 +375,7 @@ export function createApp(options: AppOptions): App {
     invites: { make: (userId, wish) => inviteDesk.make(userId, wish), share: (userId, id) => inviteDesk.share(userId, id), withdraw: (userId, id) => inviteDesk.withdraw(userId, id), shareOf: (place, code) => invites.shareOf(place, code) },
     questionStored: () => background(() => questions.tick()),
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
+    statusRound: (askerId, chatId, round, officer): Promise<number> => tools.statusRoundPressed(askerId, chatId, round, officer),
     store: options.store,
     linear: options.linear,
     officers,
