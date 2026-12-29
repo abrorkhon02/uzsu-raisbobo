@@ -1434,3 +1434,31 @@ model PersonPicture {
 
   @@map("person_pictures")
 }
+
+// The stickers Rais sends on his own (src/stickers/). A row here switched them off; no row means on.
+model StickerOff {
+  userId BigInt @id @map("user_id")
+
+  @@map("sticker_offs")
+}
+
+// The one sticker of a Berlin day, unique for the chat and for the person who caused it.
+model StickerSend {
+  day    String @db.VarChar(10)
+  chatId BigInt @map("chat_id")
+  userId BigInt @map("user_id")
+
+  @@id([day, chatId])
+  @@unique([day, userId])
+  @@map("sticker_sends")
+}
+
+// A task somebody finished on a Berlin day, so that the third one is known after a restart.
+model StickerFinish {
+  userId  BigInt @map("user_id")
+  day     String @db.VarChar(10)
+  issueId String @map("issue_id") @db.VarChar(64)
+
+  @@id([userId, day, issueId])
+  @@map("sticker_finishes")
+}

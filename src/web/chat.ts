@@ -1164,7 +1164,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'targets') return targets(userId);
       if (action === 'mentions' || action === 'skills' || action === 'skill_save' || action === 'skill_delete') return fieldCalls[action](userId, body);
       if (isRoutineAction(action)) return routines[action](userId, body);
-      if (isSettingsAction(action)) return settings[action](userId);
+      if (isSettingsAction(action)) return settings[action](userId, body);
       if (isTaskAction(action)) return taskActions[action](userId, body);
       if (isPageAction(action)) return pageActions[action](userId, body);
       if (isPositionAction(action)) return positions[action]({ userId, username }, body);

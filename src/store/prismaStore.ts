@@ -19,6 +19,7 @@ import { PrismaPictureStore } from '../pictures/prismaPictureStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
+import { PrismaStickerStore } from '../stickers/prismaStickerStore';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
@@ -278,6 +279,7 @@ const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 export class PrismaStore extends PrismaReminderStore implements Store {
   readonly notes: PrismaNoteStore;
   readonly skills: PrismaSkillStore;
+  readonly stickers: PrismaStickerStore;
   readonly routines: PrismaRoutineStore;
   readonly questions: PrismaQuestionStore;
   readonly positions: PrismaPositionStore;
@@ -289,6 +291,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     super(prisma);
     this.notes = new PrismaNoteStore(prisma);
     this.skills = new PrismaSkillStore(prisma);
+    this.stickers = new PrismaStickerStore(prisma);
     this.routines = new PrismaRoutineStore(prisma);
     this.questions = new PrismaQuestionStore(prisma);
     this.positions = new PrismaPositionStore(prisma);

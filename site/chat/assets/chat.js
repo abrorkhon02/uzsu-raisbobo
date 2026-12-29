@@ -25,7 +25,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=59faa834548b';
-import { settingsPage } from './settings.js?v=9a4907c5b0e6';
+import { settingsPage } from './settings.js?v=34cb947b7d08';
 import { pagesPage } from './pages.js?v=b0609a52cfbc';
 import { tasksPage } from './tasks.js?v=9ffe57b49c5a';
 import { remindersPage, routinesPage } from './routines.js?v=b4a481aee919';
@@ -4717,6 +4717,7 @@ function boot() {
     reduced,
     feedback: () => store.feedback() === true,
     plans: () => mayPlan,
+    failed: () => menu?.tell('That did not work. Try again.'),
     go: (name, row) => {
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails({ fromSettings: true });

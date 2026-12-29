@@ -21,7 +21,7 @@ export interface Started {
   close: () => Promise<void>;
 }
 
-export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief' | 'linearClient' | 'people' | 'departments'> {
+export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief' | 'linearClient' | 'people' | 'departments' | 'stickers'> {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
   /** BRIEF_HOUR; absent, the pages show no brief. */
@@ -46,6 +46,7 @@ export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'no
 export async function startChatServer(options: ChatServerOptions): Promise<Started> {
   const h = await createHarness({
     register: options.register,
+    ...(options.stickers === undefined ? {} : { stickers: options.stickers }),
     ...(options.departments === undefined ? {} : { departments: options.departments }),
     ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
     ...(options.knowledgeIndex === undefined ? {} : { notion: true, knowledgeIndex: options.knowledgeIndex }),

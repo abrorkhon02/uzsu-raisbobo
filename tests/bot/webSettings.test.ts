@@ -40,3 +40,33 @@ describe('the rows of the Settings page', () => {
     expect(await settings(server, MEMBER)).toEqual([200, { reminders: 1, notes: { enabled: true, count: 0 }, skills: 2 }]);
   });
 });
+
+describe('the switch Stickers from Rais', () => {
+  const stickers = { stickers: { done: 'F-done' } };
+  const shown = async (server: Started, userId = AMINA): Promise<unknown> => ((await settings(server, userId)) as [number, { stickers?: boolean }])[1].stickers;
+  const flip = async (server: Started, on: unknown, userId = AMINA): Promise<unknown> => outcome(await call(server, 'stickerswitch', { on }, userId));
+
+  it('is on until a person switches their own off, and takes nothing but yes or no', async () => {
+    const server = await start({ stickers });
+    expect(await shown(server)).toBe(true);
+
+    expect(await flip(server, false)).toEqual([200, { on: false }]);
+    expect([await shown(server), await shown(server, BEK)]).toEqual([false, true]);
+    expect((await flip(server, 'true')) as unknown[]).toEqual([400, { state: 'bad_request' }]);
+    expect(await flip(server, true)).toEqual([200, { on: true }]);
+    expect(await shown(server)).toBe(true);
+  });
+
+  it('is refused to somebody without access, and nothing changes', async () => {
+    const server = await start({ stickers });
+
+    expect(await flip(server, false, 7999999)).toEqual([403, { state: 'not_available' }]);
+    expect(await server.h.rawStore.stickers.isOff(7999999)).toBe(false);
+  });
+
+  it('is not there without a pack', async () => {
+    const server = await start();
+
+    expect(await shown(server)).toBeUndefined();
+  });
+});

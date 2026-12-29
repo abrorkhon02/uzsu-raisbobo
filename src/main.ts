@@ -41,6 +41,7 @@ import { purgeAnswerPages } from './pages/answerPages';
 import { scheduleEvery } from './scheduler';
 import { reminderOptions } from './reminders/app';
 import { loadDepartments } from './reminders/departments';
+import { loadStickers } from './stickers/config';
 import { findRecipient } from './reminders/directory';
 import { LinearUsers } from './reminders/dueReads';
 import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
@@ -133,7 +134,10 @@ async function main(): Promise<void> {
   // The idea inbox belongs to the access register's owner only; the alert recipient never receives it.
   const ideasOwner = files.owner ?? null;
   const feedbackConfig = loadFeedback();
+  // A missing stickers file sends none; a malformed one stops the start.
+  const stickers = loadStickers();
   const app = createApp({
+    stickers,
     departments,
     briefHour: env.BRIEF_HOUR,
     linearUsers,

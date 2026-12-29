@@ -4,6 +4,7 @@ import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
+import type { StickerStore } from '../stickers/types';
 import type { ReminderStore } from '../reminders/storeTypes';
 import type { PositionInviteStore } from '../positions/invites';
 import type { PositionRequestStore } from '../positions/requests';
@@ -1044,6 +1045,8 @@ export interface Store extends ReminderStore {
   readonly notes: NoteStore;
   /** The skills people wrote. */
   readonly skills: SkillStore;
+  /** The stickers Rais sends on his own. */
+  readonly stickers: StickerStore;
   /** The work Rais does at a set time. */
   readonly routines: RoutineStore;
   /** The questions people send through Rais, and their answers. */

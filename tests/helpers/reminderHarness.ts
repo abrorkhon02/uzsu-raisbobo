@@ -11,6 +11,7 @@ import { parsePeople } from '../../src/people';
 import type { PersonRecord } from '../../src/reminders/types';
 import { parseDepartments } from '../../src/reminders/departments';
 import { startedKey, type ReminderMode } from '../../src/reminders/reminders';
+import type { StickerConfig } from '../../src/stickers/config';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { Store } from '../../src/store/types';
 import { testPrisma, truncateAll, usingPrisma } from './harness';
@@ -132,6 +133,8 @@ export interface HarnessOptions {
   register?: AccessRegister;
   /** Turns the answer pages on, and with them the details form: nobody submitted it yet. */
   pages?: { origin: string; shortName: string };
+  /** The sticker pack of the bot; no sticker is sent without it. */
+  stickers?: StickerConfig;
 }
 
 /** The Linear workspace of the tests: three users, with the emails of PEOPLE_CONFIG. */
@@ -202,6 +205,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.door ? { door: options.door } : {}),
     ...(options.register ? { register: options.register } : {}),
     ...(options.pages ? { pages: options.pages } : {}),
+    ...(options.stickers ? { stickers: options.stickers } : {}),
   });
   const reminders = full.reminders!;
   const app: ReminderApp = {
