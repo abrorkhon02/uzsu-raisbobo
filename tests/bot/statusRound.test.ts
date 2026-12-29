@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { LinearIssue, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
+import type { Position, PositionSource, PositionTeam } from '../../src/positions/types';
 import { STATUS_REPLY_BLOCK } from '../../src/statusRoundRules';
 import { STATUS_ASK_FOOTER } from '../../src/statusRound';
 import { MEMBER_TOOL_REFUSAL, STATUS_ROUND_ONCE_REFUSAL, STATUS_ROUND_TURN_REFUSAL } from '../../src/tools/runner';
@@ -149,6 +150,13 @@ describe('forum topic names', () => {
   });
 });
 
+/** A confirmed executive position in Germany, stored as a decision or the start would leave it. */
+async function executiveOf(target: Harness, userId: number, team: PositionTeam, source: PositionSource): Promise<void> {
+  const undecided = { claimedBy: null, claimedAt: null, decidedBy: null, since: null, endedBy: null, endedAt: null, endedWhy: null, adjusts: null, title: null };
+  const position: Position = { ...undecided, id: `position-${userId}`, userId, country: 'DE', team, rank: 'executive', state: 'confirmed', source, decidedAt: target.now.value };
+  await target.app.positions.locked([userId], (positions) => positions.add(position));
+}
+
 describe('status_round', () => {
   it('after list_issues asks on a card and sends nothing before the press', async () => {
     await setupTwoTeams(h);
@@ -163,6 +171,18 @@ describe('status_round', () => {
 
     expect(h.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toHaveLength(1);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toContain('✅ Status asked.');
+  });
+
+  it('asks in the team of a confirmed claim, and a position read in from the files moves nobody the Structure page places', async () => {
+    await setupTwoTeams(h);
+    // The register calls Bek InfoCom, the Structure page calls Amina Operations.
+    await executiveOf(h, TG.bek.id, 'operations', 'claim');
+    // Amina is on the exec list, so a position from the files counts for them.
+    await executiveOf(h, TG.amina.id, 'infocom', 'files');
+
+    const result = await runRound(h, { issues: ['OPS-12', 'IT-7'] });
+
+    expect(result.asked.map(({ name, topic }) => `${name} ${topic}`)).toEqual(['Amina Operations', 'Bek Operations']);
   });
 
   it('posts one plain ask per assignee in their team topic, with links, titles and one description line each', async () => {

@@ -185,6 +185,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     doneStateName: options.doneStateName ?? 'In Review',
     clock: () => now.value,
     botInfo: BOT_INFO,
+    // As main.ts does: the positions are read in from the same file.
+    departments,
     sleep: (ms) => {
       sleeps.push(ms);
       return Promise.resolve();

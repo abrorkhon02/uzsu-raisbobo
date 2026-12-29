@@ -61,6 +61,7 @@ import {
   statusReportSince,
   storedIdentifier,
   teamOfPerson,
+  type TeamKey,
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
@@ -874,6 +875,8 @@ export interface ToolRunnerOptions {
   /** How the question tools name people, and the send run after one of them changed a question. */
   questions?: Pick<QuestionSender, 'nameOf'>;
   questionsChanged?: () => void;
+  /** The team whose topic takes a person's status ask in a chat, given what the Structure pages and the register name; absent, those alone say. */
+  statusTeam?: (person: RegisterPerson, chatId: number, named: TeamKey | null) => TeamKey | null;
   /** The team groups of the access register; absent, nobody is found by their details form without a register entry. */
   teamChats?: readonly number[];
   /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
@@ -3291,7 +3294,8 @@ export class ToolRunner {
     // One timestamp for the whole round: the messages of a split ask share it, which is how they are read as one round.
     const askedAt = clock();
     for (const { person, telegramId, issues: personIssues } of groups.values()) {
-      const matched = topicForTeam(topics, teamOfPerson(person, roles));
+      const named = teamOfPerson(person, roles);
+      const matched = topicForTeam(topics, this.options.statusTeam === undefined ? named : this.options.statusTeam(person, chatId, named));
       let target = { threadId: matched?.threadId ?? askedThread, topicName: matched?.name ?? fallbackTopicName };
       for (const message of statusAskMessages(person, personIssues)) {
         const labels = this.options.linear.workspaceLabels?.() ?? [];

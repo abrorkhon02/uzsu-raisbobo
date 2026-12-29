@@ -72,6 +72,8 @@ export interface RemindersDeps extends RemindersOptions {
   logger: Logger;
   clock: Clock;
   api: Api;
+  /** The groups with everybody placed by their position; the member lists alone when left out. */
+  placed?: (departments: DepartmentsConfig) => DepartmentsConfig;
   /** Decides whether a person fills in the details form before /tasks answers. */
   details: DetailsService;
   /**
@@ -122,8 +124,10 @@ export function createReminders(deps: RemindersDeps): Reminders {
   for (const { boards } of configured.groups.filter((group) => !known.includes(group))) {
     logger.warn({ event: 'group_posts_off', reason: boards.length === 0 ? 'no_workspace' : 'unknown_workspace' }, 'nothing is posted in a group: config/departments.json names no known Linear workspace for it');
   }
-  const departments = known.length > 0 ? { ...configured, groups: known } : NO_GROUPS;
-  const chats = taskChats(departments);
+  const listed = known.length > 0 ? { ...configured, groups: known } : NO_GROUPS;
+  // Which chats and topics there are is the file's to say; only who stands in them follows the positions.
+  const chats = taskChats(listed);
+  const departments = deps.placed?.(listed) ?? listed;
   const inGroup = chats.length > 0;
   const shared = { store, linear, people, logger, doneStateName };
   const gate = execGate ? { execGate } : {};

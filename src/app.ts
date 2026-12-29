@@ -69,6 +69,7 @@ import { withShownLabels } from './linear/identifier';
 import { PositionDesk } from './positions/desk';
 import { LivePositions } from './positions/live';
 import { PeopleReader } from './positions/reader';
+import { Placement } from './positions/placement';
 import { PositionService } from './positions/service';
 import { InviteDesk } from './positions/inviteDesk';
 import { InviteService } from './positions/inviteService';
@@ -224,6 +225,8 @@ export interface App {
   inviteDesk: InviteDesk;
   /** What the two people of an invite see of it. */
   invites: InviteService;
+  /** Where each holder of a position has their tasks shown; main.ts reads the addresses once before the timers start. */
+  places: Placement;
   /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
   positionsTick: () => Promise<void>;
   /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
@@ -300,6 +303,8 @@ export function createApp(options: AppOptions): App {
   // Everything that asks who has which rights asks this register, never the one of the files.
   const positions: LivePositions = new LivePositions({ files, people: options.people, departments: options.departments ?? null, store: options.store, clock, logger, execGroupsOf: (userId, lookups) => access.execGroupCountries(userId, lookups) });
   const { register } = positions;
+  const linearUsers = options.linearUsers ?? new LinearUsers([options.linear], clock);
+  const places = new Placement({ positions, store: options.store, people: options.people, users: linearUsers, logger });
   const access: Access = new Access({ api: bot.api, people: options.people, register, clock, logger });
   const positionDesk = new PositionDesk(positions, { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock);
   // The one authority over who receives answer content; every answer path is handed this instance.
@@ -462,6 +467,10 @@ export function createApp(options: AppOptions): App {
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
     ...(codeAgent ? { code: codeAgent } : {}),
+    statusTeam: (person, chatId, named) => {
+      const country = register.groups.find((group) => group.chatId === chatId)?.country;
+      return country === undefined || person.telegramId === null || person.telegramIdByUsername ? named : places.teamIn(person.telegramId, country, named);
+    },
     groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
     groupCountry: (chatId) => register.groups.find((group) => group.chatId === chatId)?.country ?? null,
     teamChats: register.groups.filter((group) => group.kind === 'exec').map((group) => group.chatId),
@@ -589,6 +598,7 @@ export function createApp(options: AppOptions): App {
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
+    await places.refresh();
     await structure.deleteEndedPictures();
   };
   const idle = async (): Promise<void> => {
@@ -631,6 +641,7 @@ export function createApp(options: AppOptions): App {
         access,
         officers,
         ...options.reminders,
+        placed: (departments: DepartmentsConfig) => places.departments(departments),
         groupChatId: options.groupChatId,
         briefRecipients: register.brief,
         raisUrl: () => raisUrl(botUsername(), options.pages?.shortName),
@@ -654,7 +665,7 @@ export function createApp(options: AppOptions): App {
       })
     : null;
 
-  const tasks = { linear: options.linear, users: options.linearUsers ?? new LinearUsers([options.linear], clock), people: options.people, doneStateName: options.doneStateName };
+  const tasks = { linear: options.linear, users: linearUsers, people: options.people, doneStateName: options.doneStateName };
   const notionView = options.notionSources === undefined ? null : new NotionView({ sources: options.notionSources, store: options.store, register, clock, logger });
   const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}), ...(notionView ? { pages: notionView } : {}) });
   const lock = new KeyedLock();
@@ -837,7 +848,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, register, positions, positionDesk, positionService, inviteDesk, invites, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    bot, register, positions, positionDesk, positionService, inviteDesk, invites, places, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, nudges: () => reminders?.nudges ?? null, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }
