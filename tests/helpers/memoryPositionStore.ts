@@ -18,6 +18,7 @@ export const noDepartures: DepartureStore & DepartureWrites = {
   add: inDatabase,
   change: inDatabase,
   keepPicture: inDatabase,
+  carryPicture: inDatabase,
   closeQuestions: inDatabase,
   takePicture: inDatabase,
   returnPicture: inDatabase,

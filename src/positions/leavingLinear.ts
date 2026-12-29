@@ -12,7 +12,7 @@ import { InviteTargetsFailed } from '../tools/actions';
 import type { PeoplePlaceResult } from '../tools/peopleCards';
 import type { PeoplePayload } from '../tools/peopleSchemas';
 import { draftPeopleCard } from '../tools/peopleTools';
-import type { LinearPlace } from './departures';
+import type { Departure, LinearPlace } from './departures';
 import type { LinearFound } from './leavingWords';
 import type { PositionCountry } from './types';
 
@@ -38,7 +38,8 @@ export interface LinearRun {
   save: (places: LinearPlace[]) => Promise<void>;
 }
 
-const TOUCHED = new Set<LinearPlace['outcome']>(['suspended', 'sending', 'unsure']);
+/** The account of a place and who suspended it, which every later step keeps. */
+const known = (place: LinearPlace | undefined): Pick<LinearPlace, 'accountId' | 'mark'> => ({ ...(place?.accountId === undefined ? {} : { accountId: place.accountId }), ...(place?.mark === undefined ? {} : { mark: place.mark }) });
 /** What nothing more is done about. */
 const SETTLED = new Set<LinearPlace['outcome']>(['suspended', 'active', 'already', 'none', 'by_hand']);
 /** A refusal that trying again may change; every other one is for somebody's own hands. */
@@ -50,6 +51,9 @@ const TRANSIENT = new Set<PeoplePlaceResult['reason']>(['lapsed', 'unchecked', '
  *
  * An account is touched, and its tasks handed over, only while one and the same proof, `theirs`, says that it is the
  * account of the person who leaves: when the change is drafted, and again right before each request.
+ *
+ * The way back reactivates only what Linear confirmed that a leaving suspended, which its `mark` says until it is active
+ * again, over a second leaving too. One suspended before, or perhaps by somebody else, stays as it is.
  */
 export class LeavingLinear {
   constructor(private readonly deps: LeavingLinearDeps) {}
@@ -61,7 +65,14 @@ export class LeavingLinear {
 
   /** What there is to give back: what this departure suspended, or may have. */
   toReturn(places: readonly LinearPlace[]): LinearPlace[] {
-    return places.filter(({ outcome }) => TOUCHED.has(outcome)).map(({ workspace, accountId }) => ({ workspace, outcome: 'open', ...(accountId === undefined ? {} : { accountId }) }));
+    return places.filter(({ mark }) => mark !== undefined).map((place) => ({ workspace: place.workspace, outcome: 'open', ...known(place) }));
+  }
+
+  /** What a new leaving starts from where a way back stopped: the workspaces of the country, with what is not given back yet; null when all of it is. */
+  unreturned({ country, steps, backSteps }: Pick<Departure, 'country' | 'steps' | 'backSteps'>): LinearPlace[] | null {
+    const owed = (backSteps.linear?.places ?? this.toReturn(steps.linear?.places ?? [])).filter(({ outcome, mark }) => outcome !== 'active' && mark !== undefined);
+    if (owed.length === 0) return null;
+    return this.placesOf(country).map((place) => ({ ...place, ...known(owed.find(({ workspace }) => workspace === place.workspace)) }));
   }
 
   /** What a leaving would find in each workspace of the country, as the card says it before the press. Changes nothing. */
@@ -98,25 +109,33 @@ export class LeavingLinear {
   }
 
   private async place(run: LinearRun, place: LinearPlace, put: (next: Omit<LinearPlace, 'workspace'>) => Promise<void>): Promise<Omit<LinearPlace, 'workspace'>> {
-    const account = place.accountId === undefined ? {} : { accountId: place.accountId };
+    let account = known(place);
     try {
       const drafted = await this.draft(run, place);
       if (typeof drafted === 'string') {
-        // Suspended by now, after a send of this departure whose end is unknown: it was this one.
-        if (drafted === 'already' && run.kind === 'linear_suspend' && TOUCHED.has(place.outcome)) return { outcome: 'suspended', ...account };
+        // Suspended by now, after a leaving did it or may have: its mark says which.
+        if (drafted === 'already' && run.kind === 'linear_suspend' && place.mark !== undefined) return { outcome: 'suspended', ...account };
         return { outcome: drafted === 'already' && run.kind === 'linear_reactivate' ? 'active' : drafted, ...account };
       }
       const [step] = drafted.places;
-      if (step === undefined || !('accountId' in step)) return { outcome: 'by_hand' };
+      if (step === undefined || !('accountId' in step)) return { outcome: 'by_hand', ...account };
       const { accountId } = step;
-      // Only the very account that was suspended comes back.
-      if (run.kind === 'linear_reactivate' && accountId !== place.accountId) return { outcome: 'by_hand', ...account };
-      await put({ outcome: 'sending', accountId });
-      return { accountId, ...(await this.send(run, drafted)) };
+      if (run.kind === 'linear_reactivate') {
+        // Only the very account that a leaving suspended comes back, and none that somebody else may have suspended.
+        if (accountId !== place.accountId || place.mark !== 'ours') return { outcome: 'by_hand', ...account };
+        await put({ outcome: 'sending', ...account });
+        return { ...account, ...(await this.send(run, drafted)) };
+      }
+      // Active now, so whatever suspended it before is over, and until Linear confirms this one nobody knows whose the next is.
+      account = { accountId, mark: 'maybe' };
+      await put({ outcome: 'sending', ...account });
+      const sent = await this.send(run, drafted);
+      if (sent.outcome === 'suspended') return { ...sent, accountId, mark: 'ours' };
+      // Known not to have been sent, it leaves no mark, but an earlier one that may yet have landed keeps its own.
+      return { ...sent, accountId, ...(sent.outcome === 'unsure' || place.mark !== undefined ? { mark: 'maybe' } : {}) };
     } catch (error) {
       logError(this.deps.logger, error, 'departure_linear_failed');
-      // One that may have been sent before stays so, else a later "already" would not count as this departure's.
-      return { outcome: TOUCHED.has(place.outcome) ? place.outcome : 'failed', ...account };
+      return { outcome: 'failed', ...account };
     }
   }
 

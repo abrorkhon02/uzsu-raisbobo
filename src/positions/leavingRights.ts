@@ -1,8 +1,8 @@
 import type { LookupLog } from '../access';
 import type { Departure } from './departures';
 import { endedBy } from './departures';
-import { mayDecide, reachedFrom, standing, type FileRanks, type PositionDecider, type PositionHolder } from './rules';
-import type { Position, PositionCountry, PositionReads } from './types';
+import { decidesFrom, mayDecide, reachedFrom, standing, type FileRanks, type PositionDecider, type PositionHolder } from './rules';
+import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionReads } from './types';
 
 /** What a departure needs to know of rights from outside the table. */
 export interface LeavingFacts {
@@ -55,14 +55,15 @@ export class LeavingRights {
     return asked.unsure ? 'unknown' : 'refused';
   }
 
-  /** Whether they started the departure themselves, or stand above whoever did; whoever did and holds nothing any more has everybody above. */
+  /** Whether they started the departure themselves, or stand above whoever did, by the table or by the files; whoever did and holds nothing any more has everybody above. */
   async overStarter(asked: Asked, { startedBy }: Pick<Departure, 'startedBy'>, positions: PositionReads): Promise<boolean> {
     if (asked.userId === startedBy) return true;
     const decider = { ...(await this.read(asked.userId, positions)), inExecGroupsOf: asked.inExecGroupsOf };
     if (decider.files.owner) return asked.inExecGroupsOf.length > 0;
     const starter = await this.read(startedBy, positions);
     if (starter.files.owner) return false;
-    const places = standing(starter);
+    // Whether the starter is in an exec group now takes nothing from the place they hold.
+    const places = [...standing(starter), ...decidesFrom({ ...starter, inExecGroupsOf: POSITION_COUNTRIES })];
     return places.length === 0 || places.some((place) => reachedFrom(decider, starter, place).length > 0);
   }
 

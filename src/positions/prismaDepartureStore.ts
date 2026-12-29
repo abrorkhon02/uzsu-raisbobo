@@ -62,6 +62,14 @@ async function keepPicture(db: Db, id: string): Promise<void> {
     WHERE d."id" = ${id}::uuid AND p."telegram_id" = d."telegram_id" AND d."avatar" IS NULL AND d."photo" IS NULL`;
 }
 
+async function carryPicture(db: Db, from: string, to: string): Promise<void> {
+  await db.$executeRaw`
+    UPDATE "departures" d SET "avatar" = f."avatar", "photo" = f."photo", "thumb" = f."thumb", "picture_type" = f."picture_type"
+    FROM "departures" f
+    WHERE d."id" = ${to}::uuid AND f."id" = ${from}::uuid AND d."avatar" IS NULL AND d."photo" IS NULL`;
+  await db.departure.update({ where: { id: from }, data: EMPTIED, select: { id: true } });
+}
+
 export const departureWritesOf = (tx: Prisma.TransactionClient): DepartureWrites => ({
   ...readsOf(tx),
   async add({ userId, startedBy, actor, backBy, steps, backSteps, ...departure }) {
@@ -70,6 +78,7 @@ export const departureWritesOf = (tx: Prisma.TransactionClient): DepartureWrites
   },
   change: (id, changed, at) => change(tx, id, changed, at),
   keepPicture: (id) => keepPicture(tx, id),
+  carryPicture: (from, to) => carryPicture(tx, from, to),
 });
 
 export class PrismaDepartureStore implements DepartureStore {

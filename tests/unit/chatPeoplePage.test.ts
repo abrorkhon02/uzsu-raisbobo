@@ -265,6 +265,7 @@ describe('somebody who leaves, from their page', () => {
     note: null,
     buttons: [{ press: 'remove', label: 'Remove Lena' }, { press: 'cancel', label: 'Cancel' }],
     going: false,
+    does: 'remove',
     ...over,
   });
   const DONE = { id: CARD, messageId: 9, state: 'done', view: view({ facts: [], buttons: [{ press: 'back', label: 'Take back' }] }) };
@@ -302,7 +303,7 @@ describe('somebody who leaves, from their page', () => {
     await press(page, 'leave-remove');
 
     expect([without, offered, before]).toEqual([null, 'Left UzSU', [0, ['Remove Lena', 'Cancel']]]);
-    expect(sent(page, '/api/chat/leaving_press')).toEqual([{ initData: 'query_id=TEST', person: 'lw', country: 'DE' }]);
+    expect(sent(page, '/api/chat/leaving_press')).toEqual([{ initData: 'query_id=TEST', person: 'lw', country: 'DE', does: 'remove' }]);
     expect([names(page), sheet(page)!.querySelectorAll('.pbtns button').map((button) => button.textContent)]).toEqual([['Timur Rakhimov', 'Malika Karimova', 'Vacant'], ['Take back']]);
     await press(page, 'leave-back');
     expect(sent(page, '/api/chat/leaving_act')).toEqual([{ initData: 'query_id=TEST', id: CARD, choice: 'back' }]);

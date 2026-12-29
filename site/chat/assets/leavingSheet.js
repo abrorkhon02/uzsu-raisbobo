@@ -5,7 +5,7 @@
 import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf } from './feedbackShared.js?v=f164eeb75fc1';
 import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
-import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=639be7cadeb8';
+import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=f1062dd29697';
 import { mount } from './markdown.js?v=effb0055a0a2';
 import { pickList } from './pickList.js?v=4fe71183aa5a';
 import { LIMIT_LINE, statusMark } from './taskParts.js?v=100ac097b8ad';
@@ -87,7 +87,7 @@ export function leavingSheet({ root, api, reduced, webApp, say, moved, changed }
     const draft = v.held;
     v.held = { ...draft, said: undefined, pending: 'remove' };
     paintCard(v);
-    const reply = await api.routine('leaving_press', { person: v.person, country: v.country });
+    const reply = await api.routine('leaving_press', { person: v.person, country: v.country, does: draft.view.does });
     const next = ok(reply) ? readCard(reply.body.card) : null;
     if (next !== null) changed();
     if (card !== v) return;

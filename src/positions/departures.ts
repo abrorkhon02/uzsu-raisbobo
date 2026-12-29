@@ -42,6 +42,11 @@ export interface LinearPlace {
   workspace: string;
   outcome: LinearOutcome;
   accountId?: string;
+  /**
+   * That the account is suspended by a leaving which has not given it back. `ours`: Linear confirmed it. `maybe`: it was
+   * sent, and nobody knows whether that or somebody else suspended it, so the way back leaves it to somebody by hand.
+   */
+  mark?: 'ours' | 'maybe';
   /** Open tasks the person still has there. */
   tasksLeft?: number;
 }
@@ -98,6 +103,8 @@ export interface DepartureWrites extends DepartureReads {
   change(id: string, change: DepartureChange, at: Date): Promise<void>;
   /** Copies the picture of the person into the departure, unless one is there. */
   keepPicture(id: string): Promise<void>;
+  /** Moves the kept picture of one departure into another, which keeps its own when it has one. */
+  carryPicture(from: string, to: string): Promise<void>;
 }
 
 /** The departures. Names and private words are in none of them. */

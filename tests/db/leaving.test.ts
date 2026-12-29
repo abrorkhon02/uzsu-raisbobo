@@ -386,6 +386,43 @@ describe('taking a leaving back', () => {
     expect([de.mutations, await stateOf(h, id)]).toEqual([[], { state: 'returned', stopped: null }]);
   });
 
+  it('gives back no account once a new leaving began between the last answer of Telegram and the request to Linear', async () => {
+    const { h, de } = await world();
+    const { app, rawStore } = h;
+    const first = await gone(h);
+    const sending = async (): Promise<boolean> => (await rawStore.departures.find(first))?.backSteps.linear?.places?.[0]?.outcome === 'sending';
+    let second: LeavingStarted | null = null;
+    afterTheAnswer(h, sending, async () => {
+      // As another process does whose run of it stopped, which alone lets a new leaving begin.
+      await rawStore.departures.change(first, { stopped: 'failed' }, h.now.value);
+      second = await app.leaving.leave(OWNER.id, FARIDA.id, 'DE');
+    });
+    await app.leaving.takeBack(LENA.id, first);
+    await app.idle();
+    expect(second).toMatchObject({ outcome: 'leaving' });
+    expect([de.mutations.map(({ method }) => method), de.inactive, await stateOf(h, first)]).toEqual([['suspendAccount'], ['lu-farida'], { state: 'returned', stopped: null }]);
+  });
+
+  it('ends a lower position given since, as confirming the higher one would', async () => {
+    const { h } = await world();
+    const id = await gone(h);
+    const lower = await confirmed(h, FARIDA);
+    expect(await h.app.leaving.takeBack(LENA.id, id)).toEqual({ outcome: 'returning' });
+    await h.app.idle();
+    const rows = await h.rawStore.positions.of(FARIDA.id);
+    expect(rows.filter(({ state }) => state === 'confirmed').map(({ rank }) => rank)).toEqual(['executive']);
+    expect(rows.find((row) => row.id === lower)).toMatchObject({ state: 'ended', endedBy: LENA.id, endedWhy: 'promoted' });
+  });
+
+  it('leaves an account suspended that was so before the leaving', async () => {
+    const { h, de } = await world();
+    de.inactive.push('lu-farida');
+    const id = await gone(h);
+    await h.app.leaving.takeBack(LENA.id, id);
+    await h.app.idle();
+    expect([de.mutations, de.inactive, await stateOf(h, id)]).toEqual([[], ['lu-farida'], { state: 'returned', stopped: null }]);
+  });
+
   it.each([
     ['one minute before the day is over', BACK_FOR_MS - MINUTE, 'returning', BACK],
     ['one minute after it', BACK_FOR_MS + MINUTE, 'late', NOTHING],
@@ -409,6 +446,15 @@ describe('taking a leaving back', () => {
     const { h } = await world();
     const id = await gone(h, LENA, MALIKA);
     expect(await h.app.leaving.takeBack(actor.id, id)).toEqual({ outcome });
+  });
+
+  it('is not for somebody below a leader whom the files alone name', async () => {
+    const { h } = await world();
+    await testPrisma().position.deleteMany({ where: { telegramId: LENA.id } });
+    await h.app.positions.load();
+    const id = await gone(h, LENA, MALIKA);
+    expect(await h.app.leaving.takeBack(RUSTAM.id, id)).toEqual({ outcome: 'refused' });
+    expect(await h.app.leaving.takeBack(OWNER.id, id)).toEqual({ outcome: 'returning' });
   });
 
   it('says which reminder stayed off when as many are on as may be', async () => {
@@ -467,8 +513,8 @@ describe('taking a leaving back', () => {
 });
 
 describe('a leaving that stopped', () => {
-  /** Dies at the n-th write: before it is stored, or right after. Nothing is stored from then on until `revive`. */
-  function dying({ rawStore: { departures, positions } }: Harness, n: number, when: 'before' | 'after'): { revive: () => void; died: () => boolean } {
+  /** Dies at the n-th write, or at the first that `n` holds for: before it is stored, or right after. Nothing is stored from then on until `revive`. */
+  function dying({ rawStore: { departures, positions } }: Harness, n: number | ((args: unknown[]) => boolean), when: 'before' | 'after'): { revive: () => void; died: () => boolean } {
     let count = 0;
     let dead = false;
     let alive = false;
@@ -477,8 +523,9 @@ describe('a leaving that stopped', () => {
       async (...args: A): Promise<T> => {
         if (alive) return work(...args);
         count += 1;
-        if (count === n && when === 'after') await work(...args);
-        if (count >= n) dead = true;
+        const now = !dead && (typeof n === 'number' ? count === n : n(args));
+        if (now && when === 'after') await work(...args);
+        if (now) dead = true;
         if (dead) throw new Error('stopped');
         return work(...args);
       };
@@ -542,6 +589,39 @@ describe('a leaving that stopped', () => {
     expect(n).toBeGreaterThan(8);
   });
 
+  it('leaves an account by hand on the way back that somebody else may have suspended while it was down', async () => {
+    const { h, de } = await world();
+    const { revive, died } = dying(h, ([, change]) => (change as Partial<Departure> | undefined)?.steps?.linear?.places?.[0]?.outcome === 'sending', 'after');
+    const id = await gone(h);
+    expect([died(), de.mutations]).toEqual([true, []]);
+    de.inactive.push('lu-farida');
+    revive();
+    await h.app.leaving.tick();
+    expect(await stateOf(h, id)).toEqual({ state: 'left', stopped: null });
+    await h.app.leaving.takeBack(LENA.id, id);
+    await h.app.idle();
+    const { state, backSteps } = (await h.rawStore.departures.find(id))!;
+    expect([de.mutations, de.inactive, state, backSteps.linear?.places?.map(({ outcome }) => outcome)]).toEqual([[], ['lu-farida'], 'returned', ['by_hand']]);
+  });
+
+  it('switches nothing more off on Try again once they have a place in another country, and gives back what was off', async () => {
+    const w = await world();
+    const { h } = w;
+    await furnish(w);
+    const off = vi.spyOn(h.rawStore.routines, 'switch').mockRejectedValue(new Error('database down'));
+    const id = await gone(h);
+    off.mockRestore();
+    const own = async (): Promise<unknown[]> => [(await has(w)).reminders, (await has(w)).routines];
+    expect([await stateOf(h, id), await own()]).toEqual([{ state: 'leaving', stopped: 'failed' }, [['off'], [true]]]);
+    await confirmed(h, FARIDA, { country: 'UK', team: 'it' });
+    await h.app.leaving.retry(LENA.id, id);
+    await h.app.idle();
+    expect([await stateOf(h, id), await own()]).toEqual([{ state: 'left', stopped: null }, [['off'], [true]]]);
+    await h.app.leaving.takeBack(LENA.id, id);
+    await h.app.idle();
+    expect(await own()).toEqual([['active'], [true]]);
+  });
+
   it('ends nothing more once they have a position in the country again', async () => {
     const w = await world();
     const { h } = w;
@@ -557,18 +637,22 @@ describe('a leaving that stopped', () => {
     expect(await leaves(h, LENA, FARIDA)).toMatchObject({ outcome: 'leaving' });
   });
 
-  it('does not hold up a new leaving when its way back stopped halfway', async () => {
+  it('does not hold up a new leaving when its way back stopped halfway, and what it still owed comes back with the next', async () => {
     const w = await world();
     const { h } = w;
     await furnish(w);
     const first = await gone(h);
-    const back = vi.spyOn(h.rawStore.departures, 'returnPicture').mockRejectedValue(new Error('database down'));
+    const back = vi.spyOn(h.rawStore, 'privateReminders').mockRejectedValue(new Error('database down'));
     await h.app.leaving.takeBack(LENA.id, first);
     await h.app.idle();
     expect(await stateOf(h, first)).toEqual({ state: 'returning', stopped: 'failed' });
     back.mockRestore();
+    later(h, MINUTE);
     const second = await gone(h);
     expect([await stateOf(h, first), await stateOf(h, second), (await has(w)).positions]).toEqual([{ state: 'returned', stopped: null }, { state: 'left', stopped: null }, ['ended DE finance-coop', 'ended DE it']]);
+    await h.app.leaving.takeBack(LENA.id, second);
+    await h.app.idle();
+    expect([await has(w), w.de.mutations.map(({ method }) => method)]).toEqual([BACK, ['suspendAccount', 'reactivateAccount']]);
   });
 });
 
@@ -692,6 +776,19 @@ describe('the card of somebody who left, asked for in words', () => {
     await again.app.idle();
     const card = cardOf(w, LENA);
     expect([card.text.split('\n').slice(0, 4), labels(card)]).toEqual([['Farida Weber', 'Finance executive · Germany', '', 'Left UzSU'], ['Take back']]);
+  });
+
+  it('shows whoever is above the one who pressed how it stands, with Take back, and nobody beside them', async () => {
+    const w = await world();
+    await says(w, RUSTAM, 'person_left', { name: 'Malika' });
+    await press(w, RUSTAM, 'Remove Malika');
+    const beside = [await says(w, FARIDA, 'person_left', { name: 'Malika' }), w.h.tg.cardsIn(FARIDA.id).length];
+    await says(w, LENA, 'person_left', { name: 'Malika' });
+    const card = cardOf(w, LENA);
+    await press(w, LENA, 'Take back');
+    expect(beside).toEqual([expect.stringContaining('nobody with a confirmed position has that name'), 0]);
+    expect([card.text.split('\n')[0], card.text.includes('Position: Ended'), labels(card)]).toEqual(['Left UzSU', true, ['Take back', 'Cancel']]);
+    expect([await states(w, MALIKA), cardOf(w, LENA).text.split('\n')[3]]).toEqual([['confirmed'], 'Back in UzSU']);
   });
 
   it('stands as stopped when a step did not work, and Try again finishes it', async () => {
@@ -904,7 +1001,7 @@ describe('the card of somebody who left, asked for in words', () => {
       const posted = h.tg.cardsIn(LENA.id).length;
       const [, drafted] = await call(LENA, 'leaving_card', about);
       const before = [h.tg.cardsIn(LENA.id).length - posted, await states(w, FARIDA)];
-      const [, pressed] = await call(LENA, 'leaving_press', about);
+      const [, pressed] = await call(LENA, 'leaving_press', { ...about, does: 'remove' });
       const made = pressed.card as Card;
       const card = (await call(LENA, 'leaving_view', { id: made.id }))[1].card as Card;
       const after = [await names(call), await states(w, FARIDA), (await cards(LENA)).map(({ id }) => id), labels(cardOf(w, LENA))];
@@ -917,13 +1014,35 @@ describe('the card of somebody who left, asked for in words', () => {
       expect([(await names(call)).includes('Farida'), await states(w, FARIDA)]).toEqual([true, ['confirmed']]);
     });
 
+    it('takes back from the page of somebody with a place elsewhere, and an old Take back removes nobody', async () => {
+      const w = await world();
+      await confirmed(w.h, MALIKA, { country: 'UK', team: 'it' });
+      const { call } = await app(w);
+      const about = { person: await keyOf(call, 'Malika'), country: 'DE' };
+      const inGermany = async (): Promise<string[]> => (await w.h.rawStore.positions.of(MALIKA.id)).filter(({ country }) => country === 'DE').map(({ state }) => state);
+      const id = await gone(w.h, RUSTAM, MALIKA);
+      const offered = async (who: Who): Promise<unknown> => (await call(who, 'people_person', { person: about.person }))[1].leave ?? 'none';
+      const pages = [await offered(LENA), await offered(FARIDA)];
+      const { does, buttons: shown } = (await call(LENA, 'leaving_card', about))[1].leaving as { does: string; buttons: { label: string }[] };
+      await w.h.app.leaving.takeBack(OWNER.id, id);
+      await w.h.app.idle();
+      const [, old] = await call(LENA, 'leaving_press', { ...about, does });
+      expect([pages, does, shown.map(({ label }) => label)]).toEqual([[[{ country: 'DE', label: 'Left Germany' }], 'none'], 'back', ['Take back', 'Cancel']]);
+      expect([old, await inGermany()]).toEqual([{ state: 'refused', text: 'This changed. Look again.' }, ['confirmed']]);
+
+      later(w.h, MINUTE);
+      await gone(w.h, RUSTAM, MALIKA);
+      const [, pressed] = await call(LENA, 'leaving_press', { ...about, does: 'back' });
+      expect([pressed.state, await inGermany()]).toEqual(['ok', ['confirmed']]);
+    });
+
     it('ends nothing when the right is lost between the page and the press', async () => {
       const w = await world();
       const { call, cards } = await app(w);
       const about = { person: await keyOf(call, 'Malika'), country: 'DE' };
       const [, drafted] = await call(RUSTAM, 'leaving_card', about);
       await moved(w, RUSTAM);
-      const [, pressed] = await call(RUSTAM, 'leaving_press', about);
+      const [, pressed] = await call(RUSTAM, 'leaving_press', { ...about, does: 'remove' });
       expect([drafted.state, pressed, await states(w, MALIKA), await cards(RUSTAM)]).toEqual(['ok', { state: 'refused', text: 'Only somebody above can do this' }, ['confirmed'], []]);
     });
 
@@ -931,7 +1050,7 @@ describe('the card of somebody who left, asked for in words', () => {
       const w = await world();
       const { call, cards } = await app(w);
       const about = { person: await keyOf(call, 'Farida'), country: 'DE' };
-      const answers = await Promise.all([call(LENA, 'leaving_press', about), call(LENA, 'leaving_press', about)]);
+      const answers = await Promise.all([call(LENA, 'leaving_press', { ...about, does: 'remove' }), call(LENA, 'leaving_press', { ...about, does: 'remove' })]);
       expect([answers.map(([, body]) => body.state).sort(), (await cards(LENA)).length]).toEqual([['ok', 'refused'], 1]);
     });
 
@@ -956,7 +1075,7 @@ describe('the card of somebody who left, asked for in words', () => {
         const of = made?.of ?? person.toLowerCase();
         w.de.issues.push(task(1, 'Count the cash', of), task(2, 'Send the report', of, 2), task(3, 'Book the room', of), task(4, 'Old minutes', of, 4));
         const web = await app(w);
-        const [, pressed] = await web.call(who, 'leaving_press', { person: await keyOf(web.call, person), country: 'DE' });
+        const [, pressed] = await web.call(who, 'leaving_press', { person: await keyOf(web.call, person), country: 'DE', does: 'remove' });
         const id = (pressed.card as Card).id;
         const card = async (): Promise<Card> => (await web.call(who, 'leaving_view', { id }))[1].card as Card;
         type List = { tasks: { id: string; title: string; status: string; can: string[] }[]; people: { key: string; name: string }[] };

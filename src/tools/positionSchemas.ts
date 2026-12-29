@@ -46,6 +46,8 @@ export const personLeftSchema = z.object({
   facts: z.array(z.object({ label: z.string(), items: z.array(z.string()), as: z.enum(['ends', 'undo']).optional() })),
   /** The departure that stopped, which the press goes on with. */
   again: z.uuid().optional(),
+  /** The departure within its day, which the press takes back. */
+  back: z.uuid().optional(),
   /** The question about a group that "Left" was pressed on, and its message. */
   asks: z.object({ id: z.uuid(), messageId: z.number().int() }).optional(),
 });

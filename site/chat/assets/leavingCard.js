@@ -10,7 +10,8 @@ const PRESSES = new Set(['remove', 'cancel', 'back', 'again', 'hand']);
 const LINES = { failed: 'Try again', limited: 'Too many for now. Try later', refused: 'You can’t do this' };
 
 const isView = (view) => typeof view?.name === 'string' && typeof view.place === 'string' && typeof view.pill === 'string' && Array.isArray(view.facts) && Array.isArray(view.buttons);
-const readView = ({ name, place, pill, alarm, facts, note, buttons, going }) => ({
+const DOES = new Set(['remove', 'again', 'back']);
+const readView = ({ name, place, pill, alarm, facts, note, buttons, going, does }) => ({
   name,
   place,
   pill,
@@ -19,6 +20,7 @@ const readView = ({ name, place, pill, alarm, facts, note, buttons, going }) => 
   note: typeof note === 'string' ? note : null,
   buttons: buttons.filter((button) => PRESSES.has(button?.press) && typeof button.label === 'string').map(({ press, label }) => ({ press, label })),
   going: going === true,
+  ...(DOES.has(does) ? { does } : {}),
 });
 
 /** One card as the server told it; null for what is none. */
@@ -102,7 +104,7 @@ export function leavingView({ press, say }) {
   const button = (card, { press: which, label }, wide) => {
     const busy = card.pending ?? (card.state === 'running' ? 'remove' : undefined);
     // One button carries the accent: what finishes the way out before what follows it.
-    const look = which === 'remove' ? 'yes danger' : which === 'again' || (which === 'hand' && !card.view.buttons.some(({ press }) => press === 'again')) ? 'yes' : 'no';
+    const look = which === 'remove' ? (card.view.does === 'back' ? 'yes' : 'yes danger') : which === 'again' || (which === 'hand' && !card.view.buttons.some(({ press }) => press === 'again')) ? 'yes' : 'no';
     const node = make('button', { type: 'button', class: wide ? `${look} wide` : look, 'data-action': `leave-${which}` }, label);
     node.disabled = busy !== undefined;
     if (busy === which) node.setAttribute('aria-busy', 'true');

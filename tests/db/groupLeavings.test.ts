@@ -142,6 +142,17 @@ describe('the question about somebody who left a group', () => {
     expect([opened, await held(h), await open(), question(h).text, question(h).buttons]).toEqual([[['Remove Malika', 'Cancel'], ['confirmed'], ['asked'], ['Left', 'Still here']], ['ended'], [], `${QUESTION}\n\nLeft`, []]);
   });
 
+  it('opens no way back with "Left" about somebody who was removed meanwhile', async () => {
+    const h = await world();
+    await leavesGroup(h);
+    await after(h, 10 * MINUTE);
+    await h.app.leaving.leave(FARIDA.id, MALIKA.id, 'DE');
+    await h.app.idle();
+    await press(h, 'Left');
+    const cards = h.tg.cardsIn(FARIDA.id).filter(({ messageId }) => messageId !== question(h).messageId);
+    expect([cards, h.tg.toasts.at(-1), await held(h)]).toEqual([[], 'Already decided', ['ended']]);
+  });
+
   it('takes no answer from somebody who has lost the right since', async () => {
     const h = await world();
     await leavesGroup(h);

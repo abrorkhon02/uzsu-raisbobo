@@ -22,6 +22,7 @@ export const leavingCopy = {
     left_unknown: 'Not done. Telegram did not answer. Try again.',
     left_last: 'Not done. Nobody else leads this branch. Only the owner can do this.',
     left_gone: 'Not done. No position here any more.',
+    left_late: 'Not done. The 24 hours are over.',
   },
   /** How the card stands in the app when it ended without a press that ran. */
   cancelled: 'Cancelled. Nothing ended.',
@@ -186,6 +187,13 @@ export function leavingText({ name, place, status, note, facts }: LeavingShown):
   return [`<b>${escapeHtml(singleLine(name))}</b>`, escapeHtml(place), '', `<b>${status}</b>`, ...rows, ...(note === null ? [] : ['', escapeHtml(note)])].join('\n');
 }
 
+/** What the press on a card that waits does: end what they hold, go on with a leaving that stopped, or take one back. */
+export type LeavingPress = 'remove' | 'again' | 'back';
+type Pressed = { again?: string | undefined; back?: string | undefined };
+export const pressOf = ({ again, back }: Pressed): LeavingPress => (back !== undefined ? 'back' : again !== undefined ? 'again' : 'remove');
+/** What its button says. */
+export const beforeLabel = (card: Pressed & { name: string }): string => ({ remove: removeLabel(card.name), again: leavingCopy.again, back: leavingCopy.back })[pressOf(card)];
+
 export type LeavingButton = 'remove' | 'cancel' | 'back' | 'again' | 'hand';
 
 /** The card as the app draws it, before the press and after it. */
@@ -198,12 +206,14 @@ export interface LeavingView {
   note: string | null;
   buttons: { press: LeavingButton; label: string }[];
   going: boolean;
+  /** Of a card that waits: what its press does, which the page sends with it. */
+  does?: LeavingPress;
 }
 
-/** The card that waits for its press; `again` is a leaving that stopped and is gone on with. */
-export function viewBefore({ name, place, title, facts, again }: { name: string; place: string; title: string; facts: Fact[]; again?: string | undefined }): LeavingView {
-  const yes = again === undefined ? removeLabel(name) : leavingCopy.again;
-  return { name, place, pill: title, alarm: true, facts, note: null, buttons: [{ press: 'remove', label: yes }, { press: 'cancel', label: leavingCopy.cancel }], going: false };
+/** The card that waits for its press; `again` is a leaving that stopped and is gone on with, `back` one that is taken back. */
+export function viewBefore(card: Pressed & { name: string; place: string; title: string; facts: Fact[] }): LeavingView {
+  const { name, place, title, facts } = card;
+  return { name, place, pill: title, alarm: true, facts, note: null, buttons: [{ press: 'remove', label: beforeLabel(card) }, { press: 'cancel', label: leavingCopy.cancel }], going: false, does: pressOf(card) };
 }
 
 export function viewAfter({ name, place, status, alarm, note, facts, going, back, again, tasks }: LeavingShown): LeavingView {

@@ -17,10 +17,10 @@ import { holds } from './desk';
 import type { InviteService } from './inviteService';
 import type { LeavingLinear } from './leavingLinear';
 import type { Asked, LeavingRight, LeavingRights } from './leavingRights';
-import { rightsOf, standing } from './rules';
+import { belowOf, rightsOf, standing } from './rules';
 import type { PositionService } from './service';
 import type { TeamGroups } from './teamGroups';
-import type { Position, PositionCountry, PositionReads, PositionStore, PositionWrites } from './types';
+import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionReads, type PositionStore, type PositionWrites } from './types';
 import { leftQuestionText } from './words';
 
 export interface LeavingDeps {
@@ -51,8 +51,8 @@ export interface LeavingDeps {
 type NotLeaving = { outcome: 'gone' | 'refused' | 'unknown' | 'last_leadership' };
 /** `under_way`: they are leaving, or coming back, already. */
 export type LeavingStarted = { outcome: 'leaving' | 'under_way'; id: string } | NotLeaving;
-/** What a card shows before the press; nothing of the person for somebody who may not. `elsewhere`: they keep a place in another country, and all that belongs to it. */
-export type LeavingLook = { outcome: 'allowed'; places: Position[]; elsewhere: boolean } | { outcome: 'under_way'; id: string } | NotLeaving;
+/** What a card shows before the press; nothing of the person for somebody who may not. `elsewhere`: they keep a place in another country, and all that belongs to it. `left`: they are gone from it, and whoever asks may still take that back. */
+export type LeavingLook = { outcome: 'allowed'; places: Position[]; elsewhere: boolean } | { outcome: 'under_way' | 'left'; id: string } | NotLeaving;
 /** `gone`: nothing is stopped. */
 export type LeavingRetried = { outcome: 'going_on' | 'gone' | 'refused' | 'unknown' };
 /** `late`: a day has passed. `gone`: it is not the last departure of the person there, or it is taken back already. */
@@ -110,6 +110,10 @@ const blocks = (departure: Departure, own: readonly Position[]): boolean => unde
  * A step takes effect only while its departure stands: in the lock that taking back and a new position need too, the
  * departure and the right of whoever it runs for are read again and the database is written, and the same is read once
  * more right before each message and each request to Telegram or Linear.
+ *
+ * The way back returns what this leaving ended, all of it, and nothing else: what an earlier way back that stopped still
+ * owed is taken over by the next leaving, and what belongs to a place elsewhere, or somebody else may have ended, stays
+ * as it is.
  */
 export class Leaving {
   private readonly runs = new KeyedLock();
@@ -122,7 +126,19 @@ export class Leaving {
     const latest = await store.departures.latest(userId, country);
     if (latest !== null && blocks(latest, await positions.of(userId))) return this.seen(asked, latest, positions);
     const { right, held } = rights.judge(asked, userId, country, await positions.all());
+    if (right === 'gone' && latest?.state === 'left' && !this.late(latest)) {
+      const back = await this.may(asked, latest, true, positions);
+      return back === 'allowed' ? { outcome: 'left', id: latest.id } : { outcome: back === 'unknown' ? 'unknown' : 'gone' };
+    }
     return right === 'allowed' ? { outcome: 'allowed', places: held, elsewhere: await this.elsewhere(userId, country, positions) } : { outcome: right };
+  }
+
+  /** Those who left within the day of taking back, the newest of each country first. */
+  async leftToday(): Promise<Departure[]> {
+    const { store, clock } = this.deps;
+    const from = new Date(clock().getTime() - BACK_FOR_MS);
+    const departures = await Promise.all(POSITION_COUNTRIES.map((country) => store.departures.since(country, from)));
+    return departures.flat().filter(({ state }) => state === 'left');
   }
 
   /** Ends the positions of the person in the country at once, and everything else step by step after it. `id`: the card it was pressed on, so that a stop right after it still knows what the press began. */
@@ -137,10 +153,12 @@ export class Leaving {
       const at = clock();
       if (latest !== null && underWay(latest)) await writes.departures.change(latest.id, { state: latest.state === 'returning' ? 'returned' : 'left', stopped: null }, at);
       for (const position of held) await writes.change(position.id, { state: 'ended', endedBy: actor, endedAt: at, endedWhy: 'removed' });
-      const steps: Departure['steps'] = { position: { state: 'done', positions: held.map((position) => position.id) } };
+      const before = latest?.state === 'returning' ? latest : null;
+      const steps: Departure['steps'] = { position: { state: 'done', positions: held.map((position) => position.id) }, ...(before === null ? {} : this.owed(before)) };
       await writes.departures.add({ id, userId, country, startedBy: actor, actor, state: 'leaving', stopped: null, steps, backSteps: {}, createdAt: at, changedAt: at, backBy: null, backAt: null });
       // From here on it could be deleted, as that of anybody whose last position ended.
       if (!(await this.elsewhere(userId, country, writes))) await writes.departures.keepPicture(id);
+      if (before !== null) await writes.departures.carryPicture(before.id, id);
       return { outcome: 'leaving', id };
     });
     logger.info({ event: 'departure_start', outcome: started.outcome }, 'departure started');
@@ -176,19 +194,22 @@ export class Leaving {
   async takeBack(actor: number, id: string): Promise<LeavingTakenBack> {
     const { rights, clock, logger } = this.deps;
     const taken = await this.taken(actor, id, async ({ departure, may, change, writes }): Promise<LeavingTakenBack> => {
-      const { userId, country, steps, state, createdAt } = departure;
+      const { userId, country, steps, state } = departure;
       if (state !== 'leaving' && state !== 'left') return { outcome: 'gone' };
       if ((await writes.departures.latest(userId, country))?.id !== id) return { outcome: 'gone' };
       const right = await may(true);
       if (right !== 'allowed') return { outcome: right };
+      if (this.late(departure)) return { outcome: 'late' };
       const at = clock();
-      if (at.getTime() >= createdAt.getTime() + BACK_FOR_MS) return { outcome: 'late' };
       const back: string[] = [];
-      for (const position of await writes.of(userId)) {
+      const own = await writes.of(userId);
+      for (const position of own) {
         if (position.state !== 'ended' || steps.position?.positions?.includes(position.id) !== true) continue;
         // They were given it again meanwhile, or a higher one.
         if (holds(await rights.read(userId, writes), position)) continue;
         await writes.change(position.id, { state: 'confirmed', endedBy: null, endedAt: null, endedWhy: null });
+        // A lower one given since ends with it, as when a position is confirmed.
+        for (const lower of belowOf(position, own)) await writes.change(lower.id, { state: 'ended', endedBy: actor, endedAt: at, endedWhy: 'promoted' });
         back.push(position.id);
       }
       await change({ actor, state: 'returning', stopped: null, backBy: actor, backAt: at, backSteps: { position: { state: 'done', positions: back } } });
@@ -197,6 +218,18 @@ export class Leaving {
     logger.info({ event: 'departure_back', outcome: taken.outcome }, 'departure taken back');
     if (taken.outcome === 'returning') this.start(id);
     return taken;
+  }
+
+  private late({ createdAt }: Departure): boolean {
+    return this.deps.clock().getTime() >= createdAt.getTime() + BACK_FOR_MS;
+  }
+
+  /** What a way back that stopped has not given back, as the first steps of the leaving that follows it. */
+  private owed(departure: Departure): Departure['steps'] {
+    const { steps, backSteps } = departure;
+    const switched = backSteps.reminders?.state === 'done' ? [] : (steps.reminders?.switched ?? []);
+    const places = this.deps.linear.unreturned(departure);
+    return { ...(switched.length === 0 ? {} : { reminders: { state: 'open', switched } }), ...(places === null ? {} : { linear: { state: 'open', places } }) };
   }
 
   /** The groups of the country the person is still in, for somebody to remove them by hand. */
@@ -399,11 +432,17 @@ export class Leaving {
     const { id, userId, country } = departure;
     return this.allowed(departure, async (writes, { steps }) => {
       await this.endNudges(departure, writes);
-      if (steps.reminders === undefined && (await this.elsewhere(userId, country, writes))) return this.leaveAlone(id, 'reminders');
       const reminders = (await store.privateReminders(userId)).filter(({ status }) => status === 'active');
       const routines = (await store.routines.list(userId)).filter(({ enabled }) => enabled);
       const on: Switched[] = [...reminders.map((each) => ({ kind: 'reminder' as const, id: each.id })), ...routines.map((each) => ({ kind: 'routine' as const, id: each.id }))];
       const before = steps.reminders?.switched ?? [];
+      if (await this.elsewhere(userId, country, writes)) {
+        // What is on belongs to the place elsewhere by now; the way back owes only what this leaving had switched off by then.
+        const off = before.filter((each) => !on.some((known) => known.id === each.id));
+        if (off.length === 0) return this.leaveAlone(id, 'reminders');
+        await this.keep(id, 'steps', 'reminders', { state: 'done', switched: off });
+        return true;
+      }
       const switched = [...before, ...on.filter((each) => !before.some((known) => known.id === each.id))];
       // Before the first is off, so that a stop in between loses none of them.
       await this.keep(id, 'steps', 'reminders', { state: 'open', switched });

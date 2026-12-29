@@ -2,7 +2,7 @@ import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { KeyedLock } from '../keyedLock';
 import type { LeavingDrafted } from '../positions/leavingDesk';
 import type { HandOverList } from '../positions/leavingTasks';
-import { leavingCopy, viewBefore } from '../positions/leavingWords';
+import { leavingCopy, pressOf, viewBefore, type LeavingPress } from '../positions/leavingWords';
 import { POSITION_COUNTRIES, type PositionCountry } from '../positions/types';
 import { positionCopy } from '../positions/words';
 import type { PersonLeftPayload } from '../tools/positionSchemas';
@@ -16,6 +16,7 @@ export type LeavingAction = (typeof LEAVING_ACTIONS)[number];
 export const isLeavingAction = (action: string): action is LeavingAction => (LEAVING_ACTIONS as readonly string[]).includes(action);
 
 const BAD: ChatOutcome = { kind: 'bad_request' };
+const LEAVING_PRESSES = ['remove', 'again', 'back'] as const satisfies readonly LeavingPress[];
 /** Most tasks one hand-over names. */
 const HAND_MAX = 100;
 const WHY = { gone: positionCopy.toastGone, refused: leavingCopy.toastRefused, unknown: leavingCopy.toastUnknown, last_leadership: leavingCopy.toastLast, going: leavingCopy.toastGoing } as const;
@@ -55,7 +56,7 @@ export function leavingCalls({ answer, mayCall }: LeavingCallDeps): Record<Leavi
   };
 
   const no = (outcome: keyof typeof WHY): ChatOutcome => ({ kind: 'ok', body: { state: 'refused', text: WHY[outcome] } });
-  const shown = ({ name, place, title, facts, again }: PersonLeftPayload): ReturnType<typeof viewBefore> => viewBefore({ name, place, title, facts, again });
+  const shown = ({ name, place, title, facts, again, back }: PersonLeftPayload): ReturnType<typeof viewBefore> => viewBefore({ name, place, title, facts, again, back });
 
   return {
     /** What would end. Nothing is stored or posted by it. */
@@ -72,11 +73,14 @@ export function leavingCalls({ answer, mayCall }: LeavingCallDeps): Record<Leavi
     leaving_press: (userId, body) =>
       asExec('leaving_press', userId, async () => {
         const target = await named(body);
-        if (target === null) return BAD;
+        const does = oneOf(LEAVING_PRESSES, body.does);
+        if (target === null || does === undefined) return BAD;
         if (target === 'gone' || target.userId === userId) return no('gone');
         return presses.run(`${userId}:${target.userId}`, async () => {
           const drafted = await draft(userId, target.userId, target.country);
           if (!('card' in drafted)) return no(drafted.outcome);
+          // Meanwhile the press would do something else, as remove somebody whom the page showed as gone.
+          if (pressOf(drafted.card) !== does) return { kind: 'ok', body: { state: 'refused', text: leavingCopy.toastGone } };
           const id = await cards.post(drafted.card, userId);
           if (id === null) return { kind: 'ok', body: { state: 'failed' } };
           await answer.confirmCards(userId, { own: id });
