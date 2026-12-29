@@ -304,3 +304,77 @@ describe('the claimant’s own card', () => {
     expect(page.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
   });
 });
+
+describe('the card of a leaving', () => {
+  const CARD_ID = '22222222-3333-4444-8555-666666666666';
+  const rows = [
+    { id: 1, role: 'user', at: '2026-03-10T13:00:00.000Z', markdown: 'Farida has left' },
+    { id: 2, role: 'rais', at: '2026-03-10T13:00:01.000Z', markdown: 'Left UzSU Farida Weber' },
+  ];
+  const view = (over: Record<string, unknown> = {}) => ({
+    name: 'Farida Weber',
+    place: 'Finance executive · Germany',
+    pill: 'Left UzSU',
+    alarm: true,
+    facts: [{ label: 'Ends', items: ['Position', 'reminders'], as: 'ends' }, { label: 'Undo', items: ['24 hours.'], as: 'undo' }],
+    note: null,
+    buttons: [{ press: 'remove', label: 'Remove Farida' }, { press: 'cancel', label: 'Cancel' }],
+    going: false,
+    ...over,
+  });
+  const gone = (over: Record<string, unknown> = {}) => view({ facts: [{ label: 'Position', items: ['Ended'] }], buttons: [{ press: 'back', label: 'Take back' }], ...over });
+  const listed = (state: string, shown: unknown) => ({ rows, mark: 'm', answering: false, leavings: [{ id: CARD_ID, messageId: 2, state, view: shown }] });
+  const leave = (page: Page): FakeElement => page.find('.leaverow');
+  const labels = (page: Page): unknown[] => leave(page).querySelectorAll('button').map((button) => [button.textContent, button.disabled, button.getAttribute('aria-busy')]);
+
+  it('stands where its message is, and sends one call for the red button however often it is pressed', async () => {
+    const page = await app({
+      '/api/chat/history': () => ok(listed('waiting', view())),
+      '/api/chat/confirm': () => new Promise<Reply>(() => {}),
+    });
+
+    expect(texts(leave(page), '.ph-head b, .lpill, h4, li, .lundo')).toEqual(['Farida Weber', 'Left UzSU', 'Ends', 'Position', 'reminders', 'Undo 24 hours.']);
+    expect(page.find('#msgs').textContent).not.toContain('Left UzSU Farida Weber');
+    await press(page, 'leave-remove');
+    await press(page, 'leave-remove');
+    await press(page, 'leave-cancel');
+
+    expect(calls(page, '/api/chat/confirm')).toEqual([{ initData: 'query_id=TEST', own: CARD_ID }]);
+    expect(labels(page)).toEqual([['Remove Farida', true, 'true'], ['Cancel', true, null]]);
+  });
+
+  it('leaves a press the server never started to be pressed again', async () => {
+    const page = await app({
+      '/api/chat/history': () => ok(listed('waiting', view())),
+      '/api/chat/confirm': () => ok({ cards: [{ id: CARD_ID, state: 'failed', again: true }] }),
+    });
+
+    await press(page, 'leave-remove');
+
+    expect([texts(leave(page), '.pnote'), labels(page)]).toEqual([['Try again'], [['Remove Farida', false, null], ['Cancel', false, null]]]);
+  });
+
+  it('takes back, and shows why the server did nothing', async () => {
+    const page = await app({
+      '/api/chat/history': () => ok(listed('done', gone())),
+      '/api/chat/leaving_act': () => ok({ state: 'refused', text: 'Only somebody above can do this', leaving: gone() }),
+    });
+
+    await press(page, 'leave-back');
+
+    expect(calls(page, '/api/chat/leaving_act')).toEqual([{ initData: 'query_id=TEST', id: CARD_ID, choice: 'back' }]);
+    expect([texts(leave(page), '.pnote'), labels(page)]).toEqual([['Only somebody above can do this'], [['Take back', false, null]]]);
+  });
+
+  it('tries again what stopped, and shows the card as the answer has it', async () => {
+    const page = await app({
+      '/api/chat/history': () => ok(listed('done', gone({ pill: 'Stopped', buttons: [{ press: 'again', label: 'Try again' }, { press: 'back', label: 'Take back' }] }))),
+      '/api/chat/leaving_act': () => ok({ state: 'done', leaving: gone() }),
+    });
+
+    await press(page, 'leave-again');
+
+    expect(calls(page, '/api/chat/leaving_act')).toEqual([{ initData: 'query_id=TEST', id: CARD_ID, choice: 'again' }]);
+    expect([texts(leave(page), '.lpill'), labels(page)]).toEqual([['Left UzSU'], [['Take back', false, null]]]);
+  });
+});

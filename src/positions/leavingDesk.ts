@@ -17,7 +17,7 @@ import { questionText } from './groupLeavingTelegram';
 import type { Leaving } from './leaving';
 import type { LeavingLinear } from './leavingLinear';
 import type { LeavingRights } from './leavingRights';
-import { beforeFacts, isLate, leavingCopy, leavingText, leftWords, placesWords, shownLeaving, type GroupsFound, type LeavingShown, type LeftNote } from './leavingWords';
+import { beforeFacts, isLate, leavingCopy, leavingText, leftTitle, leftWords, placesWords, shownLeaving, viewAfter, type GroupsFound, type LeavingShown, type LeavingView, type LeftNote } from './leavingWords';
 import { standing } from './rules';
 import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionStore, type PositionTeam } from './types';
 import { COUNTRY_NAMES, positionCopy } from './words';
@@ -71,16 +71,17 @@ export class LeavingDesk {
     const { leaving, linear, positions, store } = this.deps;
     const look = await leaving.look(actor, userId, country);
     const base = { kind: 'person_left' as const, askerName, userId, country, ...(asks === undefined ? {} : { asks }) };
+    const elsewhere = async (): Promise<Position[]> => standing(await this.deps.rights.read(userId, positions)).filter((position) => position.country !== country);
     if (look.outcome === 'under_way') {
       const departure = await store.departures.find(look.id);
       if (departure === null || departure.stopped === null) return { outcome: 'going' };
       const { name, place, facts } = await this.show(departure);
-      return { card: { ...base, name, place, facts, again: departure.id } };
+      return { card: { ...base, name, place, title: leftTitle(country, (await elsewhere()).length > 0), facts, again: departure.id } };
     }
     if (look.outcome !== 'allowed') return { outcome: look.outcome };
-    const stays = standing(await this.deps.rights.read(userId, positions)).filter((position) => position.country !== country);
+    const stays = await elsewhere();
     const [name, found, groups] = await Promise.all([this.name(userId), linear.found(actor, userId, country), this.groups({ userId, country })]);
-    return { card: { ...base, name, place: placesWords(look.places), facts: beforeFacts({ name, stays, linear: found, groups }) } };
+    return { card: { ...base, name, place: placesWords(look.places), title: leftTitle(country, stays.length > 0), facts: beforeFacts({ name, stays, linear: found, groups }) } };
   }
 
   /** The confirming press. The rights are asked again by the leaving itself. */
@@ -120,6 +121,20 @@ export class LeavingDesk {
     if (outcome === 'returning' || outcome === 'going_on') return { state: 'done' };
     const text = { late: leavingCopy.toastLate, refused: leavingCopy.toastRefused, unknown: leavingCopy.toastUnknown, gone: leavingCopy.toastGone }[outcome];
     return { state: 'refused', text };
+  }
+
+  /** The same press from the app, with the card as it stands after it; the card of somebody else is not told. */
+  async actInApp(actor: number, cardId: string, choice: 'back' | 'again'): Promise<{ state: 'done' | 'refused'; text?: string; leaving?: LeavingView }> {
+    const result = await this.act(actor, cardId, choice);
+    const card = (await this.deps.store.leavingCards()).find(({ id, telegramUserId }) => id === cardId && telegramUserId === actor);
+    const leaving = card === undefined ? null : await this.view(card.departure);
+    return leaving === null ? result : { ...result, leaving };
+  }
+
+  /** The card of a departure as the app draws it; null without one. */
+  async view(departureId: string): Promise<LeavingView | null> {
+    const shown = await this.shown(departureId);
+    return shown === null ? null : viewAfter(shown);
   }
 
   /** How a departure stands now, as its card says it; null without one. */
@@ -204,7 +219,8 @@ export class LeavingDesk {
     const places = endedBy(departure, await positions.of(departure.userId));
     // Asked once it stands still: on the way it would be asked again for every step.
     const still = departure.state === 'left' || departure.stopped !== null;
-    const shown = shownLeaving(departure, { name: await this.name(departure.userId), places, groups: still ? await this.groups(departure) : noGroups, now: clock() });
+    const stays = standing(await this.deps.rights.read(departure.userId, positions)).some((position) => position.country !== departure.country);
+    const shown = shownLeaving(departure, { name: await this.name(departure.userId), places, stays, groups: still ? await this.groups(departure) : noGroups, now: clock() });
     this.views.set(departure.id, { sig, shown });
     return shown;
   }

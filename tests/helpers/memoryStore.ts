@@ -226,9 +226,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
-  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>, leftSince: Date = endedSince): Promise<ListedCard[]> {
     const open = [...this.pending.values()].filter((row) => {
-      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > endedSince))) return false;
+      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > (row.kind === 'person_left' ? leftSince : endedSince)))) return false;
       const answer = this.chatAnswers.get(`${userId}:${row.cardMessageId}`);
       const asked = answer?.replyTo;
       if (typeof asked !== 'number' || rankHidden(answer!, reader)) return false;

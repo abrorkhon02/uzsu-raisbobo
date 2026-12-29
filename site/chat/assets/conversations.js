@@ -219,6 +219,7 @@ export function chatCalls(initData, told = () => {}) {
       targets: () => call('/api/chat/targets', {}),
       // The press of a card's button, on the cards of the person's own chat.
       confirm: (body) => call('/api/chat/confirm', body),
+      leavingAct: (body) => call('/api/chat/leaving_act', body),
       post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
       react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
       removeMessage: (message, keepalive) => call('/api/chat/remove', { ...own(), message }, undefined, keepalive),

@@ -3917,11 +3917,23 @@ the press asks every right again. From then on the card shows the stored state:
 under way, stopped with "Try again", or done with "Take back" until the day is
 over. It is drawn again at every step and once a minute where something changed,
 for its owner alone and only while they are exec. It is kept for two days; after
-that `person_left` tries again what stopped. `who_left` (exec tier, private
+that `person_left` tries again what stopped. With a place left in another
+country the red title names the branch ("Left Germany"), otherwise "Left UzSU",
+in Telegram, on the app card and in its status alike. `who_left` (exec tier, private
 chat and app) names who left since a day (90 days without one), with place and
 date, in the countries the person leads or is an executive of, all of them for the
 owner and the Global leadership. Whoever was taken back is not named. Logs hold
 the action, the outcome and counts.
+
+**The same card in the app.** It stands where its message is (`leavings` beside
+`cards` in `history` and `changes`, rows and buttons worded by the server in
+`leavingWords.ts`): what ends, what stays, Linear, how many tasks are open and
+what is left by hand, with "Remove" and "Cancel" sent as for any card. After the
+press it shows the stored state and is read again while it goes on; "Take back"
+and "Try again" go through `leaving_act`, for exec, from the private account the
+card was posted to, with the right asked at every press. A press that ended
+nothing says why on the card. It is listed for a day after the press, other cards
+for 30 minutes.
 
 **Somebody leaves a group.** When a person with a position leaves a Telegram group
 of their country, the nearest person above them is asked after ten minutes "Has …

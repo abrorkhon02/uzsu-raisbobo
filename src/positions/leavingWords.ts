@@ -9,18 +9,23 @@ import type { PositionCountry, TitledPlace } from './types';
 // Every word of the card of somebody who leaves: before the press, on the way, and after it. Plain text; whoever sends it escapes it.
 
 export const leavingCopy = {
-  header: 'Left UzSU',
+  /** With no place left in another country; with one, the branch is named: `leftTitle`. */
+  left: 'Left UzSU',
+  backIn: 'Back in UzSU',
   cancel: 'Cancel',
   back: 'Take back',
   again: 'Try again',
-  failed: '⚠️ Not done. Ask again.',
+  failed: 'Not done. Ask again.',
   /** Why a press ended nothing. */
   rejected: {
-    left_refused: '⚠️ Not done. Only somebody above can do this.',
-    left_unknown: '⚠️ Not done. Telegram did not answer. Try again.',
-    left_last: '⚠️ Not done. Nobody else leads this branch. Only the owner can do this.',
-    left_gone: '⚠️ Not done. No position here any more.',
+    left_refused: 'Not done. Only somebody above can do this.',
+    left_unknown: 'Not done. Telegram did not answer. Try again.',
+    left_last: 'Not done. Nobody else leads this branch. Only the owner can do this.',
+    left_gone: 'Not done. No position here any more.',
   },
+  /** How the card stands in the app when it ended without a press that ran. */
+  cancelled: 'Cancelled. Nothing ended.',
+  expired: 'Expired. Nothing ended.',
   toastLate: 'The 24 hours are over',
   toastRefused: 'Only somebody above can do this',
   toastUnknown: 'Telegram did not answer. Try again.',
@@ -32,10 +37,17 @@ export const leavingCopy = {
 /** Why a press on the card ended nothing. */
 export type LeftNote = keyof typeof leavingCopy.rejected;
 
+/** One row of a card. `ends`: what stops, listed side by side. `undo`: the small line under the buttons. */
 export interface Fact {
   label: string;
-  value: string;
+  items: string[];
+  as?: 'ends' | 'undo';
 }
+
+const fact = (label: string, ...items: string[]): Fact => ({ label, items });
+/** A row as one line, as Telegram writes it. */
+export const factText = ({ items, as }: Fact): string => items.join(as === 'ends' ? ', ' : '; ');
+export const leftTitle = (country: PositionCountry, stays: boolean): string => (stays ? `Left ${COUNTRY_NAMES[country]}` : leavingCopy.left);
 
 /** Of an account in one workspace, before the press. `ends`: found, and it will be suspended. `unknown`: Linear did not answer. */
 export interface LinearFound {
@@ -57,9 +69,9 @@ const tasksWords = (count: number | null, name: string): string => (count === nu
 const ACCESS_WORDS: Record<GroupsLeft['access'], string> = { none: '', plain: ' (ends plain access to Rais)', all: ' (ends access to Rais)', stays: ' (access to Rais stays through other groups)' };
 
 /** What somebody has to do themselves. */
-function byHand(workspaces: readonly string[], { titles, unsure, access }: GroupsFound): string {
+function byHand(workspaces: readonly string[], { titles, unsure, access }: GroupsFound): string[] {
   const groups = titles.length > 0 ? [`remove from Telegram ${titles.length === 1 ? 'group' : 'groups'} ${titles.map(singleLine).join(', ')}${ACCESS_WORDS[access]}`] : [];
-  return ['Notion', ...workspaces.map((workspace) => `Linear ${workspaceShown(workspace)}`), ...groups, ...(unsure ? ['not every Telegram group could be checked'] : [])].join('; ');
+  return ['Notion', ...workspaces.map((workspace) => `Linear ${workspaceShown(workspace)}`), ...groups, ...(unsure ? ['not every Telegram group could be checked'] : [])];
 }
 
 const FOUND_WORDS: Record<LinearFound['state'], string> = { ends: 'Found', already: 'Already suspended', none: 'No account', by_hand: 'Not sure whose account', unknown: 'Not checked' };
@@ -70,12 +82,12 @@ export function beforeFacts({ name, stays, linear, groups }: { name: string; sta
   const ends = ['Position', ...(stays.length > 0 ? [] : ['reminders', 'routines', 'open questions']), 'open invites', ...(ending.length === 0 ? [] : ['Linear account'])];
   const tasks = ending.reduce<number | null>((sum, place) => (sum === null || place.tasks === null ? null : sum + place.tasks), linear.some(({ state }) => state === 'by_hand' || state === 'already') ? null : 0);
   return [
-    { label: 'Ends', value: ends.join(', ') },
-    ...(stays.length === 0 ? [] : [{ label: 'Stays', value: `${placesWords(stays)}, with reminders and routines` }]),
-    ...(linear.length === 0 ? [] : [{ label: 'Linear', value: linear.map(({ workspace, state }) => `${workspaceShown(workspace)}: ${FOUND_WORDS[state]}`).join('; ') }]),
-    { label: 'Open tasks', value: tasksWords(tasks, name) },
-    { label: 'By hand', value: byHand(linear.filter(({ state }) => state === 'by_hand').map(({ workspace }) => workspace), groups) },
-    { label: 'Undo', value: '24 hours. Invites and questions stay closed.' },
+    { label: 'Ends', items: ends, as: 'ends' },
+    ...(stays.length === 0 ? [] : [fact('Stays', `${placesWords(stays)}, with reminders and routines`)]),
+    ...(linear.length === 0 ? [] : [fact('Linear', ...linear.map(({ workspace, state }) => `${workspaceShown(workspace)}: ${FOUND_WORDS[state]}`))]),
+    fact('Open tasks', tasksWords(tasks, name)),
+    fact('By hand', ...byHand(linear.filter(({ state }) => state === 'by_hand').map(({ workspace }) => workspace), groups)),
+    { label: 'Undo', items: ['24 hours. Invites and questions stay closed.'], as: 'undo' },
   ];
 }
 
@@ -84,6 +96,8 @@ export interface LeavingShown {
   name: string;
   place: string;
   status: string;
+  /** Somebody is gone, or it stopped on the way. */
+  alarm: boolean;
   /** What somebody should know beside the status. */
   note: string | null;
   facts: Fact[];
@@ -104,36 +118,36 @@ const LINEAR_WORDS: Record<LinearPlace['outcome'], string> = {
   failed: 'Not done',
   unsure: 'Not confirmed',
 };
-const linearWords = (places: readonly LinearPlace[]): string => places.map(({ workspace, outcome }) => `${workspaceShown(workspace)}: ${LINEAR_WORDS[outcome]}`).join('; ');
+const linearWords = (places: readonly LinearPlace[]): string[] => places.map(({ workspace, outcome }) => `${workspaceShown(workspace)}: ${LINEAR_WORDS[outcome]}`);
 
 /** Whether the day of taking back is over. */
 export const isLate = ({ createdAt }: Pick<Departure, 'createdAt'>, now: Date): boolean => now.getTime() >= createdAt.getTime() + BACK_FOR_MS;
 
-export function shownLeaving(departure: Departure, { name, places, groups, now }: { name: string; places: readonly TitledPlace[]; groups: GroupsFound; now: Date }): LeavingShown {
+export function shownLeaving(departure: Departure, { name, places, stays, groups, now }: { name: string; places: readonly TitledPlace[]; stays: boolean; groups: GroupsFound; now: Date }): LeavingShown {
   const { state, stopped, steps, backSteps, country, createdAt } = departure;
   const back = state === 'returning' || state === 'returned';
   const on = (state === 'leaving' || state === 'returning') && stopped === null;
   const doneWord = (step: { state: string } | undefined, words: Record<string, string>): string => words[step?.state ?? 'open'] ?? (on ? 'In progress' : 'Not done');
   const linear = (back ? backSteps : steps).linear?.places ?? [];
-  const linearFact = linear.length > 0 ? [{ label: 'Linear', value: linearWords(linear) }] : (back ? backSteps : steps).linear === undefined && !(state === 'left' || state === 'returned') ? [{ label: 'Linear', value: on ? 'In progress' : 'Not done' }] : [];
+  const linearFact = linear.length > 0 ? [fact('Linear', ...linearWords(linear))] : (back ? backSteps : steps).linear === undefined && !(state === 'left' || state === 'returned') ? [fact('Linear', on ? 'In progress' : 'Not done')] : [];
   const suspended = (steps.linear?.places ?? []).filter(({ outcome }) => outcome === 'suspended');
   const counts = suspended.map(({ tasksLeft }) => tasksLeft ?? null);
   const total = counts.reduce<number | null>((sum, one) => (sum === null || one === null ? null : sum + one), 0);
   const left = (backSteps.reminders?.stayedOff ?? []).length;
   const facts: Fact[] = back
     ? [
-        { label: 'Position', value: (backSteps.position?.positions ?? []).length > 0 ? 'Back' : 'Has another one by now' },
-        { label: 'Reminders and routines', value: steps.reminders?.state === 'kept' ? 'Stayed on' : left > 0 && backSteps.reminders?.state === 'done' ? `On again, ${left} ${left === 1 ? 'stays' : 'stay'} off` : doneWord(backSteps.reminders, { done: 'On again' }) },
+        fact('Position', (backSteps.position?.positions ?? []).length > 0 ? 'Back' : 'Has another one by now'),
+        fact('Reminders and routines', steps.reminders?.state === 'kept' ? 'Stayed on' : left > 0 && backSteps.reminders?.state === 'done' ? `On again, ${left} ${left === 1 ? 'stays' : 'stay'} off` : doneWord(backSteps.reminders, { done: 'On again' })),
         ...linearFact,
-        { label: 'Stay closed', value: 'Invites and questions' },
+        fact('Stay closed', 'Invites and questions'),
       ]
     : [
-        { label: 'Position', value: 'Ended' },
-        { label: 'Reminders and routines', value: doneWord(steps.reminders, { done: 'Off', kept: 'Stay on' }) },
-        ...(steps.invites?.linkLeft === true && !on ? [{ label: 'Invites', value: 'A group link still works' }] : []),
+        fact('Position', 'Ended'),
+        fact('Reminders and routines', doneWord(steps.reminders, { done: 'Off', kept: 'Stay on' })),
+        ...(steps.invites?.linkLeft === true && !on ? [fact('Invites', 'A group link still works')] : []),
         ...linearFact,
-        ...(suspended.length === 0 ? [] : [{ label: 'Open tasks', value: tasksWords(total, name) }]),
-        { label: 'By hand', value: byHand(linear.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), groups) },
+        ...(suspended.length === 0 ? [] : [fact('Open tasks', tasksWords(total, name))]),
+        fact('By hand', ...byHand(linear.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), groups)),
       ];
   const takeBack = !back && !isLate(departure, now);
   const why = stopped === 'refused' ? 'You can’t do this any more. Somebody above can finish it.' : stopped === 'failed' ? 'Something did not work. What is done stays done.' : null;
@@ -141,7 +155,8 @@ export function shownLeaving(departure: Departure, { name, places, groups, now }
   return {
     name,
     place: places.length === 0 ? COUNTRY_NAMES[country] : placesWords(places),
-    status: stopped !== null ? 'Stopped' : { leaving: 'Being removed', left: 'Left UzSU', returning: 'Coming back', returned: 'Back in UzSU' }[state],
+    status: stopped !== null ? 'Stopped' : { leaving: 'Being removed', left: leftTitle(country, stays), returning: 'Coming back', returned: stays ? `Back in ${COUNTRY_NAMES[country]}` : leavingCopy.backIn }[state],
+    alarm: stopped !== null || state === 'left',
     note: [why, till].filter((words) => words !== null).join(' ') || null,
     facts,
     going: on,
@@ -152,8 +167,33 @@ export function shownLeaving(departure: Departure, { name, places, groups, now }
 
 /** The card after the press, as Telegram shows it. */
 export function leavingText({ name, place, status, note, facts }: LeavingShown): string {
-  const rows = facts.map(({ label, value }) => `${label}: ${escapeHtml(value)}`);
+  const rows = facts.map((row) => `${row.label}: ${escapeHtml(factText(row))}`);
   return [`<b>${escapeHtml(singleLine(name))}</b>`, escapeHtml(place), '', `<b>${status}</b>`, ...rows, ...(note === null ? [] : ['', escapeHtml(note)])].join('\n');
+}
+
+export type LeavingButton = 'remove' | 'cancel' | 'back' | 'again';
+
+/** The card as the app draws it, before the press and after it. */
+export interface LeavingView {
+  name: string;
+  place: string;
+  pill: string;
+  alarm: boolean;
+  facts: Fact[];
+  note: string | null;
+  buttons: { press: LeavingButton; label: string }[];
+  going: boolean;
+}
+
+/** The card that waits for its press; `again` is a leaving that stopped and is gone on with. */
+export function viewBefore({ name, place, title, facts, again }: { name: string; place: string; title: string; facts: Fact[]; again?: string | undefined }): LeavingView {
+  const yes = again === undefined ? removeLabel(name) : leavingCopy.again;
+  return { name, place, pill: title, alarm: true, facts, note: null, buttons: [{ press: 'remove', label: yes }, { press: 'cancel', label: leavingCopy.cancel }], going: false };
+}
+
+export function viewAfter({ name, place, status, alarm, note, facts, going, back, again }: LeavingShown): LeavingView {
+  const buttons: LeavingView['buttons'] = [...(again ? [{ press: 'again' as const, label: leavingCopy.again }] : []), ...(back ? [{ press: 'back' as const, label: leavingCopy.back }] : [])];
+  return { name, place, pill: status, alarm, facts, note, buttons, going };
 }
 
 /** The line of who left a country, for the tool that reads it. */

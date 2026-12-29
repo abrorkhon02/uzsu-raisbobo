@@ -1075,7 +1075,7 @@ export interface Store extends ReminderStore {
    * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
    * as `chatContext` leaves out their rows. Each comes with the chats its row is bound to, not yet judged for the reader.
    */
-  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]>;
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>, leftSince?: Date): Promise<ListedCard[]>;
   /**
    * pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. A `payload`
    * takes the place of the stored one in the same write, so only the press that won decides what runs.

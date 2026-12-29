@@ -251,6 +251,7 @@ describe('chat screen: history', () => {
       'placeOf',
       'post',
       'press',
+      'pressLeaving',
       'quoteAnswer',
       'react',
       'refuse',

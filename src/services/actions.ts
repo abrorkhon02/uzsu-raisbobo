@@ -21,7 +21,9 @@ import { isPeopleAction, type CardPerson, type PeoplePayload, type PeoplePlaceSt
 import { inviteRight } from '../linear/peopleFacts';
 import type { InviteDesk } from '../positions/inviteDesk';
 import type { InviteService, InviteShare } from '../positions/inviteService';
+import { BACK_FOR_MS } from '../positions/departures';
 import type { LeavingDesk } from '../positions/leavingDesk';
+import { leavingCopy, viewBefore, type LeavingView } from '../positions/leavingWords';
 import type { LeftNote } from '../positions/leavingWords';
 import { isInviteCard, type InviteCardPayload, type PersonLeftPayload } from '../tools/positionSchemas';
 import { setsOwnCountry } from '../register/ownCountry';
@@ -516,8 +518,30 @@ export interface PressResult {
 export interface OpenCards {
   /** Those that wait or run and those that ended a short time ago; null when Telegram could not be asked who may see them. */
   cards: (OpenCard | ShutCard | LeftCard)[] | null;
+  /** The cards of people who leave, apart from the others: absent when there is none. Unknown with `cards`. */
+  leavings?: LeavingCard[];
   /** Changes whenever a card appears, starts or ends, also while `cards` is null; empty when none waits or runs. */
   mark: string;
+}
+
+/** The card of somebody who leaves. It stays for a day after its press, as long as it can be taken back. */
+export interface LeavingCard {
+  id: string;
+  messageId: number;
+  state: 'waiting' | 'running' | CardEnd;
+  /** The card as it stands; absent for one that ended without anybody leaving. */
+  view?: LeavingView;
+  /** Of one that ended without anybody leaving: why. */
+  line?: string;
+}
+
+/** Why a card of a leaving ended without anybody leaving. */
+function leftLine(row: PendingAction, end: CardEnd): string {
+  if (end === 'skipped') return leavingCopy.cancelled;
+  if (end === 'expired') return leavingCopy.expired;
+  if (end === 'refused') return leavingCopy.rejected.left_refused;
+  const note = (row.payload as { note?: unknown } | null)?.note;
+  return Object.entries(leavingCopy.rejected).find(([key]) => key === note)?.[1] ?? leavingCopy.failed;
 }
 
 /** A card that waits or runs, for the Mini App: the text its chat message shows, as data. */
@@ -602,7 +626,7 @@ export interface ActionServiceOptions {
   /** The invite desk and the share address of its links, behind the cards of invites; absent, no such card runs. */
   invites?: Pick<InviteDesk, 'make' | 'share' | 'withdraw'> & Pick<InviteService, 'shareOf'>;
   /** `LeavingDesk`, behind the card of somebody who leaves; absent, no such card runs. */
-  leavings?: Pick<LeavingDesk, 'press' | 'begunBy' | 'redraw'>;
+  leavings?: Pick<LeavingDesk, 'press' | 'begunBy' | 'redraw' | 'view'>;
   /** Told that a press stored a question, so that it is sent at once. */
   questionStored?: () => void;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
@@ -1194,9 +1218,50 @@ export class ActionService {
     const { store, access, clock } = this.options;
     const now = clock();
     const endedSince = new Date(now.getTime() - ENDED_CARDS_MS);
-    const rowsFor = (tier: ReaderTier): Promise<ListedCard[]> =>
-      store.openCards(telegramUserId, conversationId, endedSince, { includeExecRows: tier === 'exec', includeOfficerRows: TIER_RANK[tier] >= TIER_RANK.officer });
-    let rows = await rowsFor(reader);
+    const leftSince = new Date(now.getTime() - BACK_FOR_MS);
+    const listFor = (tier: ReaderTier): Promise<ListedCard[]> =>
+      store.openCards(telegramUserId, conversationId, endedSince, { includeExecRows: tier === 'exec', includeOfficerRows: TIER_RANK[tier] >= TIER_RANK.officer }, leftSince);
+    const others = (list: ListedCard[]): ListedCard[] => list.filter(({ kind }) => kind !== 'person_left');
+    let asked: ReturnType<Access['provenTier']> | undefined;
+    const prove = (): ReturnType<Access['provenTier']> =>
+      (asked ??= access.provenTier(telegramUserId, lookup === 'fresh' ? { fresh: true } : { retry: false, maxAgeMs: CARDS_TIER_MAX_AGE_MS }));
+    const listed = await listFor(reader);
+    const cards = await this.decked(others(listed), async (tier) => others(await listFor(tier)), prove, reader, judge, now);
+    const leaving = listed.filter(({ kind }) => kind === 'person_left');
+    if (leaving.length === 0) return cards;
+    const left = await this.leavingCards(leaving, prove, judge, now);
+    const mark = [cards.mark, ...leaving.filter(({ state }) => state === 'pending' || state === 'running').map(({ id, state }) => `${id}:${state}`)].filter((part) => part !== '').join(',');
+    if (cards.cards === null || left === null) return { cards: null, mark };
+    return { cards: cards.cards, mark, ...(left.length === 0 ? {} : { leavings: left }) };
+  }
+
+  /** The cards of leavings, each as it stands now; null when nobody could be asked who may see them. */
+  private async leavingCards(rows: readonly ListedCard[], prove: () => ReturnType<Access['provenTier']>, judge: OriginsJudge, now: Date): Promise<LeavingCard[] | null> {
+    const proven = await prove();
+    if (proven === null) return null;
+    if (proven.kind === 'none' || this.privateRole(proven.kind, 'person_left') === null) return [];
+    const cards: LeavingCard[] = [];
+    for (const row of rows) {
+      if (row.cardMessageId === null || wasReplaced(row)) continue;
+      const verdict = await judge(row.origins);
+      if (verdict === 'unknown') return null;
+      if (verdict === 'closed') continue;
+      const base = { id: row.id, messageId: row.cardMessageId };
+      const end = row.state === 'pending' && row.expiresAt <= now ? 'expired' : storedEnd(row);
+      if (end === null) {
+        const payload = parsePayload(row.payload);
+        if (payload?.kind === 'person_left') cards.push({ ...base, state: row.state === 'running' ? 'running' : 'waiting', view: viewBefore(payload) });
+        continue;
+      }
+      const departure = (row.payload as { departure?: unknown } | null)?.departure;
+      const view = typeof departure === 'string' ? await this.options.leavings?.view(departure) : null;
+      cards.push(view ? { ...base, state: end, view } : { ...base, state: end, line: leftLine(row, end) });
+    }
+    return cards;
+  }
+
+  private async decked(initial: ListedCard[], rowsFor: (tier: ReaderTier) => Promise<ListedCard[]>, prove: () => ReturnType<Access['provenTier']>, reader: ReaderTier, judge: OriginsJudge, now: Date): Promise<OpenCards> {
+    let rows = initial;
     // A card past its time reads as expired before the sweep has ended it.
     const endOf = (row: PendingAction): CardEnd | null => (row.state === 'pending' && row.expiresAt <= now ? cardEnd({ state: 'expired' }) : storedEnd(row));
     const left = (row: ListedCard, state: CardEnd, told: { results?: CardResult[] } = {}): LeftCard[] =>
@@ -1209,7 +1274,7 @@ export class ActionService {
     const mark = rows.flatMap((row) => (endOf(row) === null ? [`${row.id}:${row.state}`] : [])).join(',');
     const statesOnly = (): OpenCards => ({ cards: rows.flatMap((row) => left(row, endOf(row)!)), mark });
     if (mark === '' && rows.every((row) => keptResults(row) === null)) return statesOnly();
-    const proven = await access.provenTier(telegramUserId, lookup === 'fresh' ? { fresh: true } : { retry: false, maxAgeMs: CARDS_TIER_MAX_AGE_MS });
+    const proven = await prove();
     if (mark === '') {
       if (proven === null || proven.kind === 'none') return statesOnly();
       const { kind } = proven;
@@ -1560,7 +1625,7 @@ export class ActionService {
       }
       const end = cardEnd({ state: unclear ? 'unconfirmed' : outcome, note, parts: targets?.map((target) => target.outcome) });
       const results = builtResults(logger, () => cardResults(payload, { end, outcome, created, note, targets }, berlinDate(clock())));
-      const kept = await finishKeeping(this.options, row.id, outcome === 'unconfirmed' ? 'failed' : outcome, { end, ...(departure === undefined ? {} : { departure }), ...(results === null ? {} : { results }) });
+      const kept = await finishKeeping(this.options, row.id, outcome === 'unconfirmed' ? 'failed' : outcome, { end, ...(departure === undefined ? {} : { departure }), ...(payload.kind === 'person_left' && note !== undefined ? { note } : {}), ...(results === null ? {} : { results }) });
       // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id or the daily count.
       // A card for several places has written a row after each of them.
       const logged = targets?.some(({ target }) => target === 'place')

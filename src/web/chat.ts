@@ -332,7 +332,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     notion_page: perPerson(PAGE_LIMIT, PAGE_WINDOW_MS),
   };
   const mayLink = perPerson(SETTINGS_LIMIT);
-  const mayPosition = { positions: perPerson(SETTINGS_LIMIT), position_decide: perPerson(SETTINGS_LIMIT) };
+  const mayPosition = { positions: perPerson(SETTINGS_LIMIT), position_decide: perPerson(SETTINGS_LIMIT), leaving_act: perPerson(SETTINGS_LIMIT) };
   const mayPeople = { people: perPerson(SETTINGS_LIMIT), people_person: perPerson(SETTINGS_LIMIT), people_faces: perPerson(FACE_LIMIT), people_photo: perPerson(FACE_LIMIT) };
   const newLink = perPerson(INVITE_LIMIT);
   const mayInviteCall = { invite_make: newLink, invite_share: newLink, invite_withdraw: perPerson(SETTINGS_LIMIT) };
@@ -739,13 +739,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * mark: a card is a row of the main chat, whichever conversation asked for it. `cardsUnknown` stands in for the cards when
    * Telegram could not be asked who may see them. `decide` gives the decision a card drawn from other chats is judged on.
    */
-  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, lookup: CardLookup, decide: () => Decision): Promise<{ answering?: true; work?: ShownWork; cards?: NonNullable<OpenCards['cards']>; cardsUnknown?: true; mark: string }> => {
+  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, lookup: CardLookup, decide: () => Decision): Promise<{ answering?: true; work?: ShownWork; cards?: NonNullable<OpenCards['cards']>; leavings?: OpenCards['leavings']; cardsUnknown?: true; mark: string }> => {
     const turn = { ...(answer.lock.busy(privateTurnKey(userId, conversationId)) ? { answering: true as const } : {}), ...workShown(userId, conversationId) };
-    const { cards, mark: shown } = await answer.openCards(userId, conversationId, tier, lookup, originsJudge(decide, userId));
+    const { cards, leavings, mark: shown } = await answer.openCards(userId, conversationId, tier, lookup, originsJudge(decide, userId));
     const mark = await answer.memory.dmMark(userId, conversationId, tier);
     return {
       ...turn,
       ...(cards === null ? { cardsUnknown: true as const } : cards.length === 0 ? {} : { cards }),
+      ...(leavings === undefined ? {} : { leavings }),
       mark: shown === '' ? mark : createHash('sha256').update(`${mark}:${shown}`).digest('base64url').slice(0, 22),
     };
   };

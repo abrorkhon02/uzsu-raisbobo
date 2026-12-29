@@ -8,7 +8,7 @@ import { accepted, LEADERSHIP, oneOf } from './details';
 import { admitted, isId } from './noteCalls';
 import { REFUSED } from './taskCalls';
 
-export const POSITION_ACTIONS = ['positions', 'position_decide'] as const;
+export const POSITION_ACTIONS = ['positions', 'position_decide', 'leaving_act'] as const;
 export type PositionAction = (typeof POSITION_ACTIONS)[number];
 export const isPositionAction = (action: string): action is PositionAction => (POSITION_ACTIONS as readonly string[]).includes(action);
 
@@ -16,7 +16,7 @@ const RANKS = ['leadership', 'executive', 'officer', 'member'] as const;
 const BAD_REQUEST: ChatOutcome = { kind: 'bad_request' };
 
 export interface PositionCallDeps {
-  answer: Pick<AnswerTurnDeps, 'access' | 'details' | 'positionService'>;
+  answer: Pick<AnswerTurnDeps, 'access' | 'details' | 'positionService' | 'leavingDesk'>;
   /** Counts one call by this person; false over the limit. */
   mayCall: (action: PositionAction, userId: number) => boolean;
 }
@@ -60,7 +60,7 @@ function shownCard(shown: AppCard): object {
  * and the cards of others only while they were told of them and may decide them.
  */
 export function positionCalls({ answer, mayCall }: PositionCallDeps): Record<PositionAction, (caller: Pick<PositionPresser, 'userId' | 'username'>, body: Record<string, unknown>) => Promise<ChatOutcome>> {
-  const { access, details, positionService: service } = answer;
+  const { access, details, positionService: service, leavingDesk } = answer;
 
   return {
     positions: ({ userId }) =>
@@ -71,6 +71,16 @@ export function positionCalls({ answer, mayCall }: PositionCallDeps): Record<Pos
         // Last, so that a read that failed never uses up the one request.
         const ask = await details.asksPosition(userId);
         return { kind: 'ok', body: { own: own === null ? null : shownOwn(own), cards: cards.map(shownCard), ask } };
+      }),
+
+    /** "Take back" or "Try again" on the card of a leaving, by whoever it was posted to alone. */
+    leaving_act: ({ userId }, { id, choice }) =>
+      admitted(access, userId, async (rank) => {
+        if (rank !== 'exec') return REFUSED;
+        if (!mayCall('leaving_act', userId)) return { kind: 'limited' };
+        const press = oneOf(['back', 'again'], choice);
+        if (!isId(id) || press === undefined) return BAD_REQUEST;
+        return { kind: 'ok', body: await leavingDesk.actInApp(userId, id, press) };
       }),
 
     /** Every refusal is the same one, so that nobody learns of a claim they were not told of. */

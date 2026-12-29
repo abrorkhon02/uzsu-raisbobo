@@ -5,7 +5,10 @@ import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { BACK_FOR_MS, type Departure } from '../../src/positions/departures';
 import type { LeavingStarted } from '../../src/positions/leaving';
 import type { TitledPlace } from '../../src/positions/types';
+import { startWebServer } from '../../src/web/server';
 import { MAX_MEMBER_REMINDERS } from '../../src/tools/definitions';
+import { send } from '../helpers/answerPageWeb';
+import { signed, TOKEN } from '../helpers/chatWeb';
 import { FakeLinear } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, submitDetails, testPrisma, type Harness } from '../helpers/harness';
@@ -643,6 +646,149 @@ describe('the card of somebody who left, asked for in words', () => {
     const over = cardOf(w, LENA);
     await press(w, LENA, 'Take back', pressed);
     expect([before, labels(over), over.text.includes('Take back'), h.tg.toasts.at(-1), await states(w, FARIDA)]).toEqual([['Take back'], [], false, 'The 24 hours are over', ['ended']]);
+  });
+
+  describe('in the app', () => {
+    let close: (() => Promise<void>) | null = null;
+    afterEach(async () => {
+      await close?.();
+      close = null;
+    });
+
+    type Card = { id: string; state: string; line?: string; view?: { pill: string; place: string; name: string; facts: { label: string; items: string[] }[]; buttons: { press: string; label: string }[] } };
+    let client = 0;
+    /** The web server over this world, asked the way the page asks. */
+    async function app({ h }: World) {
+      const answer = { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username };
+      const server = await startWebServer({ port: 0, logger: h.logger, calendar: null, chat: { answer, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value } });
+      close = () => server.close();
+      const call = async (who: Who, action: string, body: Record<string, unknown> = {}): Promise<[number, Record<string, unknown>]> => {
+        client += 1;
+        const headers = { 'content-type': 'application/json', 'x-real-ip': `203.0.113.${client % 250}` };
+        const res = await send(server.port, 'POST', `/api/chat/${action}`, JSON.stringify({ ...body, initData: signed(h, who.id) }), headers);
+        await h.app.idle();
+        return [res.status, JSON.parse(res.body) as Record<string, unknown>];
+      };
+      return { call, cards: async (who: Who): Promise<Card[]> => ((await call(who, 'changes'))[1].leavings ?? []) as Card[] };
+    }
+    /** Still an executive, now of IT and so above nobody of the finance. */
+    async function moved({ h }: World, { id }: Who): Promise<void> {
+      for (const position of await h.rawStore.positions.of(id)) await h.app.positionDesk.end(OWNER.id, position.id);
+      await confirmed(h, { id }, { rank: 'executive', team: 'it' });
+    }
+    const pressed = (card: Card): [string, string, string[]] => [card.state, card.view!.pill, card.view!.buttons.map(({ press }) => press)];
+
+    it('lists the card as it stands for a day after the press, with Take back that works from there', async () => {
+      const w = await world();
+      const { h } = w;
+      const { call, cards } = await app(w);
+      await says(w, LENA, 'person_left', { name: 'Farida' });
+      const [waiting] = await cards(LENA);
+      await call(LENA, 'confirm', { own: waiting!.id });
+      const [gone] = await cards(LENA);
+      later(h, DAY - 1);
+      const lastMoment = await cards(LENA);
+      later(h, 1);
+      const after = await cards(LENA);
+
+      expect(waiting).toMatchObject({
+        state: 'waiting',
+        view: {
+          name: 'Farida Weber',
+          place: 'Finance executive · Germany',
+          pill: 'Left UzSU',
+          facts: [
+            { label: 'Ends', items: ['Position', 'reminders', 'routines', 'open questions', 'open invites', 'Linear account'], as: 'ends' },
+            { label: 'Linear', items: ['DE_EXEC_IT: Found'] },
+            { label: 'Open tasks', items: ['None'] },
+            { label: 'By hand', items: ['Notion', 'remove from Telegram group Germany exec'] },
+            { label: 'Undo', items: ['24 hours. Invites and questions stay closed.'], as: 'undo' },
+          ],
+          buttons: [{ press: 'remove', label: 'Remove Farida' }, { press: 'cancel', label: 'Cancel' }],
+        },
+      });
+      expect([pressed(gone!), lastMoment.map(pressed), after]).toEqual([['done', 'Left UzSU', ['back']], [['done', 'Left UzSU', ['back']]], []]);
+    });
+
+    it('takes back from the app, and refuses another person and a right that was lost', async () => {
+      const w = await world();
+      const { call, cards } = await app(w);
+      await says(w, RUSTAM, 'person_left', { name: 'Malika' });
+      const [card] = await cards(RUSTAM);
+      await call(RUSTAM, 'confirm', { own: card!.id });
+      // Above whoever pressed, so the right is there and the card is not theirs.
+      const another = await call(LENA, 'leaving_act', { id: card!.id, choice: 'back' });
+      const seenByAnother = await cards(LENA);
+      const member = await call(NODIR, 'leaving_act', { id: card!.id, choice: 'back' });
+      await moved(w, RUSTAM);
+      const [, lost] = await call(RUSTAM, 'leaving_act', { id: card!.id, choice: 'back' });
+      expect([another, seenByAnother, member, lost.text, await states(w, MALIKA)]).toEqual([
+        [200, { state: 'refused', text: 'Only somebody above can do this' }],
+        [],
+        [403, { state: 'not_available' }],
+        'Only somebody above can do this',
+        ['ended'],
+      ]);
+
+      await says(w, LENA, 'person_left', { name: 'Nodir' });
+      const own = (await cards(LENA)).find((each) => each.view?.name === 'Nodir')!;
+      await call(LENA, 'confirm', { own: own.id });
+      const [status, body] = await call(LENA, 'leaving_act', { id: own.id, choice: 'back' });
+      const back = (await cards(LENA)).find((each) => each.id === own.id)!;
+      expect([status, body.state, (body.leaving as Card['view'])!.pill, pressed(back), await states(w, NODIR)]).toEqual([200, 'done', 'Coming back', ['done', 'Back in UzSU', []], ['confirmed']]);
+    });
+
+    it('says on the card why a press ended nothing', async () => {
+      const w = await world();
+      const { call, cards } = await app(w);
+      await says(w, RUSTAM, 'person_left', { name: 'Malika' });
+      await says(w, RUSTAM, 'person_left', { name: 'Nodir' });
+      const [first, second] = await cards(RUSTAM);
+      await call(RUSTAM, 'confirm', { skip: [first!.id] });
+      await moved(w, RUSTAM);
+      await call(RUSTAM, 'confirm', { own: second!.id });
+      expect([(await cards(RUSTAM)).map(({ state, line }) => [state, line]), await states(w, NODIR)]).toEqual([
+        [
+          ['skipped', 'Cancelled. Nothing ended.'],
+          ['failed', 'Not done. Only somebody above can do this.'],
+        ],
+        ['confirmed'],
+      ]);
+    });
+
+    it('goes on from the app with a leaving that stopped', async () => {
+      const w = await world();
+      await furnish(w);
+      const { call, cards } = await app(w);
+      w.h.tg.failNext('revokeChatInviteLink', 400, 'Bad Request: not enough rights');
+      await says(w, LENA, 'person_left', { name: 'Farida' });
+      const [card] = await cards(LENA);
+      await call(LENA, 'confirm', { own: card!.id });
+      const [stopped] = await cards(LENA);
+      // Asked anew, the card that goes on with it is titled as any card of a leaving.
+      await says(w, LENA, 'person_left', { name: 'Farida' });
+      const anew = (await cards(LENA)).find(({ state }) => state === 'waiting')!;
+      await call(LENA, 'leaving_act', { id: card!.id, choice: 'again' });
+      const [finished] = await cards(LENA);
+      expect([pressed(stopped!), pressed(anew), anew.view!.buttons[0]!.label, pressed(finished!)]).toEqual([['done', 'Stopped', ['again', 'back']], ['waiting', 'Left UzSU', ['remove', 'cancel']], 'Try again', ['done', 'Left UzSU', ['back']]]);
+    });
+
+    it('names the branch and not UzSU where a place in another country stays', async () => {
+      const w = await world();
+      const { h } = w;
+      await confirmed(h, FARIDA, { country: 'UK', team: 'it', rank: 'officer' });
+      const { call, cards } = await app(w);
+      await says(w, LENA, 'person_left', { name: 'Farida', country: 'DE' });
+      const first = (): string => cardOf(w, LENA).text.split('\n')[0]!;
+      const header = first();
+      const [waiting] = await cards(LENA);
+      await call(LENA, 'confirm', { own: waiting!.id });
+      const [gone] = await cards(LENA);
+      const status = cardOf(w, LENA).text.split('\n')[3];
+      await call(LENA, 'leaving_act', { id: waiting!.id, choice: 'back' });
+      const [back] = await cards(LENA);
+      expect([header, waiting!.view!.pill, status, gone!.view!.pill, back!.view!.pill]).toEqual(['Left Germany', 'Left Germany', 'Left Germany', 'Left Germany', 'Back in Germany']);
+    });
   });
 
   it('tells who left to the leadership and executives of that country alone', async () => {

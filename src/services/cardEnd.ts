@@ -86,6 +86,8 @@ export const endedFields = {
   steps: z.number().int().positive().optional(),
   /** Of a card of somebody who left: the departure it stands for from the press on. */
   departure: z.string().optional(),
+  /** Of such a card that ended nothing: why, for the app to say. */
+  note: z.string().optional(),
   /** One per action that was not left out; absent for a card whose results are not told. */
   results: z.array(cardResultSchema).max(MAX_BATCH_CARD_STEPS).optional(),
 };

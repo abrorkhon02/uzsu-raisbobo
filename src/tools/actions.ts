@@ -3,7 +3,7 @@ import { inviteCard, questionCopy, questionStatus, withdrawCard, actionLog, acti
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDate, cardDateTime, weekdayDateTime } from '../clock';
-import { leavingCopy, type LeftNote } from '../positions/leavingWords';
+import { factText, leavingCopy, type LeftNote } from '../positions/leavingWords';
 import { placeWords } from '../positions/words';
 import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
@@ -1171,7 +1171,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
     case 'change_invite':
       return { header: inviteHeader(payload), issue: escapeHtml(singleLine(payload.firstName)), detail: escapeHtml(inviteLines(payload, today).join('\n')), block: null };
     case 'person_left':
-      return { header: leavingCopy.header, issue: escapeHtml(singleLine(payload.name)), detail: escapeHtml([payload.place, ...payload.facts.map(({ label, value }) => `${label}: ${value}`)].join('\n')), block: null };
+      return { header: payload.title, issue: escapeHtml(singleLine(payload.name)), detail: escapeHtml([payload.place, ...payload.facts.map((row) => `${row.label}: ${factText(row)}`)].join('\n')), block: null };
     case 'send_idea':
       return {
         header: `Send this ${payload.about} to the developer?`,
@@ -1622,7 +1622,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
     case 'withdraw_question':
       return { what: withdrawCard.what, title: singleLine(payload.text), facts: [] };
     case 'person_left':
-      return { what: leavingCopy.header, title: singleLine(payload.name), facts: [...fact('Position', payload.place), ...payload.facts] };
+      return { what: payload.title, title: singleLine(payload.name), facts: [...fact('Position', payload.place), ...payload.facts.flatMap((row) => fact(row.label, factText(row)))] };
     case 'invite_person':
       return { what: inviteCard.header, title: singleLine(payload.firstName), facts: [...fact('Position', placeWords(payload)), ...fact('Email', payload.email)] };
     case 'change_invite':
@@ -2140,7 +2140,7 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
       if (state === 'failed') return isInviteLinkNote(note) ? inviteCard.rejected[note] : inviteCard.failed;
       return state === 'interrupted' ? inviteCard.interrupted : cardStatus[state];
     case 'person_left':
-      return state === 'failed' ? (isLeftNote(note) ? leavingCopy.rejected[note] : leavingCopy.failed) : cardStatus[state];
+      return state === 'failed' ? `⚠️ ${isLeftNote(note) ? leavingCopy.rejected[note] : leavingCopy.failed}` : cardStatus[state];
     case 'send_idea':
       return ideaCardStatus(payload.about, state);
     case 'meeting_create':

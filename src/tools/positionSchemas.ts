@@ -41,7 +41,9 @@ export const personLeftSchema = z.object({
   name: z.string().min(1),
   country: z.enum(POSITION_COUNTRIES),
   place: z.string(),
-  facts: z.array(z.object({ label: z.string(), value: z.string() })),
+  /** The red pill: "Left UzSU", or the branch where a place elsewhere stays. */
+  title: z.string(),
+  facts: z.array(z.object({ label: z.string(), items: z.array(z.string()), as: z.enum(['ends', 'undo']).optional() })),
   /** The departure that stopped, which the press goes on with. */
   again: z.uuid().optional(),
   /** The question about a group that "Left" was pressed on, and its message. */
