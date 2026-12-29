@@ -308,6 +308,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(due);
   }
 
+  leavingCards(): ReturnType<Store['leavingCards']> {
+    return Promise.resolve([]);
+  }
+
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number> {
     let count = 0;
     for (const [id, row] of this.pending) {

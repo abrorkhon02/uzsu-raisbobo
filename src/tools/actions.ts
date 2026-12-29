@@ -3,6 +3,7 @@ import { inviteCard, questionCopy, questionStatus, withdrawCard, actionLog, acti
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDate, cardDateTime, weekdayDateTime } from '../clock';
+import { leavingCopy, type LeftNote } from '../positions/leavingWords';
 import { placeWords } from '../positions/words';
 import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
@@ -10,7 +11,7 @@ import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type Lin
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, IDEA_SORTS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
 import { PEOPLE_HEADERS, peopleCardLines, peoplePlaceFacts, peopleResultLines, reasonShown, workspaceShown, type PeoplePlaceResult } from './peopleCards';
-import { inviteCardSchemas, type InviteCardPayload } from './positionSchemas';
+import { inviteCardSchemas, personLeftSchema, type InviteCardPayload } from './positionSchemas';
 import { isPeopleAction, peopleCardSchemas, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
 import { replacesWholeLine } from '../notion/lines';
 import { lineAddresses, redactEmails } from '../notion/write';
@@ -640,6 +641,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'withdraw_question':
     case 'invite_person':
     case 'change_invite':
+    case 'person_left':
     case 'send_idea':
     case 'meeting_create':
     case 'meeting_update':
@@ -1167,6 +1169,8 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
     case 'invite_person':
     case 'change_invite':
       return { header: inviteHeader(payload), issue: escapeHtml(singleLine(payload.firstName)), detail: escapeHtml(inviteLines(payload, today).join('\n')), block: null };
+    case 'person_left':
+      return { header: leavingCopy.header, issue: escapeHtml(singleLine(payload.name)), detail: escapeHtml([payload.place, ...payload.facts.map(({ label, value }) => `${label}: ${value}`)].join('\n')), block: null };
     case 'send_idea':
       return {
         header: `Send this ${payload.about} to the developer?`,
@@ -1278,6 +1282,7 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'withdraw_question':
     case 'invite_person':
     case 'change_invite':
+    case 'person_left':
     case 'send_idea':
     case 'meeting_update':
     case 'meeting_cancel':
@@ -1449,6 +1454,7 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'withdraw_question':
     case 'invite_person':
     case 'change_invite':
+    case 'person_left':
       return payload;
     default:
       return { ...payload, title: ruled(payload.title) };
@@ -1614,6 +1620,8 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
       return { what: questionCopy.label, title: singleLine(payload.text), facts: [...questionFacts(payload), ...(payload.leftOut ?? []).flatMap((one) => fact('Left out', questionLeftOut(one)))] };
     case 'withdraw_question':
       return { what: withdrawCard.what, title: singleLine(payload.text), facts: [] };
+    case 'person_left':
+      return { what: leavingCopy.header, title: singleLine(payload.name), facts: [...fact('Position', payload.place), ...payload.facts] };
     case 'invite_person':
       return { what: inviteCard.header, title: singleLine(payload.firstName), facts: [...fact('Position', placeWords(payload)), ...fact('Email', payload.email)] };
     case 'change_invite':
@@ -1737,6 +1745,8 @@ function resultTarget(payload: ActionPayload): string {
     case 'invite_person':
     case 'change_invite':
       return escapeHtml(shown(payload.firstName, MAX_TITLE_ON_CARD));
+    case 'person_left':
+      return escapeHtml(shown(payload.name, MAX_TITLE_ON_CARD));
     case 'send_idea':
       return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
     case 'meeting_create':
@@ -1841,6 +1851,9 @@ export function cardResultText(
       return questionStatus.done(payload.people.length);
     case 'withdraw_question':
       return questionStatus.withdraw.done;
+    // The desk of leavings draws the card from here on.
+    case 'person_left':
+      return `<b>${resultTarget(payload)}</b>\n${escapeHtml(payload.place)}`;
     case 'invite_person':
     case 'change_invite': {
       if (payload.kind === 'change_invite' && payload.action === 'withdraw') return `${resultTarget(payload)}: ${inviteCard.withdrawn}`;
@@ -2125,6 +2138,8 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'change_invite':
       if (state === 'failed') return isInviteLinkNote(note) ? inviteCard.rejected[note] : inviteCard.failed;
       return state === 'interrupted' ? inviteCard.interrupted : cardStatus[state];
+    case 'person_left':
+      return state === 'failed' ? (isLeftNote(note) ? leavingCopy.rejected[note] : leavingCopy.failed) : cardStatus[state];
     case 'send_idea':
       return ideaCardStatus(payload.about, state);
     case 'meeting_create':
@@ -2251,11 +2266,13 @@ function invitePlaceResult(place: InvitePayload, { outcome, reason, note, target
   return sentence(`${place.userId === null ? 'Invited' : 'Added'}${to === '' ? '' : ` to ${to}`}`);
 }
 
-export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote | QuestionNote | InviteLinkNote;
+export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote | QuestionNote | InviteLinkNote | LeftNote;
 
 /** Why a press on the card of an invite by link made nothing. */
 export type InviteLinkNote = keyof typeof inviteCard.rejected;
 const isInviteLinkNote = (note: CardNote | undefined): note is InviteLinkNote => note !== undefined && Object.hasOwn(inviteCard.rejected, note);
+
+const isLeftNote = (note: CardNote | undefined): note is LeftNote => note !== undefined && Object.hasOwn(leavingCopy.rejected, note);
 
 /** Why a press on a question card sent nothing. */
 export type QuestionNote = keyof typeof questionStatus.rejected;
@@ -2375,6 +2392,8 @@ export class InviteTargetsFailed extends Error {
 
 export interface ExecutionResult {
   identifier: string | null;
+  /** Of a card of somebody who left: the departure the press began or went on with. */
+  departure?: string;
   /** When a saved routine runs next. */
   nextAt?: Date;
   /** Link to a created issue. */
@@ -2615,5 +2634,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'invite_person':
     case 'change_invite':
       throw new Error('an invite is made by the action service, never through Linear');
+    case 'person_left':
+      throw new Error('a leaving is begun by the action service, never through Linear');
   }
 }

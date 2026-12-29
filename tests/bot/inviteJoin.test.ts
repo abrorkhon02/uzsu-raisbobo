@@ -742,9 +742,9 @@ describe('after joining', () => {
     const { h } = await joined();
     await tick(h);
     expect(await h.rawStore.positionRequests.staleNotices()).toEqual([]);
-    const { linkLinear } = h.app.inviteDesk;
+    const linkLinear = h.app.inviteDesk.linkLinear.bind(h.app.inviteDesk);
     vi.spyOn(h.app.inviteDesk, 'linkLinear').mockImplementationOnce(async (...pressed) => {
-      await linkLinear.apply(h.app.inviteDesk, pressed);
+      await linkLinear(...pressed);
       throw new Error('stopped');
     });
     await press(h, LENA, first(h, LENA), 'Link Linear');

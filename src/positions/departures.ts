@@ -105,6 +105,8 @@ export interface DepartureStore extends DepartureReads {
   change(id: string, change: DepartureChange, at: Date): Promise<void>;
   /** Those that go on by themselves, the oldest first. */
   underWay(): Promise<Departure[]>;
+  /** Those that wait for "Try again", the oldest first. */
+  stopped(): Promise<Departure[]>;
   /** The departures of a country since a time, the newest first. */
   since(country: PositionCountry, from: Date): Promise<Departure[]>;
   /**

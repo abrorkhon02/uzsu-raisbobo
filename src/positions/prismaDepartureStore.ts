@@ -96,6 +96,11 @@ export class PrismaDepartureStore implements DepartureStore {
     return rows.map(toDeparture);
   }
 
+  async stopped(): Promise<Departure[]> {
+    const rows = await this.prisma.departure.findMany({ where: { state: { in: ['leaving', 'returning'] }, stopped: { not: null } }, orderBy: { createdAt: 'asc' }, omit: NO_PICTURE });
+    return rows.map(toDeparture);
+  }
+
   async since(country: PositionCountry, from: Date): Promise<Departure[]> {
     const rows = await this.prisma.departure.findMany({ where: { country, createdAt: { gte: from } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], omit: NO_PICTURE });
     return rows.map(toDeparture);

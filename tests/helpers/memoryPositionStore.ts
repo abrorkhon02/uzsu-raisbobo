@@ -12,6 +12,7 @@ export const noDepartures: DepartureStore & DepartureWrites = {
   find: () => Promise.resolve(null),
   latest: () => Promise.resolve(null),
   underWay: () => Promise.resolve([]),
+  stopped: () => Promise.resolve([]),
   since: () => Promise.resolve([]),
   dropPictures: () => Promise.resolve(0),
   add: inDatabase,

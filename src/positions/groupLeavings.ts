@@ -83,13 +83,19 @@ export class GroupLeavings {
     for (const row of await store.open()) await this.goOn(row).catch((error: unknown) => logError(logger, error, 'group_leaving_failed'));
   }
 
+  /** The question while it can be answered, for the card that "Left" opens; null once it is over. */
+  async waiting(id: string): Promise<Pick<GroupLeaving, 'userId' | 'country'> | null> {
+    const row = await this.deps.store.find(id);
+    return row !== null && (row.state === 'asked' || row.state === 'again') ? { userId: row.userId, country: row.country } : null;
+  }
+
   /** The answer of whoever may end the positions now; `left` ends them. */
-  async answer(actor: number, id: string, left: boolean): Promise<GroupLeavingAnswered> {
+  async answer(actor: number, id: string, left: boolean, departureId?: string): Promise<GroupLeavingAnswered> {
     const { store, rights, positions, leaving } = this.deps;
     const row = await store.find(id);
     if (row === null || (row.state !== 'asked' && row.state !== 'again')) return { outcome: 'gone' };
     let answered: GroupLeavingAnswered;
-    if (left) answered = await leaving.leave(actor, row.userId, row.country);
+    if (left) answered = await leaving.leave(actor, row.userId, row.country, departureId);
     else {
       const { right } = rights.judge(await rights.ask(actor), row.userId, row.country, await positions.all());
       answered = { outcome: right === 'allowed' ? 'stays' : right };

@@ -450,9 +450,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number> {
     const result = await this.prisma.pendingAction.deleteMany({
-      where: { OR: [{ resolvedAt: { lte: resolvedBefore } }, { createdAt: { lte: createdBefore } }] },
+      // The card of somebody who left has its buttons for a day and is drawn once more after it.
+      where: { OR: [{ resolvedAt: { lte: resolvedBefore }, kind: { not: 'person_left' } }, { createdAt: { lte: createdBefore } }] },
     });
     return result.count;
+  }
+
+  async leavingCards(): ReturnType<Store['leavingCards']> {
+    const rows = await this.prisma.pendingAction.findMany({ where: { kind: 'person_left', state: 'done' }, orderBy: { createdAt: 'asc' } });
+    return rows.map(toPending).flatMap(({ id, telegramUserId, chatId, cardMessageId, payload }) => {
+      const departure = payload !== null && typeof payload === 'object' && 'departure' in payload ? payload.departure : undefined;
+      return typeof departure === 'string' ? [{ id, telegramUserId, chatId, cardMessageId, departure }] : [];
+    });
   }
 
   async purgeHistory(before: Date): Promise<{ actionLog: number; usage: number }> {

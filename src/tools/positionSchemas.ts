@@ -33,6 +33,22 @@ export const inviteCardSchemas = [
   }),
 ] as const;
 
+/** The card of somebody who leaves a country. What it says is worked out when it is made; the press asks everything again. */
+export const personLeftSchema = z.object({
+  kind: z.literal('person_left'),
+  askerName: z.string(),
+  userId: z.number().int().positive(),
+  name: z.string().min(1),
+  country: z.enum(POSITION_COUNTRIES),
+  place: z.string(),
+  facts: z.array(z.object({ label: z.string(), value: z.string() })),
+  /** The departure that stopped, which the press goes on with. */
+  again: z.uuid().optional(),
+  /** The question about a group that "Left" was pressed on, and its message. */
+  asks: z.object({ id: z.uuid(), messageId: z.number().int() }).optional(),
+});
+export type PersonLeftPayload = z.infer<typeof personLeftSchema>;
+
 export type InvitePersonPayload = z.infer<(typeof inviteCardSchemas)[0]>;
 export type ChangeInvitePayload = z.infer<(typeof inviteCardSchemas)[1]>;
 export type InviteCardPayload = InvitePersonPayload | ChangeInvitePayload;

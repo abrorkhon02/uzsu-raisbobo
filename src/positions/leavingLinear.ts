@@ -12,6 +12,7 @@ import type { PeoplePlaceResult } from '../tools/peopleCards';
 import type { PeoplePayload } from '../tools/peopleSchemas';
 import { draftPeopleCard } from '../tools/peopleTools';
 import type { LinearPlace } from './departures';
+import type { LinearFound } from './leavingWords';
 import type { PositionCountry } from './types';
 
 export interface LeavingLinearDeps {
@@ -57,6 +58,23 @@ export class LeavingLinear {
   /** What there is to give back: what this departure suspended, or may have. */
   toReturn(places: readonly LinearPlace[]): LinearPlace[] {
     return places.filter(({ outcome }) => TOUCHED.has(outcome)).map(({ workspace, accountId }) => ({ workspace, outcome: 'open', ...(accountId === undefined ? {} : { accountId }) }));
+  }
+
+  /** What a leaving would find in each workspace of the country, as the card says it before the press. Changes nothing. */
+  async found(actor: number, userId: number, country: PositionCountry): Promise<LinearFound[]> {
+    const found: LinearFound[] = [];
+    for (const place of this.placesOf(country)) {
+      const { workspace } = place;
+      try {
+        const drafted = await this.draft({ userId, actor, kind: 'linear_suspend' }, place);
+        const step = typeof drafted === 'string' ? undefined : drafted.places[0];
+        found.push({ workspace, state: typeof drafted === 'string' ? drafted : 'ends', tasks: step !== undefined && 'tasks' in step ? step.tasks.count : null });
+      } catch (error) {
+        logError(this.deps.logger, error, 'departure_linear_look_failed');
+        found.push({ workspace, state: 'unknown', tasks: null });
+      }
+    }
+    return found;
   }
 
   /** True when nothing is left to try again. A place that fails does not stop the others. */
@@ -125,7 +143,7 @@ export class LeavingLinear {
   }
 
   /** The card for one workspace, or why there is none. An address nobody has proven to be the person's makes none (D-205). */
-  private async draft({ userId, actor, kind }: LinearRun, { workspace }: LinearPlace): Promise<PeoplePayload | 'none' | 'already' | 'by_hand'> {
+  private async draft({ userId, actor, kind }: Pick<LinearRun, 'userId' | 'actor' | 'kind'>, { workspace }: LinearPlace): Promise<PeoplePayload | 'none' | 'already' | 'by_hand'> {
     const { emails, name, linked } = await this.addresses(userId);
     const cards: (PeoplePayload | 'already' | 'by_hand')[] = [];
     for (const email of emails) {

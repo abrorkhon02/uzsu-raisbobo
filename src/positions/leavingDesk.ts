@@ -1,0 +1,248 @@
+import { InlineKeyboard, type Api } from 'grammy';
+import type { Access } from '../access';
+import type { AccessGroup } from '../accessRegister';
+import type { Clock } from '../clock';
+import { editHtmlMessage } from '../format/deliver';
+import { KeyedLock } from '../keyedLock';
+import { logError, type Logger } from '../logger';
+import type { ChatMemory } from '../memory/chatMemory';
+import { notModified } from '../services/batchPages';
+import type { Store } from '../store/types';
+import type { PersonLeftPayload } from '../tools/positionSchemas';
+import { endedBy, type Departure } from './departures';
+import type { GroupLeavings } from './groupLeavings';
+import type { Leaving } from './leaving';
+import type { LeavingLinear } from './leavingLinear';
+import type { LeavingRights } from './leavingRights';
+import { beforeFacts, isLate, leavingCopy, leavingText, leftWords, placesWords, shownLeaving, type GroupsFound, type LeavingShown, type LeftNote } from './leavingWords';
+import { standing } from './rules';
+import { POSITION_COUNTRIES, type PositionCountry, type PositionStore } from './types';
+import { COUNTRY_NAMES, hasLeftText, positionCopy } from './words';
+
+const PREFIX = 'left:';
+/** The buttons under the card of a leaving that was pressed. */
+export const LEFT_CALLBACK = /^left:(b|a):([0-9a-f-]{36})$/;
+export const isLeftPress = (data: string | undefined): boolean => data?.startsWith(PREFIX) === true;
+
+export interface LeavingDeskDeps {
+  store: Pick<Store, 'departures' | 'leavingCards' | 'chatTitles' | 'getMemberDetails'>;
+  leaving: Pick<Leaving, 'look' | 'leave' | 'retry' | 'takeBack' | 'groupsLeft'>;
+  /** Null while nobody is asked about somebody who left a group. */
+  groupLeavings: () => Pick<GroupLeavings, 'answer'> | null;
+  rights: LeavingRights;
+  linear: Pick<LeavingLinear, 'found'>;
+  positions: PositionStore;
+  access: Pick<Access, 'freshTier'>;
+  memory: Pick<ChatMemory, 'recordEdit'>;
+  api: Pick<Api, 'editMessageText'>;
+  nameOf: (userId: number) => Promise<string>;
+  clock: Clock;
+  logger: Logger;
+}
+
+/** `gone`: no position there. `going`: it is under way already. */
+export type LeavingDrafted = { card: PersonLeftPayload } | { outcome: 'gone' | 'refused' | 'unknown' | 'last_leadership' | 'going' };
+export type LeftPressed = { departure: string } | { note: LeftNote };
+export interface LeftSince {
+  name: string;
+  place: string;
+  at: Date;
+}
+
+const NOTES: Record<'gone' | 'refused' | 'unknown' | 'last_leadership', LeftNote> = { gone: 'left_gone', refused: 'left_refused', unknown: 'left_unknown', last_leadership: 'left_last' };
+const noGroups: GroupsFound = { titles: [], unsure: false };
+
+/** The card of somebody who leaves: what it says before the press, what the press does, and how it stands afterwards. */
+export class LeavingDesk {
+  private readonly lock = new KeyedLock();
+  /** What was worked out last of a departure, with the state it was worked out for. */
+  private readonly views = new Map<string, { sig: string; shown: LeavingShown }>();
+  /** The state each card was drawn for; empty after a start, so that every card of the last day is drawn once again. */
+  private readonly drawn = new Map<string, string>();
+
+  constructor(private readonly deps: LeavingDeskDeps) {}
+
+  /** The card for this person, or why there is none. Nothing ends by it. */
+  async draft(actor: number, askerName: string, userId: number, country: PositionCountry, asks?: PersonLeftPayload['asks']): Promise<LeavingDrafted> {
+    const { leaving, linear, positions, store } = this.deps;
+    const look = await leaving.look(actor, userId, country);
+    const base = { kind: 'person_left' as const, askerName, userId, country, ...(asks === undefined ? {} : { asks }) };
+    if (look.outcome === 'under_way') {
+      const departure = await store.departures.find(look.id);
+      if (departure === null || departure.stopped === null) return { outcome: 'going' };
+      const { name, place, facts } = await this.show(departure);
+      return { card: { ...base, name, place, facts, again: departure.id } };
+    }
+    if (look.outcome !== 'allowed') return { outcome: look.outcome };
+    const stays = standing(await this.deps.rights.read(userId, positions)).filter((position) => position.country !== country);
+    const [name, found, groups] = await Promise.all([this.name(userId), linear.found(actor, userId, country), this.groups({ userId, country })]);
+    return { card: { ...base, name, place: placesWords(look.places), facts: beforeFacts({ name, stays, linear: found, groups }) } };
+  }
+
+  /** The confirming press. The rights are asked again by the leaving itself. */
+  async press(actor: number, { userId, country, again, asks }: PersonLeftPayload, cardId: string): Promise<LeftPressed> {
+    const { leaving, groupLeavings } = this.deps;
+    if (again !== undefined) {
+      const { outcome } = await leaving.retry(actor, again);
+      // Somebody else was quicker, which the card then shows.
+      return outcome === 'refused' || outcome === 'unknown' ? { note: NOTES[outcome] } : { departure: again };
+    }
+    const questions = groupLeavings();
+    let answered = asks === undefined || questions === null ? null : await questions.answer(actor, asks.id, true, cardId);
+    // The question may be over while the person is still there.
+    if (answered === null || answered.outcome === 'gone' || answered.outcome === 'stays') answered = await leaving.leave(actor, userId, country, cardId);
+    if (answered.outcome === 'stays') return { note: 'left_gone' };
+    if ('id' in answered) {
+      if (asks !== undefined) await this.closeQuestion(actor, userId, asks.messageId);
+      return { departure: answered.id };
+    }
+    return { note: NOTES[answered.outcome] };
+  }
+
+  /** The departure a press on this card began or tried again before the process stopped; null when it began none. */
+  async begunBy(cardId: string, { again }: Pick<PersonLeftPayload, 'again'>): Promise<string | null> {
+    return again ?? (await this.deps.store.departures.find(cardId))?.id ?? null;
+  }
+
+  /** "Take back" or "Try again" on the card; the words for a press that did nothing. Only a card of this very person takes one. */
+  async act(actor: number, cardId: string, choice: 'back' | 'again'): Promise<{ state: 'done' | 'refused'; text?: string }> {
+    const { leaving, store } = this.deps;
+    const card = (await store.leavingCards()).find(({ id, telegramUserId }) => id === cardId && telegramUserId === actor);
+    if (card === undefined) return { state: 'refused', text: leavingCopy.toastRefused };
+    const { outcome } = choice === 'back' ? await leaving.takeBack(actor, card.departure) : await leaving.retry(actor, card.departure);
+    await this.redraw(card.departure);
+    if (outcome === 'returning' || outcome === 'going_on') return { state: 'done' };
+    const text = { late: leavingCopy.toastLate, refused: leavingCopy.toastRefused, unknown: leavingCopy.toastUnknown, gone: leavingCopy.toastGone }[outcome];
+    return { state: 'refused', text };
+  }
+
+  /** How a departure stands now, as its card says it; null without one. */
+  async shown(departureId: string): Promise<LeavingShown | null> {
+    const departure = await this.deps.store.departures.find(departureId);
+    return departure === null ? null : this.show(departure);
+  }
+
+  /** Draws every card of a departure again. Never rejects. */
+  async redraw(departureId: string): Promise<void> {
+    try {
+      for (const card of await this.deps.store.leavingCards()) if (card.departure === departureId) await this.draw(card);
+    } catch (error) {
+      logError(this.deps.logger, error, 'departure_card_failed');
+    }
+  }
+
+  /** Draws what changed without a card being told: after a stop, and once the day of taking back is over. */
+  async tick(): Promise<void> {
+    const cards = await this.deps.store.leavingCards();
+    for (const card of cards) await this.draw(card);
+    const [ids, departures] = [new Set(cards.map(({ id }) => id)), new Set(cards.map(({ departure }) => departure))];
+    for (const id of this.drawn.keys()) if (!ids.has(id)) this.drawn.delete(id);
+    for (const id of this.views.keys()) if (!departures.has(id)) this.views.delete(id);
+  }
+
+  /** Who left since a time, in the countries this person leads or is an executive of; null for anybody else. */
+  async leftSince(actor: number, from: Date, country?: PositionCountry): Promise<{ countries: PositionCountry[]; left: LeftSince[] } | null> {
+    const { rights, positions, store } = this.deps;
+    const [asked, person] = [await rights.ask(actor), await rights.read(actor, positions)];
+    if (asked.inExecGroupsOf.length === 0) return null;
+    const ranked = standing(person).filter(({ rank }) => rank === 'executive' || rank === 'leadership');
+    const all = person.files.owner || ranked.some((place) => place.country === 'Global' && place.rank === 'leadership');
+    const own = POSITION_COUNTRIES.filter((each) => all || ranked.some((place) => place.country === each));
+    const countries = own.filter((each) => country === undefined || each === country);
+    if (countries.length === 0) return null;
+    const left: LeftSince[] = [];
+    for (const each of countries) {
+      for (const departure of await store.departures.since(each, from)) {
+        if (departure.state !== 'left' && departure.state !== 'leaving') continue;
+        left.push({ name: await this.name(departure.userId), place: leftWords(endedBy(departure, await positions.of(departure.userId)), each), at: departure.createdAt });
+      }
+    }
+    return { countries, left: left.sort((one, other) => other.at.getTime() - one.at.getTime()) };
+  }
+
+  /** Everybody whose name holds `name`, with each country they could leave now or are on the way out of. */
+  async named(name: string, country?: PositionCountry): Promise<{ userId: number; name: string; country: PositionCountry; place: string }[]> {
+    const { positions, store } = this.deps;
+    const rows = await positions.all();
+    const found = new Map<string, { userId: number; country: PositionCountry; place: string }>();
+    for (const userId of new Set(rows.map((row) => row.userId))) {
+      const places = standing(await this.deps.rights.read(userId, positions));
+      for (const each of new Set(places.map((place) => place.country))) found.set(`${userId} ${each}`, { userId, country: each, place: placesWords(places.filter((place) => place.country === each)) });
+    }
+    for (const { userId, country: each, id } of await store.departures.stopped()) if (!found.has(`${userId} ${each}`)) found.set(`${userId} ${each}`, { userId, country: each, place: (await this.shown(id))?.place ?? COUNTRY_NAMES[each] });
+    const wanted = name.toLowerCase().split(/\s+/).filter(Boolean);
+    const meant: { userId: number; name: string; country: PositionCountry; place: string }[] = [];
+    for (const one of found.values()) {
+      if (country !== undefined && one.country !== country) continue;
+      const called = await this.name(one.userId);
+      const words = called.toLowerCase().split(/\s+/);
+      if (wanted.length > 0 && wanted.every((word) => words.includes(word))) meant.push({ ...one, name: called });
+    }
+    return meant;
+  }
+
+  async name(userId: number): Promise<string> {
+    return (await this.deps.store.getMemberDetails(userId))?.fullName ?? (await this.deps.nameOf(userId));
+  }
+
+  private async show(departure: Departure): Promise<LeavingShown> {
+    const { positions, clock } = this.deps;
+    const sig = this.sigOf(departure);
+    const known = this.views.get(departure.id);
+    if (known?.sig === sig) return known.shown;
+    const places = endedBy(departure, await positions.of(departure.userId));
+    // Asked once it stands still: on the way it would be asked again for every step.
+    const still = departure.state === 'left' || departure.stopped !== null;
+    const shown = shownLeaving(departure, { name: await this.name(departure.userId), places, groups: still ? await this.groups(departure) : noGroups, now: clock() });
+    this.views.set(departure.id, { sig, shown });
+    return shown;
+  }
+
+  private sigOf(departure: Departure): string {
+    const { state, stopped, steps, backSteps } = departure;
+    return JSON.stringify([state, stopped, steps, backSteps, isLate(departure, this.deps.clock())]);
+  }
+
+  private async groups(of: Pick<Departure, 'userId' | 'country'>): Promise<GroupsFound> {
+    const { groups, unsure } = await this.deps.leaving.groupsLeft(of);
+    const titles = await this.deps.store.chatTitles(groups.map(({ chatId }) => chatId));
+    return { titles: groups.map((group: AccessGroup) => titles.get(group.chatId)?.trim() || `${COUNTRY_NAMES[of.country]} ${group.team ?? group.kind}`), unsure };
+  }
+
+  /** One draw of a card at a time, each of what is stored right then, so that the last one always shows the end. */
+  private draw({ id, telegramUserId, chatId, cardMessageId, departure: departureId }: Awaited<ReturnType<Store['leavingCards']>>[number]): Promise<void> {
+    const { store, access, api, memory, logger } = this.deps;
+    return this.lock.run(id, async () => {
+      try {
+        const departure = await store.departures.find(departureId);
+        if (departure === null || cardMessageId === null) return;
+        const sig = this.sigOf(departure);
+        if (this.drawn.get(id) === sig) return;
+        // Whoever is no exec any more is told nothing more about it.
+        if ((await access.freshTier(telegramUserId)).kind !== 'exec') return;
+        const shown = await this.show(departure);
+        const text = leavingText(shown);
+        const keyboard = new InlineKeyboard();
+        if (shown.again) keyboard.text(leavingCopy.again, `${PREFIX}a:${id}`);
+        if (shown.back) keyboard.text(leavingCopy.back, `${PREFIX}b:${id}`);
+        const written = await editHtmlMessage(api, logger, chatId, cardMessageId, text, undefined, { reply_markup: keyboard }).catch((error: unknown) => {
+          if (notModified(error)) return null;
+          throw error;
+        });
+        this.drawn.set(id, sig);
+        if (written !== null) await memory.recordEdit(chatId, null, cardMessageId, written);
+      } catch (error) {
+        logError(logger, error, 'departure_card_failed');
+      }
+    });
+  }
+
+  /** The question that led to the card has its answer; without a word of it when the message is gone. */
+  private async closeQuestion(actor: number, userId: number, messageId: number): Promise<void> {
+    try {
+      await editHtmlMessage(this.deps.api, this.deps.logger, actor, messageId, `${hasLeftText(await this.name(userId))}\n\n${positionCopy.left}`);
+    } catch (error) {
+      if (!notModified(error)) logError(this.deps.logger, error, 'group_leaving_edit_failed');
+    }
+  }
+}

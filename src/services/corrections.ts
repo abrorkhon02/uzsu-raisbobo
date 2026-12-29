@@ -99,6 +99,8 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`withdraw-question:${payload.questionId}`);
     case 'invite_person':
       return one(`new-position-invite:${plain(payload.firstName)}`, [], true);
+    case 'person_left':
+      return one(`person-left:${payload.userId}:${payload.country}`);
     case 'change_invite':
       return one(`position-invite:${payload.inviteId}`, [payload.action]);
     case 'send_idea':
@@ -191,6 +193,8 @@ function subjectsOf(payload: ActionPayload): string[] {
       return [payload.title];
     case 'invite_person':
       return [payload.firstName];
+    case 'person_left':
+      return [payload.name];
     case 'create_poll':
       return [payload.question];
     case 'add_comment':
@@ -385,6 +389,8 @@ function thingOf(step: Step): string | null {
       return null;
     case 'change_invite':
       return `position-invite:${step.inviteId}`;
+    case 'person_left':
+      return `person-left:${step.userId}:${step.country}`;
     case 'save_routine':
       return step.of === 'own' && step.routineId === null ? null : writesOf(step)!.writes[0]!.target;
   }

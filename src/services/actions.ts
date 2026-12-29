@@ -21,7 +21,9 @@ import { isPeopleAction, type CardPerson, type PeoplePayload, type PeoplePlaceSt
 import { inviteRight } from '../linear/peopleFacts';
 import type { InviteDesk } from '../positions/inviteDesk';
 import type { InviteService, InviteShare } from '../positions/inviteService';
-import { isInviteCard, type InviteCardPayload } from '../tools/positionSchemas';
+import type { LeavingDesk } from '../positions/leavingDesk';
+import type { LeftNote, LeavingShown } from '../positions/leavingWords';
+import { isInviteCard, type InviteCardPayload, type PersonLeftPayload } from '../tools/positionSchemas';
 import { setsOwnCountry } from '../register/ownCountry';
 import { PlaceRefused, runPeopleCard } from './linearPeople';
 import type { KnowledgeSource } from '../notion/sync';
@@ -169,6 +171,13 @@ class QuestionRejection extends Error {
 class InviteLinkRejection extends Error {
   constructor(readonly note: InviteLinkNote) {
     super(`invite card rejected: ${note}`);
+  }
+}
+
+/** A card of somebody who leaves the press ended nothing for, with the reason its card shows. */
+class LeftRejection extends Error {
+  constructor(readonly note: LeftNote) {
+    super(`leaving card rejected: ${note}`);
   }
 }
 
@@ -592,6 +601,8 @@ export interface ActionServiceOptions {
   taskChanged?: (issueId: string) => Promise<void>;
   /** The invite desk and the share address of its links, behind the cards of invites; absent, no such card runs. */
   invites?: Pick<InviteDesk, 'make' | 'share' | 'withdraw'> & Pick<InviteService, 'shareOf'>;
+  /** `LeavingDesk`, behind the card of somebody who leaves; absent, no such card runs. */
+  leavings?: Pick<LeavingDesk, 'press' | 'begunBy' | 'redraw' | 'shown'>;
   /** Told that a press stored a question, so that it is sent at once. */
   questionStored?: () => void;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
@@ -1500,6 +1511,7 @@ export class ActionService {
       let note: CardNote | undefined;
       let targets: TargetResult[] | undefined;
       let share: InviteShare | undefined;
+      let departure: string | undefined;
       let identifier = payloadIdentifier(payload);
       if (role === 'officer') {
         if ((await this.currentRun(row.id)) === null) {
@@ -1519,6 +1531,7 @@ export class ActionService {
         if (payload.kind === 'save_routine' && result.nextAt !== undefined) payload = { ...payload, nextAt: result.nextAt.toISOString() };
         if (isInviteCard(payload) && result.endsAt !== undefined) payload = { ...payload, endsAt: result.endsAt.toISOString() };
         share = result.share;
+        departure = result.departure;
         note = foundNote(payload, ids, result) ?? note;
         if (result.targets !== undefined) targets = result.targets;
         if (result.partly !== undefined && payload.kind === 'notion_remove_text') payload = { ...payload, partly: result.partly };
@@ -1538,7 +1551,7 @@ export class ActionService {
         } else if (error instanceof InviteRejection) {
           note = error.note;
           if (error.targets !== undefined) targets = error.targets;
-        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof QuestionRejection || error instanceof InviteLinkRejection) note = error.note;
+        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof QuestionRejection || error instanceof InviteLinkRejection || error instanceof LeftRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
@@ -1547,7 +1560,7 @@ export class ActionService {
       }
       const end = cardEnd({ state: unclear ? 'unconfirmed' : outcome, note, parts: targets?.map((target) => target.outcome) });
       const results = builtResults(logger, () => cardResults(payload, { end, outcome, created, note, targets }, berlinDate(clock())));
-      const kept = await finishKeeping(this.options, row.id, outcome === 'unconfirmed' ? 'failed' : outcome, { end, ...(results === null ? {} : { results }) });
+      const kept = await finishKeeping(this.options, row.id, outcome === 'unconfirmed' ? 'failed' : outcome, { end, ...(departure === undefined ? {} : { departure }), ...(results === null ? {} : { results }) });
       // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id or the daily count.
       // A card for several places has written a row after each of them.
       const logged = targets?.some(({ target }) => target === 'place')
@@ -1560,7 +1573,8 @@ export class ActionService {
         recordUnloggedOfficerChange(this.options.store, clock, row.telegramUserId);
       }
       if (share !== undefined) shared?.(share);
-      await this.editCard(row, payload, outcome, created, note, undefined, targets, share);
+      if (departure === undefined) await this.editCard(row, payload, outcome, created, note, undefined, targets, share);
+      else await this.options.leavings?.redraw(departure);
       if (!kept) await this.quietly('payload_clear_failed', () => store.clearPayload(row.id, end));
       logger.info({ event: `action_${outcome}`, id: row.id, kind: payload.kind }, `action ${outcome}`);
       return end;
@@ -1582,6 +1596,13 @@ export class ActionService {
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (payload.kind === 'ask_people') return this.storeQuestion(row, payload);
     if (isInviteCard(payload)) return this.runInviteLink(row, payload);
+    if (payload.kind === 'person_left') {
+      const { leavings } = this.options;
+      if (leavings === undefined || row.chatId !== row.telegramUserId) throw new Error('somebody leaves by a card in the private chat of its asker alone');
+      const pressed = await leavings.press(row.telegramUserId, payload, row.id);
+      if ('note' in pressed) throw new LeftRejection(pressed.note);
+      return { identifier: null, departure: pressed.departure };
+    }
     if (payload.kind === 'withdraw_question') {
       // The store takes it from its asker alone.
       if ((await this.options.withdrawQuestion?.(payload.questionId, row.telegramUserId)) !== true) throw new QuestionRejection('question_gone');
@@ -2537,6 +2558,7 @@ export class ActionService {
     const { store, logger } = this.options;
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
+    if (payload?.kind === 'person_left' && (await this.leavingBegun(row, payload))) return 'interrupted';
     let logged: LoggedStep[];
     let missing: UnloggedChange[];
     try {
@@ -2617,6 +2639,21 @@ export class ActionService {
       missing.push({ step: index + 1, linearIdentifier: step.action === 'create' ? (made?.identifier ?? null) : step.identifier, ids, ...(made === undefined ? {} : { made: true as const }) });
     }
     return missing;
+  }
+
+  /** Whether the press had begun its leaving before the stop. It goes on by itself then, so its card shows that and no interruption. */
+  private async leavingBegun(row: PendingAction, payload: PersonLeftPayload): Promise<boolean> {
+    try {
+      const departure = await this.options.leavings?.begunBy(row.id, payload);
+      if (departure === undefined || departure === null) return false;
+      if (!(await finishKeeping(this.options, row.id, 'done', { end: cardEnd({ state: 'done' }), departure }))) return false;
+      await this.log(row.telegramUserId, row, payload, 'done');
+      await this.options.leavings?.redraw(departure);
+      return true;
+    } catch (error) {
+      logError(this.options.logger, error, 'interrupt_read_failed');
+      return false;
+    }
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {

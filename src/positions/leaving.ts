@@ -37,6 +37,8 @@ export interface LeavingDeps {
   api: Pick<Api, 'sendMessage'>;
   nameOf: (userId: number) => Promise<string>;
   background: (work: () => Promise<void>) => void;
+  /** Told after every stored change of a departure, so that its card is drawn again. Never rejects. */
+  changed?: (id: string) => void;
   clock: Clock;
   logger: Logger;
 }
@@ -94,8 +96,8 @@ export class Leaving {
     return right === 'allowed' ? { outcome: 'allowed', places: held, elsewhere: await this.elsewhere(userId, country, positions) } : { outcome: right };
   }
 
-  /** Ends the positions of the person in the country at once, and everything else step by step after it. */
-  async leave(actor: number, userId: number, country: PositionCountry): Promise<LeavingStarted> {
+  /** Ends the positions of the person in the country at once, and everything else step by step after it. `id`: the card it was pressed on, so that a stop right after it still knows what the press began. */
+  async leave(actor: number, userId: number, country: PositionCountry, id: string = randomUUID()): Promise<LeavingStarted> {
     const { rights, positions, clock, logger } = this.deps;
     const asked = await rights.ask(actor);
     const started = await positions.locked('all', async (writes): Promise<LeavingStarted> => {
@@ -106,7 +108,6 @@ export class Leaving {
       const at = clock();
       if (latest !== null && underWay(latest)) await writes.departures.change(latest.id, { state: latest.state === 'returning' ? 'returned' : 'left', stopped: null }, at);
       for (const position of held) await writes.change(position.id, { state: 'ended', endedBy: actor, endedAt: at, endedWhy: 'removed' });
-      const id = randomUUID();
       const steps: Departure['steps'] = { position: { state: 'done', positions: held.map((position) => position.id) } };
       await writes.departures.add({ id, userId, country, startedBy: actor, actor, state: 'leaving', stopped: null, steps, backSteps: {}, createdAt: at, changedAt: at, backBy: null, backAt: null });
       // From here on it could be deleted, as that of anybody whose last position ended.
@@ -189,7 +190,10 @@ export class Leaving {
     if (departure === null) return;
     await this.runs.run(String(departure.userId), async () => {
       let more = true;
-      while (more) more = await this.goOn(id);
+      while (more) {
+        more = await this.goOn(id);
+        this.deps.changed?.(id);
+      }
     });
   }
 
