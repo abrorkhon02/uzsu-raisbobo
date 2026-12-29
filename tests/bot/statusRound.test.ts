@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { LinearIssue, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
@@ -153,7 +154,7 @@ describe('forum topic names', () => {
 /** A confirmed executive position in Germany, stored as a decision or the start would leave it. */
 async function executiveOf(target: Harness, userId: number, team: PositionTeam, source: PositionSource): Promise<void> {
   const undecided = { claimedBy: null, claimedAt: null, decidedBy: null, since: null, endedBy: null, endedAt: null, endedWhy: null, adjusts: null, title: null };
-  const position: Position = { ...undecided, id: `position-${userId}`, userId, country: 'DE', team, rank: 'executive', state: 'confirmed', source, decidedAt: target.now.value };
+  const position: Position = { ...undecided, id: randomUUID(), userId, country: 'DE', team, rank: 'executive', state: 'confirmed', source, decidedAt: target.now.value };
   await target.app.positions.locked([userId], (positions) => positions.add(position));
 }
 
