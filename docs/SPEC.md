@@ -4941,6 +4941,32 @@ open. Only the owner of the message may press. When Linear does not answer, the
 message stays and the press says so; after a press that already took effect, the
 line of that press stays with `Next`. Two presses of one button carry it out once.
 
+### Reminders somebody asks for
+
+Only with `REMINDERS_MODE=all`, in a private chat with Rais or in the app. A
+person asks Rais to remind somebody, or themselves, of a Linear task: in words
+(`remind_about_task`, a card with `Do it`) or with `Remind` in the menu of a task
+in the app (`Now`, `Tomorrow 9:00` or a chosen time).
+
+- Who: oneself always; others by the one rank rule of questions, downwards and
+  same level, in the own country; an officer only on tasks of their own teams.
+- At most one reminder a day per task and person, every kind counted. An asked
+  reminder that waits for today makes the daily run leave that task out. A person
+  gets at most 5 asked reminders a day; the next free day is named.
+- Time: now, or a date and time on the asker's clock (Berlin or London), at most
+  60 days ahead. It goes out from 8:00 to 21:00 of the receiver's country,
+  otherwise at the next 8:00, which the card says.
+- Refused at once, with no card: nobody assigned, never started Rais, task done
+  or cancelled, reminders paused, stopped or put off by the person.
+- A task for several people reminds everybody of their own part, or those named.
+- Right before sending, the task, the assignee and both rights are read again. A
+  reminder that may no longer go is dropped and the asker is told in one line. A
+  send with no known end counts as sent and is never repeated.
+- The message has the buttons of the daily reminder. The asker's card then says
+  `Reminded`. A waiting reminder is taken back from its card, in words or in the
+  menu of the task.
+- Rows are kept 30 days.
+
 ### New-task notices
 
 Every 5 minutes, per person: the first poll records the person's current tasks

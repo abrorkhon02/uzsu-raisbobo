@@ -25,7 +25,7 @@ const partsLine = (verb, names) => `Couldn’t ${verb} the part of ${names.join(
  * false where the person has moved on. `returned(id)` puts the focus on the row of a task that is back, and `instead(id)`
  * gives the row that stands where that one did.
  */
-export function taskActions({ api, webApp, toast, say, ask, me, changed, reread, leaving, edit, remove, deleted, askAgain, redraw, returned, instead }) {
+export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, reread, leaving, edit, remove, deleted, askAgain, redraw, returned, instead }) {
   const engine = taskChanges({ api, changed, told });
   /** The choices last read of each task, the number of the last read, and whether it is under way or was `limited`. */
   const read = new Map();
@@ -134,6 +134,20 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     );
   };
 
+  /** Asks Rais to remind whoever a task of others is for, or takes that back. Nothing shows before the answer. */
+  async function remind(id, picked) {
+    const takingBack = picked === 'takeback';
+    const reply = takingBack
+      ? await api.routine('task_unremind', { id })
+      : await api.routine('task_remind', { id, when: picked, key: uuid() });
+    const { state, line } = reply.status === 200 ? (reply.body ?? {}) : {};
+    if (state === 'ok') toast.tell(line, { done: true });
+    else if (state === 'not') toast.tell(line);
+    else if (reply.status === 429) toast.tell(LIMIT_LINE);
+    else toast.tell(takingBack ? 'Couldn’t take the reminder back' : reply.status === 200 ? 'Couldn’t confirm the reminder' : 'Couldn’t set the reminder');
+    reread(id);
+  }
+
   /** Reads what may be chosen for a task; what was read before is shown meanwhile. */
   function load(id, { again = false } = {}) {
     const entry = read.get(id) ?? { turn: 0, data: null };
@@ -192,6 +206,7 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     const merged = () => mergedTask(data(), engine.overrides(id, data().mark), today());
     const value = (kind) => {
       const task = data();
+      if (kind === 'remind') return task.remindWaiting === true;
       const over = engine.overrides(id, task.mark);
       const known = ready();
       if (kind === 'due') return merged().due;
@@ -215,7 +230,11 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
       choices,
       load: (options) => load(id, options),
       late: (due) => due !== null && due < today() && !isClosed(value('state').key),
+      /** Whether the menu offers a reminder, and whether one of the person's own waits. */
+      reminds: () => data().mayRemind === true || data().remindWaiting === true,
+      mayRemind: () => data().mayRemind === true,
       pick: (kind, picked, keyboard) => {
+        if (kind === 'remind') return void remind(id, picked);
         const known = ready();
         const from = value(kind);
         const next =

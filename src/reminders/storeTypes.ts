@@ -52,6 +52,9 @@ export interface ReminderStore {
   /** The newest delivered reminder to a person about an issue, or null. */
   findLatestReminder(personId: string, issueId: string): Promise<ReminderRecord | null>;
 
+  /** Whether a reminder about this issue went to this person on this Berlin day, of any kind; one whose delivery is not known counts. */
+  remindedOn(personId: string, issueId: string, day: IsoDate): Promise<boolean>;
+
   /** Records a message just posted in a topic; it starts live. */
   recordHonk(honk: Omit<HonkRecord, 'state' | 'removeAfter'>): Promise<void>;
   /** The live honks about one task for one person. */

@@ -1,12 +1,14 @@
 import type { Api } from 'grammy';
 import { Composer } from 'grammy';
-import type { AccessStatus } from '../access';
+import type { Access, AccessStatus } from '../access';
 import type { AccessRegister } from '../accessRegister';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import { ConfigError, type Env } from '../config';
 import type { LinearClient } from '../linear/types';
 import type { DetailsService } from '../details/service';
+import type { OfficerScopes } from '../linear/officerScope';
+import { Nudges } from '../nudges/service';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { Store } from '../store/types';
@@ -81,6 +83,10 @@ export interface RemindersDeps extends RemindersOptions {
    * failure, which is tried again.
    */
   execGate?: ExecGate;
+  /** Who may remind whom; absent, nobody asks Rais for a reminder of a task. */
+  access?: Access;
+  /** The Linear teams of officers, for their asked reminders. */
+  officers?: OfficerScopes;
 }
 
 /** The Goose takeover: reminder run, new-task notices, boards, honks, buttons and commands. */
@@ -91,6 +97,8 @@ export interface Reminders {
   service: ReminderService;
   boards: BoardService;
   newTasks: NewTaskService;
+  /** The reminders of tasks people ask for; null outside `all` mode. */
+  nudges: Nudges | null;
   /** Removes the group messages that are handled, replaced or closed. */
   honks: HonkService;
   /** The tasks for several people, told of a change made through the bot so that their parts and post follow at once. */
@@ -149,6 +157,14 @@ export function createReminders(deps: RemindersDeps): Reminders {
     briefHour: deps.briefHour ?? 0,
     mayUse,
   });
+  const nudges =
+    mode === 'all' && deps.access !== undefined
+      ? new Nudges({
+          ...shared, users, access: deps.access, officers: deps.officers, api, posts, clock, mayUse,
+          exclusive: (work) => service.exclusive(work),
+        })
+      : null;
+  if (nudges !== null) served.use(nudges.composer());
   const newTasks = new NewTaskService({
     ...shared, posts, api, clock, departments, groupChatId, ...gate,
     users,
@@ -179,6 +195,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
     composer,
     service,
     boards,
+    nudges,
     newTasks,
     honks,
     shared: sharedTasks,

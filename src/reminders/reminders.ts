@@ -242,6 +242,11 @@ export class ReminderService {
     return this.chain.then(() => undefined);
   }
 
+  /** Runs work between two runs, on their queue: what else reminds somebody does it here, so that no two send at once. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    return this.serial(work);
+  }
+
   private serial<T>(work: () => Promise<T>): Promise<T> {
     const result = this.chain.then(work, work);
     this.chain = result.catch(() => undefined);
@@ -454,6 +459,14 @@ export class ReminderService {
       // Done, closed, muted or reassigned since, or reminded today anyway: the snooze is over.
       if (issue && isOpen(issue, doneStateName) && !muted.has(issueId) && !taken.has(issueId)) tasks.push({ issue, kind: 'SNOOZE' });
       else await store.deleteSnooze(person.id, issueId);
+    }
+    // A task somebody asked a reminder of for today is left to that one: at most one a day.
+    const asked = await store.nudges.heldIssues(entry.telegramId, today);
+    for (let index = tasks.length - 1; index >= 0; index -= 1) {
+      const { issue, kind } = tasks[index]!;
+      if (!asked.has(issue.id)) continue;
+      if (kind === 'SNOOZE') await store.deleteSnooze(person.id, issue.id);
+      tasks.splice(index, 1);
     }
     if (tasks.length === 0) return;
     if (tasks.some(({ issue }) => lacksDepartment(departments, issue))) summary.unplaced += 1;

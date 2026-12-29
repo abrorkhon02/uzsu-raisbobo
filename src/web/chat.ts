@@ -324,6 +324,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     task_delete: taskWrites(),
     task_teams: perPerson(SETTINGS_LIMIT),
     task_create: taskWrites(),
+    task_remind: taskWrites(),
+    task_unremind: taskWrites(),
   };
   const mayPage = {
     pages: perPerson(PAGE_LIMIT, PAGE_WINDOW_MS),

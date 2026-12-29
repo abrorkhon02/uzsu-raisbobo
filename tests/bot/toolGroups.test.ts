@@ -52,7 +52,7 @@ describe('tools in groups', () => {
       {
         type: 'tool_result',
         tool_use_id: 'toolu_words_reminders',
-        content: [{ type: 'tool_reference', tool_name: 'set_reminder' }, { type: 'tool_reference', tool_name: 'list_reminders' }, { type: 'tool_reference', tool_name: 'cancel_reminder' }],
+        content: [{ type: 'tool_reference', tool_name: 'set_reminder' }, { type: 'tool_reference', tool_name: 'list_reminders' }, { type: 'tool_reference', tool_name: 'cancel_reminder' }, { type: 'tool_reference', tool_name: 'remind_about_task' }],
       },
     ]);
     expect(rulesIn(0)).toHaveLength(1);
@@ -221,6 +221,7 @@ describe('tools in groups', () => {
       { type: 'tool_reference', tool_name: 'set_reminder' },
       { type: 'tool_reference', tool_name: 'list_reminders' },
       { type: 'tool_reference', tool_name: 'cancel_reminder' },
+      { type: 'tool_reference', tool_name: 'remind_about_task' },
     ]);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['In the cellar.', 'When?']);
   });

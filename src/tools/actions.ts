@@ -17,6 +17,7 @@ import { lineAddresses, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
+import { nudgeCopy } from '../nudges/words';
 import { MAX_QUESTION_CHARS, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_FILES, MAX_QUESTION_PEOPLE } from '../questions/rules';
 import { addressName } from '../reminders/issues';
 import type { People } from '../people';
@@ -407,6 +408,21 @@ export const payloadSchema = z.discriminatedUnion('kind', [
         ]),
       )
       .optional(),
+  }),
+  z.object({
+    kind: z.literal('remind_task'),
+    askerName: z.string(),
+    issueId: z.string().min(1),
+    identifier: z.string(),
+    title: z.string(),
+    url: z.string(),
+    userIds: z.array(z.number().int().positive()).min(1).max(100),
+    /** The asked time; null is now. */
+    at: z.string().nullable(),
+    /** That time in words. */
+    when: z.string(),
+    line: z.string().min(1),
+    notes: z.array(z.string()).optional(),
   }),
   /** Deletes a question of the asker with its answers; `text` is what was asked, to know it by. */
   z.object({ kind: z.literal('withdraw_question'), askerName: z.string(), questionId: z.uuid(), text: z.string().min(1).max(MAX_QUESTION_CHARS) }),
@@ -1162,6 +1178,8 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
         detail: escapeHtml(questionFacts(payload).map(({ label, value }) => (label === 'To' ? `To ${value}` : `${label}: ${value}`)).join('\n')),
         block: (payload.leftOut ?? []).length === 0 ? null : escapeHtml((payload.leftOut ?? []).map(questionLeftOut).join('\n')),
       };
+    case 'remind_task':
+      return { header: nudgeCopy.header, issue: escapeHtml(singleLine(payload.line)), detail: null, block: (payload.notes ?? []).length === 0 ? null : escapeHtml((payload.notes ?? []).join('\n')) };
     case 'withdraw_question':
       return { header: withdrawCard.header, issue: escapeHtml(textBlock(payload.text)), detail: escapeHtml(withdrawCard.note), block: null };
     case 'invite_person':
@@ -1274,6 +1292,7 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'close_poll':
     case 'pin_message':
     case 'unpin_message':
+    case 'remind_task':
     case 'ask_people':
     case 'withdraw_question':
     case 'invite_person':
@@ -1450,6 +1469,8 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'invite_person':
     case 'change_invite':
       return payload;
+    case 'remind_task':
+      return { ...payload, title: ruled(payload.title), line: ruled(payload.line), ...(payload.notes === undefined ? {} : { notes: payload.notes.map(ruled) }) };
     default:
       return { ...payload, title: ruled(payload.title) };
   }
@@ -1612,6 +1633,8 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
     }
     case 'ask_people':
       return { what: questionCopy.label, title: singleLine(payload.text), facts: [...questionFacts(payload), ...(payload.leftOut ?? []).flatMap((one) => fact('Left out', questionLeftOut(one)))] };
+    case 'remind_task':
+      return { what: nudgeCopy.header, title: singleLine(payload.line), facts: (payload.notes ?? []).flatMap((note) => fact('Note', note)) };
     case 'withdraw_question':
       return { what: withdrawCard.what, title: singleLine(payload.text), facts: [] };
     case 'invite_person':
@@ -1734,6 +1757,8 @@ function resultTarget(payload: ActionPayload): string {
     case 'ask_people':
     case 'withdraw_question':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'remind_task':
+      return escapeHtml(shown(payload.line, MAX_TITLE_ON_CARD));
     case 'invite_person':
     case 'change_invite':
       return escapeHtml(shown(payload.firstName, MAX_TITLE_ON_CARD));
@@ -1839,6 +1864,8 @@ export function cardResultText(
       return routineStatus.done(resultTarget(payload), shortTimes(payload.days, payload.minuteOfDay), routineNext(payload));
     case 'ask_people':
       return questionStatus.done(payload.people.length);
+    case 'remind_task':
+      return `${escapeHtml(singleLine(payload.line))}\n\n${note === 'nudge_sent' ? `✅ ${nudgeCopy.reminded}` : nudgeCopy.set(payload.when)}`;
     case 'withdraw_question':
       return questionStatus.withdraw.done;
     case 'invite_person':
@@ -2034,6 +2061,10 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
       ? actionSentence(payload, state, outcome, note, targets)
       : payload.kind === 'ask_people'
         ? questionStatus.done(payload.people.length)
+        : payload.kind === 'remind_task'
+        ? note === 'nudge_sent'
+          ? nudgeCopy.reminded
+          : nudgeCopy.set(payload.when)
         : placed
           ? placeSentence(payload, placeResults(targets))
           : null;
@@ -2119,6 +2150,9 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
       return routineCardStatus(payload, state, isRoutineNote(note) ? note : undefined);
     case 'ask_people':
       return questionCardStatus(payload.people.length, state, isQuestionNote(note) ? note : undefined);
+    case 'remind_task':
+      if (state === 'done') return `${escapeHtml(singleLine(payload.line))}\n\n${note === 'nudge_sent' ? `✅ ${nudgeCopy.reminded}` : nudgeCopy.set(payload.when)}`;
+      return state === 'failed' ? `⚠️ ${nudgeCopy.notSet}` : cardStatus[state];
     case 'withdraw_question':
       return withdrawCardStatus(state, isQuestionNote(note) ? note : undefined);
     case 'invite_person':
@@ -2251,11 +2285,14 @@ function invitePlaceResult(place: InvitePayload, { outcome, reason, note, target
   return sentence(`${place.userId === null ? 'Invited' : 'Added'}${to === '' ? '' : ` to ${to}`}`);
 }
 
-export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote | QuestionNote | InviteLinkNote;
+export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote | QuestionNote | InviteLinkNote | NudgeNote;
 
 /** Why a press on the card of an invite by link made nothing. */
 export type InviteLinkNote = keyof typeof inviteCard.rejected;
 const isInviteLinkNote = (note: CardNote | undefined): note is InviteLinkNote => note !== undefined && Object.hasOwn(inviteCard.rejected, note);
+
+/** Whether an asked reminder went out at the press or waits for its time. */
+export type NudgeNote = 'nudge_sent' | 'nudge_waiting';
 
 /** Why a press on a question card sent nothing. */
 export type QuestionNote = keyof typeof questionStatus.rejected;
@@ -2606,6 +2643,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'ask_people':
     case 'withdraw_question':
       throw new Error('a question is stored by the action service, never through Linear');
+    case 'remind_task':
+      throw new Error('a reminder of a task is stored by the action service, never through Linear');
     case 'send_idea':
       throw new Error('an idea is stored by the action service, never through Linear');
     case 'meeting_create':

@@ -97,6 +97,8 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`new-question:${plain(payload.text)}`, payload.people.map(({ userId }) => String(userId)), true);
     case 'withdraw_question':
       return one(`withdraw-question:${payload.questionId}`);
+    case 'remind_task':
+      return one(`remind:${payload.issueId}`, payload.userIds.map(String), true);
     case 'invite_person':
       return one(`new-position-invite:${plain(payload.firstName)}`, [], true);
     case 'change_invite':
@@ -200,6 +202,8 @@ function subjectsOf(payload: ActionPayload): string[] {
     case 'ask_people':
     case 'withdraw_question':
       return [payload.text];
+    case 'remind_task':
+      return [payload.title];
     case 'notion_remove_text':
       return payload.blocks.map((block) => block.text);
     case 'notion_change_text':
@@ -378,6 +382,7 @@ function thingOf(step: Step): string | null {
     case 'create_poll':
     case 'chat_reminder':
     case 'ask_people':
+    case 'remind_task':
     case 'withdraw_question':
     case 'send_idea':
     case 'meeting_create':

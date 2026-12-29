@@ -1,3 +1,4 @@
+import type { Nudges } from '../nudges/service';
 import { higherRank, MembershipUnknown, rankReaches, TIER_RANK, type Tier } from '../access';
 import type { QuestionMention } from '../questions/sender';
 import { endTurn, isFixedLine, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
@@ -70,6 +71,8 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   briefHour?: number;
   /** What finds a person's open Linear tasks, for the Settings page. */
   tasks: TaskReads;
+  /** The reminders of tasks, for the app; null while reminders are off. */
+  nudges?: () => Nudges | null;
   /** `ActionService.createRights`. */
   createRights: ActionService['createRights'];
   /** Told of a task changed in the app, so that a task for several people follows at once. Never rejects. */

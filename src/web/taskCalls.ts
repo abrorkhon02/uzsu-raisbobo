@@ -10,6 +10,8 @@ import { logError, type Logger } from '../logger';
 import { workspaceOf } from '../reminders/departments';
 import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks, snapshotOf } from '../reminders/issues';
 import { personByTelegramId } from '../reminders/directory';
+import { parseWhen } from '../nudges/rules';
+import { nudgeCopy, when } from '../nudges/words';
 import { askedTask, ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
 import { partHolders, shownPeople, withoutMainTasks } from '../reminders/sharedTasks';
 import type { AnswerRank } from '../store/types';
@@ -18,12 +20,12 @@ import { isRequestLineOnly } from '../tools/actions';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 
-export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment', 'task_choices', 'task_change', 'task_undo', 'task_delete', 'task_teams', 'task_create'] as const;
+export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment', 'task_choices', 'task_change', 'task_undo', 'task_delete', 'task_teams', 'task_create', 'task_remind', 'task_unremind'] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 export const isTaskAction = (action: string): action is TaskAction => (TASK_ACTIONS as readonly string[]).includes(action);
 export type TaskCall = (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>;
 /** The calls of the list, of one task's page, its state and a comment on it; the others are in `taskEdits.ts`. */
-type ReadAction = 'tasks' | 'task' | 'task_state' | 'task_comment';
+type ReadAction = 'tasks' | 'task' | 'task_state' | 'task_comment' | 'task_remind' | 'task_unremind';
 
 /** Most comments one task shows. */
 const COMMENTS_SHOWN_MAX = 50;
@@ -209,7 +211,7 @@ export function failure(logger: Logger, error: unknown): ChatOutcome {
 }
 
 export interface TaskCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'officers'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'officers' | 'nudges'>;
   /** Counts one call of this kind by this person; false over the limit. */
   mayCall: (action: TaskAction, userId: number) => boolean;
   /** Told of a status that was moved here, so that no held undo brings an older one back. */
@@ -249,6 +251,12 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
   const commentsOf = async (issueId: string) =>
     shownComments(await linear.listComments(issueId, COMMENTS_SHOWN_MAX)).map((comment) => ({ ...comment, text: truncate(comment.text, TASK_TEXT_MAX) }));
 
+  /** Whether the menu of a task of others offers a reminder, and whether one waits; nothing where neither is so. */
+  const reminding = async (userId: number, issue: LinearIssue): Promise<{ mayRemind?: true; remindWaiting?: true }> => {
+    const offer = await answer.nudges?.()?.offer(userId, issue);
+    return { ...(offer?.may ? { mayRemind: true as const } : {}), ...(offer !== undefined && offer.waiting.length > 0 ? { remindWaiting: true as const } : {}) };
+  };
+
   /** The page of the main task for whoever asked for it: to read, and to delete with the right an own task takes. */
   const askedPage = async (userId: number, rank: AnswerRank, id: string): Promise<ChatOutcome> => {
     const issue = await askedTask(answer, userId, rank, id);
@@ -272,6 +280,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           stateId: issue.state.id,
           ...((await deletesTask(access, userId, rank, issue.id)) ? { mayDelete: true } : {}),
           comments,
+          ...(await reminding(userId, issue)),
         },
       },
     };
@@ -387,6 +396,49 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           await answer.taskChanged?.(found.issue.parentId ?? found.issue.id);
           logger.info({ event: 'task_state_set' }, 'task state set');
           return { kind: 'ok', body: { state: 'ok' } };
+        } catch (error) {
+          return failure(logger, error);
+        }
+      }),
+
+    /** Reminds whoever a task is for: `now`, `tomorrow` or a time on the person's clock. A repeat under the same key sets nothing more. */
+    task_remind: (userId, { id, when: asked, key }) =>
+      admitted(access, userId, async () => {
+        if (!mayCall('task_remind', userId)) return { kind: 'limited' };
+        if (!isTaskId(id)) return REFUSED;
+        if (typeof key !== 'string' || !isId(key) || typeof asked !== 'string') return { kind: 'bad_request' };
+        const nudges = answer.nudges?.() ?? null;
+        if (nudges === null) return REFUSED;
+        try {
+          const zone = await nudges.zone(userId);
+          const time = parseWhen(asked, zone, clock());
+          if (time === null) return { kind: 'bad_request' };
+          const made = await nudges.create(userId, { issueId: id, userIds: null, at: time.at }, key, null);
+          if ('refused' in made) return { kind: 'ok', body: { state: 'not', line: made.refused } };
+          const waiting = made.rows.find((row) => row.state === 'waiting');
+          const sent = made.rows.some((row) => row.state === 'sent');
+          if (waiting === undefined && !sent) return { kind: 'ok', body: { state: 'not', line: nudgeCopy.notSet } };
+          const line = waiting === undefined ? nudgeCopy.reminded : nudgeCopy.set(when(waiting.dueAt, clock(), zone));
+          return { kind: 'ok', body: { state: 'ok', line: [line, ...made.notes].join(' ') } };
+        } catch (error) {
+          return failure(logger, error);
+        }
+      }),
+
+    /** Takes back the person's own reminders that wait for this task or its parts. */
+    task_unremind: (userId, { id }) =>
+      admitted(access, userId, async () => {
+        if (!mayCall('task_unremind', userId)) return { kind: 'limited' };
+        if (!isTaskId(id)) return REFUSED;
+        const nudges = answer.nudges?.() ?? null;
+        if (nudges === null) return REFUSED;
+        try {
+          const issue = await linear.getIssue(id);
+          if (issue === null) return REFUSED;
+          const { waiting } = await nudges.offer(userId, issue);
+          let taken = 0;
+          for (const row of waiting) taken += (await nudges.takeBack(userId, { id: row.id })).length;
+          return { kind: 'ok', body: { state: 'ok', line: taken === 0 ? nudgeCopy.nothingToTakeBack : nudgeCopy.takenBack } };
         } catch (error) {
           return failure(logger, error);
         }

@@ -7,7 +7,7 @@ import { glyph, make } from './formSheet.js?v=e77db784ea3c';
 import { paintProgress } from './files.js?v=cfae48d0ae43';
 import { mount } from './markdown.js?v=d7fb17a88e45';
 import { cardFileTree, chosenFiles } from './questionFiles.js?v=e368cce8557e';
-import { taskSurface } from './taskSurface.js?v=14d0e8bd12ce';
+import { taskSurface } from './taskSurface.js?v=19b3f7910847';
 
 const MOST_FILES = 5;
 /** A card that is not drawn anew this long after its change was taken can be pressed again. */

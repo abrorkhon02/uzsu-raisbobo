@@ -42,6 +42,9 @@ import { partHolders, withoutMainTasks } from '../reminders/sharedTasks';
 import { dailyQuestions, type QuestionRole } from '../questions/rules';
 import type { QuestionFile, TurnQuestionFile } from '../questions/types';
 import type { QuestionSender } from '../questions/sender';
+import { parseWhen } from '../nudges/rules';
+import type { Nudges } from '../nudges/service';
+import type { Nudge } from '../nudges/types';
 import { changeQuestion, draftQuestion, listQuestions, QUESTION_UNCHECKED } from '../questions/tools';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { NamedPerson, People } from '../people';
@@ -423,6 +426,11 @@ export const QUESTION_PRIVATE_ONLY = 'Not proposed: a question is asked only in 
 const QUESTION_NOT_ASKED = 'Not proposed: only what the person asks in their own words is sent to people. Nothing was sent.';
 const QUESTION_NOT_FOR_THEM = 'Not proposed: only leadership, execs and officers ask people questions through Rais. Nothing was sent.';
 const QUESTION_FAILED = 'Not proposed: the question could not be prepared. Tell the person to try again later.';
+/** What the model hears back for remind_about_task; each says that there is no card. */
+const REMIND_PRIVATE_ONLY = 'Not proposed: a reminder of a task is asked for only in the private chat with Rais or in the app. Tell the person to ask there.';
+const REMIND_NOT_ASKED = 'Not proposed: nobody is reminded unless the person asks for it in their own words.';
+const REMIND_OFF = 'Not proposed: task reminders are not switched on. Tell the person plainly.';
+const REMIND_FAILED = 'Not proposed: the reminder could not be prepared. Tell the person to try again later.';
 /** What the model hears back for list_questions and change_question. */
 export const QUESTIONS_PRIVATE_ONLY = 'Not shown: questions and their answers are read and changed only in the private chat with Rais or in the app. Tell the person to ask there.';
 const QUESTIONS_FAILED = 'The questions could not be read or changed just now. Tell the person to try again later.';
@@ -438,7 +446,7 @@ const OWN_COUNTRY = 'Nobody can change the country of their own entry in the peo
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
 /** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'invite_person', 'change_invite', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'remind_about_task', 'change_question', 'invite_person', 'change_invite', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -844,6 +852,8 @@ export interface ToolRunnerOptions {
   groupCountry?: (chatId: number) => 'DE' | 'UK' | null;
   /** Who somebody is for a question, asked now; null when it could not be asked. Absent, nobody asks. */
   questionRole?: (userId: number) => Promise<QuestionRole | null>;
+  /** The reminders of tasks; null while reminders are off. */
+  nudges?: () => Nudges | null;
   /** How the question tools name people, and the send run after one of them changed a question. */
   questions?: Pick<QuestionSender, 'nameOf'>;
   questionsChanged?: () => void;
@@ -960,6 +970,7 @@ export class ToolRunner {
     if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
     if (name === 'ask_people') return inOwnPrivateChat(context) ? null : QUESTION_PRIVATE_ONLY;
+    if (name === 'remind_about_task') return inOwnPrivateChat(context) ? null : REMIND_PRIVATE_ONLY;
     if (name === 'list_positions') return inOwnPrivateChat(context) ? null : POSITIONS_PRIVATE_ONLY;
     if (name === 'invite_person' || name === 'change_invite') return inOwnPrivateChat(context) ? null : INVITE_LINK_PRIVATE_ONLY;
     if (name === 'list_questions' || name === 'change_question') return inOwnPrivateChat(context) ? null : QUESTIONS_PRIVATE_ONLY;
@@ -1041,6 +1052,7 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (ROUTINE_TOOL_NAMES.has(name)) return await this.routineTool({ name, input: parsed.data } as RoutineCall, context);
       if (name === 'ask_people') return await this.askPeople(parsed.data as ToolInput<'ask_people'>, context);
+      if (name === 'remind_about_task') return await this.remindAboutTask(parsed.data as ToolInput<'remind_about_task'>, context);
       if (name === 'list_positions') return await this.listPositions(parsed.data as ToolInput<'list_positions'>, context);
       if (name === 'invite_person') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'invite_person'> }, context, fileTurn);
       if (name === 'change_invite') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'change_invite'> }, context, fileTurn);
@@ -1089,6 +1101,7 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (ROUTINE_TOOL_NAMES.has(name)) return fail(ROUTINE_STORE_FAILED);
       if (name === 'ask_people') return fail(QUESTION_FAILED);
+      if (name === 'remind_about_task') return fail(REMIND_FAILED);
       if (name === 'list_positions') return fail(POSITIONS_FAILED);
       if (name === 'invite_person' || name === 'change_invite') return fail(INVITE_FAILED);
       if (name === 'list_questions' || name === 'change_question') return fail(QUESTIONS_FAILED);
@@ -2226,7 +2239,13 @@ export class ToolRunner {
         repeat: reminder.repeat,
         where: reminder.chatId === askerId ? 'private message to you' : 'this chat',
       }));
-      return ok({ notice: REMINDER_NOTICE, reminders: shown, total: reminders.length });
+      const tasks = await this.askedReminders(context);
+      return ok({
+        notice: REMINDER_NOTICE,
+        reminders: shown,
+        total: reminders.length,
+        ...(tasks.length === 0 ? {} : { task_reminders: tasks.map((row) => ({ id: row.id.slice(0, 8), who: row.name, task: `${row.identifier} ${row.title}`, due: berlinDateTime(row.dueAt) })) }),
+      });
     }
     if (name === 'cancel_reminder') {
       const wanted = (input as ToolInput<'cancel_reminder'>).reminder.toLowerCase();
@@ -2236,6 +2255,15 @@ export class ToolRunner {
         exact.length > 0
           ? exact
           : reminders.filter((reminder) => (wanted.length >= 4 && reminder.id.toLowerCase().startsWith(wanted)) || reminder.text.toLowerCase().includes(wanted));
+      const asked = (await this.askedReminders(context)).filter(
+        (row) => (wanted.length >= 4 && row.id.startsWith(wanted)) || `${row.identifier} ${row.title} ${row.name}`.toLowerCase().includes(wanted),
+      );
+      if (asked.length > 0 && matches.length === 0) {
+        if (asked.length > 1) throw new ToolInputError(`Several task reminders match: ${asked.slice(0, 5).map((row) => `${row.id.slice(0, 8)} "${row.name}: ${row.identifier}"`).join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
+        const row = asked[0]!;
+        if ((await this.options.nudges!()!.takeBack(askerId, { id: row.id })).length === 0) throw new ToolInputError('That reminder is no longer waiting. Nothing was canceled.');
+        return { ...ok({ status: 'canceled', who: row.name, task: row.identifier }), changed: `the reminder to ${row.name} about ${row.identifier} was taken back` };
+      }
       if (matches.length === 0) throw new ToolInputError('No active reminder this person may cancel matches. Call list_reminders to see them. Nothing was canceled.');
       if (matches.length > 1) {
         throw new ToolInputError(`Several reminders match: ${matches.slice(0, 5).map((reminder) => `${shortReminderId(reminder)} "${truncate(reminder.text, 40)}"`).join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
@@ -2463,6 +2491,65 @@ export class ToolRunner {
     );
     if (outcome.isError) return outcome;
     return ok({ ...(JSON.parse(outcome.content) as object), ...(files.length === 0 ? {} : { files: files.map(({ name }) => name) }), ...(leftOut.length === 0 ? {} : { left_out: leftOut.map(questionLeftOut) }) });
+  }
+
+  /** The reminders of tasks this person asked for that still wait; only in their own private chat. */
+  private async askedReminders(context: ToolContext): Promise<Nudge[]> {
+    if (!inOwnPrivateChat(context)) return [];
+    return (await this.options.nudges?.()?.listWaiting(askerOf(context))) ?? [];
+  }
+
+  /** remind_about_task: the card of a reminder of a task (`Nudges.draft`). Everything is asked again at the press. */
+  private async remindAboutTask(input: ToolInput<'remind_about_task'>, context: ToolContext): Promise<ToolOutcome> {
+    const { clock, officers, people, store, linear } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(REMIND_PRIVATE_ONLY);
+    if ((context.turn?.askerText ?? '').trim() === '') return fail(REMIND_NOT_ASKED);
+    const nudges = this.options.nudges?.() ?? null;
+    if (nudges === null) return fail(REMIND_OFF);
+    const askerId = askerOf(context);
+    // An officer finds a task only among the own teams, as in every other call.
+    let scope: OfficerScope | null = null;
+    if (context.tier === 'member') {
+      scope = (await officers?.forTelegram(askerId, { fresh: true })) ?? null;
+      if (scope === null) return fail(this.officerUnlinked());
+    }
+    const issue = await this.findIssue(input.task, scope);
+
+    let userIds: number[] | null = null;
+    if (input.people !== undefined) {
+      const finder = new AssigneeFinder({ store, people, linear });
+      userIds = [];
+      for (const wanted of input.people) {
+        const meant = await finder.meant(wanted);
+        if (!('person' in meant) || meant.person.telegramId === null) {
+          return { ...fail(`Not proposed: "${truncate(wanted, 60)}" is not one person Rais knows. Ask which person is meant; never guess.`), badCall: true };
+        }
+        userIds.push(meant.person.telegramId);
+      }
+    }
+    const zone = await nudges.zone(askerId);
+    const time = parseWhen(input.when ?? 'now', zone, clock());
+    if (time === null) return { ...fail('Not proposed: when must be "now" or a date and time such as 2027-01-02 10:00.'), badCall: true };
+    const draft = await nudges.draft(askerId, { issueId: issue.id, userIds, at: time.at });
+    if ('refused' in draft) return fail(`Not proposed: ${draft.refused}`);
+    const outcome = await this.post(
+      {
+        kind: 'remind_task',
+        askerName: context.tier === 'exec' ? context.asker.name : '',
+        issueId: issue.id,
+        identifier: draft.identifier,
+        title: draft.title,
+        url: draft.url,
+        userIds: draft.targets.map((target) => target.userId),
+        at: time.at === null ? null : time.at.toISOString(),
+        when: draft.at,
+        line: draft.line,
+        ...(draft.notes.length === 0 ? {} : { notes: draft.notes }),
+      },
+      context,
+    );
+    if (outcome.isError || draft.notes.length === 0) return outcome;
+    return ok({ ...(JSON.parse(outcome.content) as object), notes: draft.notes });
   }
 
   /** list_questions: the person's own questions with their answers, and those waiting for them. */

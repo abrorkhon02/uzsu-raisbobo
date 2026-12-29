@@ -14,7 +14,7 @@ import { linkOf, openLink } from './links.js?v=32f0c3e17614';
 import { mount, parseInline, readBlocks } from './markdown.js?v=d7fb17a88e45';
 import { outcomeOf } from './taskChanges.js?v=464574f6068e';
 import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
-import { chipNode, presentOf } from './taskSurface.js?v=14d0e8bd12ce';
+import { chipNode, presentOf } from './taskSurface.js?v=19b3f7910847';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -233,7 +233,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     title.textContent = titled();
     team.textContent = (task ?? row).team;
     const readOnly = task?.readOnly === true;
-    more.hidden = task === null || (readOnly && task.mayDelete !== true);
+    more.hidden = task === null || (readOnly && task.mayDelete !== true && task.mayRemind !== true && task.remindWaiting !== true);
     const top = body.scrollTop;
     const focused = [...body.querySelectorAll('.ta-chip')].indexOf(document.activeElement);
     const onPerson = body.querySelector('.tdpeople')?.contains(document.activeElement) === true;

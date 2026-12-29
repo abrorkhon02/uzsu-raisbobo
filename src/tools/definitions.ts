@@ -550,6 +550,11 @@ export const inputSchemas = {
     files: z.array(z.string().trim().min(1).max(200)).max(MAX_QUESTION_FILES * 2).optional(),
   }),
   list_questions: z.object({ question: z.uuid('question must be an id from list_questions').optional() }),
+  remind_about_task: z.object({
+    task: z.string({ error: 'task must be an issue identifier' }).trim().min(1, 'name the task').max(64),
+    people: z.array(z.string().trim().min(1).max(80)).min(1).max(20).optional(),
+    when: z.string().trim().min(1).max(20).optional(),
+  }),
   change_question: z.object({
     question: z.uuid('question must be an id from list_questions'),
     action: z.enum(['close', 'send_again', 'withdraw'], { error: 'action must be close, send_again or withdraw' }),
@@ -725,8 +730,8 @@ export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_
 /** The poll and pin write tools, exec tier only: each posts a card and acts in the chat on the press. */
 export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', 'close_poll', 'pin_message', 'unpin_message']);
 
-/** The tools of questions through Rais, for leadership, execs and officers in a private chat or the app. */
-export const QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['ask_people', 'list_questions', 'change_question']);
+/** The tools of questions and task reminders through Rais, for leadership, execs and officers in a private chat or the app. */
+export const QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['ask_people', 'list_questions', 'change_question', 'remind_about_task']);
 
 /** The reminder tools, both tiers. */
 export const REMINDER_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_reminder', 'list_reminders', 'cancel_reminder']);
@@ -759,6 +764,7 @@ const CARD_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'cancel_meeting',
   'ask_people',
   'change_question',
+  'remind_about_task',
   'propose_idea',
 ]);
 
@@ -858,7 +864,7 @@ export const STATUS_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['status
 export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS, ...STATUS_TOOL_NAMES]);
 
 /** The only tools an officer may run: the member tools plus the Linear tools of their own teams. */
-export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question']);
+export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question', 'remind_about_task']);
 
 /**
  * The only tools a follow-up on an answer page is offered and may run: reads answered from the bot's own store and
@@ -1612,6 +1618,15 @@ export const QUESTION_TOOLS: Anthropic.Tool[] = [
       required: ['question', 'action'],
     },
   },
+  {
+    name: 'remind_about_task',
+    description: 'Have Rais remind the person a task is assigned to, as a card the asker presses Do it on; "remind Timur of the poster tomorrow at 10", or the asker themselves of a task. Use it for a reminder about a Linear task, never set_reminder or ask_people. task is the issue identifier; look it up first when the person names the task in words. people is set only for a task for several people when not all of them are meant, the names as the asker gave them. when is "now" (the default) or the date and time the person means on their own clock as YYYY-MM-DD HH:MM, without converting time zones; a day without a time is 09:00. At most 60 days ahead. Rais sends between 8 and 21 of the receiver, at most one reminder of a task a day, and only downwards or on the same level. When it is refused, say why in the words of the result and offer what it names. Nothing is set before the press, so never say they were reminded, and write nothing about the card after calling. list_reminders shows what is waiting and cancel_reminder takes one back.',
+    input_schema: {
+      type: 'object',
+      properties: { task: { type: 'string' }, people: { type: 'array', items: { type: 'string' } }, when: { type: 'string', description: '"now" or YYYY-MM-DD HH:MM.' } },
+      required: ['task'],
+    },
+  },
 ];
 
 const POSITION_COUNTRY = { type: 'string', enum: [...POSITION_COUNTRIES] };
@@ -1732,12 +1747,12 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'list_reminders',
-    description: 'The active reminders the person may see: their own, and for leadership also those set in this chat. Each has a short id, text, Berlin time and repeat.',
+    description: 'The active reminders the person may see: their own, and for leadership also those set in this chat. Each has a short id, text, Berlin time and repeat. In a private chat task_reminders are the reminders of tasks they asked Rais to send that still wait.',
     input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'cancel_reminder',
-    description: 'Cancel an active reminder from list_reminders, by its short id or part of its text. A member cancels only their own; leadership also any reminder of this chat. Nothing is deleted from the chat.',
+    description: 'Cancel an active reminder from list_reminders, a waiting task reminder included, by its short id or part of its text. A member cancels only their own; leadership also any reminder of this chat. Nothing is deleted from the chat.',
     input_schema: {
       type: 'object',
       properties: { reminder: { type: 'string', maxLength: MAX_REMINDER_TEXT_CHARS, description: 'The short id, or part of the text.' } },

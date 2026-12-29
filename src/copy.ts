@@ -730,6 +730,7 @@ export function statusToolVerbs(tool: string): readonly string[] {
     case 'ask_people':
     case 'list_questions':
     case 'change_question':
+    case 'remind_about_task':
       return peopleVerbs;
     default:
       return tool.startsWith('notion_') ? notionVerbs : statusVerbs;
@@ -786,6 +787,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   ask_people: 'Prepare a question',
   list_questions: 'Read the questions and their answers',
   change_question: 'Change a question',
+  remind_about_task: 'Prepare a task reminder',
   propose_idea: 'Prepare a message for the developer',
   propose_feedback: 'Prepare the feedback card',
   set_reminder: 'Prepare a reminder',

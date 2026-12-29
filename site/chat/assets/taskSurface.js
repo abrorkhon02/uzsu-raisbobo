@@ -12,7 +12,7 @@ import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
 import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=100ac097b8ad';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
-export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team', people: 'People' };
+export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team', people: 'People', remind: 'Remind' };
 /** A list of people or labels has a search field from this many on. */
 const FIND_FROM = 8;
 /** What of the choices each kind lists. */
@@ -36,6 +36,7 @@ const face = (name) => make('span', { class: 'ta-av', 'aria-hidden': 'true' }, i
 export function presentOf(kind, subject) {
   const value = subject.value(kind);
   if (kind === 'state') return { words: value?.name ?? '', mark: () => tree(statusMark(value?.key ?? 'todo', 17)) };
+  if (kind === 'remind') return { words: value === true ? 'Set' : '', mark: () => glyph('clock', 17) };
   if (kind === 'priority') return { words: PRIORITY_NAMES[value], unset: value === 0, mark: () => tree(priorityMark(value)) };
   if (kind === 'due') return { words: value === null ? 'None' : dayOf(value), unset: value === null, late: subject.late?.(value) === true, mark: () => glyph('cal', 17) };
   if (kind === 'assignee') return { words: value === null ? 'Nobody' : value.me ? 'Me' : value.name, unset: value === null, mark: () => (value === null ? glyph('person', 17) : face(value.name)) };
@@ -145,6 +146,31 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     ];
   };
 
+  /** When to remind: at once, tomorrow morning or a time of one's own, which goes only by its button. */
+  const remindOptions = (subject) => {
+    const own = [];
+    if (subject.mayRemind()) {
+      // The field stands open, so that the time is read before it is set; a phone's wheels change it as they turn.
+      const field = make('input', { type: 'datetime-local', class: 'ta-date', 'aria-label': 'Pick a time' });
+      const row = make('label', { class: 'ta-daterow ta-timerow', 'data-due': '' }, span('ta-ico', glyph('cal', 19)), field);
+      const send = option('at', { mark: glyph('tick', 17), name: 'Set reminder' });
+      const take = () => {
+        if (field.value !== '') choose('remind', field.value);
+      };
+      field.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        take();
+      });
+      own.push(option('now', { mark: glyph('sun', 19), name: 'Now' }), option('tomorrow', { mark: glyph('clock', 19), name: 'Tomorrow 9:00' }), row, send);
+    }
+    if (subject.value('remind') === true) {
+      if (own.length > 0) own.push(separator());
+      own.push(option('takeback', { mark: glyph('declined', 19), name: 'Take back reminder' }));
+    }
+    return own;
+  };
+
   /** The options of a kind for what is searched. */
   const optionsOf = (kind, subject, query) => {
     if (kind === 'priority') {
@@ -152,6 +178,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       return [0, 1, 2, 3, 4].map((level) => option(level, { mark: tree(priorityMark(level, 17)), name: PRIORITY_NAMES[level], on: now === level }));
     }
     if (kind === 'due') return dueOptions(subject);
+    if (kind === 'remind') return remindOptions(subject);
     const choices = subject.choices();
     const words = plain(query.trim()).split(/\s+/);
     const found = (name) => words.every((word) => plain(name).includes(word));
@@ -263,7 +290,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
 
   // What cannot be taken for granted stands apart, behind a line of its own.
   const menuNodes = () => {
-    const facts = open.subject.readOnly?.() === true ? [] : [...KINDS.map(entry), separator()];
+    const facts = [...(open.subject.readOnly?.() === true ? [] : [...KINDS.map(entry), separator()]), ...(open.subject.reminds?.() === true ? [entry('remind')] : [])];
     return [...facts, ...open.subject.extras().flatMap((one, at) => (one.danger && facts.length + at > 0 ? [separator(), extra(one, at)] : [extra(one, at)]))];
   };
 
@@ -482,6 +509,11 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const at = button.closest('.ta-sub')?.dataset.kind ?? (open.mode === 'sheet' ? open.view : open.sub);
     // The date is picked in its own field.
     if (at === 'due' && value === 'pick') return;
+    if (at === 'remind' && value === 'at') {
+      const field = button.closest('.ta-opts').querySelector('.ta-date');
+      if (field.value !== '') choose('remind', field.value, event.detail === 0);
+      return;
+    }
     choose(at, at === 'priority' ? Number(value) : value === 'none' ? null : value, event.detail === 0);
   };
 

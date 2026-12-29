@@ -374,6 +374,7 @@ export function createApp(options: AppOptions): App {
     // Built further down, and asked only at a press.
     invites: { make: (userId, wish) => inviteDesk.make(userId, wish), share: (userId, id) => inviteDesk.share(userId, id), withdraw: (userId, id) => inviteDesk.withdraw(userId, id), shareOf: (place, code) => invites.shareOf(place, code) },
     questionStored: () => background(() => questions.tick()),
+    nudges: () => reminders?.nudges ?? null,
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
     store: options.store,
     linear: options.linear,
@@ -441,6 +442,7 @@ export function createApp(options: AppOptions): App {
     questionRole: (userId) => questionRole(access, userId),
     questions,
     questionsChanged: () => background(() => questions.tick()),
+    nudges: () => reminders?.nudges ?? null,
     ...(feedback === null ? {} : { feedback: feedback.chat }),
     ...(briefFacts === null ? {} : { brief: briefFacts }),
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
@@ -623,6 +625,8 @@ export function createApp(options: AppOptions): App {
         logger,
         clock,
         api: bot.api,
+        access,
+        officers,
         ...options.reminders,
         groupChatId: options.groupChatId,
         briefRecipients: register.brief,
@@ -801,6 +805,7 @@ export function createApp(options: AppOptions): App {
         calendar?.sweep(),
         meetings?.sweep(),
         questions.purge(),
+        reminders?.nudges?.purge(),
       ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
@@ -825,10 +830,11 @@ export function createApp(options: AppOptions): App {
     const interrupted = await actions.interruptStranded(clock());
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
     await questions.recover();
+    await reminders?.nudges?.recover();
   };
 
   return {
     bot, register, positions, positionDesk, positionService, inviteDesk, invites, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, nudges: () => reminders?.nudges ?? null, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

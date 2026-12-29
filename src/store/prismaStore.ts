@@ -16,6 +16,7 @@ import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
 import { noteLink, undoLink } from '../positions/prismaUnlink';
 import type { Place } from '../positions/types';
 import { PrismaPictureStore } from '../pictures/prismaPictureStore';
+import { PrismaNudgeStore } from '../nudges/prismaNudgeStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
@@ -280,6 +281,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly skills: PrismaSkillStore;
   readonly routines: PrismaRoutineStore;
   readonly questions: PrismaQuestionStore;
+  readonly nudges: PrismaNudgeStore;
   readonly positions: PrismaPositionStore;
   readonly positionRequests: PrismaPositionRequestStore;
   readonly positionInvites: PrismaPositionInviteStore;
@@ -291,6 +293,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.skills = new PrismaSkillStore(prisma);
     this.routines = new PrismaRoutineStore(prisma);
     this.questions = new PrismaQuestionStore(prisma);
+    this.nudges = new PrismaNudgeStore(prisma);
     this.positions = new PrismaPositionStore(prisma);
     this.positionRequests = new PrismaPositionRequestStore(prisma);
     this.positionInvites = new PrismaPositionInviteStore(prisma);

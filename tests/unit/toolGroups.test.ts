@@ -25,7 +25,7 @@ describe('where every tool stands', () => {
       linear_changes: ['linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue'],
       status: ['status_round', 'status_round_report'],
       meetings: ['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting'],
-      reminders: ['set_reminder', 'list_reminders', 'cancel_reminder'],
+      reminders: ['set_reminder', 'list_reminders', 'cancel_reminder', 'remind_about_task'],
       routines: ['set_routine', 'list_routines', 'stop_routine'],
       polls: ['mention_people', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message'],
       notion_edit: ['notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property'],
@@ -91,7 +91,7 @@ describe('the cached part of a request', () => {
 describe('the rules of a group', () => {
   it('come beside the references, never inside the tool result', () => {
     const loaded = new TurnGroups(EVERYTHING, groupRules('exec', { notion: true })).load(call('reminders'));
-    expect(loaded.result.content).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder'].map((name) => ({ type: 'tool_reference', tool_name: name })));
+    expect(loaded.result.content).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder', 'remind_about_task'].map((name) => ({ type: 'tool_reference', tool_name: name })));
     expect(loaded.rules).toHaveLength(1);
     expect(loaded.rules[0]).toContain('Reminders: set_reminder with target "me" sends a private message');
   });

@@ -10,6 +10,8 @@ import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, refusedByLinear, type Authorize, type LinearClient, type LinearIssue } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
+import type { Nudges } from '../nudges/service';
+import { takeBackKeyboard } from '../nudges/words';
 import { questionRole } from '../questions/roles';
 import { dailyQuestions, mayAsk } from '../questions/rules';
 import type { QuestionFile } from '../questions/types';
@@ -164,6 +166,9 @@ class QuestionRejection extends Error {
     super(`question card rejected: ${note}`);
   }
 }
+
+/** A reminder card the press sets nothing for; the asker is sent the reason. */
+class NudgeRejection extends Error {}
 
 /** A card of an invite by link the press makes nothing for, with the reason its card shows. */
 class InviteLinkRejection extends Error {
@@ -594,6 +599,8 @@ export interface ActionServiceOptions {
   invites?: Pick<InviteDesk, 'make' | 'share' | 'withdraw'> & Pick<InviteService, 'shareOf'>;
   /** Told that a press stored a question, so that it is sent at once. */
   questionStored?: () => void;
+  /** The reminders of tasks; null while reminders are off. Read at the press, as they are built later. */
+  nudges?: () => Nudges | null;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
   withdrawQuestion?: (questionId: string, askerId: number) => Promise<boolean>;
 }
@@ -738,7 +745,7 @@ export class ActionService {
     lookups.failed = false;
     const access = this.options.access.watched(lookups);
     // A question is asked and sent in the private chat alone.
-    const question = kind === 'ask_people' || kind === 'withdraw_question';
+    const question = kind === 'ask_people' || kind === 'withdraw_question' || kind === 'remind_task';
     if (question && chatId <= 0) return null;
     if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
     if (question) return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
@@ -753,7 +760,7 @@ export class ActionService {
     if (tier === 'exec') return 'exec';
     if (MEETING_KINDS.includes(kind)) return this.options.meetings === undefined ? null : 'member';
     if (IDEA_KINDS.includes(kind)) return 'member';
-    if (kind === 'ask_people' || kind === 'withdraw_question') return tier === 'officer' ? 'officer' : null;
+    if (kind === 'ask_people' || kind === 'withdraw_question' || kind === 'remind_task') return tier === 'officer' ? 'officer' : null;
     return tier === 'officer' && this.options.officers !== undefined && OFFICER_CHANGE_KINDS.includes(kind) ? 'officer' : null;
   }
 
@@ -1539,7 +1546,7 @@ export class ActionService {
           note = error.note;
           if (error.targets !== undefined) targets = error.targets;
         } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof QuestionRejection || error instanceof InviteLinkRejection) note = error.note;
-        else logError(logger, error, 'action_failed');
+        else if (!(error instanceof NudgeRejection)) logError(logger, error, 'action_failed');
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
       if (lapsed) {
@@ -1581,6 +1588,7 @@ export class ActionService {
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (payload.kind === 'ask_people') return this.storeQuestion(row, payload);
+    if (payload.kind === 'remind_task') return this.setNudges(row, payload);
     if (isInviteCard(payload)) return this.runInviteLink(row, payload);
     if (payload.kind === 'withdraw_question') {
       // The store takes it from its asker alone.
@@ -1792,6 +1800,21 @@ export class ActionService {
     logger.info({ event: 'question_stored', id: row.id, count: payload.people.length }, 'question stored');
     this.options.questionStored?.();
     return { identifier: null };
+  }
+
+  /**
+   * Sets the reminders of a card, under its id, with everything asked again. What is due goes at once. Whatever cannot
+   * be set now is told to the asker in a line of its own.
+   */
+  private async setNudges(row: PendingAction, payload: Extract<ActionPayload, { kind: 'remind_task' }>): Promise<ExecutionResult> {
+    const nudges = this.options.nudges?.();
+    if (nudges == null || row.chatId !== row.telegramUserId) throw new NudgeRejection();
+    const { api, logger } = this.options;
+    const made = await nudges.create(row.telegramUserId, { issueId: payload.issueId, userIds: payload.userIds, at: payload.at === null ? null : new Date(payload.at) }, row.id, row.cardMessageId);
+    const told = 'refused' in made ? [made.refused] : made.notes.filter((note) => !(payload.notes ?? []).includes(note));
+    if (told.length > 0) await api.sendMessage(row.telegramUserId, told.join('\n')).catch((error: unknown) => logError(logger, error, 'nudge_notice_failed'));
+    if ('refused' in made || made.rows.every(({ state }) => state === 'dropped')) throw new NudgeRejection();
+    return { identifier: payload.identifier, note: made.rows.some(({ state }) => state === 'waiting') ? 'nudge_waiting' : 'nudge_sent' };
   }
 
   /** Stores the idea of a card for the developer, as sent from the chat of the card. */
@@ -2702,7 +2725,8 @@ export class ActionService {
     const today = berlinDate(this.options.clock());
     const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = [...cardResultLinks(payload, state, created, results), ...(share === undefined ? [] : [{ label: inviteCard.share, url: share.share }])];
-    const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
+    // A reminder that waits for its time can be taken back from its card.
+    const replyMarkup = payload.kind === 'remind_task' && note === 'nudge_waiting' ? { reply_markup: takeBackKeyboard(row.id) } : links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the card.
     const titles = payload.kind === 'linear_batch' ? batchTitles(payload, state, results, this.pages.pageAt(payload, 0)) : null;
     const remembered = (shown: string): string =>

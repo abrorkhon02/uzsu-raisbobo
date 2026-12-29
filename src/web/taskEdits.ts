@@ -26,7 +26,7 @@ const UNDO_MAX = 500;
 const LABELS_CHANGE_MAX = 20;
 const BAD: ChatOutcome = { kind: 'bad_request' };
 
-type EditAction = Exclude<TaskAction, 'tasks' | 'task' | 'task_state' | 'task_comment'>;
+type EditAction = Exclude<TaskAction, 'tasks' | 'task' | 'task_state' | 'task_comment' | 'task_remind' | 'task_unremind'>;
 type ChangeKind = 'state' | 'priority' | 'due' | 'assignee' | 'labels' | 'text';
 /** The body keys that ask for each kind of change. */
 const CHANGE_KEYS: Readonly<Record<ChangeKind, readonly string[]>> = {

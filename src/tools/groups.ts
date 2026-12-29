@@ -106,6 +106,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   ask_people: inGroup('questions', 'ask named people a question and collect their answers'),
   list_questions: inGroup('questions', 'read the questions asked through Rais and their answers'),
   change_question: inGroup('questions', 'close, send again or withdraw a question'),
+  remind_about_task: inGroup('reminders', 'remind somebody of a task'),
 
   invite_person: inGroup('invites', 'invite somebody to UzSU in a position by a link'),
   change_invite: inGroup('invites', 'withdraw such an invite or share it again'),
@@ -143,7 +144,7 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   meetings: words(
     '(?:schedule|set up|book|create|plan|arrange|cancel|move|reschedule) (?:an? |the |our |my )?(?:\\p{L}+ )?(?:call|meeting|meet)(?!\\p{L})|meetings?(?!\\p{L})|besprechung|(?:termin|treffen|anruf) .{0,40}(?:planen|ansetzen|erstellen|verschieben|absagen)|созвон|встреч[уиае](?!\\p{L})|uchrashuv|yig[\'ʻ’‘`]?ilish|учрашув|йиғилиш',
   ),
-  reminders: words('remind (?:me|us|my|them|him|her|the|every)|reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
+  reminders: words('remind (?:me|us|my|them|him|her|the|every)|remind \\p{L}+ (?:of|about) |reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
   routines: words(
     '(?:morning )?brief(?:ing)?(?!\\p{L})|only when it matters|every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
   ),
@@ -194,6 +195,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   chat_reminder: 'reminders',
   save_routine: 'routines',
   ask_people: 'questions',
+  remind_task: 'reminders',
   withdraw_question: 'questions',
   invite_person: 'invites',
   change_invite: 'invites',

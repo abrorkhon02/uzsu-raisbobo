@@ -5,6 +5,7 @@ import { MemoryPositionInviteStore } from './memoryInviteStore';
 import { MemoryPositionStore } from './memoryPositionStore';
 import { MemoryPositionRequestStore } from './memoryRequestStore';
 import { MemoryPictureStore } from './memoryPictureStore';
+import { MemoryNudgeStore } from './memoryNudgeStore';
 import { MemoryQuestionStore } from './memoryQuestionStore';
 import { MemoryRoutineStore } from './memoryRoutineStore';
 import { MemorySkillStore } from './memorySkillStore';
@@ -144,6 +145,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly skills = new MemorySkillStore();
   readonly routines = new MemoryRoutineStore(this.skills);
   readonly questions = new MemoryQuestionStore();
+  readonly nudges = new MemoryNudgeStore();
   readonly positions = new MemoryPositionStore();
   readonly positionRequests = new MemoryPositionRequestStore(this.positions, (telegramId) => this.memberDetails.has(telegramId));
   readonly positionInvites = new MemoryPositionInviteStore(this.positions, this.positionRequests, (details) => this.saveMemberDetails(details), (userId) => this.memberDetails.get(userId), (userId, writtenAt, before) => {

@@ -422,6 +422,44 @@ enum QuestionSendState {
   not_reached
 }
 
+/** A reminder of a task somebody asked Rais to send to somebody else, or to themselves. The one-a-day index is in the migration. */
+model TaskNudge {
+  id            String    @id @db.Uuid
+  // The card or the press in the app that made it; one take-back covers all rows of it.
+  batch         String    @db.Uuid
+  askerId       BigInt    @map("asker_id")
+  userId        BigInt    @map("user_id")
+  issueId       String    @map("issue_id") @db.VarChar(128)
+  identifier    String    @db.VarChar(32)
+  title         String    @db.VarChar(512)
+  url           String    @db.VarChar(1024)
+  name          String    @db.VarChar(128)
+  // The line of the card, as the asker read it.
+  line          String    @db.VarChar(600)
+  // The Berlin date of due_at.
+  day           DateTime  @db.Date
+  dueAt         DateTime  @map("due_at") @db.Timestamptz(3)
+  createdAt     DateTime  @map("created_at") @db.Timestamptz(3)
+  state         NudgeState @default(waiting)
+  // Why a reminder was not sent.
+  reason        String?   @db.VarChar(16)
+  cardMessageId Int?      @map("card_message_id")
+
+  @@unique([batch, userId, issueId])
+  @@index([state, dueAt])
+  @@index([userId, day])
+  @@index([askerId, state])
+  @@map("task_nudges")
+}
+
+enum NudgeState {
+  waiting
+  claimed
+  sent
+  canceled
+  dropped
+}
+
 /** A question somebody sends through Rais. Its checks are in the migration. Files are names of Telegram files, never bytes. */
 model Question {
   id           String               @id @db.Uuid
