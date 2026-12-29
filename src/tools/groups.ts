@@ -57,6 +57,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   set_state: inGroup('linear_changes', 'set a state'),
   assign: inGroup('linear_changes', 'assign a task'),
   add_comment: inGroup('linear_changes', 'comment on a task'),
+  delete_task: inGroup('linear_changes', 'delete a task'),
   linear_invite: inGroup('linear_changes', 'invite or add a person to Linear'),
   linear_remove: inGroup('linear_changes', 'take a person out of a Linear team'),
   linear_suspend: inGroup('linear_changes', 'suspend a person in Linear'),
@@ -135,7 +136,7 @@ const CHANGE_VERB =
 const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   linear_changes: words(
     `${CHANGE_VERB}.{0,60}${ISSUE_KEY}|${ISSUE_KEY}.{0,60}(?<![\\p{L}\\p{N}])${CHANGE_VERB}|` +
-      '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|mach\\p{L}* (?:daraus|das|dies\\p{L}*) .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|сделай(?:те)? (?:из )?это\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|(?:bundan|shundan) .{0,20}(?:vazifa|task|topshiriq)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)|(?:бундан|шундан) .{0,20}вазифа',
+      '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|(?:delete|remove) (?:an? |the |this |that |my )*(?:linear )?(?:task|issue|ticket)|lösch\\p{L}* .{0,30}(?:aufgabe|ticket)|удал\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}o[\'ʻ’‘`]?chir|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|mach\\p{L}* (?:daraus|das|dies\\p{L}*) .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|сделай(?:те)? (?:из )?это\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|(?:bundan|shundan) .{0,20}(?:vazifa|task|topshiriq)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)|(?:бундан|шундан) .{0,20}вазифа',
   ),
   invites: words(
     'invite .{1,80}(?<!\\p{L})as (?:an? |the |our |new )*(?:\\p{L}+ )?(?:officer|executive|exec|member|leader|leadership|deputy|secretary|head)(?!\\p{L})|invite links?(?!\\p{L})|(?:withdraw|revoke|cancel|share) .{0,40}invite(?! .{0,20}linear)|einladungslink|lade .{1,60} als .{0,40}(?:officer|executive|mitglied|leitung) .{0,20}ein(?!\\p{L})|пригласи\\p{L}* .{0,60}(?:офицер|экзек|руководител|участник)|ссылк\\p{L}*.{0,20}приглаш|taklif (?:havola|link)',
@@ -203,6 +204,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   meeting_create: 'meetings',
   meeting_update: 'meetings',
   meeting_cancel: 'meetings',
+  delete_tasks: 'linear_changes',
 };
 
 /** The tools of a group, offered or not. */

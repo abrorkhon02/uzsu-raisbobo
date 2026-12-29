@@ -22,7 +22,7 @@ describe('where every tool stands', () => {
     const always = groupedTools(EVERYTHING).filter((tool) => tool.defer_loading !== true).map((tool) => tool.name);
     const groups = {
       linear_lists: ['list_teams', 'list_people', 'list_team_members', 'list_projects', 'get_project', 'list_views'],
-      linear_changes: ['linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue'],
+      linear_changes: ['linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'delete_task', 'create_issue'],
       status: ['status_round', 'status_round_report'],
       meetings: ['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting'],
       reminders: ['set_reminder', 'list_reminders', 'cancel_reminder', 'remind_about_task'],

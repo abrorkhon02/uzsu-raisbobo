@@ -67,6 +67,9 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`fact:${payload.sourceChatId}:${payload.sourceMessageId}`);
     case 'forget_message':
       return one(`forget:${payload.chatId}:${payload.messageId}`);
+    // Every task is part of what is written, so a card replaces an earlier one only when it holds all of its tasks.
+    case 'delete_tasks':
+      return one('delete', payload.tasks.map((task) => task.issueId));
     case 'update_person':
       return one(`person:${payload.personId ?? `new:${plain(payload.personName)}`}`, payload.changes.map((change) => change.field));
     case 'notion_create_page':
@@ -387,6 +390,7 @@ function thingOf(step: Step): string | null {
     case 'send_idea':
     case 'meeting_create':
     case 'invite_person':
+    case 'delete_tasks':
       return null;
     case 'change_invite':
       return `position-invite:${step.inviteId}`;

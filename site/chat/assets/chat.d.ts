@@ -199,6 +199,11 @@ export interface ChatCardItem extends Omit<ChatCard, 'state'> {
   go?: number[];
   seen?: true;
   asked?: true;
+  /** On a card that deleted tasks: Undo is offered, or its answer is awaited; then that they are back, or could not be. */
+  undo?: true;
+  undoing?: true;
+  undone?: true;
+  undoFailed?: true;
 }
 
 /** The cards of one turn. */
@@ -342,6 +347,7 @@ export interface ChatController {
   /** The place a quote stands for while its words are not known. */
   placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   press(ids: string[], how: 'own' | 'cards' | 'skip'): Promise<void>;
+  undoCard(id: string): Promise<void>;
   leaveCard(id: string, step?: number): void;
   savedCard(id: string): void;
   chooseStep(id: string, step: number, choice: 'go' | 'out' | 'back'): void;

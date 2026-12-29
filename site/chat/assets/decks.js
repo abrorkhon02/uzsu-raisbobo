@@ -1,6 +1,6 @@
 // What the page keeps of the cards that wait for the person's own yes: how a check or a read of them is taken in, which
 // cards stand together in a deck and what a press or a change makes of them. Pure: decks come in and decks go out.
-import { readParts } from './items.js?v=4b4a53df2ab5';
+import { readParts } from './items.js?v=592dee7f0ae4';
 import { keepOut } from './steps.js?v=e169a2903f80';
 
 export const OPEN = new Set(['waiting', 'running', 'left']);
@@ -188,7 +188,22 @@ export function answeredCards(decks, ids, results, lost = false) {
     if (none) return !OPEN.has(item.state) ? rest : lost ? { ...rest, state: 'unconfirmed', lost: true } : { ...rest, state: 'failed', again: true };
     if (result.state === 'running') return { ...rest, state: 'running', ask: item.pending ?? 'own' };
     // An invite holds its code: it is kept with the card in memory and nowhere else.
-    return { ...rest, state: result.state, ...(result.invite === undefined ? {} : { invite: result.invite }), ...(result.state === 'failed' && result.again === true ? { again: true, ...(result.half === undefined ? {} : { half: result.half }) } : {}) };
+    return { ...rest, state: result.state, ...(result.invite === undefined ? {} : { invite: result.invite }), ...(result.undo === true ? { undo: true } : {}), ...(result.state === 'failed' && result.again === true ? { again: true, ...(result.half === undefined ? {} : { half: result.half }) } : {}) };
+  });
+}
+
+/**
+ * The decks after Undo on the card `id` was answered. Without an answer the button stays, to be pressed again while its
+ * minute lasts; the server says whether it still does.
+ */
+export function undoneCards(decks, id, result) {
+  return changeCards(decks, [id], (item) => {
+    const rest = without(item, 'undoing', 'undo', 'undoFailed');
+    if (result?.state === 'done') return { ...rest, undone: true };
+    if (result === undefined) return { ...rest, undo: true };
+    // Its minute has passed: the card keeps saying what was deleted.
+    if (result.state === 'expired') return rest;
+    return { ...rest, undoFailed: true, ...(result.undo === true ? { undo: true } : {}) };
   });
 }
 

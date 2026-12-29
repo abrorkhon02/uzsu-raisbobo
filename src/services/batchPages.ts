@@ -95,7 +95,7 @@ export interface ShownResult {
 }
 
 /** The button data of Do it, Edit and Cancel: the card's id. */
-export function callbackData(choice: 'do' | 'dm' | 'no' | 'ed', id: string): string {
+export function callbackData(choice: 'do' | 'dm' | 'no' | 'ed' | 'un', id: string): string {
   return `act:${choice}:${id}`;
 }
 

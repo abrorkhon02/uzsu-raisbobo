@@ -5,7 +5,7 @@ import { numbered } from './steps.js?v=e169a2903f80';
 /** The asker's own words that go out as they stand: never cut. */
 const SENT = new Set(['add_comment', 'chat_reminder', 'ask_people', 'remind_task', 'send_idea']);
 /** What takes something away names its act on the button, which is red. */
-const TAKES = { meeting_cancel: 'Cancel meeting', forget_message: 'Delete', unpin_message: 'Remove', close_poll: 'Close poll', linear_remove: 'Remove', linear_suspend: 'Suspend', linear_cancel_invite: 'Cancel invite', withdraw_question: 'Withdraw' };
+const TAKES = { meeting_cancel: 'Cancel meeting', forget_message: 'Delete', unpin_message: 'Remove', close_poll: 'Close poll', linear_remove: 'Remove', linear_suspend: 'Suspend', linear_cancel_invite: 'Cancel invite', withdraw_question: 'Withdraw', delete_tasks: 'Delete' };
 /** What a card about somebody's Linear access did, in the word of its button. */
 export const ACCESS_DONE = { linear_remove: 'Removed', linear_suspend: 'Suspended', linear_reactivate: 'Back in', linear_cancel_invite: 'Invite canceled' };
 

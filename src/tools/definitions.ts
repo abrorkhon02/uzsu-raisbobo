@@ -30,6 +30,8 @@ export const MAX_SCANNED_ISSUES = 500;
 export const MAX_DESCRIPTION_CHARS = 1500;
 export const MAX_COMMENT_CHARS = 2000;
 export const MAX_TITLE_CHARS = 200;
+/** Most tasks one card deletes. */
+export const MAX_DELETE_TASKS = 3;
 /**
  * Longest description of a new issue. The card shows it whole, and with the
  * longest title, names and footer the card stays under Telegram's 4096 characters.
@@ -678,6 +680,12 @@ export const inputSchemas = {
       });
     }),
   add_comment: z.object({ identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
+  delete_task: z.object({
+    tasks: z
+      .array(z.string({ error: 'each task must be a string' }).trim().min(1, 'a task must not be empty').max(MAX_TITLE_CHARS), { error: 'tasks must be a list' })
+      .min(1, 'give at least 1 task')
+      .max(MAX_DELETE_TASKS, `one card deletes at most ${MAX_DELETE_TASKS} tasks`),
+  }),
   create_issue: z.object(CREATE_ISSUE_FIELDS),
   status_round: z
     .object({
@@ -755,6 +763,7 @@ const CARD_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'linear_suspend',
   'linear_reactivate',
   'linear_cancel_invite',
+  'delete_task',
   'save_to_knowledge',
   'forget_message',
   'set_reminder',
@@ -864,7 +873,7 @@ export const STATUS_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['status
 export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS, ...STATUS_TOOL_NAMES]);
 
 /** The only tools an officer may run: the member tools plus the Linear tools of their own teams. */
-export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question', 'remind_about_task']);
+export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question', 'remind_about_task', 'delete_task']);
 
 /**
  * The only tools a follow-up on an answer page is offered and may run: reads answered from the bot's own store and
@@ -1158,6 +1167,15 @@ export const TOOLS: Anthropic.Tool[] = [
         text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'The comment, as the asker would write it, never a report about them such as "the user wants".' },
       },
       required: ['identifier', 'text'],
+    },
+  },
+  {
+    name: 'delete_task',
+    description: `Propose deleting Linear tasks, to Linear's trash, on a card with Delete and Cancel. Only when the person asks to delete or remove a task. "Cancel the task" is the state canceled (set_state), never this; when their words could mean either, offer canceling. For each task give its key when they wrote it or exactly one lookup result is meant, else the words of its title as they said them, without words such as "task". When several of their tasks match, ask which one and never pick one yourself. Only their own tasks, for leadership of the country, asked in the private chat or the app. Never for somebody else who asked. At most ${MAX_DELETE_TASKS} tasks on one card: put all of them in one call. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: { tasks: { type: 'array', items: { type: 'string', maxLength: MAX_TITLE_CHARS }, minItems: 1, maxItems: MAX_DELETE_TASKS, description: 'Each a key such as OPS-12, or WORKSPACE:KEY, or the words of the title.' } },
+      required: ['tasks'],
     },
   },
   {
@@ -1680,7 +1698,7 @@ export const INVITE_TOOLS: Anthropic.Tool[] = [
 export const IDEA_TOOLS: Anthropic.Tool[] = [
   {
     name: 'propose_idea',
-    description: `Offer the asker to send an idea, a fault or a report to the developer, as a card they press. This is the one way to reach the developer, so never say you cannot reach them. Call it whenever they ask you to send, pass on or report something to the developer, and whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question you can answer or a request refused by policy (code, secrets, access). Call it once per request. kind: idea for a wish or a missing feature, fault for something that is broken or wrong, report for anything else they want the developer to know, such as a summary of what happened or an account that is not connected. Title and summary are what the person wrote or asked you to send, written as they would say it, in their language; a summary they ask for tells their own request and what became of it. Never pass on other people's words. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters. Never "the user", "the bot" or "tool". Example: kind idea, title "Delete tasks from chat", summary "I want to delete a Linear task by asking Rais, with a card to confirm." No personal data beyond what the asker wrote.`,
+    description: `Offer the asker to send an idea, a fault or a report to the developer, as a card they press. This is the one way to reach the developer, so never say you cannot reach them. Call it whenever they ask you to send, pass on or report something to the developer, and whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question you can answer or a request refused by policy (code, secrets, access). Call it once per request. kind: idea for a wish or a missing feature, fault for something that is broken or wrong, report for anything else they want the developer to know, such as a summary of what happened or an account that is not connected. Title and summary are what the person wrote or asked you to send, written as they would say it, in their language; a summary they ask for tells their own request and what became of it. Never pass on other people's words. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters. Never "the user", "the bot" or "tool". Example: kind idea, title "Move a task to another team", summary "I want to move a Linear task to another team by asking Rais, with a card to confirm." No personal data beyond what the asker wrote.`,
     input_schema: {
       type: 'object',
       properties: {

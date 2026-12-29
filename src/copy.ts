@@ -23,6 +23,9 @@ export const DO_IT_BUTTON = '✅ Do it';
 export const createButton = (steps: number): string => `✅ Create ${steps}`;
 export const doButton = (steps: number): string => `✅ Do ${steps}`;
 export const CANCEL_BUTTON = 'Cancel';
+/** The yes of a card that deletes tasks, and the button under its result that takes them back. */
+export const DELETE_BUTTON = 'Delete';
+export const UNDO_BUTTON = 'Undo';
 export const SAVE_BUTTON = 'Save';
 export const EDIT_BUTTON = 'Edit';
 export const SAVE_FOR_EXECS_BUTTON = 'Leadership only';
@@ -274,6 +277,7 @@ export const toast = {
   /** Telegram or the source message could not be looked up, so the card still waits. Also sent as a message, when the press was answered before that was known. */
   unchecked: 'I could not check the message just now. Press again in a moment.',
   noteGone: 'This note has changed since, or it is gone.',
+  undoLate: 'The minute to undo has passed.',
   notesFull: 'Memory is full. Delete a note first.',
 } as const;
 
@@ -808,6 +812,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   update_issue: 'Prepare changes to a Linear task',
   linear_batch: 'Prepare several Linear changes',
   add_comment: 'Prepare a Linear comment',
+  delete_task: 'Prepare deleting a task',
   create_issue: 'Prepare a Linear task',
   status_round: 'Ask people for their status',
   status_round_report: 'Read the answers of a status round',

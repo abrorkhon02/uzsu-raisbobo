@@ -1438,7 +1438,8 @@ page keeps what it shows. A group the bot is not in, or a user Telegram does not
 through that group), kept for one minute.
 
 **Confirming cards in the app.** `POST /api/chat/confirm` presses cards of the person's private chat
-(`src/services/confirmCards.ts`), in one of two forms.
+(`src/services/confirmCards.ts`), in one of two forms, or with `{ initData, undo: id }` alone, which takes back what a
+delete card deleted and answers `done`, `failed`, `expired`, `unconfirmed` or `refused` for it.
 
 - `{ initData, cards?: [ids], skip?: [ids] }` is Confirm all: "Cancel" on every card of `skip`, then "Do it" on every card
   of `cards`, one at a time in the order named. Each list takes at most 100 cards from an exec and 10 from anyone else.
@@ -2808,7 +2809,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | Group | Tools |
 |---|---|
 | `linear_lists` | `list_teams`, `list_people`, `list_team_members`, `list_projects`, `get_project`, `list_views` |
-| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `linear_invite`, `linear_remove`, `linear_suspend`, `linear_reactivate`, `linear_cancel_invite` |
+| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `delete_task`, `linear_invite`, `linear_remove`, `linear_suspend`, `linear_reactivate`, `linear_cancel_invite` |
 | `status` | `status_round`, `status_round_report` |
 | `meetings` | `create_meeting`, `list_meetings`, `update_meeting`, `cancel_meeting` |
 | `reminders` | `set_reminder`, `list_reminders`, `cancel_reminder` |
@@ -2962,6 +2963,27 @@ than the asker. A priority the issue already has is left off the card.
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
+- `delete_task` (1 to 3 tasks, each a key or the words of its title), offered to execs and officers; see "Deleting by
+  writing to Rais"
+
+**Deleting by writing to Rais (D-135).** The deletion is the app's (`src/web/taskDelete.ts`, under "Deleting" of My
+tasks): the same right, own tasks only, ten a day counted per task, the comment in Linear first, the trash, the parts of
+a task for several people and Undo for 60 seconds. App and chat run the deletions and restores of one person one after
+another. `src/services/taskDeleteCard.ts` holds what the chat adds.
+
+- It works in the person's private chat and the app's chat. In a group Rais says to write in private.
+- The right is read fresh when the card is made, at the press and right before each delete. Anyone else gets one line,
+  "You cannot delete this task, ask your executive.", and no card. A member has no such tool; the member prompt tells the model to answer with that line.
+- Only words the asker typed in this message make a card: never a routine, a reminder, a forwarded text alone or a turn
+  on somebody's behalf. "Cancel" without a word for deleting means the state canceled, and no delete card is made.
+- A title that matches several tasks makes no card: Rais names them and asks which one. The same holds for a key the
+  model chose itself when another of the person's tasks has that title.
+- The card is always its own, never one of Confirm all. It names the title and key of each task and, for a main task,
+  the parts or sub-tasks that go along. Its buttons are Delete and Cancel. A task whose parts or number of sub-tasks
+  changed since is not deleted.
+- The press counts and runs each task alone, and the card names what became of each. It then offers Undo for one minute,
+  in Telegram and in the app; in the app `POST /api/chat/confirm` with `{ initData, undo: id }` takes the card back, for
+  its asker alone. The hold is in memory and ends with the process.
 
 `create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
 day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still

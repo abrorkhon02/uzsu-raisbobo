@@ -229,7 +229,7 @@ function memberPromptText(kind: MemberPromptKind): string {
       ? `In Linear you see and change only issues of the teams the person is a member of, at most ${OFFICER_DAILY_CHANGES} changes a day, and you cannot archive anything. You have no access to mail or the morning brief, and you cannot save anything.`
       : kind === 'officer_unlinked'
         ? 'You have no access to Linear: the person\'s Linear account is not connected yet. You have no access to mail or the morning brief, and you cannot save anything.'
-        : 'You have no access to Linear, mail or the morning brief, and you cannot save anything.';
+        : 'You have no access to Linear, mail or the morning brief, and you cannot save anything. Asked to delete a task, answer with this one line alone, in their language, and offer nothing else: "You cannot delete this task, ask your executive."';
   const polls = 'You post Telegram polls, read their results, close them and ping those who have not voted, for leadership only: when this person asks for one of these, give that as the reason, never that you cannot read polls or found none.';
   const officer = kind !== 'member';
   const who = officer ? 'a UzSU officer: someone who works in a UzSU team and is not an executive' : 'an ordinary UzSU member, not an executive';
