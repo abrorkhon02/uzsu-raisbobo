@@ -772,12 +772,13 @@ describe('the card of somebody who left, asked for in words', () => {
 
   it('says that plain access ends with the group, where the group alone still gives it', async () => {
     const w = await world();
+    w.h.tg.setStatus(FINANCE_GROUP, MALIKA.id, 'member');
     await says(w, LENA, 'person_left', { name: 'Malika' });
     const officer = cardOf(w, LENA).text;
     await says(w, LENA, 'person_left', { name: 'Farida' });
     const executive = cardOf(w, LENA).text;
     expect([officer, executive].map((said) => said.split('\n').find((line) => line.startsWith('By hand')))).toEqual([
-      'By hand: Notion; Linear DE_EXEC_IT; remove from Telegram group Germany members (ends plain access to Rais)',
+      'By hand: Notion; Linear DE_EXEC_IT; remove from Telegram groups Germany members, Germany Finance (ends plain access to Rais)',
       'By hand: Notion; remove from Telegram group Germany exec',
     ]);
   });

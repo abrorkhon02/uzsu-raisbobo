@@ -21,7 +21,10 @@ import type { LeavingRights } from './leavingRights';
 import { beforeFacts, handLabel, isLate, leavingCopy, leavingText, leftTitle, leftWords, placesWords, shownLeaving, viewAfter, withOpenTasks, type GroupsFound, type LeavingShown, type LeavingView, type LeftNote } from './leavingWords';
 import { decidesFrom, standing } from './rules';
 import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionStore, type PositionTeam } from './types';
-import { COUNTRY_NAMES, positionCopy } from './words';
+import { COUNTRY_NAMES, positionCopy, TEAM_NAMES } from './words';
+
+/** A group whose title Rais has not seen yet, by its team or its kind. */
+const groupName = ({ team, kind }: AccessGroup, country: PositionCountry): string => `${COUNTRY_NAMES[country]} ${(TEAM_NAMES as Partial<Record<string, string>>)[team ?? ''] ?? team ?? kind}`;
 
 const PREFIX = 'left:';
 /** The buttons under the card of a leaving that was pressed. */
@@ -310,7 +313,7 @@ export class LeavingDesk {
   private async groups(of: Pick<Departure, 'userId' | 'country'>): Promise<GroupsFound> {
     const { groups, unsure, access } = await this.deps.leaving.groupsLeft(of);
     const titles = await this.deps.store.chatTitles(groups.map(({ chatId }) => chatId));
-    return { titles: groups.map((group: AccessGroup) => titles.get(group.chatId)?.trim() || `${COUNTRY_NAMES[of.country]} ${group.team ?? group.kind}`), unsure, access };
+    return { titles: groups.map((group: AccessGroup) => titles.get(group.chatId)?.trim() || groupName(group, of.country)), unsure, access };
   }
 
   /** One draw of a card at a time, each of what is stored right then, so that the last one always shows the end. */

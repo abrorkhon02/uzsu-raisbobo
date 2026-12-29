@@ -89,7 +89,7 @@ export function leavingSheet({ root, api, reduced, webApp, say, moved, changed }
     paintCard(v);
     const reply = await api.routine('leaving_press', { person: v.person, country: v.country, does: draft.view.does });
     const next = ok(reply) ? readCard(reply.body.card) : null;
-    if (next !== null) changed();
+    if (reply.status === 200) changed();
     if (card !== v) return;
     if (next !== null) v.held = next;
     else if (reply.status === 200 && reply.body?.state === 'refused') v.held = { ...draft, view: { ...draft.view, buttons: draft.view.buttons.filter(({ press }) => press === 'cancel') }, said: String(reply.body.text) };
@@ -127,6 +127,8 @@ export function leavingSheet({ root, api, reduced, webApp, say, moved, changed }
       v.held = view;
       return paintCard(v);
     }
+    // Somebody else decided meanwhile, so the page behind is old.
+    if (reply.status === 200) changed();
     v.body.replaceChildren(reply.status === 200 && reply.body?.state === 'refused' ? said(String(reply.body.text)) : reply.status === 403 ? said('You can’t do this') : failed('lv-retry'));
   };
 
@@ -270,7 +272,12 @@ export function leavingSheet({ root, api, reduced, webApp, say, moved, changed }
     if (!ok(reply) || !Array.isArray(reply.body.tasks)) return void h.body.replaceChildren(reply.status === 403 ? said('Not available') : reply.status === 429 ? said(LIMIT_LINE) : failed('lv-retry'));
     h.tasks = reply.body.tasks;
     h.people = reply.body.people;
-    if (h.tasks.length === 0) return void h.body.replaceChildren(html(el('div', { class: 'rempty' }, el('p', null, 'No open tasks'))));
+    if (h.tasks.length === 0) {
+      // The card behind may still count tasks that somebody took meanwhile.
+      changed();
+      if (card !== null && card.held?.id === h.id) void reread(card);
+      return void h.body.replaceChildren(html(el('div', { class: 'rempty' }, el('p', null, 'No open tasks'))));
+    }
     build(h);
   };
 
