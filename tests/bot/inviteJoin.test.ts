@@ -56,10 +56,10 @@ async function settle(h: Harness): Promise<void> {
   await h.app.positions.load();
   await h.app.positions.fill();
 }
-async function start(groups = register.groups, listed = people): Promise<Started> {
+async function start(groups = register.groups, listed = people, members = register.members): Promise<Started> {
   const linear = new FakeLinear();
   linear.users.push({ id: 'u-umid', name: 'Umid R', email: EMAIL });
-  const started = await startChatServer({ register: { ...register, groups }, people: listed, pages: true, newcomers: true, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: linear }]) });
+  const started = await startChatServer({ register: { ...register, groups, members }, people: listed, pages: true, newcomers: true, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: linear }]) });
   close = started.close;
   await settle(started.h);
   return started;
@@ -251,7 +251,7 @@ describe('the form of an invite', () => {
     const started = await start();
     const { h } = started;
     const { code } = await invited(h);
-    expect(await call(started, 'save', UMID, { invite: code, ...FORM })).toEqual([200, { state: 'joined', text: 'You’re in. IT officer · Germany.', group: null, adds: 'Lena adds you to the IT group' }]);
+    expect(await call(started, 'save', UMID, { invite: code, ...FORM })).toEqual([200, { state: 'joined', text: 'You’re in. IT officer · Germany.', group: null, adds: 'Lena adds you to the IT group', chat: false }]);
     expect((await says(h, UMID, `/start ${code}`)).text).toBe('You’re in. IT officer · Germany.\nLena adds you to the IT group');
     expect(await states(h)).toEqual(['confirmed it officer']);
     expect(await h.rawStore.getMemberDetails(UMID.id)).toMatchObject({ fullName: 'Umid Rahimov', email: EMAIL, position: 'IT officer · Germany' });
@@ -302,6 +302,26 @@ describe('the form of an invite', () => {
     await tick(h);
     expect(labels(first(h, OWNER))).toEqual(['Confirm', 'Adjust', 'Not right']);
     expect(h.tg.textsTo(LENA.id)).toEqual(['Umid Rahimov\nIT officer · UK\n\nJoined with another place, waits to be confirmed\nTelegram: @umid_r']);
+  });
+
+  it('names whoever confirmed a changed place as the one who adds them, not the inviter', async () => {
+    const started = await start();
+    const { h } = started;
+    const { code } = await invited(h);
+    await call(started, 'save', UMID, { invite: code, ...FORM, country: 'UK', team: 'it', position: 'officer' });
+    await tick(h);
+    await press(h, OWNER, first(h, OWNER), 'Confirm');
+    expect((await call(started, 'get', UMID, { invite: code }))[1]).toMatchObject({ state: 'joined', adds: 'Amina adds you to the IT group' });
+  });
+
+  it('says of a place they hold already whether the chat is open to them', async () => {
+    const started = await start();
+    const { h } = started;
+    await call(started, 'save', UMID, { invite: (await invited(h)).code, ...FORM });
+    const again = async (): Promise<unknown> => (await call(started, 'save', UMID, { invite: (await invited(h)).code, ...FORM }))[1];
+    expect(await again()).toEqual({ state: 'held', text: 'Already your position', chat: false });
+    h.tg.setStatus(IT_GROUP, UMID.id, 'member');
+    expect(await again()).toEqual({ state: 'held', text: 'Already your position', chat: true });
   });
 
   it('asks the right of the inviter again: without it the invite becomes a claim for somebody else', async () => {
@@ -405,6 +425,16 @@ describe('the group of the team', () => {
     expect(h.tg.textsTo(UMID.id)).toEqual(['Confirmed. IT officer · Germany.']);
     expect(first(h, LENA).text).toContain('Joined as IT officer');
     expect(first(h, LENA).text).not.toContain('Group:');
+  });
+
+  it('is promised by nobody to somebody who is in it while the chat is closed to teams', async () => {
+    const started = await start(register.groups, people, null);
+    const { h } = started;
+    h.tg.setStatus(IT_GROUP, UMID.id, 'member');
+    const { code } = await invited(h);
+    expect((await call(started, 'save', UMID, { invite: code, ...FORM }))[1]).toMatchObject({ state: 'joined', group: null, adds: null, chat: false });
+    await tick(h);
+    expect(h.tg.textsTo(UMID.id)).toEqual(['Confirmed. IT officer · Germany.']);
   });
 
   /** A person who joined by an invite, with the link into the group, which Rais may give. */
@@ -706,6 +736,19 @@ describe('after joining', () => {
     expect(labels(first(h, LENA))).toEqual(['Not them']);
     expect(first(h, UMID).text).toBe('Confirmed. IT officer · Germany. Linear linked.\nLena adds you to the IT group');
     expect(await press(h, LENA, notice, 'Link Linear')).toBe('Already decided');
+  });
+
+  it('writes the notice again when a stop comes right after "Link Linear"', async () => {
+    const { h } = await joined();
+    await tick(h);
+    expect(await h.rawStore.positionRequests.staleNotices()).toEqual([]);
+    const { linkLinear } = h.app.inviteDesk;
+    vi.spyOn(h.app.inviteDesk, 'linkLinear').mockImplementationOnce(async (...pressed) => {
+      await linkLinear.apply(h.app.inviteDesk, pressed);
+      throw new Error('stopped');
+    });
+    await press(h, LENA, first(h, LENA), 'Link Linear');
+    expect(await h.rawStore.positionRequests.staleNotices()).toMatchObject([{ recipient: LENA.id }]);
   });
 
   it('links Linear at once for the address the inviter typed', async () => {

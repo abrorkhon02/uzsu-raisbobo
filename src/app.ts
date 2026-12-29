@@ -612,7 +612,7 @@ export function createApp(options: AppOptions): App {
   const groupLeavings =
     options.askLeft !== true
       ? null
-      : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: askLeftOver({ api: bot.api, nameOf: (userId) => questions.nameOf(userId), logger }), clock, logger });
+      : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: askLeftOver({ api: bot.api, nameOf: async (userId) => (await options.store.getMemberDetails(userId))?.fullName ?? (await questions.nameOf(userId)), logger }), clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();

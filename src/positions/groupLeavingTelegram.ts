@@ -1,5 +1,6 @@
 import { InlineKeyboard, type Api, type MiddlewareFn } from 'grammy';
 import type { BotContext } from '../bot/context';
+import { questionCopy } from '../copy';
 import { logError, type Logger } from '../logger';
 import { sendFailure } from '../reminders/privateSend';
 import { escapeHtml, HTML_OPTIONS } from '../text';
@@ -13,7 +14,8 @@ const press = (choice: 'l' | 's', id: string): string => `${PREFIX}${choice}:${i
 /** Sends the question about somebody who left a group. A message whose end is unknown counts as arrived, so that nobody else is asked beside them. */
 export function askLeftOver({ api, nameOf, logger }: { api: Pick<Api, 'sendMessage'>; nameOf: (userId: number) => Promise<string>; logger: Logger }): AskLeft {
   return async (to, { id, userId }) => {
-    const text = hasLeftText(await nameOf(userId));
+    const name = await nameOf(userId);
+    const text = hasLeftText(name === questionCopy.someone ? null : name);
     try {
       await api.sendMessage(to, text, { ...HTML_OPTIONS, reply_markup: new InlineKeyboard().text(positionCopy.left, press('l', id)).text(positionCopy.stillHere, press('s', id)) });
       return true;

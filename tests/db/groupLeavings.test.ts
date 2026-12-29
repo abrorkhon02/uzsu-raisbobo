@@ -15,8 +15,8 @@ afterAll(async () => {
 });
 
 /** Malika is an officer of the finance of Germany, Farida and then Rustam its executives, Lena leads the country. */
-async function world(): Promise<Harness> {
-  const h = await createHarness({ register: REGISTER, people, askLeft: true });
+async function world(listed = people): Promise<Harness> {
+  const h = await createHarness({ register: REGISTER, people: listed, askLeft: true });
   for (const { id } of [OWNER, LENA, FARIDA, RUSTAM]) h.tg.setStatus(GROUP_ID, id, 'member');
   h.tg.setStatus(MEMBERS, MALIKA.id, 'member');
   await h.app.positions.load();
@@ -42,7 +42,10 @@ const asked = ({ tg }: Harness): string[][] => [FARIDA, RUSTAM, LENA, OWNER].map
 const question = ({ tg }: Harness): ShownMessage => tg.message(FARIDA.id, tg.messagesTo(FARIDA.id)[0]!.messageId!);
 async function press(h: Harness, label: string): Promise<void> {
   const on = question(h);
-  await h.send(callback(FARIDA, FARIDA.id, on.buttons.find(({ text }) => text === label)!.data!, on.messageId));
+  const pressed = callback(FARIDA, FARIDA.id, on.buttons.find(({ text }) => text === label)!.data!, on.messageId, undefined, on.buttons);
+  // Telegram sends the words of the pressed message along.
+  Object.assign(pressed.callback_query!.message!, { text: on.text });
+  await h.send(pressed);
   await h.app.idle();
 }
 const held = async ({ rawStore }: Harness): Promise<string[]> => (await rawStore.positions.of(MALIKA.id)).map(({ state }) => state);
@@ -59,6 +62,18 @@ describe('the question about somebody who left a group', () => {
     await after(h, MINUTE);
     expect(asked(h)).toEqual([[QUESTION], [], [], []]);
     expect(question(h).buttons.map(({ text }) => text)).toEqual(['Left', 'Still here']);
+  });
+
+  it('names a person of no list by their form, and says "somebody" where there is none', async () => {
+    const words: string[][] = [];
+    for (const form of [true, false]) {
+      const h = await world(people.slice(0, 1));
+      if (form) await h.rawStore.saveMemberDetails({ telegramId: MALIKA.id, fullName: 'Malika Karimova', email: 'malika@example.org', position: 'Finance officer · Germany', now: h.now.value });
+      await leavesGroup(h);
+      await after(h, 10 * MINUTE);
+      words.push(asked(h)[0]!);
+    }
+    expect(words).toEqual([['Has Malika Karimova left UzSU?'], ['Has somebody left UzSU?']]);
   });
 
   it('is not asked about somebody who is back within ten minutes', async () => {
@@ -93,7 +108,7 @@ describe('the question about somebody who left a group', () => {
   it('is never kept or asked about the owner', async () => {
     const h = await world();
     await h.rawStore.positions.locked([OWNER.id], (writes) =>
-      writes.add({ id: randomUUID(), userId: OWNER.id, country: 'DE', team: 'it', rank: 'officer', title: null, state: 'confirmed', source: 'claim', claimedBy: OWNER.id, claimedAt: h.now.value, decidedBy: LENA.id, decidedAt: h.now.value, adjusts: null, since: null, endedBy: null, endedAt: null, endedWhy: null }),
+      writes.add({ id: randomUUID(), userId: OWNER.id, country: 'DE', team: 'it', rank: 'officer', title: null, state: 'confirmed', source: 'claim', claimedBy: OWNER.id, claimedAt: h.now.value, decidedBy: LENA.id, decidedAt: h.now.value, adjusts: null, since: '2026-01-01', endedBy: null, endedAt: null, endedWhy: null }),
     );
     await h.app.positions.refresh();
     h.tg.setStatus(GROUP_ID, OWNER.id, 'left');

@@ -227,7 +227,8 @@ describe('leaving', () => {
 
   it('touches no Linear account that nobody has proven to be theirs', async () => {
     const { h, de } = await world();
-    const id = await gone(h, LENA, MALIKA);
+    // Linear lets the owner suspend any account, so only the missing proof holds this one.
+    const id = await gone(h, OWNER, MALIKA);
     expect((await h.rawStore.departures.find(id))!.steps.linear).toEqual({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand' }] });
     expect(de.mutations).toEqual([]);
   });
@@ -426,6 +427,8 @@ describe('a leaving that stopped', () => {
       await h.app.leaving.tick();
       await h.app.idle();
       expect(await has(w), `stop at write ${n}`).toEqual(NOTHING);
+      const { id } = await testPrisma().departure.findFirstOrThrow({ select: { id: true } });
+      expect((await h.rawStore.departures.find(id))!.steps.linear?.places?.map(({ workspace, outcome }) => ({ workspace, outcome })), `stop at write ${n}`).toEqual([{ workspace: 'DE_IT', outcome: 'suspended' }]);
       expect(de.mutations.map(({ method }) => method), `stop at write ${n}`).toEqual(['suspendAccount']);
       expect(Math.max(h.tg.textsTo(MALIKA.id).length, h.tg.textsTo(NODIR.id).length), `stop at write ${n}`).toBeLessThanOrEqual(1);
       vi.restoreAllMocks();
