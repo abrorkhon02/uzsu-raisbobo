@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import type { PeoplePlaceResult } from './peopleCards';
 
-// What a card about somebody's Linear access holds. It imports nothing of this project: the union of all cards in
+// What a card about somebody's Linear access holds. It imports no code of this project, only types: the union of all cards in
 // `./actions` is built from these schemas while the modules load, and `./peopleCards`, which words the cards, comes after it.
 
 /** Most places on one card. */
@@ -38,6 +39,12 @@ export type PeoplePlaceStep = z.infer<typeof placeSchema>;
 const PEOPLE_CARD_KINDS = ['linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite'] as const;
 export type PeopleCardKind = (typeof PEOPLE_CARD_KINDS)[number];
 
+/**
+ * What became of the places a card for several has got to, in their order. Written while it runs, so that one cut off by
+ * a restart says of each place what is known.
+ */
+export const placedSchema = <T extends PeoplePlaceResult>() => z.array(z.custom<T>((one) => typeof (one as Partial<T> | null)?.outcome === 'string')).optional();
+
 const cardOf = <K extends PeopleCardKind>(kind: K) =>
   z.object({
     kind: z.literal(kind),
@@ -53,6 +60,7 @@ const cardOf = <K extends PeopleCardKind>(kind: K) =>
     places: z.array(placeSchema).min(1).max(MAX_PEOPLE_PLACES),
     /** What the card says beside its places, such as a place that is not on it and why. */
     notes: z.array(z.string()).max(MAX_PEOPLE_PLACES).optional(),
+    placed: placedSchema(),
   });
 
 export const peopleCardSchemas = [cardOf('linear_remove'), cardOf('linear_suspend'), cardOf('linear_reactivate'), cardOf('linear_cancel_invite')] as const;

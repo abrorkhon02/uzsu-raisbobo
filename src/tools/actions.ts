@@ -12,7 +12,7 @@ import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_DELETE_TASKS, IDEA_SORTS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
 import { PEOPLE_HEADERS, peopleCardLines, peoplePlaceFacts, peopleResultLines, reasonShown, workspaceShown, type PeoplePlaceResult } from './peopleCards';
 import { inviteCardSchemas, personLeftSchema, type InviteCardPayload } from './positionSchemas';
-import { isPeopleAction, peopleCardSchemas, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
+import { isPeopleAction, peopleCardSchemas, placedSchema, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
 import { replacesWholeLine } from '../notion/lines';
 import { lineAddresses, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
@@ -263,6 +263,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     further: z.array(z.object(invitePlaceFields)).min(1).max(MAX_INVITE_PLACES - 1).optional(),
     /** The places asked for that are not on the card, each a whole line with the reason. */
     notes: z.array(z.string()).max(MAX_INVITE_PLACES).optional(),
+    placed: placedSchema<InvitePlaceResult>(),
   }),
   ...peopleCardSchemas,
   ...inviteCardSchemas,

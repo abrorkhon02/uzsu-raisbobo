@@ -21,7 +21,9 @@ export type PlaceReason =
   | 'lapsed'
   | 'by_linear'
   /** A read or a send failed with nothing written. */
-  | 'unchecked';
+  | 'unchecked'
+  /** A restart stopped the card before it got to this place. */
+  | 'not_reached';
 
 /** What became of one place of a pressed card, in the order of its places. */
 export interface PeoplePlaceResult {
