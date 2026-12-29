@@ -11,7 +11,8 @@ export interface QuestionFile {
 /** A file the message of a turn carries, which a question may take along: held by Telegram, or uploaded and still to be sent there. */
 export type TurnQuestionFile = QuestionFile | (Omit<QuestionFile, 'fileId'> & { bytes: Uint8Array });
 
-export type QuestionCloseReason = 'answered' | 'asker' | 'time';
+/** `left`: its asker, or the last one who could have answered, left UzSU. */
+export type QuestionCloseReason = 'answered' | 'asker' | 'time' | 'left';
 
 export type QuestionSendState = 'waiting' | 'claimed' | 'sent' | 'not_reached';
 

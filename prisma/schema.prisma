@@ -413,6 +413,7 @@ enum QuestionCloseReason {
   answered
   asker
   time
+  left
 }
 
 enum QuestionSendState {
@@ -1433,4 +1434,47 @@ model PersonPicture {
   updatedAt  DateTime @map("updated_at") @db.Timestamptz(3)
 
   @@map("person_pictures")
+}
+
+/** Somebody leaving UzSU in one country, step by step. Its checks, and the index for one under way per person and country, are in the migration. */
+model Departure {
+  id          String    @id @db.Uuid
+  telegramId  BigInt    @map("telegram_id")
+  country     String    @db.VarChar(8)
+  startedBy   BigInt    @map("started_by")
+  // On whose right the steps run now.
+  actor       BigInt
+  // leaving, left, returning, returned
+  state       String    @db.VarChar(16)
+  // refused, failed; null while the tick may go on.
+  stopped     String?   @db.VarChar(16)
+  steps       Json
+  backSteps   Json      @default("{}") @map("back_steps")
+  createdAt   DateTime  @map("created_at") @db.Timestamptz(3)
+  changedAt   DateTime  @map("changed_at") @db.Timestamptz(3)
+  backBy      BigInt?   @map("back_by")
+  backAt      DateTime? @map("back_at") @db.Timestamptz(3)
+  // The picture for the day of taking back, shown to nobody.
+  avatar      String?   @db.VarChar(32)
+  photo       Bytes?
+  thumb       Bytes?
+  pictureType String?   @map("picture_type") @db.VarChar(16)
+
+  @@index([telegramId, country])
+  @@map("departures")
+}
+
+/** Somebody with a position who left a group of the country, for the one question to whoever is above. Its checks, and the index for one open row per person and country, are in the migration. */
+model GroupLeaving {
+  id         String    @id @db.Uuid
+  telegramId BigInt    @map("telegram_id")
+  country    String    @db.VarChar(8)
+  chatId     BigInt    @map("chat_id")
+  leftAt     DateTime  @map("left_at") @db.Timestamptz(3)
+  // waiting, asked, again, answered, over
+  state      String    @db.VarChar(16)
+  askedTo    BigInt?   @map("asked_to")
+  askedAt    DateTime? @map("asked_at") @db.Timestamptz(3)
+
+  @@map("group_leavings")
 }

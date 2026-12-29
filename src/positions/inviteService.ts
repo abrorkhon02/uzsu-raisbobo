@@ -12,7 +12,7 @@ import type { InviteForm, PositionInvite } from './invites';
 import { resulting } from './link';
 import type { PositionService } from './service';
 import type { GroupButton, TeamGroups } from './teamGroups';
-import type { TitledPlace } from './types';
+import type { PositionCountry, TitledPlace } from './types';
 import { addsYouText, firstName, greetingText, inviteGone, inviteOften, joinedWords, joinText, linkStays, positionCopy, waitingText, writeTo } from './words';
 
 /** This many codes one person may try within the window, right ones too. */
@@ -152,20 +152,36 @@ export class InviteService {
     });
   }
 
-  /** Ends the link of this invite after a "Not them" about the person in that team, or once they are in; what Telegram did not revoke is tried again until its day is over. */
-  private async closeGroup(inviteId: string): Promise<void> {
+  /** Ends the links into groups made for this person, and those made through their own invites, in the countries that `concerns` names; false when Telegram did not revoke every one. */
+  async endGroupLinks(userId: number, concerns: (country: PositionCountry) => boolean): Promise<boolean> {
+    const { store, positions } = this.deps;
+    let all = true;
+    for (const { id, takenBy, inviter, country, claimId } of await store.positionInvites.grouped()) {
+      if (takenBy !== userId && inviter !== userId) continue;
+      if (!concerns((await resulting(store.positions, claimId!))?.country ?? country)) continue;
+      if (!(await positions.holding(takenBy!, () => this.closeGroup(id, true)))) all = false;
+    }
+    return all;
+  }
+
+  /**
+   * Ends the link of this invite after a "Not them" about the person in that team, once they are in, or `anyway`; what
+   * Telegram did not revoke is tried again until its day is over. False while there still is one.
+   */
+  private async closeGroup(inviteId: string, anyway = false): Promise<boolean> {
     const { store, groups, clock } = this.deps;
     const invite = await store.positionInvites.find(inviteId);
-    if (invite === null || invite.group === null) return;
+    if (invite === null || invite.group === null) return true;
     const { group, takenBy } = invite;
     const disowned = await this.disowning(invite);
     if (clock() < group.until) {
-      const ends = disowned.length > 0 || (await groups.isIn(group.chatId, takenBy!)) === true;
-      if (!ends || !(await groups.revoke(group))) return;
+      const ends = anyway || disowned.length > 0 || (await groups.isIn(group.chatId, takenBy!)) === true;
+      if (!ends || !(await groups.revoke(group))) return false;
     }
     // They may have come in up to now, which the notice has to say. Before the link is forgotten, so that a stop between the two loses neither.
     for (const { claimId, inviter } of disowned) await store.positionRequests.drew(claimId!, inviter, null);
     await store.positionInvites.holdGroup(inviteId, null);
+    return true;
   }
 
   /** The invites whose "Not them" ends the link of this one: of the same person in the same team, and so the same group, said after this one gave its position. */

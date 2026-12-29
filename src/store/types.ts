@@ -5,6 +5,7 @@ import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
+import type { DepartureStore } from '../positions/departures';
 import type { PositionInviteStore } from '../positions/invites';
 import type { PositionRequestStore } from '../positions/requests';
 import type { PositionStore } from '../positions/types';
@@ -1054,6 +1055,8 @@ export interface Store extends ReminderStore {
   readonly positionRequests: PositionRequestStore;
   /** Positions offered by link; every write that gives or ends one goes through `positions`. */
   readonly positionInvites: PositionInviteStore;
+  /** Who is leaving UzSU or has left it, step by step; one starts through `positions`. */
+  readonly departures: DepartureStore;
   /** The picture each person chose for the People page. */
   readonly pictures: PictureStore;
   createPending(action: NewPendingAction): Promise<void>;

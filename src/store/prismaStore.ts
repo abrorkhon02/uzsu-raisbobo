@@ -10,6 +10,7 @@ import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
 import { planRegisterLink } from '../positions/link';
+import { PrismaDepartureStore } from '../positions/prismaDepartureStore';
 import { detailsWrite, PrismaPositionInviteStore } from '../positions/prismaInviteStore';
 import { PrismaPositionStore } from '../positions/prismaPositionStore';
 import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
@@ -283,6 +284,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly positions: PrismaPositionStore;
   readonly positionRequests: PrismaPositionRequestStore;
   readonly positionInvites: PrismaPositionInviteStore;
+  readonly departures: PrismaDepartureStore;
   readonly pictures: PrismaPictureStore;
 
   constructor(prisma: PrismaClient) {
@@ -294,6 +296,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.positions = new PrismaPositionStore(prisma);
     this.positionRequests = new PrismaPositionRequestStore(prisma);
     this.positionInvites = new PrismaPositionInviteStore(prisma);
+    this.departures = new PrismaDepartureStore(prisma);
     this.pictures = new PrismaPictureStore(prisma);
   }
 

@@ -1,5 +1,6 @@
 import type { GroupTeam } from '../accessRegister';
 import type { IsoDate } from '../clock';
+import type { DepartureWrites } from './departures';
 import type { InviteWrites } from './invites';
 import { STRUCTURE_ROLE_BRANCHES } from '../structure/roles';
 
@@ -72,6 +73,8 @@ export interface PositionWrites extends PositionReads {
   change(id: string, change: PositionChange): Promise<void>;
   /** The invites, written in the same transaction. */
   readonly invites: InviteWrites;
+  /** The departures, written in the same transaction. */
+  readonly departures: DepartureWrites;
 }
 
 /** The positions. Nothing is ever deleted, and every write goes through `locked`. */

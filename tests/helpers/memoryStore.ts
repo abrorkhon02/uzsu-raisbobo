@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { holdsParts } from '../../src/store/partsCard';
 import { noNotes } from './memoryNoteStore';
 import { MemoryPositionInviteStore } from './memoryInviteStore';
-import { MemoryPositionStore } from './memoryPositionStore';
+import { MemoryPositionStore, noDepartures } from './memoryPositionStore';
 import { MemoryPositionRequestStore } from './memoryRequestStore';
 import { MemoryPictureStore } from './memoryPictureStore';
 import { MemoryQuestionStore } from './memoryQuestionStore';
@@ -151,6 +151,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (before === undefined) this.memberDetails.delete(userId);
     else this.memberDetails.set(userId, before);
   });
+  readonly departures = noDepartures;
   readonly pictures = new MemoryPictureStore();
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];

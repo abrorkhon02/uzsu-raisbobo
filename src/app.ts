@@ -72,6 +72,9 @@ import { PeopleReader } from './positions/reader';
 import { PositionService } from './positions/service';
 import { InviteDesk } from './positions/inviteDesk';
 import { InviteService } from './positions/inviteService';
+import { Leaving } from './positions/leaving';
+import { LeavingLinear } from './positions/leavingLinear';
+import { LeavingRights } from './positions/leavingRights';
 import { invitesComposer } from './positions/inviteTelegram';
 import { TeamGroups } from './positions/teamGroups';
 import { positionsComposer } from './positions/telegram';
@@ -224,6 +227,8 @@ export interface App {
   inviteDesk: InviteDesk;
   /** What the two people of an invite see of it. */
   invites: InviteService;
+  /** Ends everything of somebody who leaves UzSU, step by step, and takes it back within a day. */
+  leaving: Leaving;
   /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
   positionsTick: () => Promise<void>;
   /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
@@ -581,6 +586,22 @@ export function createApp(options: AppOptions): App {
   });
   const inviteDesk = new InviteDesk({ positions, store: options.store, desk: positionDesk, facts: { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock, logger });
   const invites = new InviteService({ store: options.store, desk: inviteDesk, positions: positionService, groups, access, api: bot.api, nameOf: (userId) => questions.nameOf(userId), formUrl, owner: register.owner, botUsername: () => bot.botInfo.username, clock, logger });
+  const leaving = new Leaving({
+    store: options.store,
+    positions,
+    rights: new LeavingRights({ byFiles: (userId) => positions.byFiles(userId), execNow: (userId, log) => access.execGroupCountries(userId, { log }) }),
+    linear: new LeavingLinear({ linear: options.linear, access: register, people: options.people, store: options.store, clock, logger }),
+    invites,
+    claims: positionService,
+    groups,
+    known: () => register.groups,
+    access,
+    api: bot.api,
+    nameOf: (userId) => questions.nameOf(userId),
+    background,
+    clock,
+    logger,
+  });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
@@ -828,7 +849,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, register, positions, positionDesk, positionService, inviteDesk, invites, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }
