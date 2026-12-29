@@ -18,6 +18,8 @@ export interface QuestionTell {
   as: 'asker' | 'asked';
   /** Set before it is sent, so that it is sent once at most. */
   told: boolean;
+  /** Telegram took it. One told and not sent did not arrive, as far as anybody knows, and the card says so. */
+  sent?: boolean;
 }
 
 /** One of the person's own reminders or routines. */
@@ -51,6 +53,18 @@ export interface LinearPlace {
   tasksLeft?: number;
 }
 
+/**
+ * What became of the open invites into a workspace of the country. `sending` is stored before the first is cancelled.
+ * `closed`: no longer open once Rais had asked to cancel it, so perhaps by that. `none`: there was none. `by_hand`: open
+ * still, and nobody may cancel it through Rais, or it is not proven whose it is. `unsure`: Linear may have cancelled it.
+ */
+export type LinearInviteOutcome = 'open' | 'sending' | 'cancelled' | 'closed' | 'none' | 'by_hand' | 'failed' | 'unsure';
+
+export interface LinearInvitePlace {
+  workspace: string;
+  outcome: LinearInviteOutcome;
+}
+
 /** What is stored of a step. `kept`: the person stays in UzSU elsewhere, so it stays theirs. */
 export interface StepRow {
   state: 'open' | 'done' | 'kept';
@@ -65,6 +79,7 @@ export interface StepRow {
   switched?: Switched[];
   stayedOff?: StayedOff[];
   places?: LinearPlace[];
+  linearInvites?: LinearInvitePlace[];
 }
 
 export type DepartureState = 'leaving' | 'left' | 'returning' | 'returned';

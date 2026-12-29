@@ -353,6 +353,8 @@ export const envSchema = z.object({
   RAIS_WEBAPP_SHORTNAME: z.string().regex(/^[A-Za-z0-9_]{3,30}$/, 'must be 3 to 30 letters, digits or underscores').optional(),
   /** `off` switches the details form's rule, note, greeting and tools off without touching the pages; unset means on. */
   RAIS_DETAILS: z.enum(['on', 'off'], { error: 'must be on or off' }).optional(),
+  /** `on` asks whoever is above whether somebody with a position who left a group has left UzSU; unset means off. */
+  ASK_LEFT: z.enum(['on', 'off'], { error: 'must be on or off' }).optional(),
   /** Key that encrypts the stored Google refresh tokens; unset turns the calendar off. Never log or print it. */
   CALENDAR_TOKEN_KEY: z
     .string()

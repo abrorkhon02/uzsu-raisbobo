@@ -1,7 +1,7 @@
 import { cardDateTime } from '../clock';
 import { workspaceShown } from '../tools/peopleCards';
 import { escapeHtml, singleLine } from '../text';
-import { BACK_FOR_MS, type Departure, type LinearPlace } from './departures';
+import { BACK_FOR_MS, type Departure, type LinearInvitePlace, type LinearPlace, type StepRow } from './departures';
 import type { GroupsLeft } from './leaving';
 import { COUNTRY_NAMES, firstName, placeWords } from './words';
 import type { PositionCountry, TitledPlace } from './types';
@@ -56,6 +56,8 @@ export interface LinearFound {
   state: 'ends' | 'already' | 'none' | 'by_hand' | 'unknown';
   /** Open tasks there, null when they are not known. */
   tasks: number | null;
+  /** An open invite there: cancelled by the press, or for somebody by hand. */
+  invite?: 'ends' | 'stays';
 }
 
 /** The groups the person is still in, by name. */
@@ -69,26 +71,30 @@ const tasksWords = (count: number | null, name: string): string => (count === nu
 /** What removing them from the groups does; the access of a leading position ends with the position. */
 const ACCESS_WORDS: Record<GroupsLeft['access'], string> = { none: '', plain: ' (ends plain access to Rais)', all: ' (ends access to Rais)', stays: ' (access to Rais stays through other groups)' };
 
-/** What somebody has to do themselves. */
-function byHand(workspaces: readonly string[], { titles, unsure, access }: GroupsFound): string[] {
+/** What somebody has to do themselves: `workspaces` with an account, and `invited` those with an open invite. */
+function byHand(workspaces: readonly string[], invited: readonly string[], { titles, unsure, access }: GroupsFound): string[] {
   const groups = titles.length > 0 ? [`remove from Telegram ${titles.length === 1 ? 'group' : 'groups'} ${titles.map(singleLine).join(', ')}${ACCESS_WORDS[access]}`] : [];
-  return ['Notion', ...workspaces.map((workspace) => `Linear ${workspaceShown(workspace)}`), ...groups, ...(unsure ? ['not every Telegram group could be checked'] : [])];
+  return ['Notion', ...workspaces.map((workspace) => `Linear ${workspaceShown(workspace)}`), ...invited.map((workspace) => `Linear ${workspaceShown(workspace)}: Invite still open`), ...groups, ...(unsure ? ['not every Telegram group could be checked'] : [])];
 }
 
 const FOUND_WORDS: Record<LinearFound['state'], string> = { ends: 'Found', already: 'Already suspended', none: 'No account', by_hand: 'Not sure whose account', unknown: 'Not checked' };
+/** What stays ended after the way back. */
+const closedWords = (linearInvite: boolean): string => (linearInvite ? 'Invites, Linear invites and questions' : 'Invites and questions');
+const foundWords = ({ state, invite }: LinearFound): string => (invite === undefined ? FOUND_WORDS[state] : state === 'none' ? 'Open invite' : `${FOUND_WORDS[state]}, open invite`);
 
 /** What the card says before the press. `stays`: the places in other countries, with which everything but the position and the Linear of this country stays. */
 export function beforeFacts({ name, stays, linear, groups }: { name: string; stays: readonly TitledPlace[]; linear: readonly LinearFound[]; groups: GroupsFound }): Fact[] {
   const ending = linear.filter(({ state }) => state === 'ends' || state === 'unknown');
-  const ends = ['Position', ...(stays.length > 0 ? [] : ['reminders', 'routines', 'open questions']), 'open invites', ...(ending.length === 0 ? [] : ['Linear account'])];
+  const uninvites = linear.some(({ invite }) => invite === 'ends');
+  const ends = ['Position', ...(stays.length > 0 ? [] : ['reminders', 'routines', 'open questions']), 'open invites', ...(uninvites ? ['Linear invite'] : []), ...(ending.length === 0 ? [] : ['Linear account'])];
   const tasks = ending.reduce<number | null>((sum, place) => (sum === null || place.tasks === null ? null : sum + place.tasks), linear.some(({ state }) => state === 'by_hand' || state === 'already') ? null : 0);
   return [
     { label: 'Ends', items: ends, as: 'ends' },
     ...(stays.length === 0 ? [] : [fact('Stays', `${placesWords(stays)}, with reminders and routines`)]),
-    ...(linear.length === 0 ? [] : [fact('Linear', ...linear.map(({ workspace, state }) => `${workspaceShown(workspace)}: ${FOUND_WORDS[state]}`))]),
+    ...(linear.length === 0 ? [] : [fact('Linear', ...linear.map((found) => `${workspaceShown(found.workspace)}: ${foundWords(found)}`))]),
     fact('Open tasks', tasksWords(tasks, name)),
-    fact('By hand', ...byHand(linear.filter(({ state }) => state === 'by_hand').map(({ workspace }) => workspace), groups)),
-    { label: 'Undo', items: ['24 hours. Invites and questions stay closed.'], as: 'undo' },
+    fact('By hand', ...byHand(linear.filter(({ state }) => state === 'by_hand').map(({ workspace }) => workspace), linear.filter(({ invite }) => invite === 'stays').map(({ workspace }) => workspace), groups)),
+    { label: 'Undo', items: [`24 hours. ${closedWords(uninvites)} stay closed.`], as: 'undo' },
   ];
 }
 
@@ -136,6 +142,20 @@ const LINEAR_WORDS: Record<LinearPlace['outcome'], string> = {
 };
 const linearWords = (places: readonly LinearPlace[]): string[] => places.map(({ workspace, outcome }) => `${workspaceShown(workspace)}: ${LINEAR_WORDS[outcome]}`);
 
+/** Of the open invites; what waits for somebody by hand is said there. */
+const INVITE_WORDS: Partial<Record<LinearInvitePlace['outcome'], string>> = { sending: 'In progress', cancelled: 'Cancelled', closed: 'No longer open', failed: 'Not done', unsure: 'Not confirmed' };
+function inviteFact(invites: readonly LinearInvitePlace[]): Fact[] {
+  const items = invites.flatMap(({ workspace, outcome }) => (INVITE_WORDS[outcome] === undefined ? [] : [`${workspaceShown(workspace)}: ${INVITE_WORDS[outcome]}`]));
+  return items.length === 0 ? [] : [fact('Linear invite', ...items)];
+}
+
+/** How many of those whose question closed did not hear of it, once nothing more is sent. */
+function untoldFact(questions: StepRow | undefined, on: boolean): Fact[] {
+  if (on && questions?.state !== 'done') return [];
+  const count = new Set((questions?.tells ?? []).filter(({ told, sent }) => told && sent !== true).map(({ to }) => to)).size;
+  return count === 0 ? [] : [fact('Questions', `${count} ${count === 1 ? 'person' : 'people'} not told`)];
+}
+
 /** Whether the day of taking back is over. */
 export const isLate = ({ createdAt }: Pick<Departure, 'createdAt'>, now: Date): boolean => now.getTime() >= createdAt.getTime() + BACK_FOR_MS;
 
@@ -146,6 +166,7 @@ export function shownLeaving(departure: Departure, { name, places, stays, groups
   const doneWord = (step: { state: string } | undefined, words: Record<string, string>): string => words[step?.state ?? 'open'] ?? (on ? 'In progress' : 'Not done');
   const linear = (back ? backSteps : steps).linear?.places ?? [];
   const linearFact = linear.length > 0 ? [fact('Linear', ...linearWords(linear))] : (back ? backSteps : steps).linear === undefined && !(state === 'left' || state === 'returned') ? [fact('Linear', on ? 'In progress' : 'Not done')] : [];
+  const linearInvites = steps.linear?.linearInvites ?? [];
   const suspended = (steps.linear?.places ?? []).filter(({ outcome }) => outcome === 'suspended');
   const counts = suspended.map(({ tasksLeft }) => tasksLeft ?? null);
   const total = counts.reduce<number | null>((sum, one) => (sum === null || one === null ? null : sum + one), 0);
@@ -155,15 +176,18 @@ export function shownLeaving(departure: Departure, { name, places, stays, groups
         fact('Position', (backSteps.position?.positions ?? []).length > 0 ? 'Back' : 'Has another one by now'),
         fact('Reminders and routines', steps.reminders?.state === 'kept' ? 'Stayed on' : left > 0 && backSteps.reminders?.state === 'done' ? `On again, ${left} ${left === 1 ? 'stays' : 'stay'} off` : doneWord(backSteps.reminders, { done: 'On again' })),
         ...linearFact,
-        fact('Stay closed', 'Invites and questions'),
+        ...untoldFact(steps.questions, on),
+        fact('Stay closed', closedWords(linearInvites.some(({ outcome }) => outcome === 'cancelled' || outcome === 'closed'))),
       ]
     : [
         fact('Position', 'Ended'),
         fact('Reminders and routines', doneWord(steps.reminders, { done: 'Off', kept: 'Stay on' })),
         ...(steps.invites?.linkLeft === true && !on ? [fact('Invites', 'A group link still works')] : []),
+        ...untoldFact(steps.questions, on),
+        ...inviteFact(linearInvites),
         ...linearFact,
         ...(suspended.length === 0 ? [] : [fact('Open tasks', tasksWords(total, name))]),
-        fact('By hand', ...byHand(linear.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), groups)),
+        fact('By hand', ...byHand(linear.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), linearInvites.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), groups)),
       ];
   const takeBack = !back && !isLate(departure, now);
   const why = stopped === 'refused' ? 'You can’t do this any more. Somebody above can finish it.' : stopped === 'failed' ? 'Something did not work. What is done stays done.' : null;

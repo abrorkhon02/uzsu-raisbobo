@@ -95,6 +95,8 @@ export class LeavingTasks {
   private readonly runs = new KeyedLock();
   /** By departure and reader. */
   private readonly counts = new Map<string, { at: number; count: number | undefined }>();
+  /** By departure: the tasks a press here has given, or may have given, to somebody, as the key of whom. */
+  private readonly given = new Map<string, Map<string, string>>();
 
   constructor(private readonly deps: LeavingTasksDeps) {}
 
@@ -173,7 +175,8 @@ export class LeavingTasks {
 
   /**
    * Gives each named task to its new person, one after the other. The right and the task are read again right before each
-   * write: one that was done, removed or moved meanwhile is left alone. Null for somebody who may not.
+   * write: one that was done, removed or moved meanwhile is left alone. Any task that is not on the list of this departure
+   * gets one and the same answer, unread, so that nobody learns of a task by its id. Null for somebody who may not.
    */
   async hand(actor: number, departure: Departure, picks: readonly { task: string; to: string }[]): Promise<HandedTask[] | null> {
     return this.runs.run(departure.id, async () => {
@@ -194,12 +197,13 @@ export class LeavingTasks {
     const not = (state: Exclude<Handed, 'done'>): HandedTask => ({ id: task, state, words: HANDED_WORDS[state] });
     const holding = (issue: LinearIssue): LeftAccount | undefined => left.find(({ id, email }) => workspaceOf(id) === workspaceOf(issue.id) && isAssignedTo(issue, email));
     try {
-      const issue = listed ?? (await linear.getIssue(task));
-      if (issue === null) return not('gone');
+      // Handed over by an earlier press whose answer was lost.
+      const again = listed === undefined && this.given.get(departure.id)?.get(task) === to;
+      const issue = again ? await linear.getIssue(task) : listed;
+      if (issue === undefined || issue === null) return not('gone');
       const target = (await teamPeople(linear, people, issue.team.id)).find((member) => this.keyOf(member.email) === to && !left.some(({ email }) => email === member.email));
       if (target === undefined) return not(listed === undefined ? 'gone' : 'not_member');
       const done = (): HandedTask => ({ id: task, state: 'done', words: `Handed to ${firstName(target.name)}` });
-      // Handed over by an earlier press whose answer was lost.
       if (listed === undefined) return isAssignedTo(issue, target.email) ? done() : not('gone');
       const outcome = await actions.assignByPerson(
         actor,
@@ -212,12 +216,19 @@ export class LeavingTasks {
       );
       if (outcome === 'refused') return not('refused');
       if (outcome === 'changed') return not((await this.may(actor, departure)) ? 'gone' : 'refused');
+      this.gave(departure.id, task, to);
       await this.deps.taskChanged(issue.parentId ?? issue.id);
       return done();
     } catch (error) {
       logError(logger, error, 'departure_hand_failed');
-      return not(error instanceof LinearError && error.mayHaveWritten ? 'unsure' : 'failed');
+      const unsure = error instanceof LinearError && error.mayHaveWritten;
+      if (unsure && listed !== undefined) this.gave(departure.id, task, to);
+      return not(unsure ? 'unsure' : 'failed');
     }
+  }
+
+  private gave(departureId: string, task: string, to: string): void {
+    this.given.set(departureId, (this.given.get(departureId) ?? new Map<string, string>()).set(task, to));
   }
 
   /** The open tasks of every account of theirs in the country, the longest waiting first. */

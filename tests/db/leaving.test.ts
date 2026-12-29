@@ -243,7 +243,7 @@ describe('leaving', () => {
     it('leaves the Linear account of a country they have no place in for somebody by hand', async () => {
       const { h, de } = await chaired();
       const id = await gone(h, CHAIR);
-      expect((await h.rawStore.departures.find(id))!.steps.linear).toEqual({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand' }] });
+      expect((await h.rawStore.departures.find(id))!.steps.linear).toMatchObject({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand' }] });
       expect([de.mutations, await stateOf(h, id)]).toEqual([[], { state: 'left', stopped: null }]);
     });
   });
@@ -273,7 +273,7 @@ describe('leaving', () => {
     const { h, de } = await world();
     // Linear lets the owner suspend any account, so only the missing proof holds this one.
     const id = await gone(h, OWNER, MALIKA);
-    expect((await h.rawStore.departures.find(id))!.steps.linear).toEqual({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand' }] });
+    expect((await h.rawStore.departures.find(id))!.steps.linear).toMatchObject({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand' }] });
     expect(de.mutations).toEqual([]);
   });
 
@@ -290,7 +290,7 @@ describe('leaving', () => {
     });
     const id = await gone(h, LENA, NODIR);
     expect(de.mutations).toEqual([]);
-    expect((await h.rawStore.departures.find(id))!.steps.linear).toEqual({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand', accountId: 'DE_IT:lu-malika' }] });
+    expect((await h.rawStore.departures.find(id))!.steps.linear).toMatchObject({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand', accountId: 'DE_IT:lu-malika' }] });
   });
 
   it('goes on to Linear when Telegram does not revoke a link into a group, and Try again ends the link', async () => {
@@ -548,6 +548,7 @@ describe('a leaving that stopped', () => {
       const w = await world();
       const { h, de } = w;
       await furnish(w);
+      de.pendingInvites.push('farida@uzsu.example');
       const { revive, died } = dying(h, n, when);
       await h.app.leaving.leave(LENA.id, FARIDA.id, 'DE').catch(() => undefined);
       await h.app.idle();
@@ -560,7 +561,7 @@ describe('a leaving that stopped', () => {
       expect(await has(w), `stop at write ${n}`).toEqual(NOTHING);
       const { id } = await testPrisma().departure.findFirstOrThrow({ select: { id: true } });
       expect((await h.rawStore.departures.find(id))!.steps.linear?.places?.map(({ workspace, outcome }) => ({ workspace, outcome })), `stop at write ${n}`).toEqual([{ workspace: 'DE_IT', outcome: 'suspended' }]);
-      expect(de.mutations.map(({ method }) => method), `stop at write ${n}`).toEqual(['suspendAccount']);
+      expect(de.mutations.map(({ method }) => method), `stop at write ${n}`).toEqual(['cancelInvite', 'suspendAccount']);
       expect(Math.max(h.tg.textsTo(MALIKA.id).length, h.tg.textsTo(NODIR.id).length), `stop at write ${n}`).toBeLessThanOrEqual(1);
       vi.restoreAllMocks();
     }
@@ -587,6 +588,24 @@ describe('a leaving that stopped', () => {
       vi.restoreAllMocks();
     }
     expect(n).toBeGreaterThan(8);
+  });
+
+  it.each([
+    ['nothing else', false],
+    ['a stop right behind it', true],
+  ])('says on the card that one person was not told when Telegram did not take the line, with %s, and sends it to nobody twice', async (_with, stops) => {
+    const w = await world();
+    const { h } = w;
+    await furnish(w);
+    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was blocked by the user', MALIKA.id);
+    const linesTo = (id: number): boolean[] => h.tg.calls.filter(({ method, payload }) => method === 'sendMessage' && payload.chat_id === id).map(({ failed }) => failed);
+    const { revive, died } = dying(h, () => stops && linesTo(MALIKA.id).length > 0, 'before');
+    const id = await gone(h);
+    expect(died()).toBe(stops);
+    revive();
+    await h.app.leaving.tick();
+    const { facts } = (await h.app.leavingDesk.view(id, LENA.id))!;
+    expect([facts.find(({ label }) => label === 'Questions')?.items, linesTo(MALIKA.id), linesTo(NODIR.id)]).toEqual([['1 person not told'], [true], [false]]);
   });
 
   it('leaves an account by hand on the way back that somebody else may have suspended while it was down', async () => {
@@ -791,20 +810,60 @@ describe('the card of somebody who left, asked for in words', () => {
     expect([await states(w, MALIKA), cardOf(w, LENA).text.split('\n')[3]]).toEqual([['confirmed'], 'Back in UzSU']);
   });
 
+  it.each<[string, Who, boolean, { before: string[]; after: string[]; back: string; open: string[]; writes: string[] }]>([
+    ['cancels an open Linear invite for whoever may, and taking back does not renew it', LENA, true, {
+      before: ['Ends: Position, reminders, routines, open questions, open invites, Linear invite', 'Linear: DE_EXEC_IT: Open invite', 'By hand: Notion', 'Undo: 24 hours. Invites, Linear invites and questions stay closed.'],
+      after: ['Linear invite: DE_EXEC_IT: Cancelled', 'Linear: DE_EXEC_IT: No account', 'By hand: Notion'],
+      back: 'Stay closed: Invites, Linear invites and questions',
+      open: [],
+      writes: ['cancelInvite'],
+    }],
+    ['leaves an open Linear invite to somebody by hand for whoever may not cancel it', RUSTAM, true, {
+      before: ['Ends: Position, reminders, routines, open questions, open invites', 'Linear: DE_EXEC_IT: Open invite', 'By hand: Notion; Linear DE_EXEC_IT: Invite still open', 'Undo: 24 hours. Invites and questions stay closed.'],
+      after: ['Linear: DE_EXEC_IT: No account', 'By hand: Notion; Linear DE_EXEC_IT: Invite still open'],
+      back: 'Stay closed: Invites and questions',
+      open: ['malika@uzsu.example'],
+      writes: [],
+    }],
+    ['cancels no invite to an address that whoever presses wrote themselves', LENA, false, {
+      before: ['Ends: Position, reminders, routines, open questions, open invites', 'Linear: DE_EXEC_IT: Open invite', 'By hand: Notion; Linear DE_EXEC_IT: Invite still open', 'Undo: 24 hours. Invites and questions stay closed.'],
+      after: ['Linear: DE_EXEC_IT: No account', 'By hand: Notion; Linear DE_EXEC_IT: Invite still open'],
+      back: 'Stay closed: Invites and questions',
+      open: ['malika@uzsu.example'],
+      writes: [],
+    }],
+  ])('%s', async (_what, who, proven, expected) => {
+    const w = await world(proven ? [...people, { name: 'Malika Weber', telegramId: MALIKA.id, linearEmail: 'malika@uzsu.example' }] : people);
+    w.h.tg.setStatus(MEMBERS, MALIKA.id, 'left');
+    w.de.invite('lu-malika');
+    if (!proven) await addressed(w.h, MALIKA, 'malika@uzsu.example', who);
+    await says(w, who, 'person_left', { name: 'Malika' });
+    const card = cardOf(w, who);
+    const lines = (): string[] => w.h.tg.message(who.id, card.messageId).text.split('\n').filter((line) => /^(Ends|Linear|By hand|Undo|Stay closed)/.test(line));
+    const before = lines();
+    await press(w, who, 'Remove Malika');
+    const after = lines();
+    await press(w, who, 'Take back', w.h.tg.message(who.id, card.messageId));
+    expect({ before, after, back: lines().at(-1), open: w.de.pendingInvites, writes: w.de.mutations.map(({ method }) => method) }).toEqual(expected);
+  });
+
   it('stands as stopped when a step did not work, and Try again finishes it', async () => {
     const w = await world();
     await furnish(w);
     w.h.tg.failNext('revokeChatInviteLink', 400, 'Bad Request: not enough rights');
+    w.de.pendingInvites.push('farida@uzsu.example');
+    w.de.failOn.cancelInvite = new LinearError('not allowed here', 'GRAPHQL');
     await says(w, LENA, 'person_left', { name: 'Farida' });
     await press(w, LENA, 'Remove Farida');
     const stopped = cardOf(w, LENA);
     const before = [stopped.text.split('\n').filter((line) => /^(Stopped|Invites|Linear|Something)/.test(line)), labels(stopped)];
     await press(w, LENA, 'Try again');
     const after = cardOf(w, LENA);
-    expect([before, after.text.split('\n')[3], after.text.includes('group link'), labels(after)]).toEqual([
-      [['Stopped', 'Invites: A group link still works', 'Linear: DE_EXEC_IT: Suspended', 'Something did not work. What is done stays done. Take back until 9 Nov 2026, 13:00 Berlin'], ['Try again', 'Take back']],
+    expect([before, after.text.split('\n')[3], after.text.includes('group link'), after.text.includes('Linear invite: DE_EXEC_IT: Cancelled'), labels(after)]).toEqual([
+      [['Stopped', 'Invites: A group link still works', 'Linear invite: DE_EXEC_IT: Not done', 'Linear: DE_EXEC_IT: Suspended', 'Something did not work. What is done stays done. Take back until 9 Nov 2026, 13:00 Berlin'], ['Try again', 'Take back']],
       'Left UzSU',
       false,
+      true,
       ['Take back'],
     ]);
   });
@@ -1119,13 +1178,20 @@ describe('the card of somebody who left, asked for in words', () => {
         expect([shown, results, held()[0]]).toEqual(expected);
       });
 
-      it('leaves alone a task done meanwhile', async () => {
-        const { w, list, hand, held } = await gone();
+      it('leaves alone a task done meanwhile, and says the same of one of another country or another person', async () => {
+        const { w, call, id, list, hand, held } = await gone();
+        w.uk.issues.push(task(8, 'Rent of the hall', 'malika'));
+        w.de.issues.push(task(9, 'Order the banner', 'malika'));
+        const malika = (await list()).people.find(({ name }) => name === 'Malika Weber')!.key;
+        const foreign = await call(LENA, 'leaving_hand', { id, picks: ['UK_OPS:issue-8', 'DE_IT:issue-9', 'DE_IT:issue-404'].map((each) => ({ task: each, to: malika })) });
+        expect((foreign[1].results as { words: string }[]).map(({ words }) => words)).toEqual(['Changed meanwhile', 'Changed meanwhile', 'Changed meanwhile']);
+        // A press whose answer was lost comes again.
+        expect([await hand([['issue-3', 'Malika Weber']]), await hand([['issue-3', 'Malika Weber']])]).toEqual([[200, ['Handed to Malika']], [200, ['Handed to Malika']]]);
         await list();
         w.de.issues.find(({ id }) => id === 'issue-1')!.state = STATES['team-ops']![4]!;
         const writes = () => w.de.mutations.filter(({ method }) => method === 'updateIssue').length;
         const [, results] = await hand([['issue-1', 'Malika Weber']]);
-        expect([results, held()[0], writes()]).toEqual([['Changed meanwhile'], 'lu-farida', 0]);
+        expect([results, held()[0], writes()]).toEqual([['Changed meanwhile'], 'lu-farida', 1]);
       });
 
       it('writes no further task once the right is lost on the way', async () => {
@@ -1167,7 +1233,7 @@ describe('the card of somebody who left, asked for in words', () => {
     });
   });
 
-  it('tells who left to the leadership and executives of that country alone', async () => {
+  it('tells who left to the leadership and executives of that country alone, while they are in its exec group', async () => {
     const w = await world();
     const { h } = w;
     await h.app.leaving.leave(LENA.id, MALIKA.id, 'DE');
@@ -1178,5 +1244,8 @@ describe('the card of somebody who left, asked for in words', () => {
       '{"error":"Not shown: who left is for the leadership and executives of that country, and this person is neither. Tell them so in one line."}',
       { countries: ['UK'], since: '2026-08-10', count: 0, left: [] },
     ]);
+    h.tg.setStatus(GROUP_ID, FARIDA.id, 'left');
+    h.tg.setStatus(UK_GROUP, FARIDA.id, 'member');
+    expect(await h.app.leavingDesk.leftSince(FARIDA.id, new Date(0))).toBeNull();
   });
 });

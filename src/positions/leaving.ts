@@ -402,12 +402,16 @@ export class Leaving {
     for (const tell of tells) {
       if (tell.told) continue;
       tell.told = true;
+      // Before it is sent: after a stop in between it is not sent again, and the card says that it may not have arrived.
       await this.stands(departure, (writes, now) => writes.departures.change(id, { steps: { ...now.steps, questions: { state: 'open', tells } } }, clock()), placed);
       try {
         await api.sendMessage(tell.to, leftQuestionText(name, tell.as, state === 'returning' || placed), HTML_OPTIONS);
       } catch (error) {
         logError(logger, error, 'departure_tell_failed');
+        continue;
       }
+      tell.sent = true;
+      await this.keep(id, 'steps', 'questions', { state: 'open', tells });
     }
     await this.keep(id, 'steps', 'questions', { state: 'done', tells });
     return true;
@@ -517,28 +521,41 @@ export class Leaving {
     const { id, userId, country, actor, steps, backSteps } = departure;
     // Linear is read on the right of whoever it runs for, so nothing is looked up, or left for somebody by hand, without it.
     await this.allowed(departure, () => Promise.resolve());
+    const gate = async (theirs: () => Promise<boolean>): Promise<boolean> => {
+      try {
+        return await this.allowed(departure, theirs);
+      } catch (error) {
+        if (error instanceof Halted) return false;
+        throw error;
+      }
+    };
+    let linearInvites = side === 'steps' ? (steps.linear?.linearInvites ?? linear.invitesOf(country)) : [];
     let places = side === 'steps' ? (steps.linear?.places ?? linear.placesOf(country)) : (backSteps.linear?.places ?? linear.toReturn(steps.linear?.places ?? []));
+    const keep = (state: StepRow['state']): Promise<void> => this.keep(id, side, 'linear', { state, places: [...places], ...(side === 'steps' ? { linearInvites: [...linearInvites] } : {}) });
+    const uninvited = await linear.cancelInvites({
+      userId,
+      actor,
+      invites: linearInvites,
+      gate,
+      save: (now) => {
+        linearInvites = now;
+        return keep('open');
+      },
+    });
     const done = await linear.run({
       userId,
-      country,
       actor,
       kind: side === 'steps' ? 'linear_suspend' : 'linear_reactivate',
       places,
-      gate: async (theirs) => {
-        try {
-          return await this.allowed(departure, theirs);
-        } catch (error) {
-          if (error instanceof Halted) return false;
-          throw error;
-        }
-      },
+      gate,
       save: (now) => {
         places = now;
-        return this.keep(id, side, 'linear', { state: 'open', places });
+        return keep('open');
       },
     });
-    if (done) await this.keep(id, side, 'linear', { state: 'done', places: [...places] });
-    return done;
+    if (!done || !uninvited) return false;
+    await keep('done');
+    return true;
   }
 
   private async leaveAlone(id: string, step: LeavingStep): Promise<boolean> {

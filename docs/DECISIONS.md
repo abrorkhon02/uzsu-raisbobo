@@ -1547,7 +1547,7 @@ Ruled for the claim and its notice:
 - Whoever can confirm is reminded after two days and the owner is told after seven. A claim never expires.
 - A person may make three claims in seven days. After "Not right" the same place cannot be claimed again for seven days.
 Ruled on the second review, 2026-12-28: an action already past its last check when a position ends (an invite, a Notion page, a task deletion, a question) is accepted to finish, and an uncertain person keeps plain member access from the members group.
-Status: built 2026-12-28, not released: the positions and the rights from them, the form, the notice with Confirm, Adjust and Not right, and the page. Ending access when somebody leaves is not built. Status of the decision: active.
+Status: built 2026-12-28, not released: the positions and the rights from them, the form, the notice with Confirm, Adjust and Not right, and the page. Ending access when somebody leaves is built with D-221. Status of the decision: active.
 
 ### D-210 2026-12-28 Pace in the film and in the stickers
 Decision: movement of Mosh is slowed by about half in every scene, with steps, weight and rests, and touches what it is said to touch. Detail and a calm speed count before the message. For the scene with the parcels two moving versions are compared.
@@ -1640,5 +1640,7 @@ Decided by: owner on 2026-12-28 (leaving ends Linear and Rais; the drawing accep
 - The card stays in the app for a day after the press. It can be taken back for 24 hours.
 - Asked reminders to and from the person end and do not come back.
 - Open tasks stay with the person until somebody hands them over, with the rights of an ordinary change.
-- The question after somebody left a group (`askLeft`) is built and stays off until leaving was tried on the test account.
+- An open Linear invite of the person is cancelled with the leaving by the rights of D-205, stays on the card under By hand for whoever may not cancel it, and is not renewed by taking back.
+- A Linear account that Rais may or may not have suspended himself is not reactivated by him when a leaving is taken back; the card then says By hand.
+- The question after somebody left a group (`ASK_LEFT`) is built and stays off until leaving was tried on the test account.
 Status: built, released with the next release. Status of the decision: active.

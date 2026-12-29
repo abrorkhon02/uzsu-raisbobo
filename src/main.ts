@@ -172,6 +172,7 @@ async function main(): Promise<void> {
       ? {}
       : { pages: { origin: env.RAIS_PAGES_ORIGIN, ...(env.RAIS_WEBAPP_SHORTNAME === undefined ? {} : { shortName: env.RAIS_WEBAPP_SHORTNAME }) } }),
     detailsForm: env.RAIS_DETAILS !== 'off',
+    askLeft: env.ASK_LEFT === 'on',
     ...(env.door === null
       ? {}
       : {

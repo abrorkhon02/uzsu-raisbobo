@@ -19,7 +19,7 @@ import type { Leaving } from './leaving';
 import type { LeavingLinear } from './leavingLinear';
 import type { LeavingRights } from './leavingRights';
 import { beforeFacts, handLabel, isLate, leavingCopy, leavingText, leftTitle, leftWords, placesWords, shownLeaving, viewAfter, withOpenTasks, type GroupsFound, type LeavingShown, type LeavingView, type LeftNote } from './leavingWords';
-import { standing } from './rules';
+import { decidesFrom, standing } from './rules';
 import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionStore, type PositionTeam } from './types';
 import { COUNTRY_NAMES, positionCopy } from './words';
 
@@ -219,14 +219,20 @@ export class LeavingDesk {
     for (const id of this.drawnOf.keys()) if (!departures.has(id)) this.drawnOf.delete(id);
   }
 
-  /** Who left since a time, in the countries this person leads or is an executive of; null for anybody else. */
+  /**
+   * Who left since a time, in the countries this person leads or is an executive of now, seen from the exec group of that
+   * very country; the owner and the Global chairperson see all. Null for anybody else.
+   */
   async leftSince(actor: number, from: Date, country?: PositionCountry): Promise<{ countries: PositionCountry[]; left: LeftSince[] } | null> {
     const { rights, positions, store } = this.deps;
-    const [asked, person] = [await rights.ask(actor), await rights.read(actor, positions)];
-    if (asked.inExecGroupsOf.length === 0) return null;
-    const ranked = standing(person).filter(({ rank }) => rank === 'executive' || rank === 'leadership');
+    const { inExecGroupsOf } = await rights.ask(actor);
+    if (inExecGroupsOf.length === 0) return null;
+    const person = await rights.read(actor, positions);
+    const ranked = decidesFrom({ ...person, inExecGroupsOf }).filter(({ rank }) => rank === 'executive' || rank === 'leadership');
     const all = person.files.owner || ranked.some((place) => place.country === 'Global' && place.rank === 'leadership');
-    const own = POSITION_COUNTRIES.filter((each) => all || ranked.some((place) => place.country === each));
+    // A Global position names no country, so any exec group does.
+    const inside = (country: PositionCountry): boolean => country === 'Global' || inExecGroupsOf.includes(country);
+    const own = POSITION_COUNTRIES.filter((each) => all || (inside(each) && ranked.some((place) => place.country === each)));
     const countries = own.filter((each) => country === undefined || each === country);
     if (countries.length === 0) return null;
     const left: LeftSince[] = [];
