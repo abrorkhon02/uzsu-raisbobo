@@ -11,6 +11,7 @@ import type { PageVerdict } from '../pages/pageAccess';
 import type { PendingAction, PendingKind, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
+import { removeLabel } from '../positions/leavingWords';
 import { isInviteCard } from '../tools/positionSchemas';
 import type { PressResult } from './actions';
 import { endedFields, type EndedRow } from './cardEnd';

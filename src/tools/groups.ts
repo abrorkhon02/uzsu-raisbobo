@@ -12,7 +12,7 @@ export const LOAD_TOOLS = 'load_tools';
 /** Loads the model may ask for in one turn; none of them costs a round of the step limit. */
 export const MAX_LOADS_PER_TURN = 3;
 
-export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'routines', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'questions', 'invites', 'code', 'about'] as const;
+export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'routines', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'questions', 'invites', 'leaving', 'code', 'about'] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
 /** The rules of each group for one tier; they travel with the group's tools. */
@@ -110,6 +110,9 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   invite_person: inGroup('invites', 'invite somebody to UzSU in a position by a link'),
   change_invite: inGroup('invites', 'withdraw such an invite or share it again'),
 
+  person_left: inGroup('leaving', 'remove somebody who left UzSU'),
+  who_left: inGroup('leaving', 'tell who left UzSU and when'),
+
   read_google_file: inGroup('google_files', 'read a public Google Docs, Sheets or Slides link'),
   ask_code: inGroup('code', 'answer a question about source code'),
   whats_new: inGroup('about', 'tell what is new in Rais'),
@@ -138,6 +141,9 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   ),
   invites: words(
     'invite .{1,80}(?<!\\p{L})as (?:an? |the |our |new )*(?:\\p{L}+ )?(?:officer|executive|exec|member|leader|leadership|deputy|secretary|head)(?!\\p{L})|invite links?(?!\\p{L})|(?:withdraw|revoke|cancel|share) .{0,40}invite(?! .{0,20}linear)|einladungslink|lade .{1,60} als .{0,40}(?:officer|executive|mitglied|leitung) .{0,20}ein(?!\\p{L})|пригласи\\p{L}* .{0,60}(?:офицер|экзек|руководител|участник)|ссылк\\p{L}*.{0,20}приглаш|taklif (?:havola|link)',
+  ),
+  leaving: words(
+    "(?:has|have|[\\p{L}]+['’]s) left(?= *(?:us|uzsu|the (?:union|organi[sz]ation|team))?(?: *[.,!?\n]| *$))|(?:left|leaves|leaving|quit) uzsu|who (?:has |have )?left(?!\\p{L})|(?:remove|take) .{1,60} (?:from|out of) uzsu|(?:hat|haben) .{0,30}(?:uzsu|uns) verlassen|wer (?:hat|ist) .{0,40}(?:verlassen|gegangen|ausgeschieden)|(?:ушел|ушёл|ушла|ушли|вышел|вышла) из uzsu|покину\\p{L}* uzsu|кто (?:ушел|ушёл|ушли|покинул)|uzsu(?:dan|ni) .{0,20}(?:ket|chiq|tark)|kim(?:lar)? ketdi",
   ),
   status: words('status rounds?|statusrunde|статус[- ]?раунд|(?:who|wer) .{0,30}(?:status round|statusrunde)|ask .{1,60} about (?:their|his|her) (?:tasks?|issues?)|status so[\'ʻ’‘`]?rov'),
   meetings: words(
@@ -197,6 +203,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   withdraw_question: 'questions',
   invite_person: 'invites',
   change_invite: 'invites',
+  person_left: 'leaving',
   send_idea: null,
   meeting_create: 'meetings',
   meeting_update: 'meetings',

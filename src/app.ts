@@ -75,6 +75,8 @@ import { InviteService } from './positions/inviteService';
 import { GroupLeavings } from './positions/groupLeavings';
 import { askLeftOver, groupLeavingsComposer } from './positions/groupLeavingTelegram';
 import { Leaving } from './positions/leaving';
+import { LeavingDesk } from './positions/leavingDesk';
+import { leavingComposer } from './positions/leavingDeskTelegram';
 import { LeavingLinear } from './positions/leavingLinear';
 import { LeavingRights } from './positions/leavingRights';
 import { invitesComposer } from './positions/inviteTelegram';
@@ -205,7 +207,7 @@ export interface AppOptions {
   feedback?: FeedbackOptions;
   /** The recaps of what was asked in the Mini App; they exist only with this and `pages`. */
   recaps?: PrismaRecapStore;
-  /** Asks whoever is above whether somebody who left a group has left UzSU; off until its button "Left" opens the card of a leaving. */
+  /** Asks whoever is above whether somebody who left a group has left UzSU. */
   askLeft?: boolean;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
@@ -233,6 +235,7 @@ export interface App {
   invites: InviteService;
   /** Ends everything of somebody who leaves UzSU, step by step, and takes it back within a day. */
   leaving: Leaving;
+  leavingDesk: LeavingDesk;
   /** Asks whoever is above when somebody with a position left a group; null while `askLeft` is off. */
   groupLeavings: GroupLeavings | null;
   /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
@@ -384,6 +387,7 @@ export function createApp(options: AppOptions): App {
     taskChanged,
     // Built further down, and asked only at a press.
     invites: { make: (userId, wish) => inviteDesk.make(userId, wish), share: (userId, id) => inviteDesk.share(userId, id), withdraw: (userId, id) => inviteDesk.withdraw(userId, id), shareOf: (place, code) => invites.shareOf(place, code) },
+    leavings: { press: (userId, payload, cardId) => leavingDesk.press(userId, payload, cardId), begunBy: (cardId, payload) => leavingDesk.begunBy(cardId, payload), redraw: (departureId) => leavingDesk.redraw(departureId) },
     questionStored: () => background(() => questions.tick()),
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
     store: options.store,
@@ -448,7 +452,7 @@ export function createApp(options: AppOptions): App {
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
     // Built further down, and asked only while a turn runs.
-    positions: { standing: (userId, rank) => structure.standing(userId, rank), directory: (userId) => structure.directory(userId), own: (userId) => positionService.own(userId), places: (userId) => inviteDesk.places(userId), invites: (userId) => inviteDesk.list(userId) },
+    positions: { standing: (userId, rank) => structure.standing(userId, rank), directory: (userId) => structure.directory(userId), own: (userId) => positionService.own(userId), places: (userId) => inviteDesk.places(userId), invites: (userId) => inviteDesk.list(userId), leaving: () => leavingDesk },
     questionRole: (userId) => questionRole(access, userId),
     questions,
     questionsChanged: () => background(() => questions.tick()),
@@ -593,11 +597,12 @@ export function createApp(options: AppOptions): App {
   const inviteDesk = new InviteDesk({ positions, store: options.store, desk: positionDesk, facts: { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock, logger });
   const invites = new InviteService({ store: options.store, desk: inviteDesk, positions: positionService, groups, access, api: bot.api, nameOf: (userId) => questions.nameOf(userId), formUrl, owner: register.owner, botUsername: () => bot.botInfo.username, clock, logger });
   const leavingRights = new LeavingRights({ byFiles: (userId) => positions.byFiles(userId), execNow: (userId, log) => access.execGroupCountries(userId, { log }) });
+  const leavingLinear = new LeavingLinear({ linear: options.linear, access: register, people: options.people, store: options.store, clock, logger });
   const leaving = new Leaving({
     store: options.store,
     positions,
     rights: leavingRights,
-    linear: new LeavingLinear({ linear: options.linear, access: register, people: options.people, store: options.store, clock, logger }),
+    linear: leavingLinear,
     invites,
     claims: positionService,
     groups,
@@ -606,13 +611,15 @@ export function createApp(options: AppOptions): App {
     api: bot.api,
     nameOf: (userId) => questions.nameOf(userId),
     background,
+    changed: (id) => background(() => leavingDesk.redraw(id)),
     clock,
     logger,
   });
-  const groupLeavings =
+  const groupLeavings: GroupLeavings | null =
     options.askLeft !== true
       ? null
       : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: askLeftOver({ api: bot.api, nameOf: async (userId) => (await options.store.getMemberDetails(userId))?.fullName ?? (await questions.nameOf(userId)), logger }), clock, logger });
+  const leavingDesk = new LeavingDesk({ store: options.store, leaving, groupLeavings: () => groupLeavings, rights: leavingRights, linear: leavingLinear, positions, access, memory, api: bot.api, nameOf: (userId) => questions.nameOf(userId), clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
@@ -743,7 +750,8 @@ export function createApp(options: AppOptions): App {
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
   // Ahead of whatever keeps or reads a message: a reply to a card about a claim brings the card along, and with it an address.
   bot.use(positionsComposer({ service: positionService, invites, logger }));
-  if (groupLeavings !== null) bot.use(groupLeavingsComposer({ groupLeavings, logger }));
+  bot.use(leavingComposer({ desk: leavingDesk, logger }));
+  if (groupLeavings !== null) bot.use(groupLeavingsComposer({ groupLeavings, desk: leavingDesk, actions, background, logger }));
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
   // Ahead of the recorder too: what is written for a feedback case is not kept in chat memory.
   if (feedback !== null) bot.use(feedback.chat.composer());
@@ -867,7 +875,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, groupLeavings, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, leavingDesk, groupLeavings, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

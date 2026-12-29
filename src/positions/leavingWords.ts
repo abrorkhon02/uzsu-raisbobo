@@ -2,6 +2,7 @@ import { cardDateTime } from '../clock';
 import { workspaceShown } from '../tools/peopleCards';
 import { escapeHtml, singleLine } from '../text';
 import { BACK_FOR_MS, type Departure, type LinearPlace } from './departures';
+import type { GroupsLeft } from './leaving';
 import { COUNTRY_NAMES, firstName, placeWords } from './words';
 import type { PositionCountry, TitledPlace } from './types';
 
@@ -24,6 +25,8 @@ export const leavingCopy = {
   toastRefused: 'Only somebody above can do this',
   toastUnknown: 'Telegram did not answer. Try again.',
   toastGone: 'This changed. Look again.',
+  toastLast: 'Only the owner can do this',
+  toastGoing: 'Already under way',
 } as const;
 
 /** Why a press on the card ended nothing. */
@@ -42,21 +45,21 @@ export interface LinearFound {
   tasks: number | null;
 }
 
-/** The groups the person is still in; `unsure` when Telegram did not answer for one. */
-export interface GroupsFound {
-  titles: readonly string[];
-  unsure: boolean;
-}
+/** The groups the person is still in, by name. */
+export type GroupsFound = Omit<GroupsLeft, 'groups'> & { titles: readonly string[] };
 
 export const removeLabel = (name: string): string => `Remove ${firstName(name)}`;
 export const placesWords = (places: readonly TitledPlace[]): string => places.map(placeWords).join(', ');
 
 const tasksWords = (count: number | null, name: string): string => (count === null ? 'Not known' : count === 0 ? 'None' : `${count > 50 ? '50+' : count}, ${count === 1 ? 'stays' : 'stay'} with ${firstName(name)} for now`);
 
-/** What somebody has to do themselves. Access to Rais comes with the groups, so it ends there. */
-function byHand(workspaces: readonly string[], { titles, unsure }: GroupsFound, elsewhere: boolean): string {
-  const groups = titles.length > 0 ? [`Telegram ${titles.length === 1 ? 'group' : 'groups'} ${titles.map(singleLine).join(', ')}${elsewhere ? '' : ', Rais access ends there'}`] : [];
-  return ['Notion', ...workspaces.map((workspace) => `Linear ${workspaceShown(workspace)}`), ...groups, ...(unsure ? ['Telegram groups, not all could be checked'] : [])].join('; ');
+/** What removing them from the groups does; the access of a leading position ends with the position. */
+const ACCESS_WORDS: Record<GroupsLeft['access'], string> = { none: '', plain: ' (ends plain access to Rais)', all: ' (ends access to Rais)', stays: ' (access to Rais stays through other groups)' };
+
+/** What somebody has to do themselves. */
+function byHand(workspaces: readonly string[], { titles, unsure, access }: GroupsFound): string {
+  const groups = titles.length > 0 ? [`remove from Telegram ${titles.length === 1 ? 'group' : 'groups'} ${titles.map(singleLine).join(', ')}${ACCESS_WORDS[access]}`] : [];
+  return ['Notion', ...workspaces.map((workspace) => `Linear ${workspaceShown(workspace)}`), ...groups, ...(unsure ? ['not every Telegram group could be checked'] : [])].join('; ');
 }
 
 const FOUND_WORDS: Record<LinearFound['state'], string> = { ends: 'Found', already: 'Already suspended', none: 'No account', by_hand: 'Not sure whose account', unknown: 'Not checked' };
@@ -71,7 +74,7 @@ export function beforeFacts({ name, stays, linear, groups }: { name: string; sta
     ...(stays.length === 0 ? [] : [{ label: 'Stays', value: `${placesWords(stays)}, with reminders and routines` }]),
     ...(linear.length === 0 ? [] : [{ label: 'Linear', value: linear.map(({ workspace, state }) => `${workspaceShown(workspace)}: ${FOUND_WORDS[state]}`).join('; ') }]),
     { label: 'Open tasks', value: tasksWords(tasks, name) },
-    { label: 'By hand', value: byHand(linear.filter(({ state }) => state === 'by_hand').map(({ workspace }) => workspace), groups, stays.length > 0) },
+    { label: 'By hand', value: byHand(linear.filter(({ state }) => state === 'by_hand').map(({ workspace }) => workspace), groups) },
     { label: 'Undo', value: '24 hours. Invites and questions stay closed.' },
   ];
 }
@@ -130,7 +133,7 @@ export function shownLeaving(departure: Departure, { name, places, groups, now }
         ...(steps.invites?.linkLeft === true && !on ? [{ label: 'Invites', value: 'A group link still works' }] : []),
         ...linearFact,
         ...(suspended.length === 0 ? [] : [{ label: 'Open tasks', value: tasksWords(total, name) }]),
-        { label: 'By hand', value: byHand(linear.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), groups, steps.reminders?.state === 'kept') },
+        { label: 'By hand', value: byHand(linear.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), groups) },
       ];
   const takeBack = !back && !isLate(departure, now);
   const why = stopped === 'refused' ? 'You can’t do this any more. Somebody above can finish it.' : stopped === 'failed' ? 'Something did not work. What is done stays done.' : null;

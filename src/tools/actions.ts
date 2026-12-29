@@ -263,6 +263,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
   }),
   ...peopleCardSchemas,
   ...inviteCardSchemas,
+  personLeftSchema,
   z.object({
     kind: z.literal('save_fact'),
     askerName: z.string(),

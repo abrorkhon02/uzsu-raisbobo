@@ -15,7 +15,7 @@ import { holds } from './desk';
 import type { InviteService } from './inviteService';
 import type { LeavingLinear } from './leavingLinear';
 import type { Asked, LeavingRight, LeavingRights } from './leavingRights';
-import { standing } from './rules';
+import { rightsOf, standing } from './rules';
 import type { PositionService } from './service';
 import type { TeamGroups } from './teamGroups';
 import type { Position, PositionCountry, PositionReads, PositionStore, PositionWrites } from './types';
@@ -53,6 +53,17 @@ export type LeavingLook = { outcome: 'allowed'; places: Position[]; elsewhere: b
 export type LeavingRetried = { outcome: 'going_on' | 'gone' | 'refused' | 'unknown' };
 /** `late`: a day has passed. `gone`: it is not the last departure of the person there, or it is taken back already. */
 export type LeavingTakenBack = { outcome: 'returning' | 'late' | 'gone' | 'refused' | 'unknown' };
+
+/**
+ * `unsure`: Telegram did not answer for one of the groups. `access`: what of Rais these groups still give once the
+ * position has ended, and so what ends with them: nothing, plain access, or that of an exec by the exec list alone;
+ * `stays` when a group of another country gives it too, or may.
+ */
+export interface GroupsLeft {
+  groups: AccessGroup[];
+  unsure: boolean;
+  access: 'none' | 'plain' | 'all' | 'stays';
+}
 
 /** A departure read under the lock, with what may be done about it there. */
 interface Taken {
@@ -161,16 +172,25 @@ export class Leaving {
     return taken;
   }
 
-  /** The groups of the country the person is still in, for somebody to remove them by hand; `unsure` when Telegram did not answer for one. */
-  async groupsLeft({ userId, country }: Pick<Departure, 'userId' | 'country'>): Promise<{ groups: AccessGroup[]; unsure: boolean }> {
+  /** The groups of the country the person is still in, for somebody to remove them by hand. */
+  async groupsLeft({ userId, country }: Pick<Departure, 'userId' | 'country'>): Promise<GroupsLeft> {
+    const { rights, positions, known, groups: telegram } = this.deps;
+    const person = await rights.read(userId, positions);
+    // As it is once the places there have ended, which they may not have yet.
+    const shut = rightsOf({ ...person, positions: person.positions.map((each) => (each.state === 'confirmed' && each.country === country ? { ...each, state: 'ended', endedWhy: 'removed' } : each)) }, { claims: true }).shut;
+    const gives = ({ kind, country: at }: AccessGroup): boolean => kind === 'members' || !shut.includes(at);
     const groups: AccessGroup[] = [];
     let unsure = false;
-    for (const group of this.deps.known().filter((each) => (each.branch ?? each.country) === country)) {
-      const inside = await this.deps.groups.isIn(group.chatId, userId);
+    const there = (group: AccessGroup): boolean => (group.branch ?? group.country) === country;
+    for (const group of known().filter(there)) {
+      const inside = await telegram.isIn(group.chatId, userId);
       if (inside === true) groups.push(group);
       if (inside === null) unsure = true;
     }
-    return { groups, unsure };
+    const giving = groups.filter(gives);
+    if (giving.length === 0) return { groups, unsure, access: 'none' };
+    for (const group of known()) if (!there(group) && gives(group) && (await telegram.isIn(group.chatId, userId)) !== false) return { groups, unsure, access: 'stays' };
+    return { groups, unsure, access: giving.some(({ kind }) => kind !== 'members') ? 'all' : 'plain' };
   }
 
   /** Goes on with every departure that did not stop for good, and empties the pictures whose day is over. */

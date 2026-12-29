@@ -74,7 +74,7 @@ import { setsOwnCountry } from '../register/ownCountry';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
-import { draftInvite, draftInviteChange, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readPositions, type PositionToolDeps } from './positionTools';
+import { draftInvite, draftInviteChange, draftLeaving, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, LEAVING_FAILED, LEAVING_NOT_OWN_WORDS, LEAVING_PRIVATE_ONLY, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readLeft, readPositions, WHO_LEFT_FAILED, type PositionToolDeps } from './positionTools';
 import { draftPeopleCard, isCardPerson, meantPerson, namesAnother, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
@@ -438,7 +438,7 @@ const OWN_COUNTRY = 'Nobody can change the country of their own entry in the peo
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
 /** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'invite_person', 'change_invite', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'invite_person', 'change_invite', 'person_left', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -962,6 +962,7 @@ export class ToolRunner {
     if (name === 'ask_people') return inOwnPrivateChat(context) ? null : QUESTION_PRIVATE_ONLY;
     if (name === 'list_positions') return inOwnPrivateChat(context) ? null : POSITIONS_PRIVATE_ONLY;
     if (name === 'invite_person' || name === 'change_invite') return inOwnPrivateChat(context) ? null : INVITE_LINK_PRIVATE_ONLY;
+    if (name === 'person_left' || name === 'who_left') return inOwnPrivateChat(context) ? null : LEAVING_PRIVATE_ONLY;
     if (name === 'list_questions' || name === 'change_question') return inOwnPrivateChat(context) ? null : QUESTIONS_PRIVATE_ONLY;
     if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
     if (name === 'propose_feedback') return FEEDBACK_OFF;
@@ -1044,6 +1045,8 @@ export class ToolRunner {
       if (name === 'list_positions') return await this.listPositions(parsed.data as ToolInput<'list_positions'>, context);
       if (name === 'invite_person') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'invite_person'> }, context, fileTurn);
       if (name === 'change_invite') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'change_invite'> }, context, fileTurn);
+      if (name === 'person_left') return await this.proposeLeaving(parsed.data as ToolInput<'person_left'>, context, fileTurn);
+      if (name === 'who_left') return await this.whoLeft(parsed.data as ToolInput<'who_left'>, context);
       if (name === 'list_questions') return await this.listQuestions(parsed.data as ToolInput<'list_questions'>, context);
       if (name === 'change_question') return await this.changeQuestion(parsed.data as ToolInput<'change_question'>, context);
       if (name === 'propose_idea') return await this.ideaTool(parsed.data as ToolInput<'propose_idea'>, context);
@@ -1091,6 +1094,8 @@ export class ToolRunner {
       if (name === 'ask_people') return fail(QUESTION_FAILED);
       if (name === 'list_positions') return fail(POSITIONS_FAILED);
       if (name === 'invite_person' || name === 'change_invite') return fail(INVITE_FAILED);
+      if (name === 'person_left') return fail(LEAVING_FAILED);
+      if (name === 'who_left') return fail(WHO_LEFT_FAILED);
       if (name === 'list_questions' || name === 'change_question') return fail(QUESTIONS_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
       if (name === 'propose_feedback') return fail(FEEDBACK_FAILED);
@@ -2442,6 +2447,38 @@ export class ToolRunner {
       return fail(drafted.refused);
     }
     return this.post(drafted.card, context);
+  }
+
+  /** person_left: the card of somebody who left, in the private chat, on the person's own words alone. The press asks every right again. */
+  private async proposeLeaving(input: ToolInput<'person_left'>, context: ToolContext, fileTurn: boolean): Promise<ToolOutcome> {
+    const { positions, logger } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(LEAVING_PRIVATE_ONLY);
+    if (positions === undefined || context.tier !== 'exec') return fail(LEAVING_FAILED);
+    if (!onlyOwnWords(context.turn, fileTurn)) {
+      logger.warn({ event: 'leaving_refused', reason: 'not_own_words' }, 'leaving refused: not the own words of the person');
+      return fail(LEAVING_NOT_OWN_WORDS);
+    }
+    const userId = askerOf(context);
+    const drafted = await draftLeaving(positions, userId, context.asker.name, input);
+    // Names and places of others: whatever is made of them stays with this person.
+    context.turn.quoted = joinOrigins(context.turn.quoted, onlyFor(userId));
+    if ('refused' in drafted) {
+      logger.info({ event: 'leaving_refused', reason: drafted.reason }, 'no card of a leaving');
+      return fail(drafted.refused);
+    }
+    return this.post(drafted.card, context);
+  }
+
+  /** who_left: names, places and days, in the private chat alone. */
+  private async whoLeft(input: ToolInput<'who_left'>, context: ToolContext): Promise<ToolOutcome> {
+    const { positions, clock } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(LEAVING_PRIVATE_ONLY);
+    if (positions === undefined || context.tier !== 'exec') return fail(WHO_LEFT_FAILED);
+    const userId = askerOf(context);
+    const read = await readLeft(positions, userId, clock(), input);
+    if ('refused' in read) return fail(read.refused);
+    if (context.turn !== undefined) context.turn.quoted = joinOrigins(context.turn.quoted, onlyFor(userId));
+    return ok(read.result);
   }
 
   /** ask_people: the card of a question (`draftQuestion`). Everything is asked again at the press. */

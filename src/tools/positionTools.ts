@@ -1,13 +1,14 @@
-import { berlinDate } from '../clock';
+import { berlinDate, berlinDayStart } from '../clock';
 import { fitted } from '../positions/desk';
 import type { DirectoryPerson, PeopleDirectory } from '../positions/directory';
 import { inviteWords, type InviteSeen } from '../positions/inviteDesk';
+import type { LeavingDesk } from '../positions/leavingDesk';
 import type { OwnPosition } from '../positions/service';
 import { POSITION_COUNTRIES, POSITION_RANKS, POSITION_TEAMS, type Place, type PositionCountry, type PositionRank, type PositionTeam } from '../positions/types';
 import { COUNTRY_NAMES, placeWords, TEAM_NAMES } from '../positions/words';
 import type { AnswerRank } from '../store/types';
 import { singleLine } from '../text';
-import type { ChangeInvitePayload, InvitePersonPayload } from './positionSchemas';
+import type { ChangeInvitePayload, InvitePersonPayload, PersonLeftPayload } from './positionSchemas';
 
 // What Rais reads and proposes about positions. Reading goes through the People page's own gate and source, inviting
 // through the invite desk, so a chat never does more than the app.
@@ -26,6 +27,8 @@ export interface PositionToolDeps {
   places: (userId: number) => Promise<Place[]>;
   /** The open invites this person may see. */
   invites: (userId: number) => Promise<InviteSeen[]>;
+  /** The desk of those who leave, which asks every right itself. */
+  leaving: () => Pick<LeavingDesk, 'named' | 'draft' | 'leftSince'>;
 }
 
 export interface PositionQuery {
@@ -44,6 +47,13 @@ export const INVITE_NOT_OWN_WORDS =
   "Not proposed: an invite gives rights, so it starts only from the person's own words: a plain message or voice message in Telegram, or a typed message in the app, with no file, photo, forward, quote, edit or search in the turn. Nothing was made. Ask them to write it as a message of its own.";
 export const CANNOT_INVITE = 'Not proposed: this person cannot invite anybody. Inviting by link is for leadership and executives, for the places under their own. Nothing was made. Tell them so in one line.';
 export const INVITE_FAILED = 'Not proposed: the invite could not be prepared. Tell the person to try again later.';
+
+export const LEAVING_PRIVATE_ONLY = 'Not done: who leaves UzSU is told and asked only in the private chat with Rais or in the app. Nothing was proposed. Tell the person to ask there.';
+export const LEAVING_NOT_OWN_WORDS =
+  "Not proposed: nobody is removed on words that are not the person's own: it takes a plain message or voice message in Telegram, or a typed message in the app, with no file, photo, forward, quote, edit or search in the turn. Nothing ended. Ask them to write it as a message of its own.";
+export const LEAVING_FAILED = 'Not proposed: the card could not be prepared, and nothing ended. Tell the person to try again later.';
+export const WHO_LEFT_CLOSED = 'Not shown: who left is for the leadership and executives of that country, and this person is neither. Tell them so in one line.';
+export const WHO_LEFT_FAILED = 'Who left could not be read just now. Tell the person to try again later.';
 
 /** How anybody's own position is set and decided: no tool does either. */
 const OWN_POSITION_NOTE =
@@ -177,4 +187,52 @@ export async function draftInviteChange(deps: PositionToolDeps, userId: number, 
   }
   const invite = found.reduce((newest, other) => (other.createdAt > newest.createdAt ? other : newest));
   return { card: { kind: 'change_invite', askerName, action: asked.action, inviteId: invite.id, firstName: invite.firstName ?? '', ...invite.place, sentAt: invite.createdAt.toISOString() } };
+}
+
+const NOT_LEAVING = {
+  gone: 'they hold no confirmed position there',
+  refused: 'only somebody above them can remove them, and nobody removes themselves',
+  unknown: 'Telegram did not answer whether this person may do it; they can try again in a moment',
+  last_leadership: 'nobody else leads this branch, so only the owner can remove them',
+  going: 'it is under way already, as the card of whoever pressed shows',
+} as const;
+
+export interface LeavingAsked {
+  name: string;
+  country?: PositionCountry | undefined;
+  team?: PositionTeam | undefined;
+}
+
+/** The card of somebody who left. Of two who fit, or one who fits in two countries, nobody is taken: the person says which. */
+export async function draftLeaving(deps: PositionToolDeps, userId: number, askerName: string, { name, country, team }: LeavingAsked): Promise<Drafted<PersonLeftPayload>> {
+  const desk = deps.leaving();
+  const meant = await desk.named(userId, singleLine(name), { country, team });
+  if (meant.length === 0) return refused('nobody', 'Not proposed: nobody with a confirmed position has that name there. Ask for the full name as list_positions shows it. Nothing ended.');
+  if (meant.length > 1) {
+    const said = meant.slice(0, 20).map((one) => `${one.name} (${one.place})`);
+    return refused('several', `Not proposed: more than one fits: ${said.join('; ')}. Ask in one line which one is meant. Nothing ended.`);
+  }
+  const [one] = meant as [(typeof meant)[0]];
+  const drafted = await desk.draft(userId, askerName, one.userId, one.country);
+  return 'card' in drafted ? drafted : refused(drafted.outcome, `Not proposed for ${one.name} (${one.place}): ${NOT_LEAVING[drafted.outcome]}. Nothing ended. Say it in one line.`);
+}
+
+/** How far back who left is read when no day is named. */
+const LEFT_DAYS = 90;
+
+/** Who left since a day in the countries this person leads or is an executive of: names, places and days. */
+export async function readLeft(deps: PositionToolDeps, userId: number, now: Date, { country, since }: { country?: PositionCountry | undefined; since?: string | undefined }): Promise<{ result: Record<string, unknown> } | { refused: string }> {
+  const from = since === undefined ? new Date(now.getTime() - LEFT_DAYS * 24 * 60 * 60 * 1000) : berlinDayStart(since);
+  const read = await deps.leaving().leftSince(userId, from, country);
+  if (read === null) return { refused: WHO_LEFT_CLOSED };
+  const { countries, left } = read;
+  return {
+    result: {
+      countries,
+      since: since ?? berlinDate(from),
+      count: left.length,
+      left: left.slice(0, MAX_LISTED_HOLDERS).map(({ name, place, at }) => ({ name, place, left: berlinDate(at) })),
+      ...(left.length > MAX_LISTED_HOLDERS ? { not_listed: left.length - MAX_LISTED_HOLDERS } : {}),
+    },
+  };
 }

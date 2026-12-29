@@ -1,4 +1,4 @@
-import { InlineKeyboard, type Api } from 'grammy';
+import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import type { AccessGroup } from '../accessRegister';
 import type { Clock } from '../clock';
@@ -6,18 +6,20 @@ import { editHtmlMessage } from '../format/deliver';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
+import { sendFailure } from '../reminders/privateSend';
 import { notModified } from '../services/batchPages';
 import type { Store } from '../store/types';
 import type { PersonLeftPayload } from '../tools/positionSchemas';
 import { endedBy, type Departure } from './departures';
 import type { GroupLeavings } from './groupLeavings';
+import { questionText } from './groupLeavingTelegram';
 import type { Leaving } from './leaving';
 import type { LeavingLinear } from './leavingLinear';
 import type { LeavingRights } from './leavingRights';
 import { beforeFacts, isLate, leavingCopy, leavingText, leftWords, placesWords, shownLeaving, type GroupsFound, type LeavingShown, type LeftNote } from './leavingWords';
 import { standing } from './rules';
-import { POSITION_COUNTRIES, type PositionCountry, type PositionStore } from './types';
-import { COUNTRY_NAMES, hasLeftText, positionCopy } from './words';
+import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionStore, type PositionTeam } from './types';
+import { COUNTRY_NAMES, positionCopy } from './words';
 
 const PREFIX = 'left:';
 /** The buttons under the card of a leaving that was pressed. */
@@ -50,7 +52,7 @@ export interface LeftSince {
 }
 
 const NOTES: Record<'gone' | 'refused' | 'unknown' | 'last_leadership', LeftNote> = { gone: 'left_gone', refused: 'left_refused', unknown: 'left_unknown', last_leadership: 'left_last' };
-const noGroups: GroupsFound = { titles: [], unsure: false };
+const noGroups: GroupsFound = { titles: [], unsure: false, access: 'none' };
 
 /** The card of somebody who leaves: what it says before the press, what the press does, and how it stands afterwards. */
 export class LeavingDesk {
@@ -160,23 +162,27 @@ export class LeavingDesk {
     return { countries, left: left.sort((one, other) => other.at.getTime() - one.at.getTime()) };
   }
 
-  /** Everybody whose name holds `name`, with each country they could leave now or are on the way out of. */
-  async named(name: string, country?: PositionCountry): Promise<{ userId: number; name: string; country: PositionCountry; place: string }[]> {
-    const { positions, store } = this.deps;
+  /** Everybody whose name holds `name`, with each country they could leave now. A way out that stopped is found by those alone who may go on with it. */
+  async named(actor: number, name: string, { country, team }: { country?: PositionCountry | undefined; team?: PositionTeam | undefined } = {}): Promise<{ userId: number; name: string; country: PositionCountry; place: string }[]> {
+    const { leaving, positions, store } = this.deps;
     const rows = await positions.all();
-    const found = new Map<string, { userId: number; country: PositionCountry; place: string }>();
+    const found = new Map<string, { userId: number; country: PositionCountry; places: readonly Position[] }>();
     for (const userId of new Set(rows.map((row) => row.userId))) {
       const places = standing(await this.deps.rights.read(userId, positions));
-      for (const each of new Set(places.map((place) => place.country))) found.set(`${userId} ${each}`, { userId, country: each, place: placesWords(places.filter((place) => place.country === each)) });
+      for (const each of new Set(places.map((place) => place.country))) found.set(`${userId} ${each}`, { userId, country: each, places: places.filter((place) => place.country === each) });
     }
-    for (const { userId, country: each, id } of await store.departures.stopped()) if (!found.has(`${userId} ${each}`)) found.set(`${userId} ${each}`, { userId, country: each, place: (await this.shown(id))?.place ?? COUNTRY_NAMES[each] });
+    for (const departure of await store.departures.stopped()) {
+      const { userId, country: each } = departure;
+      if (found.has(`${userId} ${each}`) || (await leaving.look(actor, userId, each)).outcome !== 'under_way') continue;
+      found.set(`${userId} ${each}`, { userId, country: each, places: endedBy(departure, await positions.of(userId)) });
+    }
     const wanted = name.toLowerCase().split(/\s+/).filter(Boolean);
     const meant: { userId: number; name: string; country: PositionCountry; place: string }[] = [];
-    for (const one of found.values()) {
-      if (country !== undefined && one.country !== country) continue;
-      const called = await this.name(one.userId);
+    for (const { userId, country: each, places } of found.values()) {
+      if ((country !== undefined && each !== country) || (team !== undefined && !places.some((place) => place.team === team))) continue;
+      const called = await this.name(userId);
       const words = called.toLowerCase().split(/\s+/);
-      if (wanted.length > 0 && wanted.every((word) => words.includes(word))) meant.push({ ...one, name: called });
+      if (wanted.length > 0 && wanted.every((word) => words.includes(word))) meant.push({ userId, name: called, country: each, place: leftWords(places, each) });
     }
     return meant;
   }
@@ -204,19 +210,20 @@ export class LeavingDesk {
   }
 
   private async groups(of: Pick<Departure, 'userId' | 'country'>): Promise<GroupsFound> {
-    const { groups, unsure } = await this.deps.leaving.groupsLeft(of);
+    const { groups, unsure, access } = await this.deps.leaving.groupsLeft(of);
     const titles = await this.deps.store.chatTitles(groups.map(({ chatId }) => chatId));
-    return { titles: groups.map((group: AccessGroup) => titles.get(group.chatId)?.trim() || `${COUNTRY_NAMES[of.country]} ${group.team ?? group.kind}`), unsure };
+    return { titles: groups.map((group: AccessGroup) => titles.get(group.chatId)?.trim() || `${COUNTRY_NAMES[of.country]} ${group.team ?? group.kind}`), unsure, access };
   }
 
   /** One draw of a card at a time, each of what is stored right then, so that the last one always shows the end. */
   private draw({ id, telegramUserId, chatId, cardMessageId, departure: departureId }: Awaited<ReturnType<Store['leavingCards']>>[number]): Promise<void> {
     const { store, access, api, memory, logger } = this.deps;
     return this.lock.run(id, async () => {
+      let sig = '';
       try {
         const departure = await store.departures.find(departureId);
         if (departure === null || cardMessageId === null) return;
-        const sig = this.sigOf(departure);
+        sig = this.sigOf(departure);
         if (this.drawn.get(id) === sig) return;
         // Whoever is no exec any more is told nothing more about it.
         if ((await access.freshTier(telegramUserId)).kind !== 'exec') return;
@@ -232,6 +239,8 @@ export class LeavingDesk {
         this.drawn.set(id, sig);
         if (written !== null) await memory.recordEdit(chatId, null, cardMessageId, written);
       } catch (error) {
+        // A card that is gone is not tried again every minute; the next change tries it.
+        if (sendFailure(error) !== 'uncertain' && error instanceof GrammyError && error.error_code !== 429) this.drawn.set(id, sig);
         logError(logger, error, 'departure_card_failed');
       }
     });
@@ -240,7 +249,7 @@ export class LeavingDesk {
   /** The question that led to the card has its answer; without a word of it when the message is gone. */
   private async closeQuestion(actor: number, userId: number, messageId: number): Promise<void> {
     try {
-      await editHtmlMessage(this.deps.api, this.deps.logger, actor, messageId, `${hasLeftText(await this.name(userId))}\n\n${positionCopy.left}`);
+      await editHtmlMessage(this.deps.api, this.deps.logger, actor, messageId, `${questionText(await this.name(userId))}\n\n${positionCopy.left}`);
     } catch (error) {
       if (!notModified(error)) logError(this.deps.logger, error, 'group_leaving_edit_failed');
     }

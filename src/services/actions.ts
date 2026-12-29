@@ -22,7 +22,7 @@ import { inviteRight } from '../linear/peopleFacts';
 import type { InviteDesk } from '../positions/inviteDesk';
 import type { InviteService, InviteShare } from '../positions/inviteService';
 import type { LeavingDesk } from '../positions/leavingDesk';
-import type { LeftNote, LeavingShown } from '../positions/leavingWords';
+import type { LeftNote } from '../positions/leavingWords';
 import { isInviteCard, type InviteCardPayload, type PersonLeftPayload } from '../tools/positionSchemas';
 import { setsOwnCountry } from '../register/ownCountry';
 import { PlaceRefused, runPeopleCard } from './linearPeople';
@@ -602,7 +602,7 @@ export interface ActionServiceOptions {
   /** The invite desk and the share address of its links, behind the cards of invites; absent, no such card runs. */
   invites?: Pick<InviteDesk, 'make' | 'share' | 'withdraw'> & Pick<InviteService, 'shareOf'>;
   /** `LeavingDesk`, behind the card of somebody who leaves; absent, no such card runs. */
-  leavings?: Pick<LeavingDesk, 'press' | 'begunBy' | 'redraw' | 'shown'>;
+  leavings?: Pick<LeavingDesk, 'press' | 'begunBy' | 'redraw'>;
   /** Told that a press stored a question, so that it is sent at once. */
   questionStored?: () => void;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */

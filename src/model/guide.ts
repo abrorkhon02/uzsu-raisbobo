@@ -122,6 +122,8 @@ export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_fee
   list_positions: { group: 'people', ability: 'Who holds which position, and what is vacant', example: 'Which positions are vacant?' },
   invite_person: { group: 'people', ability: 'Invite somebody to a position by a link', example: 'Invite Umid as IT officer in the UK.' },
   change_invite: { group: 'people', ability: 'Invite somebody to a position by a link', example: "Withdraw Umid's invite." },
+  person_left: { group: 'people', ability: 'Remove somebody who left UzSU, on a card you confirm', example: 'Timur has left.' },
+  who_left: { group: 'people', ability: 'Who left UzSU in your country', example: 'Who left this month?' },
 };
 
 export interface GuideConfig {
@@ -294,8 +296,9 @@ export function guideText(tier: GuideTier, config: GuideConfig): string {
  */
 export function introDetails(tier: GuideTier, config: Pick<GuideConfig, 'notion'>): string {
   const groupConfig: GuideConfig = { notion: config.notion, mail: [] };
-  // Positions and invites are left out: the posted introduction is one message and has no room for them.
-  const lines = guideLines(tier, groupConfig).filter((line) => line !== GUIDE_LINES.list_positions && line !== GUIDE_LINES.invite_person);
+  // Positions, invites and leaving are left out: the posted introduction is one message and has no room for them.
+  const leftOut: readonly GuideLine[] = [GUIDE_LINES.list_positions, GUIDE_LINES.invite_person, GUIDE_LINES.person_left, GUIDE_LINES.who_left];
+  const lines = guideLines(tier, groupConfig).filter((line) => !leftOut.includes(line));
   const abilities = [...baseAbilities(tier), ...lines];
   const list = sections(tier, abilities)
     .map((section) => `<b>${escapeText(section.title)}</b>\n${section.lines.map((line) => `• ${escapeText(line.ability)}: <i>"${escapeText(line.example)}"</i>`).join('\n')}`)

@@ -7,9 +7,10 @@ import type { LeavingStarted } from '../../src/positions/leaving';
 import type { TitledPlace } from '../../src/positions/types';
 import { MAX_MEMBER_REMINDERS } from '../../src/tools/definitions';
 import { FakeLinear } from '../helpers/fakeLinear';
-import { createHarness, GROUP_ID, MINUTE, testPrisma, type Harness } from '../helpers/harness';
+import { text, tool } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, MINUTE, submitDetails, testPrisma, type Harness } from '../helpers/harness';
 import { confirmed, FARIDA, KAMILA, LENA, MALIKA, MEMBERS, NODIR, OWNER, OYBEK, REGISTER, RUSTAM, UK_GROUP } from '../helpers/peopleWorld';
-import { BOT_INFO, user } from '../helpers/telegram';
+import { BOT_INFO, privateText, user, type ShownMessage } from '../helpers/telegram';
 
 // Somebody leaves UzSU in one country, against the real database; Telegram and Linear are stand-ins. Invented people.
 
@@ -485,5 +486,107 @@ describe('a leaving that stopped', () => {
     back.mockRestore();
     const second = await gone(h);
     expect([await stateOf(h, first), await stateOf(h, second), (await has(w)).positions]).toEqual([{ state: 'returned', stopped: null }, { state: 'left', stopped: null }, ['ended DE finance-coop', 'ended DE it']]);
+  });
+});
+
+describe('the card of somebody who left, asked for in words', () => {
+  type Who = typeof LENA;
+  /** `who` writes it in the private chat and the model calls the tool. Returns what the tool answered. */
+  async function says({ h }: World, who: Who, name: string, input: Record<string, unknown>): Promise<string> {
+    await submitDetails(h.rawStore, who.id);
+    h.model.script(tool(name, input), text('Noted.'));
+    await h.send(privateText(who, 'as I say'));
+    await h.app.idle();
+    return h.model.toolResults(h.model.requests.length - 1)[0]!.content as string;
+  }
+  const cardOf = ({ h }: World, who: Who): ShownMessage => h.tg.message(who.id, h.tg.cardsIn(who.id).at(-1)!.messageId);
+  const labels = (card: ShownMessage): string[] => card.buttons.map(({ text: label }) => label);
+  const states = async ({ h }: World, { id }: Who): Promise<string[]> => (await h.rawStore.positions.of(id)).map(({ state }) => state);
+  async function press(w: World, who: Who, label: string, card = cardOf(w, who)): Promise<void> {
+    await w.h.press(who, card, label);
+    await w.h.app.idle();
+  }
+
+  it('says what ends and ends nothing, then on the press how it went, and takes it back', async () => {
+    const w = await world();
+    await says(w, LENA, 'person_left', { name: 'Farida' });
+    const before = [cardOf(w, LENA).text, labels(cardOf(w, LENA)), await states(w, FARIDA)];
+    await press(w, LENA, 'Remove Farida');
+    const after = [cardOf(w, LENA).text, labels(cardOf(w, LENA)), await states(w, FARIDA)];
+    await press(w, LENA, 'Take back');
+    const back = [cardOf(w, LENA).text, labels(cardOf(w, LENA)), await states(w, FARIDA)];
+    console.log(JSON.stringify([before, after, back], null, 1));
+    expect(before).toEqual([]);
+  });
+
+  it('says that plain access ends with the group, where the group alone still gives it', async () => {
+    const w = await world();
+    await says(w, LENA, 'person_left', { name: 'Malika' });
+    const officer = cardOf(w, LENA).text;
+    await says(w, LENA, 'person_left', { name: 'Farida' });
+    const executive = cardOf(w, LENA).text;
+    expect([officer, executive].map((said) => said.split('\n').find((line) => line.startsWith('By hand')))).toEqual([]);
+  });
+
+  it('ends nothing for somebody of the same rank or of another country, nor once the right is lost', async () => {
+    const w = await world();
+    const { h } = w;
+    const said = [await says(w, RUSTAM, 'person_left', { name: 'Farida' }), await says(w, OYBEK, 'person_left', { name: 'Farida' })];
+    const cards = [h.tg.cardsIn(RUSTAM.id).length, h.tg.cardsIn(OYBEK.id).length];
+    await says(w, RUSTAM, 'person_left', { name: 'Malika' });
+    // Still in the exec group, now without a place above Malika.
+    await h.app.leaving.leave(LENA.id, RUSTAM.id, 'DE');
+    await h.app.idle();
+    await press(w, RUSTAM, 'Remove Malika');
+    expect([said.map((words) => words.includes('only somebody above them')), cards, await states(w, FARIDA), await states(w, MALIKA)]).toEqual([[true, true], [0, 0], ['confirmed'], ['confirmed']]);
+  });
+
+  it('is taken back by nobody who has lost the right since', async () => {
+    const w = await world();
+    const { h } = w;
+    await says(w, RUSTAM, 'person_left', { name: 'Malika' });
+    await press(w, RUSTAM, 'Remove Malika');
+    const card = cardOf(w, RUSTAM);
+    await press(w, FARIDA, 'Take back', card);
+    const other = [h.tg.toasts.at(-1), await states(w, MALIKA)];
+    await h.app.leaving.leave(LENA.id, RUSTAM.id, 'DE');
+    await h.app.idle();
+    await press(w, RUSTAM, 'Take back', card);
+    expect([labels(card), other, h.tg.toasts.at(-1), await states(w, MALIKA)]).toEqual([['Take back'], ['Only somebody above can do this', ['ended']], 'Only somebody above can do this', ['ended']]);
+  });
+
+  it('asks which one is meant when two have the name', async () => {
+    const w = await world();
+    for (const [who, fullName] of [[RUSTAM, 'Timur Aliev'], [MALIKA, 'Timur Karimov']] as const) await w.h.rawStore.saveMemberDetails({ telegramId: who.id, fullName, email: `${who.id}@example.org`, position: 'Helper', now: w.h.now.value });
+    const said = await says(w, LENA, 'person_left', { name: 'Timur' });
+    const cards = w.h.tg.cardsIn(LENA.id).length;
+    await says(w, LENA, 'person_left', { name: 'Timur Karimov' });
+    expect([said, cards, cardOf(w, LENA).text.split('\n').includes('Timur Karimov')]).toEqual(['', 0, true]);
+  });
+
+  it('shows how it stands after a stop right behind the press, and no interruption', async () => {
+    const w = await world();
+    const { h } = w;
+    await says(w, LENA, 'person_left', { name: 'Farida' });
+    const [row] = await testPrisma().pendingAction.findMany({ where: { kind: 'person_left' } });
+    // What the press does before the process stops: the card is taken and the leaving begins.
+    await h.rawStore.claimPending(row!.id, h.now.value);
+    await h.app.leaving.leave(LENA.id, FARIDA.id, 'DE', row!.id);
+    await h.app.idle();
+    const again = await createHarness({ register, people, store: h.rawStore, world: h.tg, clock: h.now, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: w.de }, { label: 'UK_OPS', client: w.uk }]) });
+    await again.app.positions.load();
+    await again.app.recover();
+    await again.app.idle();
+    const card = cardOf(w, LENA);
+    expect([card.text.split('\n').slice(0, 4), labels(card)]).toEqual([['Farida Weber', 'Finance executive · Germany', '', 'Left UzSU'], ['Take back']]);
+  });
+
+  it('tells who left to the leadership and executives of that country alone', async () => {
+    const w = await world();
+    const { h } = w;
+    await h.app.leaving.leave(LENA.id, MALIKA.id, 'DE');
+    await h.app.idle();
+    const [toLeader, toOther, toNobody] = [await says(w, FARIDA, 'who_left', {}), await says(w, OYBEK, 'who_left', { country: 'DE' }), await says(w, OYBEK, 'who_left', {})];
+    expect([JSON.parse(toLeader), toOther, JSON.parse(toNobody)]).toEqual([]);
   });
 });

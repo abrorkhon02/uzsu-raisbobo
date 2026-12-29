@@ -129,12 +129,17 @@ describe('the question about somebody who left a group', () => {
     expect(asked(h)).toEqual([[QUESTION], [], [], []]);
   });
 
-  it('stays open after "Left", which ends nothing by itself', async () => {
+  it('opens the card with "Left", and is answered by the press there alone', async () => {
     const h = await world();
     await leavesGroup(h);
     await after(h, 10 * MINUTE);
+    const open = async (): Promise<string[]> => (await h.rawStore.groupLeavings.open()).map(({ state }) => state);
     await press(h, 'Left');
-    expect([await held(h), await testPrisma().departure.count(), (await h.rawStore.groupLeavings.open()).map(({ state }) => state)]).toEqual([['confirmed'], 0, ['asked']]);
+    const [card] = h.tg.cardsIn(FARIDA.id).filter(({ messageId }) => messageId !== question(h).messageId);
+    const opened = [card!.buttons.map(({ text }) => text), await held(h), await open(), question(h).buttons.map(({ text }) => text)];
+    await h.press(FARIDA, card!, 'Remove Malika');
+    await h.app.idle();
+    expect([opened, await held(h), await open(), question(h).text, question(h).buttons]).toEqual([[['Remove Malika', 'Cancel'], ['confirmed'], ['asked'], ['Left', 'Still here']], ['ended'], [], `${QUESTION}\n\nLeft`, []]);
   });
 
   it('takes no answer from somebody who has lost the right since', async () => {
