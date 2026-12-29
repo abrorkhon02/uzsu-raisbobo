@@ -52,6 +52,8 @@ export interface LinearIssue {
   state: LinearState;
   /** Null when nobody is assigned. */
   assigneeId: string | null;
+  /** The very account in its workspace, where `assigneeId` names the assignee by an address that may move to another one. */
+  assigneeAccountId?: string;
   assigneeName: string | null;
   assigneeEmail: string | null;
   /** The id of the issue this one is a part of; null when it is a part of none. */

@@ -6,7 +6,7 @@ import { el } from './common.js?v=4c34d4c7f64a';
 import { make } from './formSheet.js?v=f2955527f1bd';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
-const PRESSES = new Set(['remove', 'cancel', 'back', 'again', 'hand']);
+const PRESSES = new Set(['remove', 'cancel', 'back', 'again', 'again_back', 'hand']);
 const LINES = { failed: 'Try again', limited: 'Too many for now. Try later', refused: 'You can’t do this' };
 
 const isView = (view) => typeof view?.name === 'string' && typeof view.place === 'string' && typeof view.pill === 'string' && Array.isArray(view.facts) && Array.isArray(view.buttons);
@@ -104,7 +104,7 @@ export function leavingView({ press, say }) {
   const button = (card, { press: which, label }, wide) => {
     const busy = card.pending ?? (card.state === 'running' ? 'remove' : undefined);
     // One button carries the accent: what finishes the way out before what follows it.
-    const look = which === 'remove' ? (card.view.does === 'back' ? 'yes' : 'yes danger') : which === 'again' || (which === 'hand' && !card.view.buttons.some(({ press }) => press === 'again')) ? 'yes' : 'no';
+    const look = which === 'remove' ? (card.view.does === 'back' ? 'yes' : 'yes danger') : which === 'again' || which === 'again_back' || (which === 'hand' && !card.view.buttons.some(({ press }) => press === 'again')) ? 'yes' : 'no';
     const node = make('button', { type: 'button', class: wide ? `${look} wide` : look, 'data-action': `leave-${which}` }, label);
     node.disabled = busy !== undefined;
     if (busy === which) node.setAttribute('aria-busy', 'true');

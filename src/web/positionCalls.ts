@@ -78,7 +78,7 @@ export function positionCalls({ answer, mayCall }: PositionCallDeps): Record<Pos
       admitted(access, userId, async (rank) => {
         if (rank !== 'exec') return REFUSED;
         if (!mayCall('leaving_act', userId)) return { kind: 'limited' };
-        const press = oneOf(['back', 'again'], choice);
+        const press = oneOf(['back', 'again', 'again_back'], choice);
         if (!isId(id) || press === undefined) return BAD_REQUEST;
         return { kind: 'ok', body: await leavingDesk.actInApp(userId, id, press) };
       }),

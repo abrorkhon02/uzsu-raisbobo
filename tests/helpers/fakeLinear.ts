@@ -466,6 +466,12 @@ export class FakeLinear implements LinearClient {
     this.pendingInvites.push(this.users.find(({ id }) => id === userId)!.email);
   }
 
+  /** The one invited joins: active from now on, and the invite is used up. */
+  accept(userId: string): void {
+    take(this.neverJoined, userId);
+    take(this.pendingInvites, this.users.find(({ id }) => id === userId)!.email);
+  }
+
   /** A membership's id is `<team id>/<user id>`. */
   account(userId: string): Promise<LinearAccount | null> {
     this.reads.push('account');

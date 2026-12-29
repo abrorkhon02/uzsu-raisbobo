@@ -12,7 +12,7 @@ import { nextRun } from '../skills/due';
 import type { Store } from '../store/types';
 import { HTML_OPTIONS } from '../text';
 import { MAX_MEMBER_REMINDERS, MAX_PERSONAL_REMINDERS } from '../tools/definitions';
-import { BACK_FOR_MS, BACK_STEPS, LEAVING_STEPS, type BackStep, type Departure, type DepartureChange, type LeavingStep, type StayedOff, type StepRow, type Switched } from './departures';
+import { againOf, BACK_FOR_MS, BACK_STEPS, LEAVING_STEPS, type Again, type BackStep, type Departure, type DepartureChange, type LeavingStep, type StayedOff, type StepRow, type Switched } from './departures';
 import { holds } from './desk';
 import type { InviteService } from './inviteService';
 import type { LeavingLinear } from './leavingLinear';
@@ -175,10 +175,10 @@ export class Leaving {
     return started;
   }
 
-  /** "Try again" on a departure that stopped, on the right of whoever presses. */
-  async retry(actor: number, id: string): Promise<LeavingRetried> {
+  /** "Try again" on a departure that stopped, on the right of whoever presses, and only the way the button showed. */
+  async retry(actor: number, id: string, way: Again): Promise<LeavingRetried> {
     const retried = await this.taken(actor, id, async ({ departure, may, change }): Promise<LeavingRetried> => {
-      if (!underWay(departure) || departure.stopped === null) return { outcome: 'gone' };
+      if (!underWay(departure) || departure.stopped === null || againOf(departure) !== way) return { outcome: 'gone' };
       const right = await may(departure.state === 'returning');
       if (right !== 'allowed') return { outcome: right };
       const { invites } = departure.steps;
@@ -530,7 +530,8 @@ export class Leaving {
       }
     };
     let linearInvites = side === 'steps' ? (steps.linear?.linearInvites ?? linear.invitesOf(country)) : [];
-    let places = side === 'steps' ? (steps.linear?.places ?? linear.placesOf(country)) : (backSteps.linear?.places ?? linear.toReturn(steps.linear?.places ?? []));
+    // Stored with the first invite that ends, so that a stop right after it still looks for the account.
+    let places = side === 'steps' ? linear.toLookFor(steps.linear?.places ?? linear.placesOf(country), linearInvites) : (backSteps.linear?.places ?? linear.toReturn(steps.linear?.places ?? []));
     const keep = (state: StepRow['state']): Promise<void> => this.keep(id, side, 'linear', { state, places: [...places], ...(side === 'steps' ? { linearInvites: [...linearInvites] } : {}) });
     const uninvited = await linear.cancelInvites({
       userId,

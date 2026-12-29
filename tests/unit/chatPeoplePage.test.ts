@@ -277,6 +277,8 @@ describe('somebody who leaves, from their page', () => {
 
   it('has the red line only where the server offers it, and sends nothing until the red button', async () => {
     let gone = false;
+    // The way back stops once.
+    let stopped = false;
     const page = await app(
       {
         '/api/chat/people_person': (body) => (body.person === 'lw' ? leaveOf(['DE', 'Left UzSU']) : ok({ username: null })),
@@ -287,9 +289,10 @@ describe('somebody who leaves, from their page', () => {
         },
         '/api/chat/leaving_act': () => {
           gone = false;
+          stopped = !stopped;
           return ok({ state: 'done' });
         },
-        '/api/chat/leaving_view': () => ok({ state: 'ok', card: { ...DONE, view: view({ pill: 'Back', facts: [], buttons: [] }) } }),
+        '/api/chat/leaving_view': () => ok({ state: 'ok', card: { ...DONE, view: view({ pill: stopped ? 'Stopped' : 'Back', facts: [], buttons: stopped ? [{ press: 'again_back', label: 'Try again' }] : [] }) } }),
       },
       () => ok(directory(gone ? [TIMUR, MALIKA] : [TIMUR, LENA, MALIKA])),
     );
@@ -306,7 +309,8 @@ describe('somebody who leaves, from their page', () => {
     expect(sent(page, '/api/chat/leaving_press')).toEqual([{ initData: 'query_id=TEST', person: 'lw', country: 'DE', does: 'remove' }]);
     expect([names(page), sheet(page)!.querySelectorAll('.pbtns button').map((button) => button.textContent)]).toEqual([['Timur Rakhimov', 'Malika Karimova', 'Vacant'], ['Take back']]);
     await press(page, 'leave-back');
-    expect(sent(page, '/api/chat/leaving_act')).toEqual([{ initData: 'query_id=TEST', id: CARD, choice: 'back' }]);
+    await press(page, 'leave-again_back');
+    expect(sent(page, '/api/chat/leaving_act')).toEqual(['back', 'again_back'].map((choice) => ({ initData: 'query_id=TEST', id: CARD, choice })));
     expect([names(page), sheet(page)!.querySelector('.lpill')!.textContent]).toEqual([['Timur Rakhimov', 'Lena Weber', 'Malika Karimova', 'Vacant'], 'Back']);
     // Their page was closed with them, so closing the sheet lands on their row, back in the list.
     await page.back();

@@ -7,7 +7,6 @@ import { CLOSED_STATE_TYPES, LinearError, type LinearClient, type LinearIssue } 
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import { PERSON_ISSUE_LIMIT, isAssignedTo, isRemoved, orderTasks } from '../reminders/issues';
-import { workspaceOf } from '../reminders/departments';
 import type { ActionService } from '../services/actions';
 import { shownTask, statusOfState } from '../web/taskCalls';
 import { teamPeople } from '../web/taskEdits';
@@ -87,6 +86,9 @@ const HANDED_WORDS: Record<Exclude<Handed, 'done'>, string> = {
 
 /** One in review still waits for somebody; only a closed or removed one does not. */
 const stillOpen = (issue: LinearIssue): boolean => !isRemoved(issue) && !CLOSED_STATE_TYPES.includes(issue.state.type);
+
+/** Whether the task is with this very account, under the address it was proven by: either may have moved since the account was read. */
+const isWith = ({ id, email }: LeftAccount, issue: LinearIssue): boolean => issue.assigneeAccountId === id && isAssignedTo(issue, email);
 
 /** Whether the tasks of this departure can be handed over: the person is out, and nothing runs by itself any more. */
 export const handable = ({ state, stopped }: Pick<Departure, 'state' | 'stopped'>): boolean => state === 'left' || (state === 'leaving' && stopped !== null);
@@ -195,7 +197,7 @@ export class LeavingTasks {
   private async handOne(actor: number, departure: Departure, askerName: string, left: readonly LeftAccount[], listed: LinearIssue | undefined, task: string, to: string): Promise<HandedTask> {
     const { linear, people, actions, accounts, logger } = this.deps;
     const not = (state: Exclude<Handed, 'done'>): HandedTask => ({ id: task, state, words: HANDED_WORDS[state] });
-    const holding = (issue: LinearIssue): LeftAccount | undefined => left.find(({ id, email }) => workspaceOf(id) === workspaceOf(issue.id) && isAssignedTo(issue, email));
+    const holding = (issue: LinearIssue): LeftAccount | undefined => left.find((account) => isWith(account, issue));
     try {
       // Handed over by an earlier press whose answer was lost.
       const again = listed === undefined && this.given.get(departure.id)?.get(task) === to;
@@ -235,9 +237,9 @@ export class LeavingTasks {
   private async open(actor: number, { userId, country }: Pick<Departure, 'userId' | 'country'>): Promise<LinearIssue[]> {
     const { linear } = this.deps;
     const found = new Map<string, LinearIssue>();
-    for (const { id } of await this.accountsOf(actor, userId, country)) {
-      for (const issue of await linear.listIssues({ assigneeId: id, openOnly: true, limit: PERSON_ISSUE_LIMIT })) {
-        if (!isRemoved(issue)) found.set(issue.id, issue);
+    for (const account of await this.accountsOf(actor, userId, country)) {
+      for (const issue of await linear.listIssues({ assigneeId: account.id, openOnly: true, limit: PERSON_ISSUE_LIMIT })) {
+        if (!isRemoved(issue) && isWith(account, issue)) found.set(issue.id, issue);
       }
     }
     return orderTasks([...found.values()]);

@@ -47,8 +47,8 @@ import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
 import { cardsView } from './cards.js?v=c5126ba77840';
 import { passOn as sendInvite } from './inviteSheet.js?v=0bd0cda8fd47';
-import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=f1062dd29697';
-import { leavingSheet } from './leavingSheet.js?v=93e79e091425';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=56bf7d0abd19';
+import { leavingSheet } from './leavingSheet.js?v=8a84cb3df0bd';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';

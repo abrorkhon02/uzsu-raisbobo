@@ -22,6 +22,7 @@ const DAY = 24 * 60 * MINUTE;
 const FINANCE_GROUP = -1001000000403;
 const UMID = user(7301, 'Umid');
 const CHAIR = user(7120, 'Jasur'); // chairs the Global union, and is not the owner
+const INTERRUPTED = 'Interrupted';
 const EXECUTIVE: TitledPlace = { country: 'DE', rank: 'executive', team: 'finance-coop', title: null };
 const register: AccessRegister = { ...REGISTER, groups: [...REGISTER.groups, { key: 'de-finance', chatId: FINANCE_GROUP, country: 'DE', kind: 'members', branch: 'DE', team: 'finance-coop' }] };
 const people = [LENA, OYBEK, FARIDA].map(({ id, first_name: name }) => ({ name: `${name} Weber`, telegramId: id, linearEmail: `${name.toLowerCase()}@uzsu.example` }));
@@ -301,7 +302,7 @@ describe('leaving', () => {
     expect(await has(w)).toEqual({ ...NOTHING, groupLinks: 1 });
     expect(await stateOf(w.h, id)).toEqual({ state: 'leaving', stopped: 'failed' });
 
-    expect(await w.h.app.leaving.retry(LENA.id, id)).toEqual({ outcome: 'going_on' });
+    expect(await w.h.app.leaving.retry(LENA.id, id, 'again')).toEqual({ outcome: 'going_on' });
     await w.h.app.idle();
     expect(await has(w)).toEqual(NOTHING);
     expect([await stateOf(w.h, id), w.de.mutations.length]).toEqual([{ state: 'left', stopped: null }, 1]);
@@ -323,11 +324,11 @@ describe('a right that is lost on the way', () => {
     const id = await gone(h);
     expect(await has(w)).toEqual({ ...NOTHING, reminders: ['active'], routines: [true], picture: { avatar: 'fox' }, suspended: [] });
     expect(await stateOf(h, id)).toEqual({ state: 'leaving', stopped: 'refused' });
-    expect(await h.app.leaving.retry(LENA.id, id)).toEqual({ outcome: 'refused' });
+    expect(await h.app.leaving.retry(LENA.id, id, 'again')).toEqual({ outcome: 'refused' });
     await h.app.leaving.tick();
     expect((await has(w)).suspended).toEqual([]);
 
-    expect(await h.app.leaving.retry(OWNER.id, id)).toEqual({ outcome: 'going_on' });
+    expect(await h.app.leaving.retry(OWNER.id, id, 'again')).toEqual({ outcome: 'going_on' });
     await h.app.idle();
     expect(await has(w)).toEqual(NOTHING);
   });
@@ -623,6 +624,48 @@ describe('a leaving that stopped', () => {
     expect([de.mutations, de.inactive, state, backSteps.linear?.places?.map(({ outcome }) => outcome)]).toEqual([[], ['lu-farida'], 'returned', ['by_hand']]);
   });
 
+  it.each([
+    ['nothing else', false],
+    ['a stop right behind the next look at the invite', true],
+  ])('suspends the account of somebody who joined by an invite that could not be cancelled, on Try again with %s', async (_with, stops) => {
+    const { h, de } = await world();
+    de.invite('lu-farida');
+    de.failOn.cancelInvite = new LinearError('not allowed here', 'GRAPHQL');
+    const id = await gone(h);
+    const linear = async (): Promise<unknown[]> => {
+      const { steps, state, stopped } = (await h.rawStore.departures.find(id))!;
+      return [state, stopped, steps.linear?.linearInvites?.[0]?.outcome, steps.linear?.places?.[0]?.outcome];
+    };
+    expect([await linear(), de.inactive]).toEqual([['leaving', 'failed', 'failed', 'none'], []]);
+
+    de.accept('lu-farida');
+    const { revive, died } = dying(h, ([, change]) => stops && (change as Partial<Departure> | undefined)?.steps?.linear?.linearInvites?.[0]?.outcome === 'none', 'after');
+    await h.app.leaving.retry(LENA.id, id, 'again');
+    await h.app.idle();
+    expect([died(), de.inactive]).toEqual([stops, stops ? [] : ['lu-farida']]);
+    revive();
+    await h.app.leaving.tick();
+    expect([await linear(), de.inactive]).toEqual([['left', null, 'none', 'suspended'], ['lu-farida']]);
+  });
+
+  it('looks for the account again after a stop once an invite was closed by somebody joining', async () => {
+    const { h, de } = await world();
+    de.invite('lu-farida');
+    de.failOn.cancelInvite = new LinearError('no answer', 'NETWORK', { mayHaveWritten: true });
+    const id = await gone(h);
+    // The invite is gone, and Linear does not show the account yet.
+    de.pendingInvites.length = 0;
+    const { revive, died } = dying(h, ([, change]) => (change as Partial<Departure> | undefined)?.steps?.linear?.state === 'done', 'before');
+    await h.app.leaving.retry(LENA.id, id, 'again');
+    await h.app.idle();
+    const { linear } = (await h.rawStore.departures.find(id))!.steps;
+    expect([died(), linear?.linearInvites?.[0]?.outcome, linear?.places?.[0]?.outcome]).toEqual([true, 'closed', 'none']);
+    de.accept('lu-farida');
+    revive();
+    await h.app.leaving.tick();
+    expect([await stateOf(h, id), de.inactive]).toEqual([{ state: 'left', stopped: null }, ['lu-farida']]);
+  });
+
   it('switches nothing more off on Try again once they have a place in another country, and gives back what was off', async () => {
     const w = await world();
     const { h } = w;
@@ -633,7 +676,7 @@ describe('a leaving that stopped', () => {
     const own = async (): Promise<unknown[]> => [(await has(w)).reminders, (await has(w)).routines];
     expect([await stateOf(h, id), await own()]).toEqual([{ state: 'leaving', stopped: 'failed' }, [['off'], [true]]]);
     await confirmed(h, FARIDA, { country: 'UK', team: 'it' });
-    await h.app.leaving.retry(LENA.id, id);
+    await h.app.leaving.retry(LENA.id, id, 'again');
     await h.app.idle();
     expect([await stateOf(h, id), await own()]).toEqual([{ state: 'left', stopped: null }, [['off'], [true]]]);
     await h.app.leaving.takeBack(LENA.id, id);
@@ -650,7 +693,7 @@ describe('a leaving that stopped', () => {
     expect(await stateOf(h, id)).toEqual({ state: 'leaving', stopped: 'failed' });
     off.mockRestore();
     await confirmed(h, FARIDA);
-    await h.app.leaving.retry(LENA.id, id);
+    await h.app.leaving.retry(LENA.id, id, 'again');
     await h.app.idle();
     expect(await has(w)).toEqual({ ...NOTHING, positions: ['confirmed DE finance-coop', 'ended DE finance-coop', 'ended DE it'], reminders: ['active'], routines: [true], picture: { avatar: 'fox' }, suspended: [], onTheLists: true });
     expect(await leaves(h, LENA, FARIDA)).toMatchObject({ outcome: 'leaving' });
@@ -779,6 +822,15 @@ describe('the card of somebody who left, asked for in words', () => {
     ]);
   });
 
+  /** The process starts anew over the same database and the same Telegram. */
+  async function restarted({ h, de, uk }: World): Promise<void> {
+    const again = await createHarness({ register, people, store: h.rawStore, world: h.tg.world, clock: h.now, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: de }, { label: 'UK_OPS', client: uk }]) });
+    again.tg.setStatus(GROUP_ID, LENA.id, 'member');
+    await again.app.positions.load();
+    await again.app.recover();
+    await again.app.idle();
+  }
+
   it('shows how it stands after a stop right behind the press, and no interruption', async () => {
     const w = await world();
     const { h } = w;
@@ -788,13 +840,29 @@ describe('the card of somebody who left, asked for in words', () => {
     await h.rawStore.claimPending(row!.id, h.now.value);
     await h.app.leaving.leave(LENA.id, FARIDA.id, 'DE', row!.id);
     await h.app.idle();
-    const again = await createHarness({ register, people, store: h.rawStore, world: h.tg.world, clock: h.now, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: w.de }, { label: 'UK_OPS', client: w.uk }]) });
-    again.tg.setStatus(GROUP_ID, LENA.id, 'member');
-    await again.app.positions.load();
-    await again.app.recover();
-    await again.app.idle();
+    await restarted(w);
     const card = cardOf(w, LENA);
     expect([card.text.split('\n').slice(0, 4), labels(card)]).toEqual([['Farida Weber', 'Finance executive · Germany', '', 'Left UzSU'], ['Take back']]);
+  });
+
+  it.each([
+    ['Take back', true, 'Back in UzSU'],
+    ['Take back', false, INTERRUPTED],
+    ['Try again', true, 'Left UzSU'],
+    ['Try again', false, INTERRUPTED],
+  ] as const)('says after a stop behind the press on %s, with the departure moved by it: %s, what is true', async (label, moved, said) => {
+    const w = await world();
+    const { h } = w;
+    const id = await gone(h);
+    if (label === 'Try again') await h.rawStore.departures.change(id, { state: 'leaving', stopped: 'failed' }, h.now.value);
+    await says(w, LENA, 'person_left', { name: 'Farida' });
+    const [row] = await testPrisma().pendingAction.findMany({ where: { kind: 'person_left' } });
+    const offered = labels(cardOf(w, LENA))[0];
+    await h.rawStore.claimPending(row!.id, h.now.value);
+    if (moved) await (label === 'Try again' ? h.app.leaving.retry(LENA.id, id, 'again') : h.app.leaving.takeBack(LENA.id, id));
+    await h.app.idle();
+    await restarted(w);
+    expect([offered, cardOf(w, LENA).text.includes(said)]).toEqual([label, true]);
   });
 
   it('shows whoever is above the one who pressed how it stands, with Take back, and nobody beside them', async () => {
@@ -856,9 +924,13 @@ describe('the card of somebody who left, asked for in words', () => {
     await says(w, LENA, 'person_left', { name: 'Farida' });
     await press(w, LENA, 'Remove Farida');
     const stopped = cardOf(w, LENA);
+    const tasksLeft = async (): Promise<unknown> => (await w.h.rawStore.departures.latest(FARIDA.id, 'DE'))!.steps.linear?.places?.[0]?.tasksLeft;
+    const counted = [await tasksLeft()];
     const before = [stopped.text.split('\n').filter((line) => /^(Stopped|Invites|Linear|Something)/.test(line)), labels(stopped)];
     await press(w, LENA, 'Try again');
     const after = cardOf(w, LENA);
+    counted.push(await tasksLeft());
+    expect(counted).toEqual([0, 0]);
     expect([before, after.text.split('\n')[3], after.text.includes('group link'), after.text.includes('Linear invite: DE_EXEC_IT: Cancelled'), labels(after)]).toEqual([
       [['Stopped', 'Invites: A group link still works', 'Linear invite: DE_EXEC_IT: Not done', 'Linear: DE_EXEC_IT: Suspended', 'Something did not work. What is done stays done. Take back until 9 Nov 2026, 13:00 Berlin'], ['Try again', 'Take back']],
       'Left UzSU',
@@ -1095,6 +1167,45 @@ describe('the card of somebody who left, asked for in words', () => {
       expect([pressed.state, await inGermany()]).toEqual(['ok', ['confirmed']]);
     });
 
+    it('goes on with no way back by an old Try again of the leaving, on the card, in Telegram or from the page', async () => {
+      const w = await world();
+      await furnish(w);
+      const { call, cards } = await app(w);
+      const about = { person: await keyOf(call, 'Farida'), country: 'DE' };
+      w.h.tg.failNext('revokeChatInviteLink', 400, 'Bad Request: not enough rights');
+      await says(w, LENA, 'person_left', { name: 'Farida' });
+      const [card] = await cards(LENA);
+      const message = cardOf(w, LENA).messageId;
+      await call(LENA, 'confirm', { own: card!.id });
+      const old = structuredClone(w.h.tg.message(LENA.id, message));
+      await says(w, LENA, 'person_left', { name: 'Farida' });
+      const waiting = (await cards(LENA)).find(({ state }) => state === 'waiting')!;
+
+      w.de.failOn.reactivateAccount = new LinearError('not allowed here', 'GRAPHQL');
+      await call(LENA, 'leaving_act', { id: card!.id, choice: 'back' });
+      const { id } = (await w.h.rawStore.departures.latest(FARIDA.id, 'DE'))!;
+      const stands = async (): Promise<unknown[]> => [await stateOf(w.h, id), [...w.de.inactive]];
+      const before = await stands();
+      const [, onCard] = await call(LENA, 'leaving_act', { id: card!.id, choice: 'again' });
+      await w.h.press(LENA, old, 'Try again');
+      await w.h.app.idle();
+      const inTelegram = w.h.tg.answers.at(-1)!.text;
+      const [, fromPage] = await call(LENA, 'leaving_press', { ...about, does: 'again' });
+      await call(LENA, 'confirm', { own: waiting.id });
+      const line = (await cards(LENA)).find((each) => each.id === waiting.id)?.line;
+      const changed = 'This changed. Look again.';
+      expect([labels(old), before]).toEqual([['Try again', 'Take back'], [{ state: 'returning', stopped: 'failed' }, ['lu-farida']]]);
+      expect([onCard.state, onCard.text, inTelegram, fromPage, line, await stands()]).toEqual(['refused', changed, changed, { state: 'refused', text: changed }, 'Not done. Ask again.', before]);
+
+      // The button of the way back, in the app and in Telegram; it fails once more in between.
+      w.de.failOn.reactivateAccount = new LinearError('not allowed here', 'GRAPHQL');
+      const [again] = (await cards(LENA)).find((each) => each.id === card!.id)!.view!.buttons;
+      const [, tried] = await call(LENA, 'leaving_act', { id: card!.id, choice: again!.press });
+      expect([again!.press, tried.state, w.de.failOn.reactivateAccount, await stands()]).toEqual(['again_back', 'done', undefined, before]);
+      await press(w, LENA, 'Try again', w.h.tg.message(LENA.id, message));
+      expect(await stands()).toEqual([{ state: 'returned', stopped: null }, []]);
+    });
+
     it('ends nothing when the right is lost between the page and the press', async () => {
       const w = await world();
       const { call, cards } = await app(w);
@@ -1194,6 +1305,37 @@ describe('the card of somebody who left, asked for in words', () => {
         expect([results, held()[0], writes()]).toEqual([['Changed meanwhile'], 'lu-farida', 1]);
       });
 
+      it('leaves alone the task of another account that got the address meanwhile, and lists none of an account that lost it', async () => {
+        const { w, list, hand, held } = await gone();
+        const { de } = w;
+        /** Farida's address goes to an account of somebody else, and the first task with it. */
+        const moves = (): void => {
+          de.users.find(({ id }) => id === 'lu-farida')!.email = 'old@uzsu.example';
+          de.users.push({ id: 'lu-other', name: 'Farida Other', email: 'farida@uzsu.example' });
+          for (const issue of de.issues) if (issue.assigneeId === 'lu-farida') Object.assign(issue, issue.id === 'issue-1' ? { assigneeId: 'lu-other' } : { assigneeEmail: 'old@uzsu.example' });
+        };
+        const read = de.getIssue.bind(de);
+        const spy = vi.spyOn(de, 'getIssue').mockImplementation((issue) => {
+          spy.mockRestore();
+          moves();
+          return read(issue);
+        });
+        const [, results] = await hand([['issue-1', 'Malika Weber']]);
+        expect([results, held()]).toEqual([['Changed meanwhile'], ['lu-other', 'lu-farida', 'lu-farida']]);
+
+        // Back, and moved once more between the look for the account and that for its tasks.
+        de.users.pop();
+        de.users.find(({ id }) => id === 'lu-farida')!.email = 'farida@uzsu.example';
+        for (const issue of de.issues) if (issue.assigneeId === 'lu-farida') issue.assigneeEmail = 'farida@uzsu.example';
+        const before = (await list()).tasks.length;
+        const listed = de.listIssues.bind(de);
+        vi.spyOn(de, 'listIssues').mockImplementationOnce((query) => {
+          moves();
+          return listed(query);
+        });
+        expect([before, (await list()).tasks]).toEqual([2, []]);
+      });
+
       it('writes no further task once the right is lost on the way', async () => {
         const { w, hand, held } = await gone(RUSTAM, 'Malika');
         const write = w.de.updateIssue.bind(w.de);
@@ -1246,6 +1388,9 @@ describe('the card of somebody who left, asked for in words', () => {
     ]);
     h.tg.setStatus(GROUP_ID, FARIDA.id, 'left');
     h.tg.setStatus(UK_GROUP, FARIDA.id, 'member');
-    expect(await h.app.leavingDesk.leftSince(FARIDA.id, new Date(0))).toBeNull();
+    // The files name Oybek for the UK, whichever group he is in.
+    h.tg.setStatus(UK_GROUP, OYBEK.id, 'left');
+    h.tg.setStatus(GROUP_ID, OYBEK.id, 'member');
+    expect([await h.app.leavingDesk.leftSince(FARIDA.id, new Date(0)), await h.app.leavingDesk.leftSince(OYBEK.id, new Date(0))]).toEqual([null, null]);
   });
 });

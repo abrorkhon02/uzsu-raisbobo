@@ -1,7 +1,7 @@
 import type { MiddlewareFn } from 'grammy';
 import type { BotContext } from '../bot/context';
 import { logError, type Logger } from '../logger';
-import { isLeftPress, LEFT_CALLBACK, type LeavingDesk } from './leavingDesk';
+import { isLeftPress, LEFT_CALLBACK, LEFT_CHOICES, type LeavingDesk } from './leavingDesk';
 import { leavingCopy } from './leavingWords';
 import { positionCopy } from './words';
 
@@ -18,7 +18,7 @@ export function leavingComposer({ desk, logger }: { desk: Pick<LeavingDesk, 'act
       return void (await say(leavingCopy.toastRefused));
     }
     try {
-      const { text } = await desk.act(from.id, cardId, choice === 'b' ? 'back' : 'again');
+      const { text } = await desk.act(from.id, cardId, LEFT_CHOICES[choice as keyof typeof LEFT_CHOICES]);
       await say(text);
     } catch (error) {
       logError(logger, error, 'departure_press_failed');

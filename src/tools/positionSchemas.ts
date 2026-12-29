@@ -44,7 +44,7 @@ export const personLeftSchema = z.object({
   /** The red pill: "Left UzSU", or the branch where a place elsewhere stays. */
   title: z.string(),
   facts: z.array(z.object({ label: z.string(), items: z.array(z.string()), as: z.enum(['ends', 'undo']).optional() })),
-  /** The departure that stopped, which the press goes on with. */
+  /** The leaving that stopped, which the press goes on with; never with its way back. */
   again: z.uuid().optional(),
   /** The departure within its day, which the press takes back. */
   back: z.uuid().optional(),

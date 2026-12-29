@@ -1,7 +1,7 @@
 import { cardDateTime } from '../clock';
 import { workspaceShown } from '../tools/peopleCards';
 import { escapeHtml, singleLine } from '../text';
-import { BACK_FOR_MS, type Departure, type LinearInvitePlace, type LinearPlace, type StepRow } from './departures';
+import { againOf, BACK_FOR_MS, type Again, type Departure, type LinearInvitePlace, type LinearPlace, type StepRow } from './departures';
 import type { GroupsLeft } from './leaving';
 import { COUNTRY_NAMES, firstName, placeWords } from './words';
 import type { PositionCountry, TitledPlace } from './types';
@@ -23,6 +23,7 @@ export const leavingCopy = {
     left_last: 'Not done. Nobody else leads this branch. Only the owner can do this.',
     left_gone: 'Not done. No position here any more.',
     left_late: 'Not done. The 24 hours are over.',
+    left_changed: 'Not done. Ask again.',
   },
   /** How the card stands in the app when it ended without a press that ran. */
   cancelled: 'Cancelled. Nothing ended.',
@@ -111,7 +112,7 @@ export interface LeavingShown {
   /** It goes on by itself. */
   going: boolean;
   back: boolean;
-  again: boolean;
+  again: Again | null;
   /** Open tasks that can be handed over, null when Linear did not say; absent where nothing is handed over. */
   tasks?: number | null;
 }
@@ -201,7 +202,7 @@ export function shownLeaving(departure: Departure, { name, places, stays, groups
     facts,
     going: on,
     back: takeBack,
-    again: stopped !== null,
+    again: stopped === null ? null : againOf(departure),
   };
 }
 
@@ -218,7 +219,7 @@ export const pressOf = ({ again, back }: Pressed): LeavingPress => (back !== und
 /** What its button says. */
 export const beforeLabel = (card: Pressed & { name: string }): string => ({ remove: removeLabel(card.name), again: leavingCopy.again, back: leavingCopy.back })[pressOf(card)];
 
-export type LeavingButton = 'remove' | 'cancel' | 'back' | 'again' | 'hand';
+export type LeavingButton = 'remove' | 'cancel' | 'back' | Again | 'hand';
 
 /** The card as the app draws it, before the press and after it. */
 export interface LeavingView {
@@ -242,7 +243,7 @@ export function viewBefore(card: Pressed & { name: string; place: string; title:
 
 export function viewAfter({ name, place, status, alarm, note, facts, going, back, again, tasks }: LeavingShown): LeavingView {
   const buttons: LeavingView['buttons'] = [
-    ...(again ? [{ press: 'again' as const, label: leavingCopy.again }] : []),
+    ...(again === null ? [] : [{ press: again, label: leavingCopy.again }]),
     ...(back ? [{ press: 'back' as const, label: leavingCopy.back }] : []),
     ...(tasks === undefined || tasks === 0 ? [] : [{ press: 'hand' as const, label: handLabel(tasks) }]),
   ];

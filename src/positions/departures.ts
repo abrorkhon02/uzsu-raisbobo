@@ -104,6 +104,10 @@ export interface Departure {
   backAt: Date | null;
 }
 
+/** Which way "Try again" goes on: with the leaving, or with the way back. */
+export type Again = 'again' | 'again_back';
+export const againOf = ({ state }: Pick<Departure, 'state'>): Again => (state === 'returning' || state === 'returned' ? 'again_back' : 'again');
+
 export type DepartureChange = Partial<Pick<Departure, 'actor' | 'state' | 'stopped' | 'steps' | 'backSteps' | 'backBy' | 'backAt'>>;
 
 export interface DepartureReads {

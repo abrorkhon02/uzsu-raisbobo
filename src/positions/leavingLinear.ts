@@ -49,6 +49,8 @@ const known = (place: LinearPlace | undefined): Pick<LinearPlace, 'accountId' | 
 /** What nothing more is done about. */
 const SETTLED = new Set<LinearPlace['outcome']>(['suspended', 'active', 'already', 'none', 'by_hand']);
 const INVITE_SETTLED = new Set<LinearInviteOutcome>(['cancelled', 'closed', 'none', 'by_hand']);
+/** By these nobody can have joined, nor will. */
+const INVITE_OVER = new Set<LinearInviteOutcome>(['cancelled', 'none']);
 /** What is said of several invites into one workspace: what is still to be done before what is done. */
 const INVITE_FIRST: readonly LinearInviteOutcome[] = ['unsure', 'failed', 'by_hand', 'closed', 'cancelled'];
 /** A refusal that trying again may change; every other one is for somebody's own hands. */
@@ -73,6 +75,12 @@ export class LeavingLinear {
   /** The workspaces of the country, nothing done yet. */
   placesOf(country: PositionCountry): LinearPlace[] {
     return (this.deps.linear.workspaceLabels?.() ?? []).filter((label) => workspaceCountry(label) === country).map((workspace) => ({ workspace, outcome: 'open' }));
+  }
+
+  /** The places a run starts from: an account is looked for again where somebody may have joined by an invite since the last look. */
+  toLookFor(places: readonly LinearPlace[], invites: readonly LinearInvitePlace[]): LinearPlace[] {
+    const may = new Set(invites.filter(({ outcome }) => !INVITE_OVER.has(outcome)).map(({ workspace }) => workspace));
+    return places.map((place) => (SETTLED.has(place.outcome) && may.has(place.workspace) ? { ...place, outcome: 'open' } : place));
   }
 
   invitesOf(country: PositionCountry): LinearInvitePlace[] {
@@ -179,7 +187,7 @@ export class LeavingLinear {
       const drafted = await this.draft(run, place);
       if (typeof drafted === 'string') {
         // Suspended by now, after a leaving did it or may have: its mark says which.
-        if (drafted === 'already' && run.kind === 'linear_suspend' && place.mark !== undefined) return { outcome: 'suspended', ...account };
+        if (drafted === 'already' && run.kind === 'linear_suspend' && place.mark !== undefined) return { outcome: 'suspended', ...account, ...(place.tasksLeft === undefined ? {} : { tasksLeft: place.tasksLeft }) };
         return { outcome: drafted === 'already' && run.kind === 'linear_reactivate' ? 'active' : drafted, ...account };
       }
       const [step] = drafted.places;

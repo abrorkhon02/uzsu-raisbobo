@@ -11,7 +11,7 @@ import { notModified } from '../services/batchPages';
 import type { Store } from '../store/types';
 import type { PersonLeftPayload } from '../tools/positionSchemas';
 import { UNNAMED_PERSON } from './directory';
-import { endedBy, type Departure } from './departures';
+import { againOf, endedBy, type Departure } from './departures';
 import type { GroupLeavings } from './groupLeavings';
 import { questionText } from './groupLeavingTelegram';
 import type { LeavingTasks } from './leavingTasks';
@@ -25,7 +25,10 @@ import { COUNTRY_NAMES, positionCopy } from './words';
 
 const PREFIX = 'left:';
 /** The buttons under the card of a leaving that was pressed. */
-export const LEFT_CALLBACK = /^left:(b|a):([0-9a-f-]{36})$/;
+export const LEFT_CALLBACK = /^left:(b|a|r):([0-9a-f-]{36})$/;
+/** What a button under it does, by the letter Telegram brings back. */
+export const LEFT_CHOICES = { b: 'back', a: 'again', r: 'again_back' } as const;
+type LeavingChoice = (typeof LEFT_CHOICES)[keyof typeof LEFT_CHOICES];
 export const isLeftPress = (data: string | undefined): boolean => data?.startsWith(PREFIX) === true;
 
 export interface LeavingDeskDeps {
@@ -118,7 +121,8 @@ export class LeavingDesk {
   async press(actor: number, { userId, country, again, back, asks }: PersonLeftPayload, cardId: string): Promise<LeftPressed> {
     const { leaving, groupLeavings } = this.deps;
     if (again !== undefined) {
-      const { outcome } = await leaving.retry(actor, again);
+      const { outcome } = await leaving.retry(actor, again, 'again');
+      if (outcome === 'gone' && !(await this.moved(again, 'again'))) return { note: 'left_changed' };
       // Somebody else was quicker, which the card then shows.
       return outcome === 'refused' || outcome === 'unknown' ? { note: NOTES[outcome] } : { departure: again };
     }
@@ -138,19 +142,28 @@ export class LeavingDesk {
     return { note: NOTES[answered.outcome] };
   }
 
-  /** The departure a press on this card began, tried again or took back before the process stopped; null when it began none. */
+  /** The departure a press on this card began, tried again or took back before the process stopped; null when nothing moved. */
   async begunBy(cardId: string, { again, back }: Pick<PersonLeftPayload, 'again' | 'back'>): Promise<string | null> {
-    return back ?? again ?? (await this.deps.store.departures.find(cardId))?.id ?? null;
+    if (back !== undefined) return (await this.moved(back, 'back')) ? back : null;
+    if (again !== undefined) return (await this.moved(again, 'again')) ? again : null;
+    return (await this.deps.store.departures.find(cardId))?.id ?? null;
+  }
+
+  /** Whether the departure of a "Take back" or a "Try again" goes that way by now, or has gone it. */
+  private async moved(id: string, way: 'again' | 'back'): Promise<boolean> {
+    const departure = await this.deps.store.departures.find(id);
+    if (departure === null) return false;
+    return way === 'back' ? againOf(departure) === 'again_back' : departure.stopped === null && againOf(departure) === way;
   }
 
   /** "Take back" or "Try again" on the card; the words for a press that did nothing. Only a card of this very person takes one. */
-  async act(actor: number, cardId: string, choice: 'back' | 'again'): Promise<{ state: 'done' | 'refused'; text?: string }> {
+  async act(actor: number, cardId: string, choice: LeavingChoice): Promise<{ state: 'done' | 'refused'; text?: string }> {
     const { leaving, store } = this.deps;
     const card = (await store.leavingCards()).find(({ id }) => id === cardId);
     // After two days the card is no longer kept; what stopped is tried again by asking anew.
     if (card === undefined) return { state: 'refused', text: leavingCopy.toastGone };
     if (card.telegramUserId !== actor) return { state: 'refused', text: leavingCopy.toastRefused };
-    const { outcome } = choice === 'back' ? await leaving.takeBack(actor, card.departure) : await leaving.retry(actor, card.departure);
+    const { outcome } = choice === 'back' ? await leaving.takeBack(actor, card.departure) : await leaving.retry(actor, card.departure, choice);
     await this.redraw(card.departure);
     if (outcome === 'returning' || outcome === 'going_on') return { state: 'done' };
     const text = { late: leavingCopy.toastLate, refused: leavingCopy.toastRefused, unknown: leavingCopy.toastUnknown, gone: leavingCopy.toastGone }[outcome];
@@ -158,7 +171,7 @@ export class LeavingDesk {
   }
 
   /** The same press from the app, with the card as it stands after it; the card of somebody else is not told. */
-  async actInApp(actor: number, cardId: string, choice: 'back' | 'again'): Promise<{ state: 'done' | 'refused'; text?: string; leaving?: LeavingView }> {
+  async actInApp(actor: number, cardId: string, choice: LeavingChoice): Promise<{ state: 'done' | 'refused'; text?: string; leaving?: LeavingView }> {
     const result = await this.act(actor, cardId, choice);
     const card = (await this.deps.store.leavingCards()).find(({ id, telegramUserId }) => id === cardId && telegramUserId === actor);
     const leaving = card === undefined ? null : await this.view(card.departure, actor);
@@ -316,7 +329,7 @@ export class LeavingDesk {
         const shown = await this.withTasks(departure, await this.show(departure), telegramUserId);
         const text = leavingText(shown);
         const buttons = [
-          ...(shown.again ? [InlineKeyboard.text(leavingCopy.again, `${PREFIX}a:${id}`)] : []),
+          ...(shown.again === null ? [] : [InlineKeyboard.text(leavingCopy.again, `${PREFIX}${shown.again === 'again' ? 'a' : 'r'}:${id}`)]),
           ...(shown.back ? [InlineKeyboard.text(leavingCopy.back, `${PREFIX}b:${id}`)] : []),
         ];
         const app = shown.tasks === undefined || shown.tasks === 0 ? null : this.deps.button(`hand-${id}`);
