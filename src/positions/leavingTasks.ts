@@ -7,6 +7,7 @@ import { CLOSED_STATE_TYPES, LinearError, type LinearClient, type LinearIssue } 
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import { PERSON_ISSUE_LIMIT, isAssignedTo, isRemoved, orderTasks } from '../reminders/issues';
+import { workspaceOf } from '../reminders/departments';
 import type { ActionService } from '../services/actions';
 import { shownTask, statusOfState } from '../web/taskCalls';
 import { teamPeople } from '../web/taskEdits';
@@ -25,7 +26,7 @@ export const TASK_COUNT_TTL_MS = 60 * 1000;
 
 export interface LeavingTasksDeps {
   linear: LinearClient;
-  accounts: Pick<LeavingLinear, 'addresses'>;
+  accounts: Pick<LeavingLinear, 'addresses' | 'theirs'>;
   rights: LeavingRights;
   positions: PositionStore;
   access: Pick<Access, 'freshTier'>;
@@ -97,24 +98,24 @@ export class LeavingTasks {
 
   constructor(private readonly deps: LeavingTasksDeps) {}
 
-  /** The accounts of the person in the workspaces of the country, suspended ones too. Fails when Linear does not answer. */
-  async accountsOf(userId: number, country: PositionCountry): Promise<LeftAccount[]> {
+  /** The accounts of the person in the workspaces of the country, suspended ones too, as far as they are proven to be theirs for this reader. Fails when Linear does not answer. */
+  async accountsOf(reader: number, userId: number, country: PositionCountry): Promise<LeftAccount[]> {
     const { linear, accounts } = this.deps;
     const { emails } = await accounts.addresses(userId);
     const found = new Map<string, LeftAccount>();
     for (const workspace of (linear.workspaceLabels?.() ?? []).filter((label) => workspaceCountry(label) === country)) {
       for (const email of emails) {
         const account = await linear.accountByEmail(email, workspace);
-        if (account !== null && !account.app) found.set(account.id, { id: account.id, email: account.email.toLowerCase(), active: account.active });
+        if (account !== null && !account.app && (await accounts.theirs(reader, userId, account))) found.set(account.id, { id: account.id, email: account.email.toLowerCase(), active: account.active });
       }
     }
     return [...found.values()];
   }
 
   /** The accounts of somebody who left that Linear lists under no address, in every country they left. */
-  async suspendedOf(userId: number, left: readonly PositionCountry[]): Promise<string[]> {
+  async suspendedOf(reader: number, userId: number, left: readonly PositionCountry[]): Promise<string[]> {
     const ids: string[] = [];
-    for (const country of left) ids.push(...(await this.accountsOf(userId, country)).filter(({ active }) => !active).map(({ id }) => id));
+    for (const country of left) ids.push(...(await this.accountsOf(reader, userId, country)).filter(({ active }) => !active).map(({ id }) => id));
     return ids;
   }
 
@@ -130,7 +131,7 @@ export class LeavingTasks {
     const known = this.counts.get(key);
     if (known !== undefined && now - known.at < TASK_COUNT_TTL_MS) return known.count;
     try {
-      const count = (await this.may(actor, departure)) ? (await this.open(departure)).length : undefined;
+      const count = (await this.may(actor, departure)) ? (await this.open(actor, departure)).length : undefined;
       this.counts.set(key, { at: now, count });
       return count;
     } catch (error) {
@@ -156,7 +157,7 @@ export class LeavingTasks {
   /** The open tasks and who the task form offers for each; null for somebody who may not. Fails when Linear does not answer. */
   async list(actor: number, departure: Departure): Promise<HandOverList | null> {
     if (!handable(departure) || !(await this.may(actor, departure))) return null;
-    const issues = await this.open(departure);
+    const issues = await this.open(actor, departure);
     this.forget(departure.id);
     const teams = await this.teamsOf(departure, issues);
     const offered = new Map<string, string>();
@@ -177,25 +178,25 @@ export class LeavingTasks {
   async hand(actor: number, departure: Departure, picks: readonly { task: string; to: string }[]): Promise<HandedTask[] | null> {
     return this.runs.run(departure.id, async () => {
       if (!handable(departure) || !(await this.may(actor, departure))) return null;
-      const open = new Map((await this.open(departure)).map((issue) => [issue.id, issue]));
-      const emails = new Set((await this.accountsOf(departure.userId, departure.country)).map(({ email }) => email));
+      const open = new Map((await this.open(actor, departure)).map((issue) => [issue.id, issue]));
+      const left = await this.accountsOf(actor, departure.userId, departure.country);
       const rights = await this.deps.actions.createRights(actor);
       const results: HandedTask[] = [];
-      for (const { task, to } of picks) results.push(await this.handOne(actor, departure, rights?.askerName ?? '', emails, open.get(task), task, to));
+      for (const { task, to } of picks) results.push(await this.handOne(actor, departure, rights?.askerName ?? '', left, open.get(task), task, to));
       this.forget(departure.id);
       this.deps.logger.info({ event: 'departure_tasks_handed', tasks: results.length, done: results.filter(({ state }) => state === 'done').length }, 'tasks of a departure handed over');
       return results;
     });
   }
 
-  private async handOne(actor: number, departure: Departure, askerName: string, emails: ReadonlySet<string>, listed: LinearIssue | undefined, task: string, to: string): Promise<HandedTask> {
-    const { linear, people, actions, logger } = this.deps;
+  private async handOne(actor: number, departure: Departure, askerName: string, left: readonly LeftAccount[], listed: LinearIssue | undefined, task: string, to: string): Promise<HandedTask> {
+    const { linear, people, actions, accounts, logger } = this.deps;
     const not = (state: Exclude<Handed, 'done'>): HandedTask => ({ id: task, state, words: HANDED_WORDS[state] });
-    const theirs = (issue: LinearIssue): boolean => [...emails].some((email) => isAssignedTo(issue, email));
+    const holding = (issue: LinearIssue): LeftAccount | undefined => left.find(({ id, email }) => workspaceOf(id) === workspaceOf(issue.id) && isAssignedTo(issue, email));
     try {
       const issue = listed ?? (await linear.getIssue(task));
       if (issue === null) return not('gone');
-      const target = (await teamPeople(linear, people, issue.team.id)).find((member) => this.keyOf(member.email) === to && !emails.has(member.email));
+      const target = (await teamPeople(linear, people, issue.team.id)).find((member) => this.keyOf(member.email) === to && !left.some(({ email }) => email === member.email));
       if (target === undefined) return not(listed === undefined ? 'gone' : 'not_member');
       const done = (): HandedTask => ({ id: task, state: 'done', words: `Handed to ${firstName(target.name)}` });
       // Handed over by an earlier press whose answer was lost.
@@ -205,7 +206,8 @@ export class LeavingTasks {
         { kind: 'assign', askerName, issueId: issue.id, identifier: issue.identifier, title: issue.title, assigneeId: target.id, assigneeName: target.name },
         async () => {
           const fresh = await linear.getIssue(issue.id);
-          return fresh !== null && stillOpen(fresh) && theirs(fresh) && (await this.may(actor, departure));
+          const account = fresh !== null && stillOpen(fresh) ? holding(fresh) : undefined;
+          return account !== undefined && (await this.may(actor, departure)) && (await accounts.theirs(actor, departure.userId, account));
         },
       );
       if (outcome === 'refused') return not('refused');
@@ -219,10 +221,10 @@ export class LeavingTasks {
   }
 
   /** The open tasks of every account of theirs in the country, the longest waiting first. */
-  private async open({ userId, country }: Pick<Departure, 'userId' | 'country'>): Promise<LinearIssue[]> {
+  private async open(actor: number, { userId, country }: Pick<Departure, 'userId' | 'country'>): Promise<LinearIssue[]> {
     const { linear } = this.deps;
     const found = new Map<string, LinearIssue>();
-    for (const { id } of await this.accountsOf(userId, country)) {
+    for (const { id } of await this.accountsOf(actor, userId, country)) {
       for (const issue of await linear.listIssues({ assigneeId: id, openOnly: true, limit: PERSON_ISSUE_LIMIT })) {
         if (!isRemoved(issue)) found.set(issue.id, issue);
       }

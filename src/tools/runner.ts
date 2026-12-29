@@ -1661,11 +1661,11 @@ export class ToolRunner {
    * The accounts to list for a name whose person left and whose account is suspended there, which no lookup by address
    * finds; with the account they still have elsewhere. Null for anybody else.
    */
-  private async leftAccounts(name: string): Promise<string[] | null> {
+  private async leftAccounts(askerId: number, name: string): Promise<string[] | null> {
     const reads = this.newReads();
     const meant = await reads.assignees.meant(name);
     if (!('person' in meant) || meant.person.telegramId === null) return null;
-    const suspended = (await this.options.positions?.suspendedTasksOf(meant.person.telegramId)) ?? [];
+    const suspended = (await this.options.positions?.suspendedTasksOf(askerId, meant.person.telegramId)) ?? [];
     if (suspended.length === 0) return null;
     try {
       return [(await this.execAssignee(name, null, reads)).id, ...suspended];
@@ -1683,7 +1683,7 @@ export class ToolRunner {
       const wanted = input.assignee.toLowerCase();
       if (wanted === 'unassigned') query.unassigned = true;
       else if (scope !== null) query.assigneeId = await this.officerAssigneeFilter(input.assignee, scope);
-      else if (wanted !== 'me' && (accounts = await this.leftAccounts(input.assignee)) !== null) {
+      else if (wanted !== 'me' && (accounts = await this.leftAccounts(askerId, input.assignee)) !== null) {
         // Listed account by account below.
       } else {
         const own = wanted === 'me' ? this.options.people.byTelegramId(askerId) : undefined;

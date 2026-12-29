@@ -2,7 +2,8 @@ import type { Clock } from '../clock';
 import type { RightsRegister } from '../accessRegister';
 import { workspaceCountry } from '../linear/country';
 import { linkOf } from '../linear/officerScope';
-import type { LinearClient } from '../linear/types';
+import { isTheirs } from '../linear/peopleFacts';
+import type { LinearAccount, LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import { runPeopleCard } from '../services/linearPeople';
@@ -31,8 +32,8 @@ export interface LinearRun {
   actor: number;
   kind: 'linear_suspend' | 'linear_reactivate';
   places: readonly LinearPlace[];
-  /** Whether the actor may still do it, asked last before every send. */
-  gate: () => Promise<boolean>;
+  /** Whether the actor may still do it, asked last before every send, with `theirs` as the last of it. */
+  gate: (theirs: () => Promise<boolean>) => Promise<boolean>;
   /** Stores the places as they are now; awaited before and after every write to Linear. */
   save: (places: LinearPlace[]) => Promise<void>;
 }
@@ -46,6 +47,9 @@ const TRANSIENT = new Set<PeoplePlaceResult['reason']>(['lapsed', 'unchecked', '
 /**
  * The Linear accounts of somebody who leaves or comes back, one workspace of the country after another, by the cards and
  * the checks of a change an exec asks for.
+ *
+ * An account is touched, and its tasks handed over, only while one and the same proof, `theirs`, says that it is the
+ * account of the person who leaves: when the change is drafted, and again right before each request.
  */
 export class LeavingLinear {
   constructor(private readonly deps: LeavingLinearDeps) {}
@@ -116,18 +120,21 @@ export class LeavingLinear {
     }
   }
 
-  private async send({ kind, actor, gate }: LinearRun, card: PeoplePayload): Promise<Pick<LinearPlace, 'outcome' | 'tasksLeft'>> {
+  private async send({ kind, actor, userId, gate }: LinearRun, card: PeoplePayload): Promise<Pick<LinearPlace, 'outcome' | 'tasksLeft'>> {
     const { linear, access, people, store, logger, clock } = this.deps;
+    const [step] = card.places;
+    let proven = true;
+    const theirs = async (): Promise<boolean> => (proven = step !== undefined && 'accountId' in step && (await this.theirs(actor, userId, { id: step.accountId, email: card.email })));
     let result: PeoplePlaceResult | undefined;
     const record = async (place: { workspace: string }, came: PeoplePlaceResult): Promise<void> => {
       result = came;
       await store.logAction({ at: clock(), telegramUserId: actor, kind, linearIdentifier: `workspace:${place.workspace}`, outcome: came.outcome === 'already' ? 'done' : came.outcome });
     };
     try {
-      await runPeopleCard({ linear, logger, facts: { linear, access, people, store }, askerId: actor, gate, record }, card);
+      await runPeopleCard({ linear, logger, facts: { linear, access, people, store }, askerId: actor, gate: () => gate(theirs), record }, card);
     } catch (error) {
       // It says that every place failed, which the recorded result says closer.
-      if (!(error instanceof InviteTargetsFailed) && result === undefined) return { outcome: 'failed' };
+      if (!(error instanceof InviteTargetsFailed) && result === undefined) return { outcome: proven ? 'failed' : 'by_hand' };
     }
     switch (result?.outcome) {
       case 'done':
@@ -137,6 +144,8 @@ export class LeavingLinear {
       case 'unconfirmed':
         return { outcome: 'unsure' };
       default:
+        // Somebody else's by now, which trying again does not change.
+        if (!proven) return { outcome: 'by_hand' };
         if (result?.reason === 'gone') return { outcome: 'none' };
         return { outcome: result === undefined || TRANSIENT.has(result.reason) ? 'failed' : 'by_hand' };
     }
@@ -148,7 +157,10 @@ export class LeavingLinear {
     const cards: (PeoplePayload | 'already' | 'by_hand')[] = [];
     for (const email of emails) {
       const drafted = await draftPeopleCard({ ...this.deps, team: () => Promise.reject(new Error('no team is named here')) }, { name: kind, person: email, workspaces: [workspace] }, { telegramId: actor, name: '' }, '', { email, name });
-      if ('card' in drafted) cards.push(drafted.card);
+      if ('card' in drafted) {
+        const [step] = drafted.card.places;
+        cards.push(step !== undefined && 'accountId' in step && (await this.theirs(actor, userId, { id: step.accountId, email: drafted.card.email })) ? drafted.card : 'by_hand');
+      }
       else if ('nothing' in drafted) cards.push('already');
       else if (drafted.reason !== 'no_account') cards.push('by_hand');
     }
@@ -158,7 +170,12 @@ export class LeavingLinear {
     return emails.length === 0 || linked?.startsWith(`${workspace}:`) === true ? 'by_hand' : 'none';
   }
 
-  /** The addresses that stand for this Telegram account in people.json, or in the entry it is proven for with a writer who is known. */
+  /** Whether nobody but this person holds the account, by a proof the actor did not write themselves (D-205). */
+  theirs(actor: number, userId: number, account: Pick<LinearAccount, 'id' | 'email'>): Promise<boolean> {
+    return isTheirs(this.deps, actor, userId, account);
+  }
+
+  /** The addresses that may stand for this Telegram account in people.json, or in the entry it is proven for with a writer who is known. */
   async addresses(userId: number): Promise<{ emails: string[]; name: string; linked: string | null }> {
     const { people, store } = this.deps;
     const listed = people.byTelegramId(userId);

@@ -68,6 +68,15 @@ async function ownAccount({ linear, people, store }: PeopleFactsDeps, askerId: n
   return here && { ...here, active: here.active && linked.active };
 }
 
+/**
+ * Whether this account is that person's and nobody else's: every holder is them, and people.json or a register entry
+ * whose writer is known says so. What the asker wrote themselves proves nothing, except for the owner.
+ */
+export async function isTheirs(deps: Pick<PeopleFactsDeps, 'access' | 'people' | 'store'>, askerId: number, personId: number, account: Pick<LinearAccount, 'id' | 'email'>): Promise<boolean> {
+  const { proven, telegramIds } = await holderOf(deps, deps.access.owner === askerId ? null : askerId, account);
+  return proven && telegramIds.length > 0 && telegramIds.every((id) => id === personId);
+}
+
 /** Whether the asker may cancel this invite `<LABEL>:<id>` to this address now. */
 export async function inviteCancelRight(deps: PeopleFactsDeps, askerId: number, invite: { id: string; email: string }): Promise<PeopleRight> {
   const workspace = labelOf(invite.id);
@@ -140,21 +149,21 @@ async function askerOf({ access, store }: Pick<PeopleFactsDeps, 'access' | 'stor
  * address and its Linear id. The highest rank wins. An exec can edit the address of a register entry, and its Linear id
  * follows an address written earlier, so a low rank is proven only by people.json or by the entry with this very
  * address, written by somebody else than the asker; a writer nobody knows may have been the asker. Every other entry only
- * ever raises the rank; without a proof it is unknown.
+ * ever raises the rank; without a proof it is unknown. Without an asker nobody's own writing is in doubt.
  */
-async function holderOf({ access, people, store }: PeopleFactsDeps, askerId: number, account: LinearAccount): Promise<{ rank: () => TargetRank; telegramIds: number[] }> {
+async function holderOf({ access, people, store }: Pick<PeopleFactsDeps, 'access' | 'people' | 'store'>, askerId: number | null, account: Pick<LinearAccount, 'id' | 'email'>): Promise<{ rank: () => TargetRank; proven: boolean; telegramIds: number[] }> {
   const email = account.email.toLowerCase();
   const listed = people.all.filter((person) => person.linearEmail.toLowerCase() === email).map(({ telegramId }) => telegramId);
   const [byAddress, byLinearId] = await Promise.all([store.findRegisterPersonByContact({ email }), store.findRegisterPersonByContact({ linearId: account.id })]);
   const telegramIds = [...listed, ...[byAddress, byLinearId].map((entry) => entry && provenId(entry)).filter((id) => id !== null)];
-  const proven = listed.length > 0 || (byAddress !== null && provenId(byAddress) !== null && byAddress.emailBy !== askerId && byAddress.emailBy !== EMAIL_WRITER_UNKNOWN);
+  const proven = listed.length > 0 || (byAddress !== null && provenId(byAddress) !== null && (askerId === null || byAddress.emailBy !== askerId) && byAddress.emailBy !== EMAIL_WRITER_UNKNOWN);
   const rank = (): TargetRank => {
     // Somebody whose rights are not known now may stand higher than the lists say.
     const ranks: TargetRank[] = telegramIds.flatMap((id): TargetRank[] => (access.positions?.suspended(id) === true ? [rankOf(access, id), 'unknown'] : [rankOf(access, id)]));
     if (!proven) ranks.push('unknown');
     return TARGET_RANKS.findLast((each) => ranks.includes(each))!;
   };
-  return { rank, telegramIds };
+  return { rank, proven, telegramIds };
 }
 
 /** The Telegram ids of whoever an invite is for, by their address and their account. */

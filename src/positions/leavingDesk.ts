@@ -152,13 +152,13 @@ export class LeavingDesk {
   }
 
   /** The accounts of somebody who left that no listing by address finds, so that Rais can still list their tasks. */
-  async suspendedAccounts(userId: number): Promise<string[]> {
+  async suspendedAccounts(reader: number, userId: number): Promise<string[]> {
     const left: PositionCountry[] = [];
     for (const country of POSITION_COUNTRIES) {
       const state = (await this.deps.store.departures.latest(userId, country))?.state;
       if (state === 'left' || state === 'leaving') left.push(country);
     }
-    return left.length === 0 ? [] : this.deps.tasks.suspendedOf(userId, left);
+    return left.length === 0 ? [] : this.deps.tasks.suspendedOf(reader, userId, left);
   }
 
   /** The card of a departure as the app draws it for `actor`, whose card it is; null without one. */

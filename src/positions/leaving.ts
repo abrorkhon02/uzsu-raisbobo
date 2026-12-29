@@ -86,16 +86,30 @@ function nextStep({ state, steps, backSteps }: Departure): LeavingStep | BackSte
   if (steps.questions?.state === 'open') return 'questions';
   return BACK_STEPS.find((name) => open(backSteps[name])) ?? null;
 }
+/** Why nothing more of a step may take effect. `overtaken`: the departure is no longer as the run read it. */
+type Halt = 'overtaken' | 'refused' | 'unknown';
+class Halted extends Error {
+  constructor(readonly why: Halt) {
+    super(`a step of a departure halted: ${why}`);
+  }
+}
+
 const underWay = ({ state }: Departure): boolean => state === 'leaving' || state === 'returning';
 /** Whether they were given a position in the country again since they left it, so that nothing more of theirs may end. */
 const placedAgain = ({ state, country }: Departure, own: readonly Position[]): boolean => state === 'leaving' && own.some((position) => position.state === 'confirmed' && position.country === country);
+/** Whether it still stands as the run read it: neither taken back, stopped nor gone on with by somebody else. */
+const sameRun = (now: Departure, read: Departure): boolean => now.state === read.state && now.actor === read.actor && now.stopped === read.stopped;
 /** Whether it holds up a new leaving, which one that stopped does not once they have a position there again. */
 const blocks = (departure: Departure, own: readonly Position[]): boolean => underWay(departure) && (departure.stopped === null || (departure.state === 'leaving' && !placedAgain(departure, own)));
 
 /**
  * Somebody leaves UzSU in one country, and may come back within a day. The positions end where the departure is stored;
- * every later step stores what it ends before it ends it, so that a stop goes on where it was. Right before each step
- * the right of whoever it runs for is read again. One run at a time for a person.
+ * every later step stores what it ends before it ends it, so that a stop goes on where it was. One run at a time for a
+ * person.
+ *
+ * A step takes effect only while its departure stands: in the lock that taking back and a new position need too, the
+ * departure and the right of whoever it runs for are read again and the database is written, and the same is read once
+ * more right before each message and each request to Telegram or Linear.
  */
 export class Leaving {
   private readonly runs = new KeyedLock();
@@ -133,7 +147,11 @@ export class Leaving {
     if (started.outcome === 'leaving') {
       const departure = await this.deps.store.departures.find(started.id);
       // The reminders step comes back to it after a failure or a stop of the process.
-      if (departure !== null) await this.endNudges(departure).catch((error: unknown) => logError(logger, error, 'departure_nudges_failed'));
+      if (departure !== null) {
+        await this.stands(departure, (writes) => this.endNudges(departure, writes)).catch((error: unknown) => {
+          if (!(error instanceof Halted)) logError(logger, error, 'departure_nudges_failed');
+        });
+      }
       this.start(started.id);
     }
     return started;
@@ -239,30 +257,54 @@ export class Leaving {
       return false;
     }
     if (placedAgain(departure, await positions.of(departure.userId))) {
-      if (departure.steps.questions?.state === 'open') await this.endQuestions(departure);
+      if (departure.steps.questions?.state === 'open') {
+        const told = await this.tried(() => this.endQuestions(departure, true));
+        if (told !== 'done') return told === 'overtaken';
+      }
       await this.close(departure, { state: 'left' });
       return false;
     }
-    let outcome: LeavingRight | 'done' | 'failed' = await this.mayNow(departure);
-    if (outcome === 'allowed') {
-      outcome = (await this.tried(departure, step)) ? 'done' : 'failed';
-      // Linear asks for the right again before every send, so it may be the right that was lost, or Telegram that did not answer.
-      const right = outcome === 'failed' ? await this.mayNow(departure) : 'allowed';
-      if (right !== 'allowed') outcome = right;
-    }
+    let outcome = await this.tried(() => (back ? this.backStep(departure, step) : this.leavingStep(departure, step)));
+    // Linear only says that it did not come off, which may be because the right was lost or the departure overtaken.
+    if (outcome === 'failed') outcome = await this.tried(() => this.allowed(departure, () => Promise.resolve(false)));
     if (outcome === 'refused' || outcome === 'failed') await this.close(departure, { stopped: outcome });
     logger.info({ event: 'departure_step', step, back, outcome }, 'step of a departure');
-    return outcome === 'done';
+    // Overtaken, it is read anew and goes on as it stands now.
+    return outcome === 'done' || outcome === 'overtaken';
   }
 
-  /** False when it did not come off; what it did until then is stored. */
-  private async tried(departure: Departure, step: LeavingStep | BackStep): Promise<boolean> {
+  /** `failed` when it did not come off; what it did until then is stored. */
+  private async tried(work: () => Promise<boolean>): Promise<Halt | 'done' | 'failed'> {
     try {
-      return await (departure.state === 'returning' ? this.backStep(departure, step) : this.leavingStep(departure, step));
+      return (await work()) ? 'done' : 'failed';
     } catch (error) {
+      if (error instanceof Halted) return error.why;
       logError(this.deps.logger, error, 'departure_step_failed');
-      return false;
+      return 'failed';
     }
+  }
+
+  /**
+   * Runs `effect` in the lock that taking back and a new position need too, and only while the departure is as the run
+   * read it; `placed` is whether they had a place there again by then. Nothing slow belongs in `effect`: every other
+   * write of a position waits for it. It writes the row of the departure through `writes` or through the store, never
+   * through both, which would wait on each other.
+   */
+  private async stands<T>(departure: Departure, effect: (writes: PositionWrites, now: Departure) => Promise<T>, placed = false, asked: Asked | null = null): Promise<T> {
+    const { id, userId, startedBy, actor } = departure;
+    const came = await this.deps.positions.locked([actor, userId, startedBy], async (writes): Promise<{ halt: Halt } | { value: T }> => {
+      const now = await writes.departures.find(id);
+      if (now === null || !sameRun(now, departure) || placedAgain(now, await writes.of(userId)) !== placed) return { halt: 'overtaken' };
+      const right = asked === null ? 'allowed' : await this.may(asked, now, now.state === 'returning', writes);
+      return right === 'allowed' ? { value: await effect(writes, now) } : { halt: right };
+    });
+    if ('halt' in came) throw new Halted(came.halt);
+    return came.value;
+  }
+
+  /** The same, and only while the one it runs for may still do it: Telegram is asked first, so that nothing waits for it in the lock. */
+  private async allowed<T>(departure: Departure, effect: (writes: PositionWrites, now: Departure) => Promise<T>): Promise<T> {
+    return this.stands(departure, effect, false, await this.deps.rights.ask(departure.actor));
   }
 
   private leavingStep(departure: Departure, step: LeavingStep): Promise<boolean> {
@@ -272,7 +314,7 @@ export class Leaving {
       case 'questions':
         return this.endQuestions(departure);
       case 'reminders':
-        return this.endNudges(departure).then(() => this.switchOff(departure));
+        return this.switchOff(departure);
       case 'picture':
         return this.hidePicture(departure);
       case 'linear':
@@ -289,45 +331,47 @@ export class Leaving {
   }
 
   /** Their open claim there and their own open invites, then the links into groups. */
-  private async endInvites({ id, userId, country, steps }: Departure): Promise<boolean> {
-    const { positions, invites, claims, clock } = this.deps;
-    const elsewhere = await this.elsewhere(userId, country, positions);
-    const concerns = (at: PositionCountry): boolean => at === country || !elsewhere;
-    let row = steps.invites;
-    if (row === undefined) {
-      row = await positions.locked([userId], async (writes) => {
-        const at = clock();
-        const own = (await writes.of(userId)).filter((position) => position.state === 'claimed' && position.country === country);
-        // Nobody has decided about it, so it ends as its own person's.
-        for (const claim of own) await writes.change(claim.id, { state: 'ended', endedBy: userId, endedAt: at, endedWhy: 'replaced' });
-        const made = (await writes.invites.open(at)).filter((invite) => invite.inviter === userId && concerns(invite.country));
-        for (const invite of made) await writes.invites.end(invite.id, 'withdrawn');
-        const ended: StepRow = { state: 'open', claims: own.map((claim) => claim.id), invites: made.map((invite) => invite.id) };
-        const now = await writes.departures.find(id);
-        await writes.departures.change(id, { steps: { ...now?.steps, invites: ended } }, at);
-        return ended;
-      });
-      claims.soon();
-    }
-    const ended = await invites.endGroupLinks(userId, concerns);
+  private async endInvites(departure: Departure): Promise<boolean> {
+    const { invites, claims, clock } = this.deps;
+    const { id, userId, country } = departure;
+    const { row, elsewhere } = await this.allowed(departure, async (writes, { steps }) => {
+      const stays = await this.elsewhere(userId, country, writes);
+      if (steps.invites !== undefined) return { row: steps.invites, elsewhere: stays };
+      const at = clock();
+      const own = (await writes.of(userId)).filter((position) => position.state === 'claimed' && position.country === country);
+      // Nobody has decided about it, so it ends as its own person's.
+      for (const claim of own) await writes.change(claim.id, { state: 'ended', endedBy: userId, endedAt: at, endedWhy: 'replaced' });
+      const made = (await writes.invites.open(at)).filter((invite) => invite.inviter === userId && (invite.country === country || !stays));
+      for (const invite of made) await writes.invites.end(invite.id, 'withdrawn');
+      const ended: StepRow = { state: 'open', claims: own.map((claim) => claim.id), invites: made.map((invite) => invite.id) };
+      await writes.departures.change(id, { steps: { ...steps, invites: ended } }, at);
+      return { row: ended, elsewhere: stays };
+    });
+    if (departure.steps.invites === undefined) claims.soon();
+    const ended = await invites.endGroupLinks(
+      userId,
+      (at) => at === country || !elsewhere,
+      () => this.allowed(departure, () => Promise.resolve()),
+    );
     // The Linear account matters more than a link of one day, so what comes after does not wait for it.
     await this.keep(id, 'steps', 'invites', { ...row, state: ended ? 'done' : 'open', linkLeft: !ended });
     return true;
   }
 
-  /** What they asked and owe ends, and the other side of each is told in one line, once at most. */
-  private async endQuestions({ id, userId, country, state, steps }: Departure): Promise<boolean> {
-    const { store, positions, clock, api, nameOf, logger } = this.deps;
-    if (steps.questions === undefined && (await this.elsewhere(userId, country, positions))) return this.leaveAlone(id, 'questions');
-    const row = await store.departures.closeQuestions(id, clock());
+  /** What they asked and owe ends, and the other side of each is told in one line, once at most, that they left or, when they are back by now, only that it is closed. */
+  private async endQuestions(departure: Departure, placed = false): Promise<boolean> {
+    const { store, clock, api, nameOf, logger } = this.deps;
+    const { id, userId, country, state, steps } = departure;
+    const row = steps.questions ?? (await this.allowed(departure, async (writes) => ((await this.elsewhere(userId, country, writes)) ? null : store.departures.closeQuestions(id, clock()))));
+    if (row === null) return this.leaveAlone(id, 'questions');
     const tells = (row.tells ?? []).map((tell) => ({ ...tell }));
     const name = tells.some(({ told }) => !told) ? await nameOf(userId) : '';
     for (const tell of tells) {
       if (tell.told) continue;
       tell.told = true;
-      await this.keep(id, 'steps', 'questions', { state: 'open', tells });
+      await this.stands(departure, (writes, now) => writes.departures.change(id, { steps: { ...now.steps, questions: { state: 'open', tells } } }, clock()), placed);
       try {
-        await api.sendMessage(tell.to, leftQuestionText(name, tell.as, state === 'returning'), HTML_OPTIONS);
+        await api.sendMessage(tell.to, leftQuestionText(name, tell.as, state === 'returning' || placed), HTML_OPTIONS);
       } catch (error) {
         logError(logger, error, 'departure_tell_failed');
       }
@@ -338,10 +382,10 @@ export class Leaving {
 
   /**
    * The reminders of tasks waiting to them or asked by them are never sent, not after a take-back either. With a place
-   * elsewhere, only those of tasks of the country end.
+   * elsewhere, only those of tasks of the country end. Runs in the lock.
    */
-  private async endNudges({ userId, country, createdAt }: Departure): Promise<void> {
-    const { store, positions, nudgeEnded } = this.deps;
+  private async endNudges({ userId, country, createdAt }: Departure, positions: PositionReads): Promise<void> {
+    const { store, nudgeEnded } = this.deps;
     const elsewhere = await this.elsewhere(userId, country, positions);
     for (const row of await store.nudges.waitingOf(userId)) {
       // One asked after the leaving is not its own.
@@ -350,40 +394,46 @@ export class Leaving {
     }
   }
 
-  private async switchOff({ id, userId, country, steps }: Departure): Promise<boolean> {
-    const { store, positions, clock } = this.deps;
-    if (steps.reminders === undefined && (await this.elsewhere(userId, country, positions))) return this.leaveAlone(id, 'reminders');
-    const reminders = (await store.privateReminders(userId)).filter(({ status }) => status === 'active');
-    const routines = (await store.routines.list(userId)).filter(({ enabled }) => enabled);
-    const on: Switched[] = [...reminders.map((each) => ({ kind: 'reminder' as const, id: each.id })), ...routines.map((each) => ({ kind: 'routine' as const, id: each.id }))];
-    const before = steps.reminders?.switched ?? [];
-    const switched = [...before, ...on.filter((each) => !before.some((known) => known.id === each.id))];
-    // Before the first is off, so that a stop in between loses none of them.
-    await this.keep(id, 'steps', 'reminders', { state: 'open', switched });
-    for (const each of on) {
-      if (each.kind === 'reminder') await store.switchPrivateReminder(userId, each.id, null, 0);
-      else await store.routines.switch(userId, each.id, null, clock());
-    }
-    await this.keep(id, 'steps', 'reminders', { state: 'done', switched });
-    return true;
+  private switchOff(departure: Departure): Promise<boolean> {
+    const { store, clock } = this.deps;
+    const { id, userId, country } = departure;
+    return this.allowed(departure, async (writes, { steps }) => {
+      await this.endNudges(departure, writes);
+      if (steps.reminders === undefined && (await this.elsewhere(userId, country, writes))) return this.leaveAlone(id, 'reminders');
+      const reminders = (await store.privateReminders(userId)).filter(({ status }) => status === 'active');
+      const routines = (await store.routines.list(userId)).filter(({ enabled }) => enabled);
+      const on: Switched[] = [...reminders.map((each) => ({ kind: 'reminder' as const, id: each.id })), ...routines.map((each) => ({ kind: 'routine' as const, id: each.id }))];
+      const before = steps.reminders?.switched ?? [];
+      const switched = [...before, ...on.filter((each) => !before.some((known) => known.id === each.id))];
+      // Before the first is off, so that a stop in between loses none of them.
+      await this.keep(id, 'steps', 'reminders', { state: 'open', switched });
+      for (const each of on) {
+        if (each.kind === 'reminder') await store.switchPrivateReminder(userId, each.id, null, 0);
+        else await store.routines.switch(userId, each.id, null, clock());
+      }
+      await this.keep(id, 'steps', 'reminders', { state: 'done', switched });
+      return true;
+    });
   }
 
   /** Switches on again what this departure switched off, and stores what stayed off and why. */
-  private async switchOn({ id, userId, steps }: Departure): Promise<boolean> {
+  private async switchOn(departure: Departure): Promise<boolean> {
     const { store, access } = this.deps;
+    const { id, userId, steps } = departure;
     const switched = steps.reminders?.switched ?? [];
-    const stayedOff: StayedOff[] = [];
-    if (switched.length > 0) {
-      const limit = (await access.freshTier(userId)).kind === 'exec' ? MAX_PERSONAL_REMINDERS : MAX_MEMBER_REMINDERS;
+    // Telegram is asked for it, so before the lock.
+    const limit = switched.length > 0 && (await access.freshTier(userId)).kind === 'exec' ? MAX_PERSONAL_REMINDERS : MAX_MEMBER_REMINDERS;
+    return this.allowed(departure, async () => {
+      const stayedOff: StayedOff[] = [];
       const reminders = await store.privateReminders(userId);
       const routines = await store.routines.list(userId);
       for (const each of switched) {
         const came = each.kind === 'reminder' ? await this.reminderOn(userId, reminders.find(({ id: known }) => known === each.id), limit) : await this.routineOn(userId, routines.find(({ id: known }) => known === each.id));
         if (came !== 'ok') stayedOff.push({ ...each, why: came });
       }
-    }
-    await this.keep(id, 'backSteps', 'reminders', { state: 'done', stayedOff });
-    return true;
+      await this.keep(id, 'backSteps', 'reminders', { state: 'done', stayedOff });
+      return true;
+    });
   }
 
   private async reminderOn(userId: number, reminder: Awaited<ReturnType<Store['privateReminders']>>[number] | undefined, limit: number): Promise<'ok' | StayedOff['why']> {
@@ -403,24 +453,31 @@ export class Leaving {
     return store.routines.switch(userId, routine.id, nextRun(routine.days, routine.minuteOfDay, now), now);
   }
 
-  private async hidePicture({ id, userId, country }: Departure): Promise<boolean> {
-    const { store, positions, clock } = this.deps;
-    if (await this.elsewhere(userId, country, positions)) return this.leaveAlone(id, 'picture');
-    await store.departures.takePicture(id, clock());
-    await this.keep(id, 'steps', 'picture', { state: 'done' });
-    return true;
+  private hidePicture(departure: Departure): Promise<boolean> {
+    const { store, clock } = this.deps;
+    const { id, userId, country } = departure;
+    return this.allowed(departure, async (writes) => {
+      if (await this.elsewhere(userId, country, writes)) return this.leaveAlone(id, 'picture');
+      await store.departures.takePicture(id, clock());
+      await this.keep(id, 'steps', 'picture', { state: 'done' });
+      return true;
+    });
   }
 
-  private async returnPicture({ id }: Departure): Promise<boolean> {
+  private returnPicture(departure: Departure): Promise<boolean> {
     const { store, clock } = this.deps;
-    await store.departures.returnPicture(id, clock());
-    await this.keep(id, 'backSteps', 'picture', { state: 'done' });
-    return true;
+    return this.allowed(departure, async () => {
+      await store.departures.returnPicture(departure.id, clock());
+      await this.keep(departure.id, 'backSteps', 'picture', { state: 'done' });
+      return true;
+    });
   }
 
   private async linear(departure: Departure, side: 'steps' | 'backSteps'): Promise<boolean> {
-    const { store, linear, positions } = this.deps;
-    const { id, userId, country, actor, state, steps, backSteps } = departure;
+    const { linear } = this.deps;
+    const { id, userId, country, actor, steps, backSteps } = departure;
+    // Linear is read on the right of whoever it runs for, so nothing is looked up, or left for somebody by hand, without it.
+    await this.allowed(departure, () => Promise.resolve());
     let places = side === 'steps' ? (steps.linear?.places ?? linear.placesOf(country)) : (backSteps.linear?.places ?? linear.toReturn(steps.linear?.places ?? []));
     const done = await linear.run({
       userId,
@@ -428,8 +485,14 @@ export class Leaving {
       actor,
       kind: side === 'steps' ? 'linear_suspend' : 'linear_reactivate',
       places,
-      // Taken back meanwhile, or in the country again, nothing more is suspended.
-      gate: async () => (await store.departures.find(id))?.state === state && !placedAgain(departure, await positions.of(userId)) && (await this.mayNow(departure)) === 'allowed',
+      gate: async (theirs) => {
+        try {
+          return await this.allowed(departure, theirs);
+        } catch (error) {
+          if (error instanceof Halted) return false;
+          throw error;
+        }
+      },
       save: (now) => {
         places = now;
         return this.keep(id, side, 'linear', { state: 'open', places });
@@ -452,10 +515,10 @@ export class Leaving {
   }
 
   /** Ends a run, unless somebody has taken the departure back or tried it again since it was read. */
-  private close({ id, userId, state }: Departure, change: DepartureChange): Promise<void> {
-    return this.deps.positions.locked([userId], async ({ departures }) => {
-      const now = await departures.find(id);
-      if (now?.state === state && now.stopped === null) await departures.change(id, change, this.deps.clock());
+  private close(departure: Departure, change: DepartureChange): Promise<void> {
+    return this.deps.positions.locked([departure.userId], async ({ departures }) => {
+      const now = await departures.find(departure.id);
+      if (now !== null && sameRun(now, departure)) await departures.change(departure.id, change, this.deps.clock());
     });
   }
 
@@ -470,13 +533,6 @@ export class Leaving {
       if (departure === null) return { outcome: 'gone' };
       return work({ departure, may: (back) => this.may(asked, departure, back, writes), change: (change) => writes.departures.change(id, change, clock()), writes });
     });
-  }
-
-  /** Whether the one it runs for may still do it: Telegram is asked, then the positions are read while nobody can change them. */
-  private async mayNow(departure: Departure): Promise<LeavingRight> {
-    const { rights, positions } = this.deps;
-    const asked = await rights.ask(departure.actor);
-    return positions.locked([departure.actor, departure.userId, departure.startedBy], (writes) => this.may(asked, departure, departure.state === 'returning', writes));
   }
 
   private async may(asked: Asked, departure: Departure, back: boolean, positions: PositionReads): Promise<LeavingRight> {

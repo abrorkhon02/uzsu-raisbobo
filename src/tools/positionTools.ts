@@ -29,8 +29,8 @@ export interface PositionToolDeps {
   invites: (userId: number) => Promise<InviteSeen[]>;
   /** The desk of those who leave, which asks every right itself. */
   leaving: () => Pick<LeavingDesk, 'named' | 'draft' | 'leftSince'>;
-  /** The suspended accounts of somebody who left, by which alone their tasks are found. */
-  suspendedTasksOf: (userId: number) => Promise<string[]>;
+  /** The suspended accounts of somebody who left, by which alone their tasks are found, as far as they are proven to be theirs for this reader. */
+  suspendedTasksOf: (reader: number, userId: number) => Promise<string[]>;
 }
 
 export interface PositionQuery {

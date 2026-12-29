@@ -156,6 +156,26 @@ const stateOf = async ({ rawStore }: Harness, id: string): Promise<Pick<Departur
   return { state, stopped };
 };
 
+/** Somebody acts once Telegram has answered for Lena, so between that answer and what a step does with it, the first time `when` holds. */
+function afterTheAnswer({ app }: Harness, when: () => Promise<boolean>, act: () => Promise<unknown>): void {
+  const ask = app.access.execGroupCountries.bind(app.access);
+  let acted = false;
+  vi.spyOn(app.access, 'execGroupCountries').mockImplementation(async (userId, lookups) => {
+    const answer = await ask(userId, lookups);
+    if (userId === LENA.id && !acted && (await when())) {
+      acted = true;
+      await act();
+    }
+    return answer;
+  });
+}
+
+/** Puts an address, or none, into somebody's own entry of the register, as `by` would by hand. */
+async function addressed({ rawStore, now }: Harness, person: { id: number; first_name: string }, email: string | null, by: { id: number }): Promise<void> {
+  const entry = (await rawStore.findRegisterPersonByContact({ telegramId: person.id })) ?? (await rawStore.insertRegisterPerson({ name: person.first_name, telegramId: person.id, source: 'telegram', now: now.value }))!;
+  await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { email, emailBy: BigInt(by.id) } });
+}
+
 describe('leaving', () => {
   it('ends everything somebody has in the country, and tells the other side of each question once', async () => {
     const w = await world();
@@ -257,6 +277,22 @@ describe('leaving', () => {
     expect(de.mutations).toEqual([]);
   });
 
+  it('leaves an account for somebody by hand when its address moves to another member right before it is suspended', async () => {
+    const { h, de } = await world();
+    await addressed(h, NODIR, 'malika@uzsu.example', OWNER);
+    const change = h.rawStore.departures.change.bind(h.rawStore.departures);
+    vi.spyOn(h.rawStore.departures, 'change').mockImplementation(async (id, changed, at) => {
+      if (changed.steps?.linear?.places?.[0]?.outcome === 'sending') {
+        await addressed(h, NODIR, null, OWNER);
+        await addressed(h, MALIKA, 'malika@uzsu.example', OWNER);
+      }
+      return change(id, changed, at);
+    });
+    const id = await gone(h, LENA, NODIR);
+    expect(de.mutations).toEqual([]);
+    expect((await h.rawStore.departures.find(id))!.steps.linear).toEqual({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand', accountId: 'DE_IT:lu-malika' }] });
+  });
+
   it('goes on to Linear when Telegram does not revoke a link into a group, and Try again ends the link', async () => {
     const w = await world();
     await furnish(w);
@@ -326,6 +362,30 @@ describe('a right that is lost on the way', () => {
 });
 
 describe('taking a leaving back', () => {
+  it('ends no claim, invite or link once it is taken back between the answer of Telegram and the step', async () => {
+    const w = await world();
+    await furnish(w);
+    const { app, rawStore } = w.h;
+    const id = randomUUID();
+    afterTheAnswer(w.h, async () => (await rawStore.departures.find(id)) !== null, () => app.leaving.takeBack(OWNER.id, id));
+    await app.leaving.leave(LENA.id, FARIDA.id, 'DE', id);
+    await app.idle();
+    // The reminders of tasks ended with the press itself.
+    expect(await has(w)).toEqual({ ...EVERYTHING, nudges: ['dropped left', 'dropped left'] });
+    expect(await stateOf(w.h, id)).toEqual({ state: 'returned', stopped: null });
+  });
+
+  it('suspends no account once it is taken back between the last answer of Telegram and the request to Linear', async () => {
+    const { h, de } = await world();
+    const { app, rawStore } = h;
+    const id = randomUUID();
+    const sending = async (): Promise<boolean> => (await rawStore.departures.find(id))?.steps.linear?.places?.[0]?.outcome === 'sending';
+    afterTheAnswer(h, sending, () => app.leaving.takeBack(OWNER.id, id));
+    await app.leaving.leave(LENA.id, FARIDA.id, 'DE', id);
+    await app.idle();
+    expect([de.mutations, await stateOf(h, id)]).toEqual([[], { state: 'returned', stopped: null }]);
+  });
+
   it.each([
     ['one minute before the day is over', BACK_FOR_MS - MINUTE, 'returning', BACK],
     ['one minute after it', BACK_FOR_MS + MINUTE, 'late', NOTHING],
@@ -891,9 +951,9 @@ describe('the card of somebody who left, asked for in words', () => {
         description: null,
       });
       /** Farida has three open tasks and a finished one; `who` takes them off the page. */
-      async function gone(who: Who = LENA, person = 'Farida', pages?: { origin: string }) {
-        const w = await world([...people, { name: 'Malika Weber', telegramId: MALIKA.id, linearEmail: 'malika@uzsu.example' }], pages);
-        const of = person.toLowerCase();
+      async function gone(who: Who = LENA, person = 'Farida', pages?: { origin: string }, made?: { w: World; of: string }) {
+        const w = made?.w ?? (await world([...people, { name: 'Malika Weber', telegramId: MALIKA.id, linearEmail: 'malika@uzsu.example' }], pages));
+        const of = made?.of ?? person.toLowerCase();
         w.de.issues.push(task(1, 'Count the cash', of), task(2, 'Send the report', of, 2), task(3, 'Book the room', of), task(4, 'Old minutes', of, 4));
         const web = await app(w);
         const [, pressed] = await web.call(who, 'leaving_press', { person: await keyOf(web.call, person), country: 'DE' });
@@ -926,6 +986,18 @@ describe('the card of somebody who left, asked for in words', () => {
         expect(first).toEqual(['Not done', 'Handed to Lena', 'Handed to Malika']);
         expect(between).toEqual([['lu-farida', 'lu-lena', 'lu-malika'], [['Take back', 'Hand over 1 task'], ['1, stays with Farida for now']]]);
         expect([second, held(), counted(await card())]).toEqual([['Handed to Malika'], ['lu-malika', 'lu-lena', 'lu-malika'], [['Take back'], ['None']]]);
+      });
+
+      it.each<[string, string, Who, unknown[]]>([
+        ['no task', 'whoever presses wrote themselves', RUSTAM, [[], ['Changed meanwhile'], 'lu-malika']],
+        ['the tasks', 'somebody else wrote', LENA, [['Count the cash', 'Send the report', 'Book the room'], ['Handed to Lena'], 'lu-lena']],
+      ])('lists and hands over %s of an account by an address that %s', async (_what, _whose, writer, expected) => {
+        const w = await world();
+        await addressed(w.h, NODIR, 'malika@uzsu.example', writer);
+        const { list, hand, held } = await gone(RUSTAM, 'Nodir', undefined, { w, of: 'malika' });
+        const shown = (await list()).tasks.map(({ title }) => title);
+        const [, results] = await hand([['issue-1', 'Lena Weber']]);
+        expect([shown, results, held()[0]]).toEqual(expected);
       });
 
       it('leaves alone a task done meanwhile', async () => {
