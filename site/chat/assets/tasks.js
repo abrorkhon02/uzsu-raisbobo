@@ -220,7 +220,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       petSlot.className = !there ? 'tkpet' : atOnce ? 'tkpet kept' : `tkpet kept glide${later ? ' later' : ''}`;
       petCame = there;
     };
-    import('./petMosh.js?v=a73eee2e6f10').then(
+    import('./petMosh.js?v=9130f55563bf').then(
       ({ petMosh }) => {
         if (!dropped) pet = petMosh({ host: petSlot, reduced, webApp, came, covered: () => detail.isOpen() });
       },

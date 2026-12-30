@@ -608,7 +608,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     version: '0.52',
     date: '2026-12-30',
     title: 'Mosh sleeps on My tasks',
-    items: ['Mosh sleeps on My tasks when nothing is open. You can stroke him.'],
+    items: ['Mosh sleeps on My tasks when nothing is open. Tap him to pet him, tap again to let him sleep.'],
   },
 ];
 

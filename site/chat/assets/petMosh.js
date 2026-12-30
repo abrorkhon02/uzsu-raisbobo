@@ -1,29 +1,25 @@
-// Mosh, asleep above the words of an own task list with no open task, to be stroked. tasks.js imports this only then.
-// His pictures are four sheets and pet-mosh.json, which says for each movement where its pieces lie and in which order
-// they come. Thirty pictures a second; nothing of him is kept once he is stopped.
+// Mosh, asleep above the words of an own task list with no open task. A press plays how he is petted: he wakes, leans
+// from side to side, stretches and falls asleep; a press while he is awake sends him back to sleep. tasks.js imports
+// this only then. His pictures are four sheets and pet-mosh.json, which says for each movement where its pieces lie and
+// in which order they come. Thirty pictures a second; nothing of him is kept once he is stopped.
 
-const PLACES = '/app/assets/pet-mosh.json?v=71c2e64ff4d1';
+const PLACES = '/app/assets/pet-mosh.json?v=818120940f3c';
 const SHEETS = {
-  sleep: '/app/assets/pet-mosh-sleep.webp?v=eac38639f88b',
-  wake: '/app/assets/pet-mosh-wake.webp?v=aff42c7387fe',
-  lean: '/app/assets/pet-mosh-lean.webp?v=da212c08a030',
-  enough: '/app/assets/pet-mosh-enough.webp?v=b45d31856260',
+  sleep: '/app/assets/pet-mosh-sleep.webp?v=f9d8e3499199',
+  wake: '/app/assets/pet-mosh-wake.webp?v=572526f83d0d',
+  lean: '/app/assets/pet-mosh-lean.webp?v=be34e11c8b9e',
+  enough: '/app/assets/pet-mosh-enough.webp?v=5eb81cc6ab7f',
 };
 const PICTURE_MS = 1000 / 30;
-/** Of the stills of `lean`, the one in the middle; they run from far left, 0, to far right. */
+/** Of the 29 stills of `lean`, the one in the middle; they run from far left, 0, to far right. */
 const MIDDLE = 14;
-const STILLS = 29;
-/** Counted in pictures: a finger gone this long, and this much stroking in one go, are enough. */
-const AWAY = 45;
-const STROKED = 240;
-/** What the keyboard does: far left, then far right, each held a moment, longer where nothing moves in between. */
-const KEYS = [0, STILLS - 1];
-const HELD = 12;
-const HELD_STILL = 30;
-/** He goes a sixth of the way to the finger with each picture, so he follows quickly and settles softly. */
+/** Twice from side to side, in pictures. */
+const ROUND = 72;
+const LEANING = 2 * ROUND;
+/** Sent back to sleep, he goes a sixth of the way to the middle with each picture, so he settles softly. */
 const EASE = 6;
-/** A press that has moved this far is a stroke; a finger must go sideways, since up and down scrolls the page. */
-const SLOP_PX = 6;
+/** With less motion one still shows this long. */
+const STILL = 60;
 
 /**
  * Loads his pictures into `host` and says with `came` whether they are there. `covered()` tells whether a page lies over
@@ -33,6 +29,8 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
   let stopped = false;
   let end = () => {};
   let look = () => {};
+  /** Called once the pictures of his petting are in; asleep he shows before that. */
+  let awake = () => {};
 
   // Both answer with a promise whatever happens, so that no failure goes unheard.
   const picture = async (src) => {
@@ -51,7 +49,7 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
     const button = document.createElement('button');
     button.setAttribute('class', 'tkpetbtn');
     button.setAttribute('type', 'button');
-    button.setAttribute('aria-label', 'Stroke Mosh');
+    button.setAttribute('aria-label', 'Pet Mosh');
     const canvas = document.createElement('canvas');
     canvas.setAttribute('width', String(size));
     canvas.setAttribute('height', String(size));
@@ -63,20 +61,15 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
     /** The picture of the movement; for `lean` the still. */
     let at = 0;
     let drawn = '';
-    /** The still a finger or the keyboard asks for. */
-    let target = MIDDLE;
-    let touching = false;
-    /** He had enough under a finger that is still down: it has to be lifted before it counts again. */
-    let spent = false;
-    let stroked = 0;
-    let away = 0;
+    /** How long he has leaned, in pictures. */
+    let leaned = 0;
+    /** A press sent him back to sleep. */
     let leaving = false;
-    /** The stills the keyboard still has to go to, or null while a finger leads. */
-    let keys = null;
-    let held = 0;
-    let from = null;
     let timer = null;
     let inView = true;
+    /** The pictures of his petting are in; a press before that is kept until they are. */
+    let ready = false;
+    let asked = false;
 
     const draw = () => {
       const { base, patches, frames } = movements[movement];
@@ -101,52 +94,41 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
 
     const fallAsleep = () => {
       leaving = false;
-      stroked = 0;
-      away = 0;
-      keys = null;
+      leaned = 0;
       show('sleep', 0);
     };
 
     /** One picture further. */
     const tick = () => {
-      // With less motion only stills show: he neither breathes, wakes nor stretches.
-      const still = reduced();
-      if (movement === 'sleep') {
-        if (!still) show('sleep', (at + 1) % movements.sleep.frames.length);
-      } else if (movement === 'enough') {
-        if (still || at + 1 >= movements.enough.frames.length) fallAsleep();
-        else show('enough', at + 1);
+      const { frames } = movements[movement];
+      if (reduced()) {
+        // Only a still shows, and nothing changes while he sleeps.
+        leaned += 1;
+        if (movement === 'sleep' || leaned >= STILL) {
+          fallAsleep();
+          halt();
+        }
+      } else if (movement === 'sleep') show('sleep', (at + 1) % frames.length);
+      else if (movement === 'enough') {
+        // Sent to sleep while he stretches, he does the rest at twice the pace.
+        const next = at + (leaving ? 2 : 1);
+        if (next >= frames.length) fallAsleep();
+        else show('enough', next);
+      } else if (movement === 'wake') {
+        // He falls asleep again the way he woke.
+        if (leaving) {
+          if (at === 0) fallAsleep();
+          else show('wake', at - 1);
+        } else if (at + 1 < frames.length) show('wake', at + 1);
+        else show('lean', MIDDLE);
+      } else if (leaving) {
+        if (at === MIDDLE) show('wake', movements.wake.frames.length - 1);
+        else show('lean', at + Math.sign(MIDDLE - at) * Math.ceil(Math.abs(MIDDLE - at) / EASE));
       } else {
-        if (touching) {
-          stroked += 1;
-          away = 0;
-        } else if (keys === null) away += 1;
-        if (!leaving && (stroked >= STROKED || away >= AWAY)) {
-          leaving = true;
-          spent = touching;
-          touching = false;
-          target = MIDDLE;
-        }
-        if (movement === 'wake') {
-          if (!still && at + 1 < movements.wake.frames.length) show('wake', at + 1);
-          else show('lean', still ? target : MIDDLE);
-        } else if (leaving && still) fallAsleep();
-        else if (at !== target) show('lean', still ? target : at + Math.sign(target - at) * Math.ceil(Math.abs(target - at) / EASE));
-        else if (leaving) show('enough', 0);
-        else if (keys !== null) {
-          held += 1;
-          if (held < (still ? HELD_STILL : HELD)) return;
-          held = 0;
-          keys.shift();
-          if (keys.length > 0) target = keys[0];
-          else {
-            leaving = true;
-            target = MIDDLE;
-          }
-        }
+        leaned += 1;
+        if (leaned > LEANING) show('enough', 0);
+        else show('lean', Math.round(MIDDLE - MIDDLE * Math.sin((2 * Math.PI * leaned) / ROUND)));
       }
-      // With less motion nothing changes while he sleeps.
-      if (movement === 'sleep' && reduced()) halt();
     };
 
     const halt = () => {
@@ -156,61 +138,25 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
     /** The pictures run only while he can be seen. */
     const run = () => {
       const seen = inView && !covered() && document.visibilityState !== 'hidden' && webApp?.isActive !== false;
-      if (!seen) {
-        touching = false;
-        halt();
-      } else if (timer === null && !(movement === 'sleep' && reduced())) timer = window.setInterval(tick, PICTURE_MS);
+      if (!seen) halt();
+      else if (timer === null && !(movement === 'sleep' && reduced())) timer = window.setInterval(tick, PICTURE_MS);
     };
 
-    const wake = () => {
-      stroked = 0;
-      away = 0;
-      held = 0;
-      leaving = false;
-      if (reduced()) show('lean', target);
-      else show('wake', 0);
+    const press = () => {
+      if (!ready) asked = !asked;
+      else if (movement === 'sleep') {
+        if (reduced()) show('lean', 0);
+        else show('wake', 0);
+      } else if (reduced()) fallAsleep();
+      else leaving = true;
       run();
     };
-
-    button.addEventListener('pointerdown', (event) => {
-      spent = false;
-      from = { x: event.clientX, y: event.clientY };
-    });
-    button.addEventListener('pointermove', (event) => {
-      // A mouse that only passes over him does nothing.
-      if ((event.buttons & 1) === 0) return;
-      const box = button.getBoundingClientRect();
-      const { clientX: x, clientY: y } = event;
-      // A finger stays with what it was put down on, so leaving him is seen here.
-      if (x < box.left || x > box.right || y < box.top || y > box.bottom) return void (touching = false);
-      if (from === null) return void (from = { x, y });
-      if (spent || leaving) return;
-      const under = Math.min(STILLS - 1, Math.max(0, Math.floor(((x - box.left) / box.width) * STILLS)));
-      if (!touching) {
-        const across = Math.abs(x - from.x);
-        const down = Math.abs(y - from.y);
-        if (movement === 'sleep' && (Math.max(across, down) < SLOP_PX || (event.pointerType !== 'mouse' && across <= down))) return;
-        touching = true;
-      }
-      keys = null;
-      target = under;
-      if (movement === 'sleep') wake();
-      else if (movement === 'lean' && reduced()) show('lean', target);
-    });
-    const lifted = () => {
-      touching = false;
-      spent = false;
-      from = null;
+    button.addEventListener('click', press);
+    awake = () => {
+      ready = true;
+      if (asked) press();
     };
-    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, lifted);
     button.addEventListener('contextmenu', (event) => event.preventDefault());
-    button.addEventListener('click', (event) => {
-      // Enter, Space and a screen reader's press; a finger or the mouse strokes instead.
-      if (event.detail !== 0 || movement !== 'sleep') return;
-      keys = [...KEYS];
-      target = keys[0];
-      wake();
-    });
 
     draw();
     host.replaceChildren(button);
@@ -235,11 +181,17 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
   };
 
   const load = async () => {
-    const names = Object.keys(SHEETS);
-    const [described, ...images] = await Promise.all([places(), ...names.map((name) => picture(SHEETS[name]))]);
+    const sheets = {};
+    const [described] = await Promise.all([places(), picture(SHEETS.sleep).then((image) => (sheets.sleep = image))]);
     if (stopped) return;
-    start(described, Object.fromEntries(names.map((name, index) => [name, images[index]])));
+    start(described, sheets);
     came(true);
+    // The rest is three times as large. Without it he goes on sleeping.
+    const rest = Object.keys(SHEETS).filter((name) => name !== 'sleep');
+    const images = await Promise.all(rest.map((name) => picture(SHEETS[name]))).catch(() => null);
+    if (stopped || images === null) return;
+    rest.forEach((name, index) => (sheets[name] = images[index]));
+    awake();
   };
   // Whatever fails, the page stays as it is without him.
   load().catch(() => {
