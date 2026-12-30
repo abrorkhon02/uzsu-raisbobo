@@ -1651,7 +1651,8 @@ Decided by: owner on 2026-12-26 ("allow petting Mosh", "I approve it"). The plac
 - Only on the own My tasks page with no open task, with no search or filter set. He never stands beside open tasks, in the menu or in the chat.
 - No counts, streaks or guilt (D-188).
 - A page with tasks loads nothing of him. A page on which the pictures do not load looks as it did before.
-Status: released with this change. Status of the decision: active.
+- Changed by the owner on 2026-12-30 ("We need to change petting him to click and play animation. Each click otherwise stops it."): one press plays the whole petting, a press while he is awake sends him back to sleep. Stroking with a finger is gone. His pictures are packed for screens with three dots a point ("kinda low res").
+Status: released 2026-12-30 with #212, changed with the next release. Status of the decision: active.
 
 ### D-223 2026-12-30 Sticker packs of Rais and Mosh
 Decision: the stickers of Rais and those of Mosh are two packs. A new sticker is shown to the owner before it is added. Every sticker has 30 pictures a second, the most Telegram takes.

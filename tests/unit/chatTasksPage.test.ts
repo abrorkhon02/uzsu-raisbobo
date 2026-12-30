@@ -1468,7 +1468,7 @@ describe('the My tasks page', () => {
     ]);
   });
 
-  it('wakes Mosh from the keyboard, and he falls asleep again', async () => {
+  it('plays how Mosh is petted at a press, and a press while he is awake sends him back to sleep', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const page = await chat({ '/api/chat/tasks': () => ok(NO_TASKS) }, true, { reduced: false });
     const { drawn } = mosh(page);
@@ -1479,11 +1479,20 @@ describe('the My tasks page', () => {
     vi.advanceTimersByTime(1000);
     const before = [...drawn];
 
-    // Enter and Space press a button with no pointer, which the browser tells by a count of 0.
-    fire(button, 'click', { detail: 0 });
-    vi.advanceTimersByTime(10_000);
+    fire(button, 'click');
+    vi.advanceTimersByTime(12_000);
+    const played = drawn.splice(0);
+    fire(button, 'click');
+    vi.advanceTimersByTime(2000);
+    fire(button, 'click');
+    vi.advanceTimersByTime(3000);
 
-    expect({ name: button.getAttribute('aria-label'), before, after: drawn }).toEqual({ name: 'Stroke Mosh', before: ['sleep'], after: ['sleep', 'wake', 'lean', 'enough', 'sleep'] });
+    expect({ name: button.getAttribute('aria-label'), before, played, ended: drawn }).toEqual({
+      name: 'Pet Mosh',
+      before: ['sleep'],
+      played: ['sleep', 'wake', 'lean', 'enough', 'sleep'],
+      ended: ['wake', 'lean', 'wake', 'sleep'],
+    });
   });
 
   it('says that Linear did not answer, and reads anew on Try again', async () => {
