@@ -1510,6 +1510,8 @@ async function readVoices(
   const heardAny = transcripts.some((transcript) => transcript !== undefined);
   // Every recording refused and nothing else in the burst: say why, once.
   if (!heardAny && dropped !== undefined && typed.length === 0 && turn.candidates.length === 0 && turn.forwarded.length === 0) {
+    // The turn ends here, so those past the cap are told of here too.
+    await sayFilesNotRead(turn);
     await sender(turn, false)(dropped);
     return null;
   }
