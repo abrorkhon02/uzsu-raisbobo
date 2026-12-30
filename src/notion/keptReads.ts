@@ -31,6 +31,12 @@ export class KeptReads<T> {
     return kept !== undefined && kept.version === version && this.now() - kept.at < this.freshFor(version, kept.at);
   }
 
+  /** The value last read of this version, fresh or not. */
+  known(key: string, version: string): T | undefined {
+    const kept = this.kept.get(key);
+    return kept?.version === version ? kept.value : undefined;
+  }
+
   /** What `load` gives for this key; a kept value of another `version` is not fresh. */
   async read(branch: KnowledgeWorkspace, key: string, version: string, load: () => Promise<T>): Promise<Read<T>> {
     if (this.covers(key, version)) return { state: 'ok', value: this.kept.get(key)!.value, stale: false };
