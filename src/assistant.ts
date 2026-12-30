@@ -1012,9 +1012,9 @@ export class Assistant {
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
       const noLookup = !lookedUp && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
-      // The rows of cards stand in the main chat, so a separate chat asks for the newest card asked for in it.
+      // The rows of cards stand in the main chat, so a separate chat asks whether any card asked for in it still waits.
       const noCard =
-        cardsPosted === 0 && !cardWaits && namesOwnCard(text) && (turn.context.conversationId === null || (await this.options.tools.sentCard(turn.context))?.state !== 'pending');
+        cardsPosted === 0 && !cardWaits && namesOwnCard(text) && (turn.context.conversationId === null || (await this.options.tools.openCardKind(turn.context)) === null);
       if (!sentBack && !lastCall && (unchecked || noCard)) {
         sentBack = true;
         if (noCard) firstAnswer = { text, cited, used, reaction, changed: changed.length };

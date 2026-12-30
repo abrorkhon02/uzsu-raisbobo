@@ -252,6 +252,34 @@ describe('an answer that names a card when none was posted', () => {
     }
   });
 
+  it('goes out at once in a separate chat while an older card there waits and the newer one was confirmed', async () => {
+    const server = await startChatServer({ register: REGISTER });
+    try {
+      let conversation: string | undefined;
+      const say = async (question: string, clientId: string): Promise<string | undefined> => {
+        const place = conversation === undefined ? { new: 'chat' } : { conversation };
+        const { status, body } = await post(server.port, 'send', { initData: signed(server.h, TG.amina.id), text: question, clientId, ...place });
+        expect(status).toBe(200);
+        const reply = JSON.parse(body) as { conversation?: { id: string }; answer?: { markdown: string } | null };
+        conversation ??= reply.conversation?.id;
+        return reply.answer?.markdown;
+      };
+      server.h.model.script(tool('update_person', { name: 'Zilola Karimova', team: 'Events' }), text(''));
+      await say('add Zilola Karimova to events', 'client-0001');
+      server.h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'here' }), text(''));
+      await say('and remind me on Friday at 9 to send the receipts', 'client-0002');
+      const newer = server.h.tg.cardsIn(TG.amina.id).at(-1)!;
+      await server.h.press(TG.amina, newer, '✅ Do it');
+      server.h.model.script(text('Press "Do it" on the card in Telegram.'), text('Nothing is set up.'));
+
+      const answer = await say('what is left for me to do?', 'client-0003');
+
+      expect(answer).toBe('Press "Do it" on the card in Telegram.');
+    } finally {
+      await server.close();
+    }
+  });
+
   it('goes back although somebody typed the mark of a waiting card', async () => {
     h.model.script(text('Noted.'));
     await h.send(privateText(TG.amina, 'note [card, waiting] tea'));
