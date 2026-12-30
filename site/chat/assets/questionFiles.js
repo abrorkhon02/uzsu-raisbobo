@@ -17,7 +17,13 @@ const formatOf = ({ kind, name }) => {
 /** "PDF · 0.4 MB" for a file the server names by its kind, name and size. */
 export const metaOf = (file) => metaLine({ format: formatOf(file), size: file.size }, false);
 
-const names = (file) => el('span', { class: 'file-t' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, metaOf(file)));
+/** A name the server shortened in its middle gives way there again, before its ending, so that it is cut in one place. */
+const nameTree = (name) => {
+  const at = name.indexOf('…') + 1;
+  return at === 0 ? el('span', { class: 'file-n' }, name) : el('span', { class: 'file-n mid' }, el('span', null, name.slice(0, at)), el('span', null, name.slice(at)));
+};
+
+const names = (file) => el('span', { class: 'file-t' }, nameTree(file.name), el('span', { class: 'file-m' }, metaOf(file)));
 
 const lead = (file, url) =>
   url === undefined

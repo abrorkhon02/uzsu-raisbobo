@@ -8,7 +8,7 @@ import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=f164eeb75fc1';
 import { mount } from './markdown.js?v=effb0055a0a2';
 import { taskPage } from './task.js?v=6d7950fcb1c5';
-import { taskActions } from './taskActions.js?v=edd0e5c7ba44';
+import { taskActions } from './taskActions.js?v=7fefefbbdb90';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bd0106d1c02b';
 import { taskForms } from './taskForms.js?v=5c96fff83314';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
@@ -683,11 +683,12 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     answer: () => adjusted(),
     /** The controls of the sheet that is open over the list or a task, for the page to hold Tab inside. */
     stops: () => surface.stops() ?? forms.stops() ?? filters.stops(),
-    /** For Telegram's Back and Escape: a choice, the menu or a form, the filters, then the task, then the list. */
+    /** For Telegram's Back and Escape: a choice, the menu or a form, the filters, the note with Undo, then the task, then the list. */
     layers: [
       { open: surface.isOpen, close: () => surface.back() },
       { open: forms.isOpen, close: () => forms.close() },
       { open: filters.isOpen, close: () => filters.close() },
+      toast.layer,
       { open: detail.isOpen, close: closeTask },
       { open: () => open, close: () => close() },
     ],

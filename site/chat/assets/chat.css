@@ -719,6 +719,9 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .file-t{display:grid;min-width:0}
 .file-n,.file-m{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-n{font:500 15px/22px var(--sans)}
+.file-n.mid{display:flex}
+.file-n.mid>*{flex:none;white-space:pre}
+.file-n.mid>:first-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .file-m{font:400 13px/18px var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
 .tile{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:12px;background:var(--accent);color:var(--on-accent)}
 .tile.err{background:var(--danger);color:var(--on-danger)}

@@ -6,7 +6,7 @@
 import { glyph, make } from './formSheet.js?v=f2955527f1bd';
 import { paintProgress } from './files.js?v=cfae48d0ae43';
 import { mount } from './markdown.js?v=effb0055a0a2';
-import { cardFileTree, chosenFiles } from './questionFiles.js?v=e368cce8557e';
+import { cardFileTree, chosenFiles } from './questionFiles.js?v=a17d719b618f';
 import { taskSurface } from './taskSurface.js?v=178718330219';
 
 const MOST_FILES = 5;
