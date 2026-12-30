@@ -46,6 +46,9 @@ const IDS = new RegExp(`(?<![\\p{L}\\p{N}])(?:${ID}|${PAGE_ID})(?![\\p{L}\\p{N}]
 /** What may stand between two marks that count as one place. */
 const BETWEEN_MARKS = /^[ \t]*(?:[,;][ \t]*)?$/;
 
+/** A line that is nothing but the label of a list of sources, once its marks are gone. */
+const LABEL_ALONE = /^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?(?:sources?|quellen?)(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*(?:\([ \t]*\))?[ \t.,;]*$/i;
+
 /** The ids one mark holds, as the turn gave them. Single brackets are read to the letter: "[S1]" may be a train. */
 const idsIn = (mark: string): string[] => (mark.match(IDS) ?? []).map((id) => (mark.startsWith('[[') ? id.toLowerCase() : id));
 
@@ -141,6 +144,14 @@ export class Citations {
       const rest = answer.slice(end);
       const opens = kept === '' || kept.endsWith('\n');
       last = end;
+      const lineStart = kept.lastIndexOf('\n') + 1;
+      const restOfLine = /^[^\n]*/.exec(rest)![0];
+      // A label whose list was marks alone goes with them: it would name nothing.
+      if (!givenOnly && LABEL_ALONE.test(kept.slice(lineStart) + restOfLine)) {
+        text = kept.slice(0, lineStart).trimEnd();
+        last += restOfLine.length;
+        continue;
+      }
       if (opens && !/^[ \t]*(?:\n|$)/.test(rest)) {
         // Words follow on the line: the mark goes, and the space behind it.
         text = written;
@@ -150,8 +161,8 @@ export class Citations {
       // Alone on its line, it belongs to the line before.
       text = opens ? kept.trimEnd() : kept;
       for (const url of urls) if (marks.length < MAX_MARKS) marks.push({ at: text.length, url });
-      // The space parts the words around the mark.
-      if (/^[\p{L}\p{N}]/u.test(rest)) text = written;
+      // The space parts the words around the mark, and the links.
+      if (/^(?:[\p{L}\p{N}]|\[(?!\[))/u.test(rest)) text = written;
     }
     return { text: text + answer.slice(last), marks };
   }

@@ -311,6 +311,8 @@ function addressEnd(text: string, from: number): number {
   if (!/[/?#]/.test(text[at] ?? '')) return at;
   const open: { close: string; at: number }[] = [];
   let inPath = true;
+  // A bar glued between two characters of an address belongs to it, except in a table row, where it ends the cell.
+  const inRow = text.slice(text.lastIndexOf('\n', from) + 1, from).includes('|');
   while (at < text.length && at - from <= MAX_LINK_CHARS) {
     const run = matchAt(PATH_RUN, text, at);
     if (run !== '') {
@@ -325,7 +327,8 @@ function addressEnd(text: string, from: number): number {
       if (open.at(-1)?.close !== char) break;
       open.pop();
     } else {
-      if (!/[,;]/.test(char) && matchAt(INNER_DASH, text, at) === '') break;
+      const bar = char === '|' && !inRow && matchAt(PATH_RUN, text, at + 1) !== '';
+      if (!bar && !/[,;]/.test(char) && matchAt(INNER_DASH, text, at) === '') break;
       if (matchAt(NEXT_START, text, at + 1) !== '' || (inPath && matchAt(NEXT_USER, text, at + 1) !== '')) break;
     }
     at += 1;
@@ -1171,6 +1174,9 @@ function withoutTail(address: string): string {
 /** Dots of other scripts and symbols that read as a dot between two letters. */
 const DOT_LOOKALIKE = /[\u00B7\u0701\u0702\u2024\u2027\u22C5\u30FB\uA4F8\uA60E\u{10A50}]|\u{1D16D}/gu;
 
+/** A name such as "Node.js": no site ends like this. Endings that are also a country's (".py", ".md") stay judged. */
+const SCRIPT_NAME = /^[\p{L}\p{N}-]+\.(?:js|ts)[:.?]*$/iu;
+
 /** Whether a label names another site than the one its link opens, a trusted one too, or holds an @; formatting never hides one. */
 function labelMisleads(label: string, url: URL): boolean {
   const site = siteOf(url.hostname);
@@ -1181,7 +1187,7 @@ function labelMisleads(label: string, url: URL): boolean {
     const named = parsedCandidate(piece.slice(start, stop));
     return named !== null && named.scheme === undefined && siteOf(named.host) === site;
   };
-  const misleads = (text: string): boolean => pieces(text).some((piece) => linkLike(piece.text) && !namesSite(piece.text));
+  const misleads = (text: string): boolean => pieces(text).some((piece) => linkLike(piece.text) && !namesSite(piece.text) && !SCRIPT_NAME.test(piece.text));
   // The page shows a marker that closes nothing, so the label is judged with its markers too.
   return seen === '' || seen.includes('@') || misleads(seen) || misleads(written);
 }
