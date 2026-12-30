@@ -416,9 +416,11 @@ export class ReminderService {
     await store.finishJobRuns(snoozed.map(({ issueId }) => quietKey(today, issueId)), now);
     const issues = await withoutMainTasks(this.options, day.issues);
     const missed = day.yesterdayOpen && (await this.missedYesterday(known?.id, today));
+    // Yesterday's slot may be taken by the post that did go out, so a task put off until today is left to its snooze.
+    const putOff = new Set(snoozed.map(({ issueId }) => issueId));
     const regular = issues.flatMap((issue): DueTask[] => {
       if (!isOpen(issue, doneStateName) || issue.dueDate === null) return [];
-      const kind = reminderKindFor(today, issue.dueDate) ?? (missed ? reminderKindFor(addDays(today, -1), issue.dueDate) : null);
+      const kind = reminderKindFor(today, issue.dueDate) ?? (missed && !putOff.has(issue.id) ? reminderKindFor(addDays(today, -1), issue.dueDate) : null);
       return kind === null ? [] : [{ issue, kind }];
     });
     if (regular.length === 0 && snoozed.length === 0 && (known === null || known.pausedUntil === null)) return;
