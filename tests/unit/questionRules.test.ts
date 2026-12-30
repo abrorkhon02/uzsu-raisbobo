@@ -81,6 +81,7 @@ describe('a sentence that asks to close a question', () => {
     'savolni yop',
     'savolni yoping',
     "I don't need more answers, close it",
+    'They did not, so please, close it',
   ])('is "%s"', (words) => {
     expect(asksToChange(words, 'close')).toBe(true);
   });
@@ -100,7 +101,28 @@ describe('a sentence that asks to close a question', () => {
     'не закрывай вопрос',
     'savolni yopma',
     "savolni yopib qo'yma",
+    'Do not, whatever happens, close it',
+    'Bitte nicht, egal was kommt, die Frage schließen',
+    'Не, что бы ни случилось, закрывай вопрос',
   ])('is not "%s"', (words) => {
     expect(asksToChange(words, 'close')).toBe(false);
+  });
+});
+
+describe('a sentence that asks to send a question again', () => {
+  it.each<[string, boolean]>([
+    ['send it to Timur again', true],
+    ['He did not answer, send it again', true],
+    ['Er antwortet nicht, schick sie nochmal', true],
+    ['отправь ещё раз', true],
+    ['qayta yubor', true],
+    ['Do not send it again', false],
+    ["don't send it again", false],
+    ['Do not, whatever he says, send it again', false],
+    ['Schick sie nicht nochmal', false],
+    ['не отправляй ещё раз', false],
+    ['qayta yuborma', false],
+  ])('"%s": %s', (words, asks) => {
+    expect(asksToChange(words, 'send_again')).toBe(asks);
   });
 });

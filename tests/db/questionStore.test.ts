@@ -108,6 +108,33 @@ describe('questions, two calls at once', () => {
     expect(await store.questions.read(id(2), 1)).toMatchObject({ closedAt: null, people: [{ state: 'sent' }, { state: 'waiting' }] });
   });
 
+  it('does not end by time a young question whose person is queued again while the due ones are read', async () => {
+    await store.questions.create(question(1), [MALIKA, RUSTAM], DAY);
+    for (const userId of [MALIKA, RUSTAM]) await store.questions.claimSend(id(1), userId);
+    await store.questions.markSent(id(1), MALIKA, 7);
+    await store.questions.markNotReached(id(1), RUSTAM);
+    await store.questions.saveAnswer(id(1), MALIKA, { text: 'Yes', files: [] }, T0);
+    // The questions are read first and their people by a second query; "Send again" lands between the two.
+    const between = prisma.$extends({
+      query: {
+        question: {
+          async findMany({ args, query }) {
+            const rows = await query(args);
+            await store.questions.retrySend(id(1), 1, RUSTAM, T0);
+            const people = await prisma.questionPerson.findMany({ where: { questionId: id(1) } });
+            return rows.map((row) => ({ ...row, people }));
+          },
+        },
+      },
+    }) as unknown as typeof prisma;
+
+    const due = await new PrismaStore(between).questions.listDue(DAY.since);
+
+    expect(due).toEqual([{ questionId: id(1), why: 'answered' }]);
+    expect(await store.questions.close(id(1), { why: due[0]!.why }, T0)).toBe(false);
+    expect(await store.questions.read(id(1), 1)).toMatchObject({ closedAt: null, people: [{ state: 'sent' }, { state: 'waiting' }] });
+  });
+
   it('tells one of the last two answers that everybody has answered', async () => {
     await sent(1, [MALIKA, RUSTAM]);
     // Holds each answer at its commit, after it has counted who still owes one.

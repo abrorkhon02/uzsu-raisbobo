@@ -32,17 +32,25 @@ const CLOSE = [
 
 const ASKS: Readonly<Record<QuestionChange, RegExp>> = {
   close: starts(CLOSE),
-  send_again: starts("again|resend|re-send|retry|erneut|nochmal|noch ?mal|wieder|снова|ещ[её] раз|повтор|qayta|yana|қайта|яна"),
+  // "qayta yuborma" says not to
+  send_again: starts("again|resend|re-send|retry|erneut|nochmal|noch ?mal|wieder|снова|ещ[её] раз|повтор|(?:qayta|yana|қайта|яна)(?!\\s+(?:yuborma|юборма))"),
   withdraw: starts("withdraw|delet|remov|take (?:it |that |the question )?back|zur(?:ü|ue)ck|l(?:ö|oe)sch|entfern|отозв|отзов|отзыв|удал|убер|убрат|o'chir|bekor|qaytarib ol|ўчир|бекор|қайтариб ол"),
 };
 
-/** A clause with one of these says not to close: "don't close it", "schließ die Frage nicht", "не закрывай вопрос". */
+/** A clause with one of these says not to: "don't close it", "schließ die Frage nicht", "не закрывай вопрос". */
 const NOT = /(?<![\p{L}\p{N}])(?:not|never|cannot|dont|\p{L}+n't|nicht|nie|niemals|не|нельзя|emas|эмас)(?![\p{L}\p{N}])/iu;
+/** A clause that breaks off at its "not", which then holds for the whole sentence: "Do not, whatever happens, close it". */
+const BREAKS_OFF = /(?:(?<!\p{L})(?:(?:do|must|should|may|can|will)\s+not|cannot|dont|(?:do|must|should|ca|wo)n't|never)|^\s*(?:(?:bitte|пожалуйста)\s+)?(?:nicht|nie|niemals|не|нельзя))\s*$/iu;
 
 export function asksToChange(text: string, change: QuestionChange): boolean {
   const words = text.normalize('NFC').replace(APOSTROPHES, "'");
-  if (change !== 'close') return ASKS[change].test(words);
-  return words.split(/[.!?;,:\n]+/u).some((clause) => ASKS.close.test(clause) && !NOT.test(clause));
+  // A withdrawal is only prepared: a press decides it.
+  if (change === 'withdraw') return ASKS.withdraw.test(words);
+  return words.split(/[.!?\n]+/u).some((sentence) => {
+    const clauses = sentence.split(/[;,:]+/u);
+    if (clauses.some((clause) => BREAKS_OFF.test(clause))) return false;
+    return clauses.some((clause) => ASKS[change].test(clause) && !NOT.test(clause));
+  });
 }
 
 const HEAD = `${questionCopy.sign} ${questionCopy.label} `;
