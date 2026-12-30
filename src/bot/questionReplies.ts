@@ -47,6 +47,13 @@ type Content = { text: string; files: QuestionFile[]; messageId: number; leftOut
 
 type Rank = Exclude<Tier['kind'], 'none'>;
 
+/** A reply taken as an answer: the message it replies to, when its first part came in, and its files once it was stored. */
+interface Reply {
+  to: number;
+  at: Date;
+  files?: readonly QuestionFile[];
+}
+
 /** The most albums remembered as answers, for their later parts. */
 const MAX_ALBUMS = 200;
 
@@ -57,8 +64,8 @@ const MAX_ALBUMS = 200;
 export class QuestionReplies {
   /** The parts of an answer sent as an album. */
   private readonly albums: BurstCollector;
-  /** By "<user>:<media group>": the message an album taken as an answer replies to; null for an album under a command. */
-  private readonly taken = new Map<string, number | null>();
+  /** By "<user>:<media group>": an album taken as an answer; null for an album under a command. */
+  private readonly taken = new Map<string, Reply | null>();
   /** Commands under a question: ordinary requests, which still take none of its files. */
   private readonly commands = new WeakSet<Message>();
 
@@ -69,8 +76,8 @@ export class QuestionReplies {
       busy: () => false,
       flush: async ({ parts }) => {
         const { from, media_group_id: group } = parts[0]!.message;
-        const repliedTo = this.taken.get(`${from!.id}:${group}`);
-        if (typeof repliedTo === 'number') await this.answer(from!.id, repliedTo, parts);
+        const reply = this.taken.get(`${from!.id}:${group}`);
+        if (reply) await this.answer(from!.id, reply, parts);
         return true;
       },
     });
@@ -81,6 +88,7 @@ export class QuestionReplies {
     const { message, ctx } = part;
     const from = message.from;
     if (from === undefined || message.chat.type !== 'private' || isForwarded(message)) return false;
+    const at = this.deps.clock();
     const group = message.media_group_id;
     const album = group === undefined ? undefined : `${from.id}:${group}`;
     if (album !== undefined && this.taken.has(album)) {
@@ -103,17 +111,18 @@ export class QuestionReplies {
       await ctx.api.sendMessage(from.id, questionCopy.notSaved);
       return true;
     }
+    const reply: Reply = { to: replied, at };
     if (album === undefined) {
-      this.deps.background(() => this.answer(from.id, replied, [part]));
+      this.deps.background(() => this.answer(from.id, reply, [part]));
     } else {
-      this.remember(album, replied);
+      this.remember(album, reply);
       this.albums.add(album, part, group);
     }
     return true;
   }
 
-  private remember(album: string, repliedTo: number | null): void {
-    this.taken.set(album, repliedTo);
+  private remember(album: string, reply: Reply | null): void {
+    this.taken.set(album, reply);
     for (const oldest of this.taken.keys()) {
       if (this.taken.size <= MAX_ALBUMS) break;
       this.taken.delete(oldest);
@@ -132,6 +141,7 @@ export class QuestionReplies {
     if (from === undefined || message.chat.type !== 'private' || command || message.reply_to_message?.from?.id !== ctx.me.id) return;
     // What was spoken cannot be edited, and a voice message's caption alone would drop the words heard.
     if (carriesVoice(message)) return;
+    const givenAt = this.deps.clock();
     await this.inOrder(from.id, async () => {
       const held = await this.deps.store.questions.findByAnswer(from.id, message.message_id);
       if (held === null || held.state === 'withdrawn') return;
@@ -140,24 +150,26 @@ export class QuestionReplies {
       if (tier.kind === 'none') return;
       const words = part.words.trim();
       const candidate = carriesFile(message) ? answerCandidate(message) : null;
-      // A caption changed in an album, or on the same file: the files stay as they are.
-      const kept = message.media_group_id !== undefined || (candidate !== null && !isStill(candidate) && candidate.kind !== 'unsupported' && held.files[0]?.fileId === candidate.fileId);
+      // A caption changed on the same file, alone or in an album: the files stay as they are. After an answer in the app
+      // the stored files are not the album's, whose own ones come back, or this one alone where they are not known any more.
+      const same = candidate !== null && !isStill(candidate) && candidate.kind !== 'unsupported' && held.files.some((file) => file.fileId === candidate.fileId);
+      const files = same ? held.files : this.taken.get(`${from.id}:${message.media_group_id}`)?.files;
       let next: { text: string; files: QuestionFile[] };
-      if (kept) next = { text: words, files: held.files };
+      if (files !== undefined) next = { text: words, files: [...files] };
       else {
         const content = await this.content(from.id, tier.kind, [part]);
         if (content === null) return;
         if ('line' in content) return this.say(from.id, tier.kind, content.line);
         next = content;
       }
-      const same = next.text === held.answer && next.files.map((file) => file.fileId).join() === held.files.map((file) => file.fileId).join();
-      if (same || (next.text === '' && next.files.length === 0)) return;
+      const unchanged = next.text === held.answer && next.files.map((file) => file.fileId).join() === held.files.map((file) => file.fileId).join();
+      if (unchanged || (next.text === '' && next.files.length === 0)) return;
       if (next.text.length > MAX_ANSWER_CHARS) return this.say(from.id, tier.kind, line('tooLong', this.deps.pick));
       if (held.state === 'closed') return this.say(from.id, tier.kind, questionCopy.closed);
       const saved = await this.deps.store.questions.saveAnswer(
         held.questionId,
         from.id,
-        { text: next.text, files: next.files, messageId: message.message_id, replaces: message.message_id },
+        { text: next.text, files: next.files, messageId: message.message_id, replaces: message.message_id, givenAt },
         this.deps.clock(),
       );
       // Not asked: a later reply holds the answer by now, or the question was withdrawn.
@@ -189,14 +201,14 @@ export class QuestionReplies {
     return this.deps.lock.run(`answer:${userId}`, work);
   }
 
-  private answer(userId: number, repliedTo: number, parts: readonly BurstPart[]): Promise<void> {
+  private answer(userId: number, reply: Reply, parts: readonly BurstPart[]): Promise<void> {
     return this.inOrder(userId, async () => {
       let rank: Rank = 'member';
       try {
         const tier = await this.deps.access.tier(userId);
         if (tier.kind === 'none') return;
         rank = tier.kind;
-        await this.save(userId, rank, repliedTo, parts);
+        await this.save(userId, rank, reply, parts);
       } catch (error) {
         logError(this.deps.logger, error, 'question_answer_failed');
         await this.say(userId, rank, questionCopy.notSaved);
@@ -204,9 +216,9 @@ export class QuestionReplies {
     });
   }
 
-  private async save(userId: number, rank: Rank, repliedTo: number, parts: readonly BurstPart[]): Promise<void> {
+  private async save(userId: number, rank: Rank, reply: Reply, parts: readonly BurstPart[]): Promise<void> {
     const { store, clock, logger, questions } = this.deps;
-    const question = await store.questions.findByMessage(userId, repliedTo);
+    const question = await store.questions.findByMessage(userId, reply.to);
     // Gone since the reply was taken.
     if (question === null || question.state === 'withdrawn') return this.say(userId, rank, questionCopy.withdrawn);
     if (question.state === 'closed') return this.say(userId, rank, questionCopy.closed);
@@ -214,8 +226,9 @@ export class QuestionReplies {
     if (content === null) return;
     if ('line' in content) return this.say(userId, rank, content.line);
     const { text, files, messageId, leftOut } = content;
-    const saved = await store.questions.saveAnswer(question.questionId, userId, { text, files, messageId }, clock());
-    // An album that waited for its parts, behind a newer reply which stays the answer.
+    reply.files = files;
+    const saved = await store.questions.saveAnswer(question.questionId, userId, { text, files, messageId, givenAt: reply.at }, clock());
+    // An album that waited for its parts, behind a newer reply or an answer in the app, which stays the answer.
     if (saved.outcome === 'older') return;
     if (saved.outcome !== 'saved') return this.say(userId, rank, saved.outcome === 'closed' ? questionCopy.closed : questionCopy.withdrawn);
     logger.info({ event: 'question_answered', id: question.questionId, count: files.length }, 'question answered');

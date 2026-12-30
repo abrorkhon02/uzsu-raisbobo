@@ -16,7 +16,7 @@ import { message, text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, PEOPLE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
 import { ask as askInApp, call as callApp, exchange, heard, MAIN_ROW, speak, start as startApp, uploaded } from '../helpers/webConversations';
-import { BOT_INFO, BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, videoMessage, voiceMessage, type ShownMessage } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, callback, documentMessage, groupText, photoMessage, privateChat, privateText, videoMessage, voiceMessage, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -1308,7 +1308,7 @@ describe('one card takes a person out of every workspace', () => {
       'an invite',
       'invite Newcomer to IT, EV and UKE',
       inviteTo('Newcomer Test', ['IT', 'EV', 'UKE']),
-      `Newcomer Test (${NEW_EMAIL})\nDE_EXEC_IT: Invited to team IT.\nDE_OPS_INFOCOM: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.\nUK_OPS: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.`,
+      `Newcomer Test (${NEW_EMAIL})\nDE_EXEC_IT: Invited to team IT.\nDE_OPS_INFOCOM: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.\nUK_OPS: Not done, the run was interrupted before this.`,
       // What the run stopped at is logged last.
       [[1, 'first', 'done'], [3, 'workspace:UK_OPS team:UK Events', 'interrupted'], [2, 'workspace:DE_OPS team:Events', 'interrupted']],
     ],
@@ -1316,10 +1316,10 @@ describe('one card takes a person out of every workspace', () => {
       'a removal',
       'take Rustam out of IT, EV and UKE',
       remove('IT', 'EV', 'UKE'),
-      'Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended.\nDE_OPS_INFOCOM: Linear did not answer, so this may be done. Check there before asking again.\nUK_OPS: Linear did not answer, so this may be done. Check there before asking again.\nLetting them back in undoes the suspension.',
+      'Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended.\nDE_OPS_INFOCOM: Linear did not answer, so this may be done. Check there before asking again.\nUK_OPS: Not done, the run was interrupted before this.\nLetting them back in undoes the suspension.',
       [[1, 'first', 'done'], [3, 'workspace:UK_OPS', 'interrupted'], [2, 'workspace:DE_OPS team:Events', 'interrupted']],
     ],
-  ])('logs every place of %s that a restart left without a row and says which are done', async (_what, words, call, shown, rows) => {
+  ])('logs every place of %s that a restart left without a row and says what is known of each', async (_what, words, call, shown, rows) => {
     const { h } = await workspaces();
     const [card] = await wish(h, TG.amina, words, call);
     const id = parseCallbackData(card!.buttons[0]!.data!)!.id;
@@ -1331,6 +1331,48 @@ describe('one card takes a person out of every workspace', () => {
     const steps = await h.auditIds();
     expect((await h.actionLog()).map(({ linearIdentifier, outcome }, index) => [steps[index]!.step, linearIdentifier, outcome])).toEqual(rows);
     expect(h.tg.message(TG.amina.id, card!.messageId).text).toBe(shown);
+  });
+
+  it.each<[string, string, ModelCall, (deIt: FakeLinear) => unknown, 'inviteToWorkspace' | 'suspendAccount', string]>([
+    [
+      'an invite that was open already',
+      'invite Newcomer to IT, EV and UKE',
+      inviteTo('Newcomer Test', ['IT', 'EV', 'UKE']),
+      (deIt) => deIt.pendingInvites.push(NEW_EMAIL),
+      'inviteToWorkspace',
+      `Newcomer Test (<code>${NEW_EMAIL}</code>)\nDE_EXEC_IT: Already has a pending Linear invite. Nothing changed.\nDE_OPS_INFOCOM: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.\nUK_OPS: Not done, the run was interrupted before this.`,
+    ],
+    [
+      'an account that was suspended already',
+      'take Rustam out of Linear',
+      SUSPEND,
+      (deIt) => deIt.inactive.push('lu-rustam'),
+      'suspendAccount',
+      'Rustam Testov (<code>rustam@example.test</code>)\nDE_EXEC_IT: Already suspended.\nDE_OPS_INFOCOM: Linear did not answer, so this may be done. Check there before asking again.\nUK_EXEC: Not done, the run was interrupted before this.\nUK_OPS: Not done, the run was interrupted before this.',
+    ],
+  ])('says after a restart in the middle of a card that nothing changed for %s', async (_what, words, call, meanwhile, method, shown) => {
+    const { h, deIt, deOps } = await workspaces();
+    const [card] = await wish(h, TG.amina, words, call);
+    meanwhile(deIt);
+    let goOn!: () => void;
+    const held = new Promise<void>((resolve) => (goOn = resolve));
+    const atSecond = new Promise<void>((reached) => {
+      deOps[method] = async () => {
+        reached();
+        await held;
+        throw new Error('stopped');
+      };
+    });
+    await h.deliver(callback(TG.amina, TG.amina.id, card!.buttons[0]!.data!, card!.messageId));
+    await atSecond;
+
+    const restarted = await createHarness({ store: h.store, now: h.now.value });
+    await restarted.app.recover();
+
+    // Before the check: the press holds the lock of every such card.
+    goOn();
+    await h.app.idle();
+    expect(restarted.tg.callsOf('editMessageText').map(({ payload }) => [payload.message_id, payload.text])).toEqual([[card!.messageId, shown]]);
   });
 
   it.each<[string, (h: Harness, card: ShownMessage) => Promise<unknown>, string]>([

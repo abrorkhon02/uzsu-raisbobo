@@ -4,6 +4,7 @@ import { LinearError, type Authorize, type LinearIssue } from '../linear/types';
 import { logError } from '../logger';
 import { assigneeLabel, isAssignedTo, isRemoved } from '../reminders/issues';
 import { taskOwner } from '../reminders/ownTask';
+import { UNDO_MS } from '../reminders/sharedTasks';
 import type { ActionOutcome } from '../store/types';
 import type { ChatOutcome } from './chat';
 import { deletesTasks, REFUSED, type TaskCallDeps } from './taskCalls';
@@ -106,7 +107,7 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
   };
 
   /** The answer of a delete, naming the parts that did not go. */
-  const withParts = (failed: readonly string[], undo: { undo?: string }): ChatOutcome => (failed.length === 0 ? said('ok', undo) : said('parts', { failed, ...undo }));
+  const withParts = (failed: readonly string[], undo: { undo?: string; left?: number }): ChatOutcome => (failed.length === 0 ? said('ok', undo) : said('parts', { failed, ...undo }));
 
   /** What the question before a delete says of a main task that is not the person's own; null for every other task. */
   const question = async (userId: number, id: string): Promise<{ subTasks: number; parts: string[] } | null> => {
@@ -167,7 +168,8 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
       const { tried, failed } = await deleteParts(userId, issue.id);
       if (tried === 0 && held === null) return GONE;
       if (tried > 0) await answer.taskChanged?.(issue.id);
-      return withParts(failed, held === null ? {} : { undo: held.undo });
+      // Its minute runs from the press that deleted it, so what is `left` of it goes along.
+      return withParts(failed, held === null ? {} : { undo: held.undo, left: held.held.at + UNDO_MS - now.getTime() });
     }
     if (isRemoved(issue)) return REFUSED;
     if (before?.held.unsure === true) {

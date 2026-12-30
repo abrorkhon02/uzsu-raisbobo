@@ -1652,3 +1652,10 @@ Decided by: owner on 2026-12-26 ("allow petting Mosh", "I approve it"). The plac
 - No counts, streaks or guilt (D-188).
 - A page with tasks loads nothing of him. A page on which the pictures do not load looks as it did before.
 Status: built, not released. Status of the decision: active.
+
+### D-223 2026-12-30 Sticker packs of Rais and Mosh
+Decision: the stickers of Rais and those of Mosh are two packs. A new sticker is shown to the owner before it is added. Every sticker has 30 pictures a second, the most Telegram takes.
+Decided by: owner on 2026-12-30 ("ok I like the stickerpack", "Own Mosh pack", "the animations are really low fps, we need fps threshold to be defined there").
+- `scripts/sticker-pack.ts` refuses a sticker with fewer pictures a second.
+- Rais sends only from his own pack, by the rules in SPEC "Stickers".
+Status: both packs are public; the three stickers of Mosh were replaced on 2026-12-30 by ones with 30 pictures a second and a repaired chin. Status of the decision: active.

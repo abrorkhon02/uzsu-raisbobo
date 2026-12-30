@@ -945,9 +945,13 @@ describe('the My tasks page', () => {
     });
   });
 
-  it('takes the note of a delete away 55 seconds after the first press, also after an unconfirmed answer and under a pointer', async () => {
+  it.each<[string, string, number, unknown[]]>([
+    ['40 seconds later', '40.000', 20_000, [['Deleted', true]]],
+    // The server still holds it, but not long enough for a press.
+    ['57 seconds later', '57.000', 3000, []],
+  ])('takes the note of a delete away 55 seconds after the first press, also under a pointer: found by a press %s, after an unconfirmed answer', async (_when, second, left, shown) => {
     vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
-    const replies = [ok({ state: 'unsure' }), ok({ state: 'ok', undo: 'u-9' })];
+    const replies = [ok({ state: 'unsure' }), ok({ state: 'ok', undo: 'u-9', left })];
     const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }), '/api/chat/task_delete': () => replies.shift()! }));
     const press = async () => {
       await askDelete(page, 'Call the venue');
@@ -959,14 +963,15 @@ describe('the My tasks page', () => {
     };
 
     await press();
-    await waitTo('40.000');
+    await waitTo(second);
     await press();
-    fire(page.find('.toast'), 'pointerenter');
-    await waitTo('54.999');
+    const found = noteShown(page);
+    if (found.length > 0) fire(page.find('.toast'), 'pointerenter');
+    await waitTo(second < '54.999' ? '54.999' : second);
     const before = noteShown(page);
-    await waitTo('55.000');
+    await waitTo(second < '55.000' ? '55.000' : second);
 
-    expect({ before, after: noteShown(page) }).toEqual({ before: [['Deleted', true]], after: [] });
+    expect({ found, before, after: noteShown(page) }).toEqual({ found: shown, before: shown, after: [] });
   });
 
   it('leads the keyboard to Undo after a choice made with it, back to the row, and on to the row in its place', async () => {
@@ -1614,6 +1619,27 @@ describe('the My tasks page', () => {
       almostGone: 2,
       gone: ['open'],
     });
+  });
+
+  it('takes off the note with Undo on Escape before it closes the page, and closes the page on Telegram’s Back', async () => {
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok({ ...TASKS, groups: TASKS.groups.map((group) => ({ ...group, tasks: group.tasks.map((one) => ({ ...one, mayDelete: true })) })) }), '/api/chat/task_choices': () => ok({ state: 'ok', states: [], labels: [], members: [], present: { stateId: 'DE:s1', priority: 0, due: null, assigneeId: null, labels: [] }, subTasks: 0 }), '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }) }));
+    const remove = async () => {
+      fire(page.find('.tkpage').querySelector('.tkrow')!, 'contextmenu', { clientX: 10, clientY: 10 });
+      await flush();
+      await page.click(page.doc.body.querySelectorAll('.ta-sheet [data-run]').findLast((node) => node.textContent === 'Delete')!);
+      await page.click(page.doc.body.querySelectorAll('.ta-ask button').findLast((node) => node.textContent === 'Delete')!);
+    };
+    const shown = () => [page.doc.body.querySelectorAll('.toast').filter((node) => !node.classList.contains('leaving')).length, isOpen(page, '.tkpage')];
+
+    await remove();
+    const offered = shown();
+    fire(page.doc.body, 'keydown', { key: 'Escape' });
+    await flush();
+    const first = shown();
+    await remove();
+    await page.back();
+
+    expect({ offered, first, back: shown() }).toEqual({ offered: [1, true], first: [0, true], back: [1, false] });
   });
 
   it('takes the closed filter panel off at once on a page nobody sees', async () => {

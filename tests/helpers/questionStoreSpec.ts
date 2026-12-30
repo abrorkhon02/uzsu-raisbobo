@@ -239,6 +239,17 @@ export function describeQuestionStore(openStore: () => Promise<QuestionStore>): 
       expect((await store.read(id(1), MALIKA))?.people[0]?.answer).toBe('Monday');
     });
 
+    it('keeps an answer given in the app after a message that is only saved now, which an edit of that message then replaces', async () => {
+      await sent(1);
+      await store.saveAnswer(id(1), MALIKA, { text: 'From the app', files: [PHOTO] }, later(5));
+
+      expect(await store.saveAnswer(id(1), MALIKA, { text: 'Friday', files: [PLAN], messageId: 40, givenAt: later(4) }, later(10))).toEqual({ outcome: 'older' });
+      expect((await store.read(id(1), MALIKA))?.people[0]).toMatchObject({ answer: 'From the app', answerFiles: [PHOTO], answeredAt: later(5) });
+
+      expect(await store.saveAnswer(id(1), MALIKA, { text: 'Monday', files: [], messageId: 40, replaces: 40, givenAt: later(6) }, later(11))).toEqual({ outcome: 'saved', complete: false, again: true });
+      expect((await store.read(id(1), MALIKA))?.people[0]).toMatchObject({ answer: 'Monday', answerFiles: [], answeredAt: later(6) });
+    });
+
     it('saves an answer of somebody who was sent the question, and replaces it with a later one', async () => {
       await sent(1);
       await store.create(question(2), [TIMUR], DAY);

@@ -156,11 +156,16 @@ export class MemoryQuestionStore implements QuestionStore {
     if (!row || person?.state !== 'sent' || (answer.replaces !== undefined && person.answerMessageId !== answer.replaces)) return Promise.resolve({ outcome: 'not_asked' });
     if (row.question.closedAt !== null) return Promise.resolve({ outcome: 'closed' });
     if (answer.messageId !== undefined && (person.answerMessageId ?? 0) > answer.messageId) return Promise.resolve({ outcome: 'older' });
+    const given = answer.givenAt ?? at;
+    if (person.answeredAt !== null && person.answeredAt > given) {
+      person.answerMessageId = answer.messageId ?? person.answerMessageId;
+      return Promise.resolve({ outcome: 'older' });
+    }
     if ([...answer.text].length > MAX_ANSWER_CHARS || !filesFit(answer.files) || (answer.text === '' && answer.files.length === 0)) {
       return Promise.reject(new Error('question check failed: answer'));
     }
     const again = person.answeredAt !== null;
-    Object.assign(person, { answer: answer.text, answerFiles: structuredClone(answer.files), answeredAt: at, answerMessageId: answer.messageId ?? person.answerMessageId });
+    Object.assign(person, { answer: answer.text, answerFiles: structuredClone(answer.files), answeredAt: given, answerMessageId: answer.messageId ?? person.answerMessageId });
     return Promise.resolve({ outcome: 'saved', complete: complete([...row.people.values()]), again });
   }
 
