@@ -3,16 +3,17 @@
 // removing emails and phone numbers. Access decisions stay in scope.ts.
 
 import { heldRights, type AccessGroup, type AccessRegister, type ClaimLookups } from '../accessRegister';
-import { FORGED_NAME } from '../memory/lines';
 import { addDays, berlinDate, berlinDateTime, berlinDayStart, type IsoDate } from '../clock';
 import { logError, type Logger } from '../logger';
 import { indentLaterLines, senderLabel } from '../memory/chatMemory';
 import { MEMORY_DAYS, MEMORY_MS } from '../memory/constants';
-import { redactEmails } from '../notion/write';
+import { redact, registerName } from '../memory/names';
 import type { People } from '../people';
 import type { Store } from '../store/types';
 import { truncate } from '../text';
 import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
+
+export { redact };
 
 /** The newest stored messages handed to the summary model. */
 export const SUMMARY_MESSAGE_LIMIT = 200;
@@ -286,19 +287,6 @@ export function groupSummaryDecision(roles: readonly AskerRole[], group: AccessG
   return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed ? 'allowed' : 'denied';
 }
 
-const PHONE_CANDIDATE = /(?<![\p{L}\p{N}+])(?:\+|00|0)[\d \t().-]{5,}\d(?![\p{L}\p{N}])/gu;
-const DATE_LIKE = /^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/;
-
-/** Removes email addresses (canonical rule) and phone numbers from text. */
-export function redact(text: string): string {
-  return redactEmails(text).replace(PHONE_CANDIDATE, (match) => {
-    const digits = match.replace(/\D/g, '');
-    if (digits.length < 9 || digits.length > 15) return match;
-    if (DATE_LIKE.test(match)) return match;
-    return '[redacted phone]';
-  });
-}
-
 export interface SummaryMaterial {
   messages: number;
   /** Older stored messages were left out: the chat holds more than a summary reads. */
@@ -324,10 +312,7 @@ async function registerNames(store: Store, senderIds: readonly number[], logger:
 
 /** A sender as the other transcripts write one, by register name where there is one, with emails and phone numbers removed. */
 function materialSender(row: { bot?: boolean; senderId: number | null; senderName: string }, names: ReadonlyMap<number, string>, people: People): string {
-  // Judged as it will be written: removing addresses also undoes look-alike and encoded characters.
-  const held = row.senderId === null ? undefined : names.get(row.senderId);
-  const registered = held === undefined ? undefined : redact(held);
-  const person = registered !== undefined && !FORGED_NAME.test(registered) ? registered : row.senderId === null ? undefined : people.byTelegramId(row.senderId)?.name;
+  const person = row.senderId === null ? undefined : (registerName(names.get(row.senderId)) ?? people.byTelegramId(row.senderId)?.name);
   const display = row.senderName.trim();
   if (row.bot !== true && person === undefined && display === '') return 'unknown';
   return senderLabel({ bot: row.bot === true, person: person === undefined ? undefined : redact(person), senderName: redact(display) });

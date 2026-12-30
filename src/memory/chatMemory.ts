@@ -12,7 +12,8 @@ import { singleLine, truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, SUMMARY_STEP_ROWS, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { ConversationSummaries, type RowReader } from './conversationSummary';
 import { cutHistory, estimateTokens, uncachedCut } from './history';
-import { cardMark, contextLine, FORGED_NAME, senderLabel, transcript, type ContextLine } from './lines';
+import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
+import { registerName } from './names';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 import { typedBy } from '../notes/said';
 import { CLOSED_ANSWER_LINE, drawnFromChats, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
@@ -282,8 +283,7 @@ export class ChatMemory {
     }
     return (senderId) => {
       if (senderId === null) return undefined;
-      const name = registered.get(senderId);
-      return people.byTelegramId(senderId)?.name ?? (name === undefined || FORGED_NAME.test(name) ? undefined : name);
+      return people.byTelegramId(senderId)?.name ?? registerName(registered.get(senderId));
     };
   }
 
