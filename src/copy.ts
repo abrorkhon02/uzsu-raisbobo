@@ -872,7 +872,7 @@ export function pdfTooLongLine(maxPages: number): string {
 
 /** The line for the files of one message past the most that are read. */
 export function filesNotReadLine(limit: number, left: number): string {
-  return `📎 I read up to ${limit} files in one message, so ${left} ${left === 1 ? 'file was' : 'files were'} not read.`;
+  return `📎 ${left} ${left === 1 ? 'file was' : 'files were'} left out: one message takes at most ${limit}.`;
 }
 
 /** The daily cap line of a member, with the configured limit in it. */

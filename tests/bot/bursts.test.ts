@@ -488,7 +488,7 @@ describe('a follow-up while the earlier turn runs', () => {
     }
     release();
     await h.app.idle();
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The ladder is in the cellar.', '📎 I read up to 5 files in one message, so 1 file was not read.', 'Five of them.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The ladder is in the cellar.', '📎 1 file was left out: one message takes at most 5.', 'Five of them.']);
   });
 
   it('counts a silent follow-up as one request of a member\'s day', async () => {

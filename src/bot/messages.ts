@@ -487,6 +487,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       candidates,
       files,
       voices,
+      filesNotRead: launch.filesNotRead,
       forwarded,
       followUp: launch.followUp,
       exchanges: store,
@@ -536,7 +537,6 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
         resume: (launches) => options.lock.run(key, () => runHeld(launches, key)),
       });
       if (!admitted) return;
-      if (launch.filesNotRead > 0) await sender(turn, false)(filesNotReadLine(BURST_MAX_FILES, launch.filesNotRead));
       await applySummaryReply(turn);
       if (isPrivate) await applyCardReply(turn);
       if (person !== null) return handle(turn, person);
@@ -1277,6 +1277,7 @@ async function handle(turn: Turn, person: NamedPerson): Promise<void> {
   if (heard === null) return;
   heardOwnWords(turn, typed, heard);
   if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0 && !taggedUnder(turn)) return sender(turn, !deep)(line('emptyMention', options.pick));
+  await sayFilesNotRead(turn);
   const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
   const framed = followUpFrame(turn, question, replyContext);
@@ -1327,6 +1328,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const slot = claim.outcome;
   const slotRefused = slot !== undefined && slot !== 'counted';
   if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0 && !taggedUnder(turn) && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
+  if (!capped && !slotRefused) await sayFilesNotRead(turn);
   const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
@@ -1346,6 +1348,12 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const delivered = await replySender(turn, 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
   if (delivered) await noteMissingDetails(turn, command);
+}
+
+/** Says how many files were left out, once the files of the turn are accepted. A send that fails costs the line, not the answer. */
+async function sayFilesNotRead(turn: Turn): Promise<void> {
+  if (turn.filesNotRead === 0) return;
+  await sender(turn, false)(filesNotReadLine(BURST_MAX_FILES, turn.filesNotRead)).catch((error: unknown) => logError(turn.options.logger, error, 'files_not_read_line_failed'));
 }
 
 /**
