@@ -20,6 +20,12 @@ const INLINE =
 /** White space within a line; the two separators a dot does not match either stay as they are. */
 const SPACES = /[^\S\r\n\u2028\u2029]+/g;
 
+/**
+ * A run of spaces as the reading below takes it: one space. Before a quote sign the number decides whether it is one, so
+ * up to five stay, and a run with a tab stays one, as the pages read a tab as four spaces.
+ */
+const shortened = (run: string, at: number, text: string): string => (text[at + run.length] !== '>' ? ' ' : /^ *$/.test(run) ? run.slice(0, 5) : '\t');
+
 const isBlank = (line: string | undefined): boolean => line === undefined || line.trim() === '';
 const isItem = (line: string): boolean => ITEM_MARKER.test(line) && !RULE.test(line);
 const withoutMarker = (line: string): string => (isItem(line) ? line.replace(ITEM_MARKER, '') : line);
@@ -106,7 +112,7 @@ const startsBlock = (line: string, next: string | undefined): boolean => FENCE_O
 export function holdsQuote(markdown: string, quote: string): boolean {
   const words = bare(quote);
   // A long run of spaces shows as one, and several of the patterns above would go back and forth over it.
-  return words !== '' && bare(shownText(markdown.replace(SPACES, ' '))).includes(words);
+  return words !== '' && bare(shownText(markdown.replace(SPACES, shortened))).includes(words);
 }
 
 /** What the text of a Notion page writes for a box, a table line and a sub page, and the icons only the app draws. */

@@ -13,6 +13,9 @@ describe('a quote of an answer', () => {
     ['a title right under a list', '- Food is open\n**Next steps:**\n\nNilufar calls the caterer.', 'Next steps Nilufar calls'],
     ['a quoted list, without its signs', 'They wrote:\n> **Bring:**\n> - chairs\n> - a **ladder**', 'wrote: Bring chairs a ladder'],
     ['a title with a symbol', '## ✨ Boats 2 #3\n\nRed', '✨ Boats 2 #3'],
+    ['a sign indented by four spaces, which is shown', '    > hello', '> hello'],
+    ['a sign behind a tab, which is shown', '\t> hello', '> hello'],
+    ['a sign far inside a quote, which is shown', '>     > hello', '> hello'],
   ])('is held for %s', (_name, markdown, quote) => {
     expect(holdsQuote(markdown, quote)).toBe(true);
   });
