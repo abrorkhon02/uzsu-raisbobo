@@ -63,7 +63,7 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
     let drawn = '';
     /** How long he has leaned, in pictures. */
     let leaned = 0;
-    /** A press sent him back to sleep. */
+    /** A press sent him back to sleep; the next one wakes him again. */
     let leaving = false;
     let timer = null;
     let inView = true;
@@ -148,7 +148,7 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
         if (reduced()) show('lean', 0);
         else show('wake', 0);
       } else if (reduced()) fallAsleep();
-      else leaving = true;
+      else leaving = !leaving;
       run();
     };
     button.addEventListener('click', press);
