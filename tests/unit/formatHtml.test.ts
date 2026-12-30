@@ -33,6 +33,15 @@ describe('toTelegramHtml', () => {
     expect(toTelegramHtml('[Bek](tg://user?id=abc)')).toBe('[Bek](tg://user?id=abc)');
   });
 
+  it('reads 16,000 characters of underscores that close nothing in under a second', () => {
+    const markdown = 'a*_'.repeat(5334).slice(0, 16_000);
+    const start = performance.now();
+
+    expect(toTelegramHtml(markdown)).toBe(markdown);
+
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it('leaves unbalanced and unpartnered markers literal', () => {
     expect(toTelegramHtml('**open and _never closed')).toBe('**open and _never closed');
     expect(toTelegramHtml('snake_case_name and 2 * 3 ** 4')).toBe('snake_case_name and 2 * 3 ** 4');
