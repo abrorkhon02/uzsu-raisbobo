@@ -110,11 +110,9 @@ export interface KeptAnswer {
    * Records one message the answer was sent as, with the answer's rank, and the page id and the sources when that message
    * `carries` them. Rows hold only the text shown, never the page's details, so the page's deletion stays a
    * deletion. Of a summary only the message that carries the page gets a row, and the row holds its neutral line whatever
-   * `text` is. Never throws.
+   * `text` is. Whether a row was written. Never throws.
    */
-  record(messageId: number, text: string, carries: RowCarries): Promise<void>;
-  /** Whether the message that carries the page gets a row from `record`. */
-  rowKept: boolean;
+  record(messageId: number, text: string, carries: RowCarries): Promise<boolean>;
 }
 
 /**
@@ -128,10 +126,10 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   const sourceChatIds = summary?.sourceChatIds ?? input.sourceChatIds ?? [];
   return {
     page,
-    rowKept: row !== null && deps.memory !== undefined && (summary === undefined || page !== null),
     record: async (messageId, text, carries) => {
-      if (row === null || deps.memory === undefined) return;
-      if (summary !== undefined && (page === null || !carries.page)) return;
+      if (row === null || deps.memory === undefined) return false;
+      if (summary !== undefined && (page === null || !carries.page)) return false;
+      let written = false;
       await deps.memory.recordAnswer({
         ...row,
         messageId,
@@ -142,7 +140,8 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         ...(originChatId === undefined ? {} : { originChatId }),
         ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }),
         ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources, { row: input.markdownRows === true ? text : undefined, page: carries.page && page !== null }) } : {}),
-      });
+      }, () => (written = true));
+      return written;
     },
   };
 }

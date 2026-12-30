@@ -365,11 +365,12 @@ export class ChatMemory {
     return this.inOrder(message.chatId, message.messageId, () => this.insert(message));
   }
 
-  private async insert(message: ChatMessageRecord, shownText: string | null = null): Promise<void> {
+  private async insert(message: ChatMessageRecord, shownText: string | null = null, stored?: () => void): Promise<void> {
     if (message.text.trim() === '') return;
     if (!(await this.policy.storable(message.chatId))) return;
     const { store } = this.options;
     await store.recordChatMessage(message, shownText);
+    stored?.();
     if (message.conversationId !== null) await store.touchConversation(message.chatId, message.conversationId, message.date);
   }
 
@@ -387,9 +388,9 @@ export class ChatMemory {
    * Stores one of the bot's own answers, tied to the exchange it belongs to,
    * only while the asker may read the chat it went to at the tier it was
    * answered in: an answer to the member tier in an exec group is never
-   * stored. Never throws.
+   * stored. `stored` is called once the row is written. Never throws.
    */
-  recordAnswer(row: AnswerRow): Promise<void> {
+  recordAnswer(row: AnswerRow, stored?: () => void): Promise<void> {
     return this.inOrder(row.chatId, row.messageId, async () => {
       const chats = await this.policy.readableChats({ id: row.askerId, tier: row.tier }, row.chatId, {
         fresh: false,
@@ -418,7 +419,7 @@ export class ChatMemory {
           ...(row.sourceChatIds === undefined || row.sourceChatIds.length === 0 ? {} : { sourceChatIds: row.sourceChatIds }),
           ...(row.sources === undefined || row.sources.length === 0 ? {} : { sources: row.sources }),
         },
-      }, row.shownText ?? null);
+      }, row.shownText ?? null, stored);
     });
   }
 

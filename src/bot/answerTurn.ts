@@ -781,7 +781,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   input.onRow?.(answerId);
   const answeredAt = clock();
   const records = reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false);
-  if (records) await kept.record(answerId, shown.markdown, { page: true, sources: true });
+  const written = records && (await kept.record(answerId, shown.markdown, { page: true, sources: true }));
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = (reply.kind === 'summary' || reply.kind === 'summary_line') && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
@@ -790,7 +790,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   // A failed code answer is one all the same: its question goes on from there.
   const unanswered = fixedLine && reply.kind !== 'model';
   const mention = input.drawsMention === true ? await mentionUnder(deps, userId, reply, facts) : {};
-  return { kind: 'answered', question: askedQuestion, ...dropped, ...told, ...mention, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, ...dropped, ...told, ...mention, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(written ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
 }
 
 /** The mention of the questions waiting for the asker, for a model answer that posted no card and no form. */
