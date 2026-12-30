@@ -34,7 +34,7 @@ const openedLinks = (): string[] => {
 
 /**
  * Gives the page what Mosh is made of, his places as the file has them. `asked` lists what was requested of him, and
- * `drawn` the movements drawn, each once per run of it.
+ * `drawn` the sheets drawn from, each once per run of it: sheet 0 is all of his sleep and lies under every picture.
  */
 const mosh = (page: Page) => {
   const asked: string[] = [];
@@ -1441,7 +1441,7 @@ describe('the My tasks page', () => {
       ['Print the flyers | Superheroes | 20 Dec', []],
       ['Nothing found', []],
       ['No open tasks', []],
-      ['No open tasks', ['enough', 'lean', 'places', 'sleep', 'wake']],
+      ['No open tasks', ['0', '1', '2', '3', '4', '5', 'places']],
     ]);
 
     // The last open task leaves a list that holds a finished one, and comes back with Undo.
@@ -1468,7 +1468,7 @@ describe('the My tasks page', () => {
     ]);
   });
 
-  it('plays how Mosh is petted at a press, and a press while he is awake sends him back to sleep', async () => {
+  it('plays how Mosh is petted once at a press, and a press while it plays changes nothing', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const page = await chat({ '/api/chat/tasks': () => ok(NO_TASKS) }, true, { reduced: false });
     const { drawn } = mosh(page);
@@ -1476,23 +1476,21 @@ describe('the My tasks page', () => {
     await vi.dynamicImportSettled();
     await flush();
     const button = page.find('.tkpetbtn');
-    vi.advanceTimersByTime(1000);
-    const before = [...drawn];
+    const during = (ms: number) => {
+      drawn.length = 0;
+      vi.advanceTimersByTime(ms);
+      return [...new Set(drawn)].sort();
+    };
+    const before = during(1000);
 
     fire(button, 'click');
-    vi.advanceTimersByTime(12_000);
-    const played = drawn.splice(0);
+    const start = during(3000);
     fire(button, 'click');
-    vi.advanceTimersByTime(2000);
-    fire(button, 'click');
-    vi.advanceTimersByTime(3000);
+    const rest = during(3200);
+    const after = during(5000);
 
-    expect({ name: button.getAttribute('aria-label'), before, played, ended: drawn }).toEqual({
-      name: 'Pet Mosh',
-      before: ['sleep'],
-      played: ['sleep', 'wake', 'lean', 'enough', 'sleep'],
-      ended: ['wake', 'lean', 'wake', 'sleep'],
-    });
+    expect({ name: button.getAttribute('aria-label'), before, after }).toEqual({ name: 'Pet Mosh', before: ['0'], after: ['0'] });
+    expect([...new Set([...start, ...rest])].sort()).toEqual(['0', '1', '2', '3', '4', '5']);
   });
 
   it('says that Linear did not answer, and reads anew on Try again', async () => {

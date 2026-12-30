@@ -13,7 +13,7 @@ const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
   '<b>Rais 0.52</b> · 30 Dec 2026 · Mosh sleeps on My tasks',
-  '<blockquote expandable>• Mosh sleeps on My tasks when nothing is open. Tap him to pet him, tap again to let him sleep.</blockquote>',
+  '<blockquote expandable>• Mosh sleeps on My tasks when nothing is open. Tap him to pet him.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
