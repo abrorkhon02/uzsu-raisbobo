@@ -8,55 +8,55 @@ import { cut, TEXT_MAX } from './formSheet.js?v=f2955527f1bd';
 import { skillSheet } from './skillSheet.js?v=8706bb9ba546';
 import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
 import { linkChoice } from './linkChoice.js?v=f316173d2d7b';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=effb0055a0a2';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=2406815bce6b';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7ae64fc6e1f9';
-import { sourceLayers, sourceRow } from './sources.js?v=e19a66cf419c';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=87cea95c4638';
+import { sourceLayers, sourceRow } from './sources.js?v=4deca7f676c0';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9ded935aea18';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=ce1747597710';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=95f6bbfc09df';
-import { positionCards, positionSlot } from './positionCard.js?v=6505412c8c02';
+import { positionCards, positionSlot } from './positionCard.js?v=a34870bb8c86';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
-import { memoryPage } from './notes.js?v=d770bcc10554';
-import { settingsPage } from './settings.js?v=efcf33eb7628';
-import { pagesPage } from './pages.js?v=985af20df2df';
-import { tasksPage } from './tasks.js?v=b52b826ff3ff';
-import { remindersPage, routinesPage } from './routines.js?v=b8722e7133f2';
-import { examplesPage, skillsPage } from './skills.js?v=ae6cfe0fe7d7';
+import { memoryPage } from './notes.js?v=7895797ed0c4';
+import { settingsPage } from './settings.js?v=f431bafd0c69';
+import { pagesPage } from './pages.js?v=5d6a90c85f46';
+import { tasksPage } from './tasks.js?v=d87de2a1fa0b';
+import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
+import { examplesPage, skillsPage } from './skills.js?v=e3410df6a7f4';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=f66ef116c821';
-import { briefBlocks, isBrief } from './brief.js?v=071888e973af';
-import { feedbackForm } from './feedbackForm.js?v=2a129af0f44a';
-import { feedbackCases } from './feedbackCases.js?v=257c44817343';
-import { questionCards } from './questionCard.js?v=075144bf16a6';
-import { questionsPage } from './questions.js?v=cea61cb164e3';
-import { peoplePage } from './people.js?v=62558e44a1b4';
+import { briefBlocks, isBrief } from './brief.js?v=a46a60f59619';
+import { feedbackForm } from './feedbackForm.js?v=e14c83dd9228';
+import { feedbackCases } from './feedbackCases.js?v=33b0729dc241';
+import { questionCards } from './questionCard.js?v=7fa10f7a7fe1';
+import { questionsPage } from './questions.js?v=e6826720905e';
+import { peoplePage } from './people.js?v=5bfd6a4ff7e3';
 import { chatCalls, conversationStore } from './conversations.js?v=a25909f6fcd7';
-import { threadViews } from './thread.js?v=5384f8f9473e';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=20562218bd37';
+import { threadViews } from './thread.js?v=bd80a1296222';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=2dde3f971b67';
 import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
-import { DELETE_FAILED, navigation } from './menu.js?v=e83e057ff572';
+import { DELETE_FAILED, navigation } from './menu.js?v=290734be0019';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=80fcf864a2a7';
-import { passOn as sendInvite } from './inviteSheet.js?v=0bd0cda8fd47';
+import { cardsView } from './cards.js?v=2276173366b3';
+import { passOn as sendInvite } from './inviteSheet.js?v=09e9a6388339';
 import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=56bf7d0abd19';
-import { leavingSheet } from './leavingSheet.js?v=f4fd82d4bb05';
+import { leavingSheet } from './leavingSheet.js?v=c2be6247e1f6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=276b975d96b8';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=62c5fd4f6262';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
-export { quoteOf } from './quote.js?v=87cea95c4638';
+export { quoteOf } from './quote.js?v=9ded935aea18';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -228,19 +228,19 @@ function rowFrom(value) {
 
 /** The first line of an answer, shortened: the subtitle of the target sheet. */
 export function titleOf(markdown) {
-  const first = readBlocks(markdown).find((block) => block.opener !== undefined || ['p', 'h3', 'ul', 'ol'].includes(block.node.tag));
+  const first = readBlocks(markdown).find((block) => block.opener !== undefined || ['p', 'h3', 'ul', 'ol', 'blockquote'].includes(block.node.tag));
   let nodes = [];
   if (first !== undefined) {
     if (first.opener !== undefined) nodes = parseInline(first.opener);
     else if (first.node.tag === 'ul' || first.node.tag === 'ol') nodes = first.node.children[0]?.children ?? [];
     else nodes = first.node.children ?? [];
   }
-  const text = textOf(nodes).replace(/\s+/g, ' ').trim();
+  const text = spacedText(nodes).replace(/\s+/g, ' ').trim();
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
 /** Elements drawn apart from their neighbours: their words never run into each other. */
-const APART = new Set(['br', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+const APART = new Set(['br', 'p', 'h3', 'blockquote', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
 
 /** The text of a rendered tree, with a space around every element drawn apart. */
 function spacedText(nodes) {

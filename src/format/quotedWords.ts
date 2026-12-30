@@ -4,6 +4,9 @@
 
 const FENCE_OPEN = /^\s*```/;
 const FENCE_CLOSE = /^\s*```\s*$/;
+const QUOTE_MARK = /^ {0,3}> ?/;
+/** How deep a quote in a quote is read, as the pages do. */
+const MAX_QUOTE_DEPTH = 6;
 const HEADING = /^#{1,6}\s+(.+?)(?:\s+#+)?\s*$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -16,6 +19,12 @@ const INLINE =
 
 /** White space within a line; the two separators a dot does not match either stay as they are. */
 const SPACES = /[^\S\r\n\u2028\u2029]+/g;
+
+/**
+ * A run of spaces as the reading below takes it: one space. Before a quote sign the number decides whether it is one, so
+ * up to five stay, and a run with a tab stays one, as the pages read a tab as four spaces.
+ */
+const shortened = (run: string, at: number, text: string): string => (text[at + run.length] !== '>' ? ' ' : /^ *$/.test(run) ? run.slice(0, 5) : '\t');
 
 const isBlank = (line: string | undefined): boolean => line === undefined || line.trim() === '';
 const isItem = (line: string): boolean => ITEM_MARKER.test(line) && !RULE.test(line);
@@ -44,11 +53,14 @@ function bare(text: string): string {
 }
 
 /** The text of an answer as the pages show it, a line for each of its lines. */
-export function shownText(markdown: string): string {
+export function shownText(markdown: string, depth = 0): string {
   const lines = markdown.split(/\r\n?|\n/);
   const out: string[] = [];
   let within: 'code' | 'table' | 'list' | 'text' | undefined;
+  /** The first line after the quote read last; its lines are not read again. */
+  let past = 0;
   for (const [at, line] of lines.entries()) {
+    if (at < past) continue;
     const next = lines[at + 1];
     if (within === 'code') {
       if (FENCE_CLOSE.test(line)) within = undefined;
@@ -59,6 +71,11 @@ export function shownText(markdown: string): string {
       out.push(shown(withoutMarker(line)));
     } else if (within === 'table' && line.includes('|')) {
       if (!startsTable(lines[at - 1] ?? '', line)) out.push(shown(cellsOf(line)));
+    } else if (QUOTE_MARK.test(line) && depth < MAX_QUOTE_DEPTH) {
+      past = at;
+      while (QUOTE_MARK.test(lines[past] ?? '')) past += 1;
+      within = undefined;
+      out.push(shownText(lines.slice(at, past).map((quoted) => quoted.replace(QUOTE_MARK, '')).join('\n'), depth + 1));
     } else if (FENCE_OPEN.test(line)) within = 'code';
     else if (RULE.test(line)) within = undefined;
     else if (HEADING.test(line)) {
@@ -89,13 +106,13 @@ export function titleCount(markdown: string): number {
   return lines.filter((line, at) => HEADING.test(line) || (BOLD_TITLE.test(line) && isBlank(lines[at - 1]) && (isBlank(lines[at + 1]) || startsBlock(lines[at + 1] ?? '', lines[at + 2])))).length;
 }
 
-const startsBlock = (line: string, next: string | undefined): boolean => FENCE_OPEN.test(line) || HEADING.test(line) || isItem(line) || RULE.test(line) || startsTable(line, next);
+const startsBlock = (line: string, next: string | undefined): boolean => FENCE_OPEN.test(line) || QUOTE_MARK.test(line) || HEADING.test(line) || isItem(line) || RULE.test(line) || startsTable(line, next);
 
 /** Whether a stored answer shows the quoted words, whatever its Markdown and line breaks. */
 export function holdsQuote(markdown: string, quote: string): boolean {
   const words = bare(quote);
   // A long run of spaces shows as one, and several of the patterns above would go back and forth over it.
-  return words !== '' && bare(shownText(markdown.replace(SPACES, ' '))).includes(words);
+  return words !== '' && bare(shownText(markdown.replace(SPACES, shortened))).includes(words);
 }
 
 /** What the text of a Notion page writes for a box, a table line and a sub page, and the icons only the app draws. */

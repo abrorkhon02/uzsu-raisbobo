@@ -1555,7 +1555,9 @@ describe('who wrote each message of a summary', () => {
       await addPerson(h, 'Dilorom Karimova', registered);
       await seedMessage(h, DE_INFOCOM, 'The hall is free.', { senderId: registered, senderName: 'P', date: at });
       await seedMessage(h, DE_INFOCOM, 'Good.', { senderId: TG.bek.id, senderName: 'B', date: at });
-      h.failStore('registerNamesByTelegramId');
+      h.onStore('registerNamesByTelegramId', () => {
+        throw new Error('database went away');
+      });
     });
 
     await ask(h);

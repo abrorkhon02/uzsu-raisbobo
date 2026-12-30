@@ -29,22 +29,30 @@ function isWord(char: string | undefined): boolean {
   return char !== undefined && WORD.test(char);
 }
 
-/** The index of the `_` that closes an italic opened at `from`, or -1. */
-function italicEnd(text: string, from: number): number {
-  for (let j = from + 1; j < text.length; j += 1) {
-    if (text[j] === '\n') return -1;
-    if (text[j] !== '_') continue;
-    const content = text.slice(from + 1, j);
-    if (content.length === 0 || /^\s|\s$/.test(content)) continue;
-    if (isWord(text[j + 1])) continue;
-    return j;
+/**
+ * For each index, the first `_` at or after it that can close an italic on the
+ * same line, or -1. Made in one pass, so a text full of `_` that close nothing
+ * is not searched again from every one of them.
+ */
+function italicClosers(text: string): Int32Array {
+  const next = new Int32Array(text.length + 1).fill(-1);
+  for (let j = text.length - 1; j >= 0; j -= 1) {
+    if (text[j] === '\n') continue;
+    const closes = text[j] === '_' && !/\s/.test(text[j - 1] ?? '') && !isWord(text[j + 1]);
+    next[j] = closes ? j : next[j + 1]!;
   }
-  return -1;
+  return next;
+}
+
+/** The index of the `_` that closes an italic opened at `from`, or -1. Its content is not empty and has no space at either end. */
+function italicEnd(text: string, from: number, closers: Int32Array): number {
+  return /\s/.test(text[from + 1] ?? '') ? -1 : (closers[from + 2] ?? -1);
 }
 
 function inline(text: string, open: Open): string {
   let out = '';
   let i = 0;
+  let closers: Int32Array | undefined;
   while (i < text.length) {
     const char = text[i]!;
     if (char === '`') {
@@ -72,7 +80,7 @@ function inline(text: string, open: Open): string {
         continue;
       }
     } else if (char === '_' && !open.italic && !isWord(text[i - 1])) {
-      const end = italicEnd(text, i);
+      const end = italicEnd(text, i, (closers ??= italicClosers(text)));
       if (end > 0) {
         out += `<i>${inline(text.slice(i + 1, end), { ...open, italic: true })}</i>`;
         i = end + 1;

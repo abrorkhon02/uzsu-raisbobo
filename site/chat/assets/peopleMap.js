@@ -4,7 +4,7 @@
 
 import { icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
 import { glyph, make } from './formSheet.js?v=f2955527f1bd';
-import { mount } from './markdown.js?v=effb0055a0a2';
+import { mount } from './markdown.js?v=2406815bce6b';
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;

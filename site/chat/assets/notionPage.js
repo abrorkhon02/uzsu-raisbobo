@@ -2,7 +2,7 @@
 // memory while the app is open; nothing of it is stored or logged.
 
 import { el, icon, reloadButton } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=f164eeb75fc1';
+import { dayOf } from './feedbackShared.js?v=301175e102a2';
 import { openLink, webAddress } from './links.js?v=32f0c3e17614';
 import { LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
 
