@@ -4,7 +4,7 @@
  *
  *   node --env-file=.env scripts/sticker-pack.ts <folder> --pack <name> --title <title> --owner <telegram user id> [--apply]
  *
- * The folder holds the .webm files (VP9, one side 512 px, at most 3 s and 256 KB, no sound) and stickers.json, a list
+ * The folder holds the .webm files (VP9, one side 512 px, 30 pictures a second, at most 3 s and 256 KB, no sound) and stickers.json, a list
  * in the order of the pack: [{ "name": "done", "emoji": "🎉", "moment": "done" }]. `name` is the file without .webm;
  * `moment` may be left out. In a pack that exists, the list replaces the stickers place by place and adds the rest.
  */
@@ -16,6 +16,8 @@ import type { StickerMoment } from '../src/stickers/config';
 
 const MOMENTS: Record<StickerMoment, true> = { done: true, tea: true, reminder: true, sleeping: true, thinking: true, no_connection: true, peek: true };
 const MAX_BYTES = 256 * 1024;
+/** 30 pictures a second, the most Telegram takes: fewer look jerky. In nanoseconds a picture, with room for rounding. */
+const MAX_PICTURE_NS = 33_400_000;
 /** What one new set may start with. */
 const MAX_STICKERS = 50;
 
@@ -26,6 +28,14 @@ interface Entry {
 }
 
 export type StickerApi = Pick<Api, 'getMe' | 'getStickerSet' | 'createNewStickerSet' | 'addStickerToSet' | 'replaceStickerInSet'>;
+
+/** How long the video track of a WebM shows one picture (its DefaultDuration), in nanoseconds; null when it does not say. */
+function pictureTime(file: string): number | null {
+  const bytes = readFileSync(file);
+  const at = bytes.indexOf(Buffer.from([0x23, 0xe3, 0x83]));
+  const length = at < 0 ? 0 : (bytes[at + 3] ?? 0) & 0x7f;
+  return length < 1 || length > 6 || at + 4 + length > bytes.length ? null : bytes.readUIntBE(at + 4, length);
+}
 
 function readList(folder: string): Entry[] {
   const raw: unknown = JSON.parse(readFileSync(join(folder, 'stickers.json'), 'utf8'));
@@ -42,6 +52,8 @@ function readList(folder: string): Entry[] {
       moments.add(moment);
     }
     if (statSync(join(folder, `${name}.webm`)).size > MAX_BYTES) throw wrong(`${name}.webm is over 256 KB`);
+    const time = pictureTime(join(folder, `${name}.webm`));
+    if (time === null || time > MAX_PICTURE_NS) throw wrong(`${name}.webm has fewer than 30 pictures a second`);
     return { name, emoji, ...(moment === undefined ? {} : { moment: moment as StickerMoment }) };
   });
 }

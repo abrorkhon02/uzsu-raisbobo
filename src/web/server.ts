@@ -474,6 +474,7 @@ const CHAT_ASSET_TYPES: Readonly<Record<string, string>> = {
   svg: 'image/svg+xml',
   png: 'image/png',
   webp: 'image/webp',
+  json: 'application/json; charset=utf-8',
   woff2: 'font/woff2',
 };
 
