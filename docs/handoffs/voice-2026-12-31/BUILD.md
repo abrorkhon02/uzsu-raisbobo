@@ -18,10 +18,13 @@ Somebody walks to the train and says 20 seconds in Uzbek with Russian and Englis
 2. Voice, audio, round video, video file, in private chat, groups and the app: whatever is accepted today is accepted then (webm and mp4 from the app included).
 3. Model files are not committed. `scripts/fetch-speech.ts` downloads the pinned files into a folder outside the release (`SPEECH_DIR`), checks SHA-256 against a list in the repository, and does nothing when they are there. Without them Rais starts normally, voice is answered with the honest line, one error is logged.
 4. Cost is 0 in the pools and no budget reservation blocks it; the daily limits for members stay.
-5. Text: the letters come out as people write them, `oʻ`/`gʻ` in the form used elsewhere in the repository instead of `ö`; numbers and punctuation stay.
+5. Text: the letters come out as people write them, the Uzbek model writes the new alphabet, `ö ğ ş ç`, which becomes `oʻ gʻ sh ch` in the form used elsewhere in the repository (capitals too, only in Uzbek text, never in German); numbers and punctuation stay.
 6. Honest refusal: when the engine or its credits are gone (ElevenLabs 401, 402, 429; missing models; crash) the line says that voice is not available right now and to type it, in every language the copy has. "Send it again" stays only where that can help. The owner gets one message a day at most about it, through the way other operating alerts go.
 7. Nothing of a recording or its text is stored or logged; same log events as today plus engine, language and duration of the work.
 8. The private data text, `docs/SPEC.md`, `docs/DEPLOY.md`, `.env.example` name the new way.
+
+## Seen in a first trial (9 short recordings, one speaker, native build)
+Each recording was read almost word for word by the model of its own language. The models of the other languages mostly gave an empty text, which helps the choice, but not always: the Uzbek model wrote German speech down as English nonsense and Russian speech correctly in Latin letters, and read English correctly. So the choice of language decides the quality. The Uzbek model knows `en`, `uz-Latn`, `uz-Latin-Russian`, `uz-Cyrl`; for Uzbek with Russian words compare `uz-Latn` with `uz-Latin-Russian`. The answer must not switch to Cyrillic for Uzbek speech.
 
 ## Measure before wiring
 Put a small bench `scripts/speech-bench.ts <files...>` beside it: per file language found, text, seconds, memory. Try it on free speech samples of the four languages (FLEURS test split, CC BY 4.0, not committed), 20 per language: word errors, share of right language, time and memory with 2 threads or fewer. Numbers go into the PR text as a table. If the WebAssembly build cannot run in Node or Uzbek is worse than 20 percent word errors, stop and report instead of building around it.
