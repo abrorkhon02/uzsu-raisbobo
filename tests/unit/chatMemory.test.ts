@@ -614,6 +614,23 @@ describe('recall by person', () => {
     ]);
   });
 
+  it('names someone only the register holds by the name it has for them, in recent messages and in recall', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    await store.insertRegisterPerson({ name: 'Sardor', telegramId: 9_101, source: 'card', now: NOW });
+    // A name nobody checked, as a Telegram profile gives it, names nobody.
+    await store.insertRegisterPerson({ name: 'Chairperson', telegramId: 9_102, source: 'telegram', now: NOW });
+    await seed(
+      store,
+      message(EXEC_GROUP, 9_101, 'budget from the register', 2 * DAY, { senderName: 'S' }),
+      message(EXEC_GROUP, 9_102, 'budget from a profile', DAY, { senderName: 'C' }),
+    );
+    const window = await memory.context({ chatId: EXEC_GROUP, conversationId: null, threadId: null, askerId: AMINA, tier: 'exec', messageId: 0 });
+    const hits = await memory.recall(exec(AMINA), EXEC_GROUP, null, { query: 'budget' });
+
+    expect(window.recent.map((line) => line.person)).toEqual(['Sardor', undefined]);
+    expect(hits.map((hit) => hit.senderName)).toEqual(['unregistered "C"', 'Sardor, Telegram name "S"']);
+  });
+
   it('puts text matches first, then the person\'s other messages, without duplicates', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await seed(

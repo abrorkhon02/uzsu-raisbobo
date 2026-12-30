@@ -82,7 +82,7 @@ export interface ConversationSummariesOptions {
   logger: Logger;
   /** Reads the conversation for a summary, oldest first; null for someone who may read nothing of it. */
   reader: (key: WindowKey) => Promise<RowReader | null>;
-  toLine: (row: ChatContextRow) => ContextLine;
+  toLines: (rows: readonly ChatContextRow[]) => Promise<ContextLine[]>;
 }
 
 const conversationOf = (key: WindowKey): string => `${key.chatId}:${key.conversationId}`;
@@ -153,9 +153,9 @@ export class ConversationSummaries {
   }
 
   /** The text of the summary with these rows added, the one so far when there are none. */
-  private written(earlier: string | null, rows: readonly ChatContextRow[], write: SummaryWriter): Promise<WrittenSummary> {
-    if (rows.length === 0) return Promise.resolve({ text: earlier, sent: false });
-    return write(earlier, rows.map((row) => this.options.toLine({ ...row, text: truncate(row.text, SUMMARY_STEP_CHARS) })));
+  private async written(earlier: string | null, rows: readonly ChatContextRow[], write: SummaryWriter): Promise<WrittenSummary> {
+    if (rows.length === 0) return { text: earlier, sent: false };
+    return write(earlier, await this.options.toLines(rows.map((row) => ({ ...row, text: truncate(row.text, SUMMARY_STEP_CHARS) }))));
   }
 
   private heldBack(key: WindowKey): boolean {

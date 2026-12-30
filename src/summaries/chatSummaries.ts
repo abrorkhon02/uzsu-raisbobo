@@ -3,6 +3,7 @@
 // removing emails and phone numbers. Access decisions stay in scope.ts.
 
 import { heldRights, type AccessGroup, type AccessRegister, type ClaimLookups } from '../accessRegister';
+import { FORGED_NAME } from '../memory/lines';
 import { addDays, berlinDate, berlinDateTime, berlinDayStart, type IsoDate } from '../clock';
 import { logError, type Logger } from '../logger';
 import { indentLaterLines, senderLabel } from '../memory/chatMemory';
@@ -310,12 +311,6 @@ export interface SummaryMaterial {
   newestOutside?: Date;
   text: string;
 }
-
-/**
- * A register name that could pass for the bot, for someone unregistered or for the end of a line's bracket. An entry
- * made from a Telegram profile carries the name its owner typed.
- */
-const FORGED_NAME = /^\s*(?:unregistered|raisbobo)\b|["[\]]/iu;
 
 /** The register names of the senders, in one read; none when it fails, which costs no summary. */
 async function registerNames(store: Store, senderIds: readonly number[], logger: Logger): Promise<Map<number, string>> {

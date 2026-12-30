@@ -12,7 +12,7 @@ import { singleLine, truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, SUMMARY_STEP_ROWS, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { ConversationSummaries, type RowReader } from './conversationSummary';
 import { cutHistory, estimateTokens, uncachedCut } from './history';
-import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
+import { cardMark, contextLine, FORGED_NAME, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 import { typedBy } from '../notes/said';
 import { CLOSED_ANSWER_LINE, drawnFromChats, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
@@ -258,7 +258,7 @@ export class ChatMemory {
       logger,
       // The question itself is no exception here: its own row can stand before the start.
       reader: (key) => this.reader({ ...key, messageId: 0, siblingIds: [] }, true),
-      toLine: (row) => this.toLine(row),
+      toLines: (rows) => this.toLines(rows),
     });
   }
 
@@ -267,12 +267,32 @@ export class ChatMemory {
     return new MemoryAccess({ access, ...(doorChatId === undefined ? {} : { doorChatId }) });
   }
 
-  private personOf(senderId: number | null): string | undefined {
-    return senderId === null ? undefined : this.options.people.byTelegramId(senderId)?.name;
+  /**
+   * The names of these senders by Telegram id: people.json first, then the register, whose names nobody checked are
+   * left out. It names a sender and gives no access. A failed register read costs those names only.
+   */
+  private async namesOf(senderIds: readonly (number | null)[]): Promise<(senderId: number | null) => string | undefined> {
+    const { people, store, logger } = this.options;
+    const unlisted = [...new Set(senderIds.filter((id): id is number => id !== null && people.byTelegramId(id) === undefined))];
+    let registered = new Map<number, string>();
+    try {
+      if (unlisted.length > 0) registered = await store.registerNamesByTelegramId(unlisted, { confirmed: true });
+    } catch (error) {
+      logError(logger, error, 'memory_names_failed');
+    }
+    return (senderId) => {
+      if (senderId === null) return undefined;
+      const name = registered.get(senderId);
+      return people.byTelegramId(senderId)?.name ?? (name === undefined || FORGED_NAME.test(name) ? undefined : name);
+    };
   }
 
-  private toLine(row: ChatContextRow): ContextLine {
-    const person = row.bot ? undefined : this.personOf(row.senderId);
+  private async toLines(rows: readonly ChatContextRow[]): Promise<ContextLine[]> {
+    const nameOf = await this.namesOf(rows.map((row) => (row.bot ? null : row.senderId)));
+    return rows.map((row) => this.toLine(row, row.bot ? undefined : nameOf(row.senderId)));
+  }
+
+  private toLine(row: ChatContextRow, person: string | undefined): ContextLine {
     return {
       messageId: row.messageId,
       date: row.date,
@@ -428,7 +448,7 @@ export class ChatMemory {
   async context(key: WindowKey): Promise<ChatContext> {
     const read = await this.rows(key, this.ago(WINDOW_MS), CONTEXT_ROWS);
     if (read === null) return { recent: [], older: [] };
-    const lines = read.rows.map((row) => this.toLine(row));
+    const lines = await this.toLines(read.rows);
     return {
       recent: newestWithin(lines.slice(0, RECENT_MESSAGES), RECENT_MAX_CHARS),
       older: newestWithin(lines.slice(RECENT_MESSAGES, RECENT_MESSAGES + OLDER_MESSAGES), WINDOW_MAX_CHARS),
@@ -460,7 +480,7 @@ export class ChatMemory {
     const read = await this.rows(key, mark !== null && mark.date < since ? mark.date : since, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
     if (read === null) return none;
     const { rows, rank } = read;
-    const { history, left, start, moved } = cutHistory(rows.map((row) => this.toLine(row)).reverse(), mark, now, since);
+    const { history, left, start, moved } = cutHistory((await this.toLines(rows)).reverse(), mark, now, since);
     if (start !== null && start !== mark) {
       try {
         await store.setHistoryStart(key.chatId, key.conversationId, start, now);
@@ -485,7 +505,7 @@ export class ChatMemory {
     const since = this.ago(range === 'deep' ? MEMORY_MS : WINDOW_MS);
     const read = await this.rows(key, since, range === 'deep' ? DEEP_ROWS : WINDOW_ROWS, judge);
     if (read === null || read.rows.length === 0) return [];
-    const lines = read.rows.map((row) => this.toLine(row));
+    const lines = await this.toLines(read.rows);
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
     let found: FoundRow[] = [];
     try {
@@ -504,9 +524,10 @@ export class ChatMemory {
       picked.set(line.messageId, line);
       return true;
     };
+    const nameOf = await this.namesOf(found.map(({ row }) => (row.bot === true ? null : row.senderId)));
     for (const { row, elsewhere } of found) {
       const own = row.chatId === key.chatId ? byId.get(row.messageId) : undefined;
-      const line = elsewhere === undefined ? own : { ...this.toLine({ ...row, bot: row.bot === true, card: row.card === true }), elsewhere };
+      const line = elsewhere === undefined ? own : { ...this.toLine({ ...row, bot: row.bot === true, card: row.card === true }, row.bot === true ? undefined : nameOf(row.senderId)), elsewhere };
       if (line) add(line);
     }
     for (const line of lines) if (!add(line)) break;
@@ -703,14 +724,16 @@ export class ChatMemory {
    * alone.
    */
   async recall(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery): Promise<RecalledMessage[]> {
-    return (await this.search(asker, askedIn, conversationId, query, this.judgeFor(asker.id))).map(({ row, elsewhere }) => ({
+    const found = await this.search(asker, askedIn, conversationId, query, this.judgeFor(asker.id));
+    const nameOf = await this.namesOf(found.map(({ row }) => (row.bot === true ? null : row.senderId)));
+    return found.map(({ row, elsewhere }) => ({
       ref: `${row.chatId}:${row.messageId}`,
       chatId: row.chatId,
       messageId: row.messageId,
       date: row.date,
       chatTitle: row.chatTitle,
       ...(elsewhere === undefined ? {} : { elsewhere }),
-      senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
+      senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : nameOf(row.senderId), senderName: row.senderName }),
       ...(typedBy(row, asker.id) ? { own: true as const } : {}),
       // A card says what became of it wherever it is read, a search of the memory included.
       text: `${row.card === true ? cardMark(row.cardState) : ''}${truncate(row.text, RECALL_TEXT_MAX)}`,
