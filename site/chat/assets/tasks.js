@@ -688,7 +688,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       { open: surface.isOpen, close: () => surface.back() },
       { open: forms.isOpen, close: () => forms.close() },
       { open: filters.isOpen, close: () => filters.close() },
-      toast.layer,
+      { open: (byKey) => (open || detail.isOpen()) && toast.layer.open(byKey), close: toast.layer.close },
       { open: detail.isOpen, close: closeTask },
       { open: () => open, close: () => close() },
     ],

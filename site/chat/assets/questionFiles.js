@@ -17,10 +17,12 @@ const formatOf = ({ kind, name }) => {
 /** "PDF · 0.4 MB" for a file the server names by its kind, name and size. */
 export const metaOf = (file) => metaLine({ format: formatOf(file), size: file.size }, false);
 
+/** The most the server leaves behind the ellipsis of a name it shortened (FILE_NAME_TAIL_CHARS in src/bot/attachments.ts). */
+const TAIL_CHARS = 24;
 /** A name the server shortened in its middle gives way there again, before its ending, so that it is cut in one place. */
 const nameTree = (name) => {
-  const at = name.indexOf('…') + 1;
-  return at === 0 ? el('span', { class: 'file-n' }, name) : el('span', { class: 'file-n mid' }, el('span', null, name.slice(0, at)), el('span', null, name.slice(at)));
+  const at = name.lastIndexOf('…') + 1;
+  return at === 0 || name.length - at > TAIL_CHARS ? el('span', { class: 'file-n' }, name) : el('span', { class: 'file-n mid' }, el('span', null, name.slice(0, at)), el('span', null, name.slice(at)));
 };
 
 const names = (file) => el('span', { class: 'file-t' }, nameTree(file.name), el('span', { class: 'file-m' }, metaOf(file)));
