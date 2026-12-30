@@ -395,6 +395,8 @@ export function peopleReason(reason: PlaceReason, person: string | null, country
       return `${they} already suspended`;
     case 'already_active':
       return `${person === null ? 'they already have' : `${person} already has`} access`;
+    case 'not_reached':
+      return 'the run was interrupted before this';
     case 'gone':
     case 'changed':
       return 'this is no longer as the card showed it, ask me again';
