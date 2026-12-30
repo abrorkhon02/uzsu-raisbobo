@@ -16,7 +16,7 @@ import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, 
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
-import { longTexts } from './fold.js?v=ce1747597710';
+import { longTexts } from './fold.js?v=0ca179e81501';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=95f6bbfc09df';
 import { positionCards, positionSlot } from './positionCard.js?v=a34870bb8c86';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
@@ -37,11 +37,11 @@ import { feedbackCases } from './feedbackCases.js?v=33b0729dc241';
 import { questionCards } from './questionCard.js?v=7fa10f7a7fe1';
 import { questionsPage } from './questions.js?v=e6826720905e';
 import { peoplePage } from './people.js?v=5bfd6a4ff7e3';
-import { chatCalls, conversationStore } from './conversations.js?v=a25909f6fcd7';
-import { threadViews } from './thread.js?v=bd80a1296222';
+import { chatCalls, conversationStore } from './conversations.js?v=6e8eda295543';
+import { threadViews } from './thread.js?v=b95d46160808';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=2dde3f971b67';
 import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
-import { DELETE_FAILED, navigation } from './menu.js?v=290734be0019';
+import { DELETE_FAILED, navigation } from './menu.js?v=8895bbf771da';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -52,7 +52,7 @@ import { leavingSheet } from './leavingSheet.js?v=c2be6247e1f6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=62c5fd4f6262';
+import { joinWaiting, keepUnsent, keepWaiting, keptUnsent, keptWaiting, waitingRow } from './waiting.js?v=29bcd2931fd6';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
@@ -813,6 +813,28 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { rows = state.rows, ...rest } = patch;
     set({ rows: [...rows, local], failed: [...state.failed, notSent({ clientId: message.clientId, text: message.text, localId: local.id, pageId: message.pageId ?? undefined, reply, ...picksOf(message.mentions) })], ...rest }, 'end');
   };
+
+  /** The questions an earlier visit could not send without a connection, not sent here either, each under the id it had. */
+  const restoreUnsent = (items) => {
+    const known = new Set(state.failed.map((item) => item.clientId));
+    for (const { clientId = newId(), text, bar, pageId, mentions } of items) {
+      if (known.has(clientId)) continue;
+      const { local, reply } = bubbleOf(clientId, { text, files: [], bar: bar ?? null, mentions });
+      set({ rows: [...state.rows, local], failed: [...state.failed, notSent({ clientId, text, localId: local.id, pageId: pageId ?? undefined, reply, ...picksOf(mentions), lost: true })] }, 'end');
+    }
+  };
+  /** What a question not sent goes on as after the app has closed: its words, quote and page. */
+  const unsentWords = () =>
+    state.failed
+      .filter((item) => item.lost === true && item.broke !== true && item.text !== '' && rowOf(item.localId)?.voice === undefined)
+      .map(({ clientId, text, localId, pageId, reply, mentions }) => ({
+        // Without its files it is another message, which the server takes under another id.
+        ...((rowOf(localId)?.files ?? []).length === 0 ? { clientId } : {}),
+        text,
+        bar: reply === undefined ? null : (bars.get(reply) ?? null),
+        pageId: pageId ?? null,
+        ...picksOf(mentions),
+      }));
 
   /** A question not sent, for words that come back to this chat and have no room in its field. */
   const addUnsent = ({ text, pageId, reply = null, mentions }) => asUnsent({ clientId: newId(), text, files: [], bar: reply, pageId, ...picksOf(mentions) });
@@ -1775,6 +1797,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     removeWaiting,
     removeUnsent,
     addUnsent,
+    restoreUnsent,
+    unsentWords,
     takeUnsent,
     sendVoice,
     holdSend,
@@ -3196,6 +3220,7 @@ function boot() {
     rows: () => chat.state.rows,
     reduced,
     clear: CLEAR,
+    closeToEnd: () => nearEnd() && toEnd(),
     resized: () => {
       if (stuck) toEnd();
       syncLatest();
@@ -3502,6 +3527,8 @@ function boot() {
   const handOver = (item) => {
     const { followUp: asked, kept: before } = item;
     const picked = heldPicks(item);
+    const owed = item.unsent ?? [];
+    delete item.unsent;
     delete item.followUp;
     delete item.kept;
     const typed = takeTyped(item);
@@ -3509,7 +3536,7 @@ function boot() {
     if (item === entry) mention.set([]);
     const asks = item.chat?.takeUnsent() ?? [];
     const waits = asks.pop();
-    const parts = [...asks, asked?.text, waits, apart(before?.text ?? '', before?.bar?.said), ...typed].filter((words = '') => words.trim() !== '').map((words) => ({ text: words }));
+    const parts = [...asks, ...owed.map(({ text: words }) => words), asked?.text, waits, apart(before?.text ?? '', before?.bar?.said), ...typed].filter((words = '') => words.trim() !== '').map((words) => ({ text: words }));
     const { main } = store;
     if (parts.length > 0) {
       const field = entry === main ? text : { value: main.draft };
@@ -3531,6 +3558,15 @@ function boot() {
       }
     }
     if (parts.length > 0 || before !== undefined) writeWaiting();
+    writeUnsent();
+  };
+  /** Puts the messages an earlier visit could not send back into their chat, once it is open. */
+  const restoreUnsent = (item) => {
+    const { unsent } = item;
+    if (unsent === undefined || item.chat.state.phase !== 'ready') return;
+    delete item.unsent;
+    item.chat.restoreUnsent(unsent);
+    writeUnsent();
   };
   /** Sends the follow-up of a chat that opened; one that closed gives its words back, and the main chat keeps its own. */
   const settleFollowUp = (item, state) => {
@@ -4580,6 +4616,18 @@ function boot() {
     });
     keepWaiting(storage, items);
   };
+  const account = webApp?.initDataUnsafe?.user?.id;
+  /** Keeps the messages that failed without a connection where the app's closing leaves them. */
+  const writeUnsent = () => {
+    const items = store.all().filter((item) => !item.removed).flatMap((item) => {
+      const held = [...(item.unsent ?? []), ...(item.chat?.unsentWords() ?? [])];
+      // A message that may hold an access key, or one for the feedback form, waits in memory only.
+      return held
+        .filter(({ text: words }) => mayStore(item.chat, words) && feedbackWords(words) === null)
+        .map(({ text: words, clientId, bar, pageId, mentions }) => ({ text: words, clientId, bar: storedBar(bar), pageId, mentions: pickBody(mentions), ...homeOf(item) }));
+    });
+    keepUnsent(lastingStore(), account, items);
+  };
   /** Puts the message an earlier visit left waiting into the draft of its conversation, ahead of what stands there. */
   const bringBack = (item) => {
     const { kept } = item;
@@ -4743,8 +4791,10 @@ function boot() {
       stamp(item, state);
       if (state.failed !== item.failure) {
         item.failure = state.failed;
+        writeUnsent();
         seek(item);
       }
+      if (state.phase === 'ready' && item.unsent !== undefined) globalThis.queueMicrotask(() => restoreUnsent(item));
       if (item === entry) render(state);
       else if (!quiet && threads.awaits(item)) redraw();
       // Nothing outside the card shows the run.
@@ -4818,10 +4868,10 @@ function boot() {
     entry.restored = restored;
     // A thread that said it was removed takes its menu row and the line under its answer with its screen.
     if (entry.kind === 'thread' && chat.state.phase === 'removed' && chat.state.access !== true) entry.removed = true;
-    // An unused new chat leaves no trace, apart from typed text and picks, which the page holds until it closes.
+    // An unused new chat leaves no trace, apart from typed text, picks and a quote, which the page holds until it closes.
     if (!isBlank(entry)) return;
     for (const file of chat.state.tray) chat.removeFile(file.key);
-    if (entry.draft.trim() === '' && entry.picks.length === 0) store.forget(entry);
+    if (entry.draft.trim() === '' && entry.picks.length === 0 && chat.state.reply === null) store.forget(entry);
   };
 
   const toMenuButton = () => document.getElementById('menubtn')?.focus({ preventScroll: true });
@@ -5901,6 +5951,13 @@ function boot() {
     return item;
   });
   writeWaiting();
+  for (const { text: words, clientId, bar, pageId, mentions, user: _, ...where } of keptUnsent(lastingStore(), account)) {
+    const item = typeof where.conversation === 'string' ? kindOf(where) : store.main;
+    item.unsent = [...(item.unsent ?? []), { text: words, clientId, bar, pageId, mentions: readPicks(mentions) }];
+    unsentBefore.push(item);
+    // A chat made before this line has opened already and tells of nothing more.
+    globalThis.queueMicrotask(() => item.chat !== null && restoreUnsent(item));
+  }
   // What a start_param asks for and a question from an answer page go ahead of the place in the address, and that place
   // ahead of the conversation an earlier visit left open.
   const place = followUp === null && webApp?.initDataUnsafe?.start_param == null ? named : null;

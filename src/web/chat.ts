@@ -939,7 +939,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const target = clientId === undefined ? await conversations.find(userId, body.conversation) : { id: runningIn(userId, clientId) };
     if (target === null) return { kind: 'refused' };
     if (target.id === undefined) return { kind: 'ok', body: {} };
-    return { kind: 'ok', body: await chatState(userId, target.id, tier.kind, 'check', () => newDecision(answer, { retry: false })) };
+    // A chat still without an id learns where it stands once its question is stored, to copy and delete it there before the answer.
+    const stored = clientId === undefined || target.id === null ? null : await answer.store.getConversation(userId, target.id);
+    const state = await chatState(userId, target.id, tier.kind, 'check', () => newDecision(answer, { retry: false }));
+    return { kind: 'ok', body: stored === null ? state : { ...state, conversation: conversationName(stored) } };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {

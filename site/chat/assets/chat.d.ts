@@ -344,6 +344,10 @@ export interface ChatController {
   removeUnsent(localId: string): { undo(): void; commit(): void } | null;
   /** Adds a question that was not sent, for words that come back to the chat and have no room in its field. */
   addUnsent(message: { text: string; pageId?: string | null; reply?: ChatReplyDraft | null; mentions?: NamedPick[] }): void;
+  /** Puts the questions an earlier visit could not send back as not sent. */
+  restoreUnsent(items: ReadonlyArray<{ clientId?: string; text: string; bar?: unknown; pageId?: string | null; mentions?: NamedPick[] }>): void;
+  /** The questions not sent for want of a connection, as they are kept for after the app has closed. */
+  unsentWords(): Array<{ clientId?: string; text: string; bar: unknown; pageId: string | null; mentions?: NamedPick[] }>;
   /** Empties a chat that is gone of all it did not send and returns the words. */
   takeUnsent(): string[];
   /** The place a quote stands for while its words are not known. */

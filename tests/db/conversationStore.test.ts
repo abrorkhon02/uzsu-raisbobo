@@ -47,9 +47,9 @@ const page = (conversationId: ConversationId) =>
 
 const thread = (over: Partial<NewConversation>): NewConversation => ({ ...conversation, id: THREAD, kind: 'thread', ...over });
 
-/** Until `count` statements of this database wait for a lock. */
+/** Until `count` statements of this database wait for a lock. A busy machine takes longer than the second a wait has of itself. */
 const waiting = (count: number) =>
-  vi.waitFor(async () => expect(await prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`).toHaveLength(count));
+  vi.waitFor(async () => expect(await prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`).toHaveLength(count), { timeout: 15_000, interval: 10 });
 
 const texts = async (conversationId: ConversationId) =>
   (await store.chatContext({ chatId: AMINA, conversationId, threadId: null, since: new Date(0), excludeMessageId: null, limit: 50, includeExecRows: true })).map((row) => row.text);

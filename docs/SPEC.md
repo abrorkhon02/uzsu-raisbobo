@@ -508,7 +508,9 @@ Answers and Sources, option A). Code: `src/format/`.
   (`SOURCES_RULE`, `src/format/sources.ts`). The line is taken off before anything reads
   the answer, also doubled, in bold, over several lines, with other dashes or as
   `Quellen`. Closed and alone on a line it goes wherever it stands, any other form only at
-  the end of the text: the same words inside a sentence stay. The
+  the end of the text: the same words inside a sentence stay. Left open after the singular
+  `source`, it goes only when its first name is an id or an address, so "--- Source: the
+  annual report" stays. The
   answer lists what it names and what its marks name (below). Without a mark and a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
@@ -1301,13 +1303,16 @@ lookup failed for a moment is not closed: its row, in a thread that of any answe
 history again at its next check.
 
 An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
-in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`).
+in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). A list that `Show less` leaves
+within the reach of its end goes to the end.
 
 **Rows under messages.** A row of quiet grey icons stands under every message, with no tap: under an answer of Rais
 Copy, the reaction, Reply and More, as far as each applies to it, after "Continue in a thread" where it has that; under
 an own message, at its right, Copy, "Save as skill" where it applies, and Delete. A screen reader hears each row as a
 group, "Your message" or "Rais’s answer". A closed summary and a card have none, a message that was not sent has Try
-again and Remove instead, and a message still on its way shows its row with everything but Copy switched off. A tap on a
+again and Remove instead, and a message still on its way shows its row with everything but Copy switched off. The row
+works once the message is stored, in a chat or thread its first message starts too: the check that names the send then
+tells the page which conversation it is. A tap on a
 message does nothing; words are selected for a quote as before. The menus open from the row, above it, or below it where
 the header leaves no room.
 
@@ -1348,15 +1353,6 @@ end stays the end, otherwise the first message below the header stays where it w
 list or a jump under way is left alone. Beside the chat, Tab goes through Hide menu, New chat, the
 menu, the chat and the composer. An open sheet dims the whole window, and a press on the menu closes
 it. The Quote and Reply pop-up stays inside the chat's part of the window.
-
-**The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
-in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
-darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent
-and darkens. A row of a list or menu fills in its own radius, a link in text fades, and neither shrinks. The press goes
-down in 80 ms and back in 220 ms, is seen for at least 120 ms however short the tap, and is dropped when a finger travels
-10 px or starts to scroll. A disabled control shows none, nor does the bubble around a pressed control. With reduced
-motion only the colour changes. The browser's tap highlight is off (`site/chat/assets/press.js` and `press.css`; a new
-control is named there in the list of its kind).
 
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
@@ -1767,6 +1763,9 @@ tokens.
 
 - The quote is cut at 500 characters. The title, the date, Rais's name and the host under a source are no part of it.
 - The answer page hands a quote over as `quote: { start, end }`, its place in the plain text of the answer, never as words. The chat reads the page and takes the words from there; a place that does not fit the text gives no quote. When that read fails the question is not sent: it stays in the thread with Try again, which reads the page again. Its bubble shows the quote as soon as the page can be read, and stands under the skeleton until then.
+- A question that failed without a connection outlasts the app: its words, quote and page are kept in `localStorage`
+  for that Telegram account and it stands as not sent again when its chat is opened. Files and recordings are not kept,
+  and neither is text shaped like an access key or written for the feedback form.
 - A question that was not sent stays on screen until it is sent, in every chat. A later question, typed or spoken, does not replace it: each stands in the order asked, keeps its own files and quote, and has its own Try again and its own x, which removes that question alone with its files and offers Undo. When a thread or a separate chat closes, the words of all of them return to the composer of the main chat.
 - A quote kept with a draft while the details form is open is kept by its place too. No words of an answer that a thread follows are in `sessionStorage` or `localStorage`.
 - A tap on the quote in a sent question goes to the answer on top of the thread and marks it for a moment.

@@ -295,6 +295,34 @@ describe('a new chat', () => {
     expect(rowTitles(page)).toEqual(['Plan for the fair']);
   });
 
+  it('has Copy and Delete under its first message as soon as the server holds it, and deletes it there', async () => {
+    const server = world();
+    server.send = () => held().reply;
+    const chat = chatOf('n1', 'Plan for the fair', '2026-03-10T12:00:00.000Z');
+    let asked = '';
+    server.serve[SEND] = (body) => {
+      asked = body.clientId as string;
+      return server.send(body);
+    };
+    server.serve['/api/chat/changes'] = (body) => ok({ mark: 'm2', answering: true, ...(body.clientId === undefined ? {} : { conversation: chat }) });
+    server.history = () => ok({ rows: [{ ...row(20, 'user', 'Plan the fair'), clientId: asked }], mark: 'm2', answering: true, conversation: chat });
+    const page = await open(server);
+    await newChat(page);
+    await ask(page, 'Plan the fair');
+    const disabled = () => page.byId('msgs').querySelectorAll('.acts.mine button').map((button) => button.getAttribute('disabled') !== null);
+    const before = disabled();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flush();
+    const after = disabled();
+    await page.click(page.find('[data-action="delete"]'));
+    // Longer than Undo is offered.
+    await vi.advanceTimersByTimeAsync(20_000);
+    await flush();
+
+    expect([before.every(Boolean), after.some(Boolean), bodies(page, '/api/chat/remove').map(({ conversation, message }) => [conversation, message])]).toEqual([true, false, [['n1', 20]]]);
+  });
+
   it('keeps the typed text through a look at another chat, without a row in the menu', async () => {
     const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z')]));
     await newChat(page);

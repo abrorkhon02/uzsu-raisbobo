@@ -1025,6 +1025,43 @@ describe('a recording that waits', () => {
   });
 });
 
+describe('a message that failed without a connection', () => {
+  const lastingStore = () => {
+    const lasting = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => lasting.get(key) ?? null, setItem: (key: string, value: string) => lasting.set(key, value), removeItem: (key: string) => lasting.delete(key) });
+    return lasting;
+  };
+
+  it('is there as not sent after the app was closed, goes under the same id by Try again and is then kept no longer', async () => {
+    const lasting = lastingStore();
+    const first = server();
+    const before = await first.open({ userId: 7 });
+    await ask(before, 'First');
+    await first.answer(0, { status: 0, body: null });
+    const tried = sends(before)[0]!.clientId;
+
+    const other = await server().open({ userId: 8 });
+    const second = server();
+    const page = await second.open({ userId: 7 });
+    const found = [messages(other), messages(page).at(-1), texts(page)];
+    await press(page, 'retry');
+    await second.answer(0, stored(20, 'Done.'));
+
+    expect(found).toEqual([['Who approves leave?', 'Your line manager approves it.'], 'First', []]);
+    expect([sends(page)[0]!.clientId, lasting.has('rais.unsent')]).toEqual([tried, false]);
+  });
+
+  it('is never stored while it holds text shaped like an access key', async () => {
+    const lasting = lastingStore();
+    const first = server();
+    const before = await first.open({ userId: 7 });
+    await ask(before, 'ABCD-EFGH-JKLM-NPQR');
+    await first.answer(0, { status: 0, body: null });
+
+    expect(lasting.has('rais.unsent')).toBe(false);
+  });
+});
+
 describe('a waiting message after a reload', () => {
   it('is a draft with its quote in the field of the main chat, and is not sent', async () => {
     const storage = new Map<string, string>();

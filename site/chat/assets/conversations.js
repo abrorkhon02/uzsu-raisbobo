@@ -205,9 +205,9 @@ export function chatCalls(initData, told = () => {}) {
         const unstored = () => nothing({ mark: 'new' });
         if (!unborn()) return hears(within(CHECK_LIMIT_MS, '/api/chat/changes', own()), { unstored });
         if (clientId === undefined) return { ...(await unstored()), seeking };
-        const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/changes', { clientId });
+        const { status, body } = await hears(within(CHECK_LIMIT_MS, '/api/chat/changes', { clientId }));
         if (status !== 200 || body === null || typeof body !== 'object') return { status, body, seeking };
-        // The reply may name the chat by now; only the work is taken from it.
+        // The reply names the chat once it is stored, which the next check then reads; of this one only the work is taken.
         return { status, body: { unborn: true, work: body.work }, seeking };
       },
       send: (text, clientId, pageId, reply, files, change, mentions) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(change === undefined ? {} : { change }), ...(mentions === undefined ? {} : { mentions }) }),

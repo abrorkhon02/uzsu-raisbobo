@@ -654,6 +654,10 @@ describe('the sources marker', () => {
     expect(takeSources('Rent is 400 EUR --- source: https://studentenwerk.de/rent')).toEqual({ text: 'Rent is 400 EUR --- source: https://studentenwerk.de/rent' });
   });
 
+  it('may be left open after the singular word before an id or an address', () => {
+    for (const name of ['1ab00000-0000-4000-8000-000000000002', 'https://studentenwerk.de/rent', 's1']) expect(takeSources(`Rent is 400 EUR.\n---source: ${name}`).text).toBe('Rent is 400 EUR.');
+  });
+
   it('is read at once in a text of very many dashes', () => {
     const answer = `Hello.\n---sources: ${'-'.repeat(128_000)}x`;
     const started = performance.now();
@@ -678,6 +682,7 @@ describe('the sources marker', () => {
     ['a line that names its source and closes', '--- Source: Studentenwerk 2026 ---\n\nRent is 400 EUR.'],
     ['a heading over a list', 'It rains.\n\n--- Sources: ---\n- Yr\n- DWD'],
     ['a last line that only starts like another form', 'Rent is 400 EUR.\n\u2014 Source: Studentenwerk 2026'],
+    ['a last line that names its one source in words and closes nothing', 'Rent is 400 EUR.\n--- Source: Studentenwerk 2026'],
   ])('leaves %s whole', async (_what, answer) => {
     const { h, port } = await start();
     h.model.script(searched(YR), text(answer));

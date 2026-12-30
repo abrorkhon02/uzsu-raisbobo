@@ -16,6 +16,9 @@ import { clock } from './voice.js?v=8c3e358715f5';
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';
 
+/** Where the messages that failed without a connection are kept, for they have to outlast the app. */
+export const UNSENT_KEY = 'rais.unsent';
+
 /**
  * `more` added to the waiting message as a new line, or null when the two cannot be one message: a recording holds no
  * text, a message has one quote and one answer page, a follow-up to an answer page and a change of a card take no files,
@@ -86,3 +89,26 @@ export function keptWaiting(storage) {
     return [];
   }
 }
+
+const allUnsent = (storage) => {
+  try {
+    const items = JSON.parse(storage?.getItem(UNSENT_KEY) ?? '[]');
+    return Array.isArray(items) ? items.filter((item) => typeof item?.text === 'string' && item.text !== '') : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Keeps the text of the messages `user` could not send for want of a connection; other accounts on the device keep theirs. */
+export function keepUnsent(storage, user, items) {
+  try {
+    const all = [...allUnsent(storage).filter((item) => item.user !== user), ...items.map((item) => ({ ...item, user }))];
+    if (all.length === 0) storage?.removeItem(UNSENT_KEY);
+    else storage?.setItem(UNSENT_KEY, JSON.stringify(all));
+  } catch {
+    // Storage refuses: the messages stay in this page only.
+  }
+}
+
+/** The messages `user` could not send on an earlier visit. */
+export const keptUnsent = (storage, user) => allUnsent(storage).filter((item) => item.user === user);
