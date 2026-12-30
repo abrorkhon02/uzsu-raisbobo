@@ -1,6 +1,6 @@
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createLogger } from '../../src/logger';
+import { createLogger, errorSummary } from '../../src/logger';
 import { BRIEF_TIMEOUT_MS, ContextBrief } from '../../src/memory/contextBrief';
 import { SpendLedger } from '../../src/model/spend';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -44,5 +44,12 @@ describe('context brief time limit', () => {
     const entries = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((entry) => entry.msg === 'context_brief_failed');
     expect(entries.map(({ err, elapsedMs }) => ({ err, elapsedMs }))).toEqual([{ err: { name: 'CallTimedOut' }, elapsedMs: 8012 }]);
     expect(lines.join('')).not.toContain('secret');
+  });
+
+  it('names a plain error by its class', () => {
+    const lines: string[] = [];
+    const logger = createLogger('trace', new Writable({ write: (chunk: Buffer, _encoding, done) => (lines.push(chunk.toString()), done()) }));
+    logger.error({ err: errorSummary(new Error('secret')) }, 'context_brief_failed');
+    expect((JSON.parse(lines[0]!) as { err: unknown }).err).toEqual({ name: 'Error' });
   });
 });

@@ -456,6 +456,22 @@ export class ChatMemory {
   }
 
   /**
+   * These lines of the window as they stand now: without the messages deleted since they were read, or closed to the asker,
+   * and an edited one in its new words. A failed read gives nothing.
+   */
+  async stillStored(key: WindowKey, lines: readonly ContextLine[]): Promise<ContextLine[]> {
+    if (lines.length === 0) return [];
+    const since = new Date(Math.min(...lines.map((line) => line.date.getTime())));
+    const read = await this.rows(key, since, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
+    if (read === null) return [];
+    const now = new Map((await this.toLines(read.rows)).map((line) => [line.messageId, line]));
+    return lines.flatMap((line) => {
+      const found = now.get(line.messageId);
+      return found === undefined || found.text === '' ? [] : [found];
+    });
+  }
+
+  /**
    * The history of a private conversation, under the same access rule as the window: every row from its start mark on,
    * however old, and what left it in the last WINDOW_DAYS days. A conversation without a mark starts with the rows of those
    * days. The mark is stored when it is first set and when it moves (`cutHistory`); one that cannot be stored is

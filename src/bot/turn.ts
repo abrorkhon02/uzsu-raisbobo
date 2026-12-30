@@ -29,6 +29,8 @@ export interface Turn {
   /** Who asked and in which tier: the key space the answer is stored under. */
   asker: { id: number; tier: 'exec' | 'member'; rank: AnswerRank };
   replyContext: string | null;
+  /** What a page of the answer stores as its question in place of the turn's text, which holds the words of a sent file. */
+  pageQuestion?: string;
   /** The asker only named the bot under somebody else's message or a forward. */
   tagged?: boolean;
   facts: TurnFacts;

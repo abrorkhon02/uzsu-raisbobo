@@ -24,7 +24,7 @@ import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversat
 import { isLong } from '../pages/wholeAnswers';
 import type { PictureRefusal } from '../pictures/check';
 import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
-import { conversationTitle, wordsOfStored } from '../conversationTitle';
+import { conversationTitle, shownStored, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
 import { hasCodeBlock } from '../format/html';
 import type { FeedbackDesk } from '../feedback/desk';
@@ -894,7 +894,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         rows: rows.map((row) => {
           const state = shut.get(row.messageId);
           const reply = row.reply !== undefined && shutQuotes.has(row.messageId) ? withoutQuote(row.reply) : row.reply;
-          const text = row.card === true ? cardText(row.text, cardTexts.get(row.messageId)) : row.text;
+          const text = row.card === true ? cardText(row.text, cardTexts.get(row.messageId)) : row.bot ? row.text : shownStored(row.text);
           return {
             id: row.messageId,
             role: row.bot ? 'rais' : 'user',

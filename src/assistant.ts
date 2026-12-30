@@ -784,6 +784,8 @@ export class Assistant {
     // The question takes its slot of the hourly limit once, right before its first model call.
     let slotTaken = false;
     let historyLogged = false;
+    // Set while the request goes once more without its history: only a second try that passes shows the history was the cause.
+    let refusedHistory: { rows: number; estimated_tokens: number } | undefined;
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
@@ -860,13 +862,17 @@ export class Assistant {
           // One row the API does not take would fail every later question of the chat too, so the question goes once more
           // without the history, unless the turn already changed something, which a second try could do twice.
           if (history !== undefined && history.rows > 0 && error instanceof Anthropic.APIError && error.status === 400 && !leftBehind(left)) {
-            logger.warn({ event: 'history_refused', rows: history.rows, estimated_tokens: history.tokens }, 'request with the history refused, asking once without it');
+            refusedHistory = { rows: history.rows, estimated_tokens: history.tokens };
             history = undefined;
             continue;
           }
           // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages); a 413 means the request is too large for the API.
           if (firstAnswer === undefined && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { ...this.fixedEnding('fileRejected'), record: false };
           return noOther(isBusyError(error) ? 'busy' : 'failed');
+        }
+        if (refusedHistory !== undefined) {
+          logger.warn({ event: 'history_refused', ...refusedHistory }, 'the request passed without its history');
+          refusedHistory = undefined;
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
         sources.noteWeb(response.content);
@@ -1310,7 +1316,8 @@ export class Assistant {
    * BRIEF_BESIDE_MS, or at once when it gave nothing or ended short of the start. The turn waits BRIEF_TIMEOUT_MS for both
    * together; a step that takes longer is stored for the next question, a brief nobody waits for any more is stopped. The
    * summary is always the stored one as this reader may have it, read again after every wait, since a message it covers may
-   * have been forgotten meanwhile. Earlier messages in neither are told as a gap.
+   * have been forgotten meanwhile. A brief that starts after a wait reads its messages again for the same reason. Earlier
+   * messages in neither are told as a gap.
    */
   private async earlierPart(turn: Turn, key: WindowKey, { older, start, summary: stored, rank }: ConversationHistory): Promise<EarlierPart> {
     const { memory, clock, briefTimeoutMs = BRIEF_TIMEOUT_MS } = this.options;
@@ -1322,10 +1329,12 @@ export class Assistant {
     const end = after(briefTimeoutMs);
     // One brief a turn, of the lines it is first asked for.
     let started: Promise<{ text: string; rows: number } | null> | undefined;
+    let waited = false;
     const briefOn = (lines: readonly ContextLine[]): NonNullable<typeof started> => {
       const write = async (): Promise<{ text: string; rows: number } | null> => {
+        const stored = waited ? await memory.stillStored(key, lines) : lines;
         const timeoutMs = briefTimeoutMs - (clock().getTime() - startedAt);
-        const text = lines.length === 0 || timeoutMs <= 0 ? null : await this.briefOf(turn, key, lines, { timeoutMs, stop: stop.signal });
+        const text = stored.length === 0 || timeoutMs <= 0 ? null : await this.briefOf(turn, key, stored, { timeoutMs, stop: stop.signal });
         return text === null ? null : { text, rows: lines.length };
       };
       return (started ??= write());
@@ -1335,8 +1344,11 @@ export class Assistant {
       let brief: Awaited<ReturnType<typeof briefOn>> = null;
       if (!reachesStart(stored, start) && this.limiter.hasRoom(turn.userId, startedAt)) {
         const step = memory.summaries.fill(key, (earlier, messages) => this.brief.condense(earlier, transcript(messages, markedAsker(key)), { pool: turn.pool, userId: turn.userId }));
+        waited = true;
         // Only a wait: a brief that is there first ends it, one that failed does not.
         await Promise.race([step, end, after(BRIEF_BESIDE_MS).then(async () => (await briefOn(beyond(stored))) ?? end)]);
+        // The step was first: the timer beside it must not start a brief of messages the summary now covers.
+        clearTimeout(timers.at(-1));
         summary = await memory.summaries.stored(key, rank);
       }
       if (beyond(summary).length > 0) {
