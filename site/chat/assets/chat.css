@@ -1361,6 +1361,22 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkpage .mbody,.tdpage .mbody{padding-top:0;padding-right:max(16px,calc((100% - 640px)/2));padding-left:max(16px,calc((100% - 640px)/2))}
 .tkpage .rempty{min-height:0;padding-top:64px}
 .tkpage .mloading,.tdpage .mloading{margin-top:var(--s4)}
+/* Mosh asleep above the words of an own list with no open task (petMosh.js). His room opens once his pictures are in;
+   his box reaches into the empty space above those words, over which its lower part lies. Brought by a change in the
+   list, he waits until that is over: the sheet has left and the rows stand. */
+.tkpet{display:flex;justify-content:center;align-items:flex-start;height:0}
+.tkpet.kept{height:132px}
+.tkpet.glide{transition:height .24s cubic-bezier(.2,.8,.2,1)}
+.tkpet.later{transition-delay:.28s}
+.ui .tkpetbtn{position:relative;z-index:1;flex:none;width:200px;height:200px;margin:-4px 0 0;padding:0;border:0;border-radius:24px;background:none;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;animation:icIn .3s .12s both}
+/* The ring keeps to the part of his box he is drawn in, clear of the title above and the words below. */
+.ui .tkpetbtn:focus-visible{outline:0}
+.tkpetbtn:focus-visible::after{content:'';position:absolute;inset:14px 0 8px;border:2px solid var(--accent);border-radius:24px}
+.tkpetbtn canvas{display:block;width:100%;height:100%;pointer-events:none}
+/* Unseen, it takes no tap meant for a row under it. */
+.tkpet.later .tkpetbtn{animation:tkpetIn .3s .4s both}
+@keyframes tkpetIn{from{opacity:0;visibility:hidden}to{opacity:1;visibility:visible}}
+@media (prefers-reduced-motion:reduce){.tkpet.glide{transition:none}.tkpet.glide+.tkslot{animation:icIn .12s}.tkpet.glide.later{transition:height 0s .28s}.tkpet.glide.later+.tkslot{animation:none}}
 .ui .tktitle{font:700 30px/36px var(--sans);letter-spacing:-.02em}
 .ui div h1[tabindex="-1"]:focus-visible{outline:0}
 .tkbar{display:flex;gap:4px;margin-top:12px}

@@ -349,7 +349,7 @@ Feedback is on while `config/feedback.json` exists (server-only, mode 600; `conf
 
 ### Stickers
 
-Rais sends stickers only while `config/stickers.json` names them (server-only, gitignored; `config/stickers.example.json` shows the format, SPEC "Stickers" the rules). The pack is made or updated from a folder of `.webm` files with `node --env-file=.env scripts/sticker-pack.ts <folder> --pack <name> --title <title> --owner <Telegram user id> --apply`, which prints the contents of the file; without `--apply` it only lists what it would send. A wrong file stops the start with the name of the field.
+Rais sends stickers only while `config/stickers.json` names them (server-only, gitignored; `config/stickers.example.json` shows the format, SPEC "Stickers" the rules). The pack is made or updated from a folder of `.webm` files (at least 30 pictures a second, the script refuses less) with `node --env-file=.env scripts/sticker-pack.ts <folder> --pack <name> --title <title> --owner <Telegram user id> --apply`, which prints the contents of the file; without `--apply` it only lists what it would send. A wrong file stops the start with the name of the field.
 
 ### Google Calendar connection
 

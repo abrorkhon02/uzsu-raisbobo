@@ -41,6 +41,7 @@ const ROUTINES_JS = 'chat/assets/routines.js';
 const SETTINGS_JS = 'chat/assets/settings.js';
 const TASK_JS = 'chat/assets/task.js';
 const TASKS_JS = 'chat/assets/tasks.js';
+const PET_MOSH_JS = 'chat/assets/petMosh.js';
 const TASK_FILTER_JS = 'chat/assets/taskFilter.js';
 const TASK_PARTS_JS = 'chat/assets/taskParts.js';
 const TASK_CHANGES_JS = 'chat/assets/taskChanges.js';
@@ -193,7 +194,10 @@ const taskSurfaceJs = stamped(read(TASK_SURFACE_JS), { ...taskBase, 'taskFilter.
 const taskFormsJs = stamped(read(TASK_FORMS_JS), { ...taskBase, 'taskSurface.js': hash(taskSurfaceJs) });
 const taskActionsJs = stamped(read(TASK_ACTIONS_JS), taskBase);
 const taskJs = stamped(read(TASK_JS), { ...taskBase, 'taskSurface.js': hash(taskSurfaceJs) });
-const tasksJs = stamped(read(TASKS_JS), { ...taskBase, 'task.js': hash(taskJs), 'taskFilter.js': hash(taskFilterJs), 'taskSurface.js': hash(taskSurfaceJs), 'taskForms.js': hash(taskFormsJs), 'taskActions.js': hash(taskActionsJs) });
+// Mosh's pictures and their places, each under the hash of its own bytes.
+const petFiles = ['pet-mosh.json', 'pet-mosh-sleep.webp', 'pet-mosh-wake.webp', 'pet-mosh-lean.webp', 'pet-mosh-enough.webp'];
+const petMoshJs = stamped(read(PET_MOSH_JS), Object.fromEntries(petFiles.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))])));
+const tasksJs = stamped(read(TASKS_JS), { ...taskBase, 'petMosh.js': hash(petMoshJs), 'task.js': hash(taskJs), 'taskFilter.js': hash(taskFilterJs), 'taskSurface.js': hash(taskSurfaceJs), 'taskForms.js': hash(taskFormsJs), 'taskActions.js': hash(taskActionsJs) });
 const notionPageJs = stamped(read(NOTION_PAGE_JS), feedbackPages);
 const pagesJs = stamped(read(PAGES_JS), { ...feedbackPages, 'notionPage.js': hash(notionPageJs), 'pageAsk.js': hash(pageAskJs) });
 const questionFilesJs = stamped(read(QUESTION_FILES_JS), { ...leaves, 'files.js': hash(filesJs) });
@@ -231,7 +235,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[PICK_LIST_JS, pickListJs], [INVITE_SHEET_JS, inviteSheetJs], [INVITE_PAGE_JS, invitePageJs], [QUESTION_FILES_JS, questionFilesJs], [QUESTION_CARD_JS, questionCardJs], [QUESTIONS_JS, questionsJs], [PICTURE_SHEET_JS, pictureSheetJs], [PEOPLE_MAP_JS, peopleMapJs], [PEOPLE_JS, peopleJs], [POSITION_CARD_JS, positionCardJs], [LEAVING_CARD_JS, leavingCardJs], [LEAVING_SHEET_JS, leavingSheetJs], [MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [TASK_FILTER_JS, taskFilterJs], [TASK_PARTS_JS, taskPartsJs], [TASK_SURFACE_JS, taskSurfaceJs], [TASK_MOTION_JS, taskMotionJs], [TASK_FORMS_JS, taskFormsJs], [TASK_ACTIONS_JS, taskActionsJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [LINK_CHOICE_JS, linkChoiceJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[PICK_LIST_JS, pickListJs], [INVITE_SHEET_JS, inviteSheetJs], [INVITE_PAGE_JS, invitePageJs], [QUESTION_FILES_JS, questionFilesJs], [QUESTION_CARD_JS, questionCardJs], [QUESTIONS_JS, questionsJs], [PICTURE_SHEET_JS, pictureSheetJs], [PEOPLE_MAP_JS, peopleMapJs], [PEOPLE_JS, peopleJs], [POSITION_CARD_JS, positionCardJs], [LEAVING_CARD_JS, leavingCardJs], [LEAVING_SHEET_JS, leavingSheetJs], [MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [PET_MOSH_JS, petMoshJs], [TASK_FILTER_JS, taskFilterJs], [TASK_PARTS_JS, taskPartsJs], [TASK_SURFACE_JS, taskSurfaceJs], [TASK_MOTION_JS, taskMotionJs], [TASK_FORMS_JS, taskFormsJs], [TASK_ACTIONS_JS, taskActionsJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [LINK_CHOICE_JS, linkChoiceJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

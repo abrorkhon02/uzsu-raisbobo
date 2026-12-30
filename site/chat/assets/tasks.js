@@ -123,7 +123,7 @@ const noMatch = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing foun
  * `api.routine` posts the calls, and `changed()` follows every answer of `tasks` and every change of a task. `toast`
  * also offers Undo. The rest is as for the other pages.
  */
-export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved, focusElse, toast, say, uuid, ask, avatar }) {
+export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved: told, focusElse, toast, say, uuid, ask, avatar }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage tkpage', 'aria-labelledby': 'tktitle' }));
@@ -150,7 +150,8 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   tools.append(search, filterButton, addButton);
   const chips = make(el('div', { class: 'tkchips' }));
   const slot = make(el('div', { class: 'tkslot' }));
-  body.append(title, progress, tools, chips, slot);
+  const petSlot = make(el('div', { class: 'tkpet' }));
+  body.append(title, progress, tools, chips, petSlot, slot);
   /** What is searched for and chosen, and how many of each group were opened: kept while the app is open. */
   const choice = newChoice();
   const limits = new Map();
@@ -181,6 +182,53 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   const spots = new Map();
   /** The teams a new task may be made in; none for somebody who may not. */
   let teams = [];
+  /** Mosh while he is there (petMosh.js). */
+  let pet = null;
+  const moved = () => {
+    told();
+    pet?.look();
+  };
+  /** Takes Mosh away, also while he still loads; null while he is not asked for. */
+  let dropPet = null;
+  /** His pictures came once, so his space can be kept from the start. */
+  let petCame = false;
+  /** The list as last drawn held an open task, so that he now arrives after a change in it. */
+  let busy = false;
+
+  /**
+   * Mosh sleeps above the words of an own list with no open task (petMosh.js), which is loaded for that alone. `later`
+   * opens his room only once a change of the list that brings him is over.
+   */
+  const petting = (wanted, later) => {
+    if (wanted === (dropPet !== null)) return;
+    if (!wanted) {
+      dropPet();
+      dropPet = null;
+      return;
+    }
+    let dropped = false;
+    const atOnce = petCame && !later;
+    petSlot.className = atOnce ? 'tkpet kept' : 'tkpet';
+    dropPet = () => {
+      dropped = true;
+      pet?.stop();
+      pet = null;
+      petSlot.className = 'tkpet';
+    };
+    const came = (there) => {
+      // The words make room by gliding, once; after that the room is there from the start.
+      petSlot.className = !there ? 'tkpet' : atOnce ? 'tkpet kept' : `tkpet kept glide${later ? ' later' : ''}`;
+      petCame = there;
+    };
+    import('./petMosh.js?v=a73eee2e6f10').then(
+      ({ petMosh }) => {
+        if (!dropped) pet = petMosh({ host: petSlot, reduced, webApp, came, covered: () => detail.isOpen() });
+      },
+      () => {
+        if (!dropped) came(false);
+      },
+    );
+  };
 
   const myName = () => {
     const user = webApp?.initDataUnsafe?.user;
@@ -342,6 +390,11 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     const next = JSON.stringify([what, listing ? [now.first, groups, partsOf(now), now.done, now.total, today(), searching, chosen, [...limits]] : null, teams.length > 0], (key, value) => (key === 'mark' ? undefined : value));
     if (next === shape) return;
     shape = next;
+    // No task is open: Mosh and the words stand first, above what is finished.
+    const rested = !searching && (what === 'empty' || (listing && groups.every(({ key }) => key === 'done')));
+    // Before the words are drawn, so that a room kept for him is there with them.
+    petting(rested, busy);
+    busy = listing && adjusted().groups.some(({ key }) => key !== 'done');
     const active = slot.contains(document.activeElement) ? document.activeElement : null;
     const top = body.scrollTop;
     // With a search or a filter on, the first task stands in its group.
@@ -353,7 +406,8 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     chips.hidden = chosen.length === 0;
     chips.replaceChildren(...chosen.map((one, at) => make(chipTree(one, at))));
     filterButton.classList.toggle('on', listing && hasFilter(choice));
-    slot.replaceChildren(...(listing ? (searching && empty ? [noMatch()] : listTrees(groups, first, limit)) : waiting(what)).map(make));
+    const trees = listing ? (searching && empty ? [noMatch()] : [...(rested ? waiting('empty') : []), ...listTrees(groups, first, limit)]) : waiting(what);
+    slot.replaceChildren(...trees.map(make));
     if (listing) {
       const bar = progress.querySelector('.tkbar');
       partsOf(now).forEach(([, size], at) => {
@@ -421,6 +475,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     beneath.splice(0, beneath.length, page);
     anew();
     shape = '';
+    busy = false;
     draw();
     body.scrollTop = 0;
     page.classList.remove('scrolled');
@@ -573,6 +628,13 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       detail.close();
       Object.assign(page, { hidden: true, inert: true });
     } else slide(page, false);
+    // He stays while the page slides away, unless it is back before that.
+    const left = () => {
+      if (!open || alone !== null) petting(false);
+    };
+    const [leaving] = page.getAnimations?.() ?? [];
+    if (leaving === undefined) left();
+    else leaving.finished.then(left, left);
     moved();
     if (refocus) {
       if (from?.isConnected) from.focus({ preventScroll: true });

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type FakeElement, fire } from '../helpers/fakeDom';
 import { flush, type Page, type Reply } from '../helpers/miniApp';
@@ -28,6 +30,41 @@ const openedLinks = (): string[] => {
   const opened: string[] = [];
   (globalThis as unknown as { Telegram: { WebApp: { openLink: (url: string) => void } } }).Telegram.WebApp.openLink = (url) => opened.push(url);
   return opened;
+};
+
+/**
+ * Gives the page what Mosh is made of, his places as the file has them. `asked` lists what was requested of him, and
+ * `drawn` the movements drawn, each once per run of it.
+ */
+const mosh = (page: Page) => {
+  const asked: string[] = [];
+  const drawn: string[] = [];
+  const nameOf = (url: string) => /pet-mosh([\w-]*)\./.exec(url)![1]!.slice(1) || 'places';
+  const real = fetch;
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    if (!url.includes('pet-mosh')) return real(url, init);
+    asked.push(nameOf(url));
+    const places = readFileSync(path.resolve(__dirname, '../../site/chat/assets/pet-mosh.json'), 'utf8');
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(JSON.parse(places)) });
+  });
+  vi.stubGlobal(
+    'Image',
+    class {
+      name = '';
+      set src(url: string) {
+        this.name = nameOf(url);
+        asked.push(this.name);
+      }
+      decode = () => Promise.resolve();
+    },
+  );
+  page.doc.canvas = {
+    clearRect: () => {},
+    drawImage: ({ name }: { name: string }) => {
+      if (drawn.at(-1) !== name) drawn.push(name);
+    },
+  };
+  return { asked, drawn };
 };
 
 describe('the My tasks page', () => {
@@ -1358,6 +1395,90 @@ describe('the My tasks page', () => {
     await toTasks(page);
 
     expect([none, listed(page)]).toEqual([['No open tasks'], ['Not in Linear']]);
+  });
+
+  it('asks for Mosh only on an own list that holds no open task and is not searched', async () => {
+    const venue = TASKS.groups[2]!;
+    const flyers = TASKS.groups[4]!;
+    const one = { ...TASKS, open: 1, late: 0, first: null, groups: [venue, flyers], done: 1, total: 2 };
+    let answer: unknown = TASKS;
+    const page = await chat({
+      '/api/chat/tasks': () => ok(answer),
+      '/api/chat/task_choices': () => ok({ ...CHOICES, states: [...CHOICES.states, { id: 'DE:s9', name: 'Canceled', key: 'canceled' }] }),
+      '/api/chat/task_change': () => ok({ state: 'ok', undo: 'u-4' }),
+      '/api/chat/task_undo': () => ok({ state: 'ok' }),
+    });
+    const { asked } = mosh(page);
+    const search = () => page.find('.tksearch').querySelectorAll('input')[0]!;
+    const seen: unknown[] = [];
+    const look = async () => {
+      await vi.dynamicImportSettled();
+      await flush();
+      seen.push([listed(page).at(-1), [...asked].sort()]);
+    };
+    const read = async (next: unknown) => {
+      answer = next;
+      await page.telegram('activated');
+    };
+
+    await toTasks(page);
+    await look();
+    await page.type(search(), 'zzz');
+    await look();
+    await read(NO_TASKS);
+    await look();
+    await read(TASKS);
+    await page.type(search(), '');
+    await read(NO_TASKS);
+    await look();
+
+    expect(seen).toEqual([
+      ['Print the flyers | Superheroes | 20 Dec', []],
+      ['Nothing found', []],
+      ['No open tasks', []],
+      ['No open tasks', ['enough', 'lean', 'places', 'sleep', 'wake']],
+    ]);
+
+    // The last open task leaves a list that holds a finished one, and comes back with Undo.
+    const shown: unknown[] = [];
+    const see = async () => {
+      await vi.dynamicImportSettled();
+      await flush();
+      shown.push([listed(page), page.doc.body.querySelectorAll('.tkpetbtn').length]);
+    };
+    await read(one);
+    await see();
+    answer = { ...one, open: 0, groups: [flyers], total: 1 };
+    await fromRow(page, 'Call the venue', 'state', 'DE:s9');
+    await see();
+    answer = one;
+    await page.click(page.find('.toast [data-nav="undo"]'));
+    await see();
+
+    const open = ['1 of 2 done', '# To do 1', 'Call the venue | Executive Circle | 8 Jan 2027', '# Done 1', 'Print the flyers | Superheroes | 20 Dec'];
+    expect(shown).toEqual([
+      [open, 0],
+      [['1 of 1 done', 'No open tasks', '# Done 1', 'Print the flyers | Superheroes | 20 Dec'], 1],
+      [open, 0],
+    ]);
+  });
+
+  it('wakes Mosh from the keyboard, and he falls asleep again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const page = await chat({ '/api/chat/tasks': () => ok(NO_TASKS) }, true, { reduced: false });
+    const { drawn } = mosh(page);
+    await toTasks(page);
+    await vi.dynamicImportSettled();
+    await flush();
+    const button = page.find('.tkpetbtn');
+    vi.advanceTimersByTime(1000);
+    const before = [...drawn];
+
+    // Enter and Space press a button with no pointer, which the browser tells by a count of 0.
+    fire(button, 'click', { detail: 0 });
+    vi.advanceTimersByTime(10_000);
+
+    expect({ name: button.getAttribute('aria-label'), before, after: drawn }).toEqual({ name: 'Stroke Mosh', before: ['sleep'], after: ['sleep', 'wake', 'lean', 'enough', 'sleep'] });
   });
 
   it('says that Linear did not answer, and reads anew on Try again', async () => {

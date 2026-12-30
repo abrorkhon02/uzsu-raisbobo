@@ -7,7 +7,7 @@ import { stickerPack, type StickerApi } from '../../scripts/sticker-pack';
 import { loadStickers } from '../../src/stickers/config';
 
 const made: string[] = [];
-const folder = (files: Record<string, string>): string => {
+const folder = (files: Record<string, string | Buffer>): string => {
   const dir = mkdtempSync(join(tmpdir(), 'stickers-'));
   made.push(dir);
   for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content);
@@ -38,7 +38,10 @@ describe('the script of the sticker pack', () => {
     { name: 'done', emoji: '🎉', moment: 'done' },
     { name: 'cat', emoji: '🐈' },
   ]);
-  const files = (): string => folder({ 'stickers.json': LIST, 'done.webm': 'a', 'cat.webm': 'b' });
+  /** The part of a WebM that tells how long one picture stands, in nanoseconds. */
+  const webm = (hex: string) => Buffer.from(`1a45dfa323e38384${hex}`, 'hex');
+  const SMOOTH = webm('01fca055');
+  const files = (): string => folder({ 'stickers.json': LIST, 'done.webm': SMOOTH, 'cat.webm': SMOOTH });
 
   /** A Bot API that keeps one set in memory. */
   function fakeApi(existing: string[] | null) {
@@ -81,6 +84,15 @@ describe('the script of the sticker pack', () => {
     const { lines, calls, tokens } = await run([]);
 
     expect([lines, calls, tokens]).toEqual([['Dry run: nothing is sent. Pack rais_by_<bot>, title "Rais".', '1. done.webm 🎉 done', '2. cat.webm 🐈 (no moment)'], [], []]);
+  });
+
+  it.each([
+    ['20 pictures a second', webm('02faf080')],
+    ['no word on its speed', Buffer.from('a')],
+  ])('refuses a sticker with %s', async (_, cat) => {
+    const dir = folder({ 'stickers.json': LIST, 'done.webm': SMOOTH, 'cat.webm': cat });
+
+    await expect(stickerPack([dir, '--pack', 'rais'], {}, () => {})).rejects.toThrow('stickers.json, sticker 2: cat.webm has fewer than 30 pictures a second');
   });
 
   it('creates the pack with video stickers and prints the config, without the token', async () => {

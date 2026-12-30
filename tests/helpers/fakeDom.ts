@@ -309,6 +309,10 @@ export class FakeElement extends FakeNode {
     this.parentNode?.removeChild(this);
   }
   inert = false;
+  /** What a canvas draws into, when a test says so. */
+  getContext(_kind: string): unknown {
+    return this.ownerDocument.canvas;
+  }
   constructor(doc: FakeDocument, tagName: string) {
     super(1);
     this.ownerDocument = doc;
@@ -508,6 +512,8 @@ export class FakeDocument {
   readonly byId = new Map<string, FakeElement>();
   /** How high an element's content is, when a test says how; undefined leaves the element's own value. */
   layout: ((element: FakeElement) => number | undefined) | null = null;
+  /** The drawing context of every canvas, when a test listens to what is drawn. */
+  canvas: unknown = null;
   make(tag: string, attrs: Record<string, string> = {}): FakeElement {
     const element = new FakeElement(this, tag.toUpperCase());
     for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);

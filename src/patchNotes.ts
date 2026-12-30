@@ -603,6 +603,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Their open tasks can be handed over from the same card.',
     ],
   },
+  {
+    id: '2026-12-30-1',
+    version: '0.52',
+    date: '2026-12-30',
+    title: 'Mosh sleeps on My tasks',
+    items: ['Mosh sleeps on My tasks when nothing is open. You can stroke him.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

@@ -1644,3 +1644,11 @@ Decided by: owner on 2026-12-28 (leaving ends Linear and Rais; the drawing accep
 - A Linear account that Rais may or may not have suspended himself is not reactivated by him when a leaving is taken back; the card then says By hand.
 - The question after somebody left a group (`ASK_LEFT`) is built and stays off until leaving was tried on the test account.
 Status: built, released with the next release. Status of the decision: active.
+
+### D-222 2026-12-30 Petting Mosh
+Decision: Mosh the cat sleeps above the words of an own task list with no open task and can be stroked. A list that holds only finished tasks shows him and "No open tasks" above the group Done. Nothing is counted, nobody is told, and there is no text, sound or vibration.
+Decided by: owner on 2026-12-26 ("allow petting Mosh", "I approve it"). The place is chosen by the orchestrator.
+- Only on the own My tasks page with no open task, with no search or filter set. He never stands beside open tasks, in the menu or in the chat.
+- No counts, streaks or guilt (D-188).
+- A page with tasks loads nothing of him. A page on which the pictures do not load looks as it did before.
+Status: built, not released. Status of the decision: active.
