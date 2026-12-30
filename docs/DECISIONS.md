@@ -1643,7 +1643,7 @@ Decided by: owner on 2026-12-28 (leaving ends Linear and Rais; the drawing accep
 - An open Linear invite of the person is cancelled with the leaving by the rights of D-205, stays on the card under By hand for whoever may not cancel it, and is not renewed by taking back.
 - A Linear account that Rais may or may not have suspended himself is not reactivated by him when a leaving is taken back; the card then says By hand.
 - The question after somebody left a group (`ASK_LEFT`) is built and stays off until leaving was tried on the test account.
-Status: built, released with the next release. Status of the decision: active.
+Status: released 2026-12-30 with #209; the question to people who left stays off until it was tried on the test account. Status of the decision: active.
 
 ### D-222 2026-12-30 Petting Mosh
 Decision: Mosh the cat sleeps above the words of an own task list with no open task and can be stroked. A list that holds only finished tasks shows him and "No open tasks" above the group Done. Nothing is counted, nobody is told, and there is no text, sound or vibration.
@@ -1651,7 +1651,7 @@ Decided by: owner on 2026-12-26 ("allow petting Mosh", "I approve it"). The plac
 - Only on the own My tasks page with no open task, with no search or filter set. He never stands beside open tasks, in the menu or in the chat.
 - No counts, streaks or guilt (D-188).
 - A page with tasks loads nothing of him. A page on which the pictures do not load looks as it did before.
-Status: built, not released. Status of the decision: active.
+Status: released with this change. Status of the decision: active.
 
 ### D-223 2026-12-30 Sticker packs of Rais and Mosh
 Decision: the stickers of Rais and those of Mosh are two packs. A new sticker is shown to the owner before it is added. Every sticker has 30 pictures a second, the most Telegram takes.
