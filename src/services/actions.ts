@@ -19,6 +19,7 @@ import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
 import type { RightsRegister } from '../accessRegister';
 import { KeyedLock } from '../keyedLock';
+import type { PeoplePlaceResult } from '../tools/peopleCards';
 import { isPeopleAction, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from '../tools/peopleSchemas';
 import { inviteRight } from '../linear/peopleFacts';
 import type { InviteDesk } from '../positions/inviteDesk';
@@ -324,13 +325,21 @@ function numberedPlaces(payload: ActionPayload): { name: string; team?: string |
   return places.length > 1 ? places : [];
 }
 
-/** What a stopped card says of each place: done where the log says so, else to be looked up in Linear; none when no place is known to be done. */
+/**
+ * What a stopped card says of each place: what the run kept of it, else what the log holds. The place the run was at is
+ * to be looked up in Linear, and those after it were not reached. None for a card without several places.
+ */
 function placesAfterStop(payload: ActionPayload, logged: readonly LoggedStep[]): InvitePlaceResult[] | undefined {
-  const results = numberedPlaces(payload).map(({ name }, index): InvitePlaceResult => {
+  const places = numberedPlaces(payload);
+  // A row without a step is about the whole card.
+  if (places.length === 0 || logged.some(({ step }) => step === null)) return undefined;
+  const placed: readonly InvitePlaceResult[] = (payload.kind === 'linear_invite' || isPeopleAction(payload) ? payload.placed : undefined) ?? [];
+  const known = places.map(({ name }, index): InvitePlaceResult | null => {
     const rows = logged.filter(({ step }) => step === index + 1);
-    return { target: 'place', name, outcome: rows.length > 0 && rows.every(({ outcome }) => outcome === 'done') ? 'done' : 'unconfirmed' };
+    return placed[index] ?? (rows.length === 0 ? null : { target: 'place', name, outcome: rows.every(({ outcome }) => outcome === 'done') ? 'done' : 'unconfirmed' });
   });
-  return results.some(({ outcome }) => outcome === 'done') ? results : undefined;
+  const at = known.findLastIndex((result) => result !== null) + 1;
+  return known.map((result, index) => result ?? { target: 'place', name: places[index]!.name, ...(index <= at ? { outcome: 'unconfirmed' } : { outcome: 'failed', reason: 'not_reached' }) });
 }
 
 /** Telegram's refusal of a pin or unpin by a bot without the right to. */
@@ -2005,6 +2014,7 @@ export class ActionService {
       results.push(result);
       if (result.targets === undefined) await this.logPlace(row, payload, result, { step: index + 1 });
       else await this.logTargets(row, payload, result.targets, { name: result.name, step: index + 1 });
+      await this.keepPlaced(row, payload, results);
     }
     if (results.every(({ outcome }) => outcome === 'failed' || outcome === 'unconfirmed') && !results.some(({ targets = [] }) => targets.some(({ outcome }) => outcome === 'added' || outcome === 'already'))) throw new InviteTargetsFailed(results, first);
     return { identifier: null, targets: results };
@@ -2014,6 +2024,7 @@ export class ActionService {
   private async runPeople(row: PendingAction, payload: PeoplePayload, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
     const { linear, logger, store, people, register } = this.options;
     if (row.chatId <= 0 || register === undefined || people === undefined) throw new Error(CHANGES_WHO_IS_IN);
+    const placed: PeoplePlaceResult[] = [];
     try {
       return await runPeopleCard(
         {
@@ -2022,7 +2033,11 @@ export class ActionService {
           facts: { linear, access: register, people, store },
           askerId: row.telegramUserId,
           gate: writeGate(this.gateDeps(row, lookups), row, payload, role),
-          record: (place, result) => this.logPlace(row, payload, result, { team: teamOf(place), ...(payload.places.length > 1 ? { step: payload.places.indexOf(place) + 1 } : {}) }),
+          record: async (place, result) => {
+            await this.logPlace(row, payload, result, { team: teamOf(place), ...(payload.places.length > 1 ? { step: payload.places.indexOf(place) + 1 } : {}) });
+            placed.push(result);
+            if (payload.places.length > 1) await this.keepPlaced(row, payload, placed);
+          },
         },
         payload,
       );
@@ -2875,9 +2890,11 @@ export class ActionService {
       logError(logger, error, 'interrupt_write_failed');
       return false;
     }
+    // Of a run that never started, one line says all there is.
+    const places = payload === null || this.unsent.has(row.id) ? undefined : placesAfterStop(payload, logged);
     this.unsent.delete(row.id);
     if (!ended) return false;
-    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted', undefined, undefined, undefined, placesAfterStop(payload, logged));
+    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted', undefined, undefined, undefined, places);
     return 'interrupted';
   }
 
@@ -3060,6 +3077,11 @@ export class ActionService {
   /** The audit row of one place, with its number on a card for several. */
   private logPlace(row: PendingAction, payload: ActionPayload, { name, outcome }: InvitePlaceResult, { team, step }: { team?: string | undefined; step?: number } = {}): Promise<boolean> {
     return this.log(row.telegramUserId, row, payload, outcome === 'already' ? 'done' : outcome, placeIdentifier(name, team), {}, step);
+  }
+
+  /** Keeps with a running card for several places what became of those it has got to. */
+  private keepPlaced(row: PendingAction, payload: InvitePayload | PeoplePayload, placed: readonly InvitePlaceResult[]): Promise<void> {
+    return this.quietly('payload_keep_failed', () => this.options.store.keepPayload(row.id, { ...payload, placed }));
   }
 
   /** One audit row per invite target (`team:<name>` or `project:<name>`, cut to the column), each with its own outcome; the workspace before it on a card for several. */

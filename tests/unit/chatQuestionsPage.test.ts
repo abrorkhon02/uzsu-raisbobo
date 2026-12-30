@@ -174,7 +174,7 @@ describe('the card of a question in the chat', () => {
       items: [{ what: 'Question', title: 'Does the plan work?', facts: [] }],
       question: {
         people: [{ id: 1, name: 'Malika' }, { id: 2, name: 'Jahon' }],
-        files: [{ key: 'k1', name: 'Plan.pdf', kind: 'pdf', size: 4 }, { key: 'k2', name: 'Stage.png', kind: 'image', size: 4 }],
+        files: [{ key: 'k1', name: 'Plan.pdf', kind: 'pdf', size: 4 }, { key: 'k2', name: 'Stage plan of the summer…, final version 3.png', kind: 'image', size: 4 }],
       },
     };
     const rows = [{ id: 3, role: 'rais', at: '2026-03-10T09:00:00.000Z', markdown: 'Card', card: true }];
@@ -184,7 +184,8 @@ describe('the card of a question in the chat', () => {
       '/api/chat/question_card': () => ok({ state: 'changed' }),
     });
     const edit = page.find('.qedit');
-    const shown = [texts(edit, '.qnames'), texts(edit, '.file-n')];
+    // One the server shortened gives way at that place alone, before its ending.
+    const shown = [texts(edit, '.qnames'), texts(edit, '.file-n'), edit.querySelector('.file-n.mid')?.children.map((part) => part.textContent)];
     const field = page.find('input[data-part]');
     await page.type(field, 'Make it Saturday');
     const arrowHidden = field.closest('form')!.querySelector('.snd')!.hidden;
@@ -192,7 +193,7 @@ describe('the card of a question in the chat', () => {
 
     await page.click(page.find('[aria-label="Remove Plan.pdf"]', edit));
 
-    expect(shown).toEqual([['Malika, Jahon'], ['Plan.pdf', 'Stage.png']]);
+    expect(shown).toEqual([['Malika, Jahon'], ['Plan.pdf', 'Stage plan of the summer…, final version 3.png'], ['Stage plan of the summer…', ', final version 3.png']]);
     expect(arrowHidden).toBe(false);
     expect(calls(page, '/api/chat/question_card')).toEqual([{ initData: 'query_id=TEST', card: 'card-1', people: [1, 2], files: ['k2'], uploads: [] }]);
   });

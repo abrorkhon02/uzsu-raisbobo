@@ -1100,7 +1100,8 @@ const LED = { ...noOwner, leaders: [{ telegramId: AMINA, country: 'DE' as const 
 const german = (issues: LinearIssue[]) => edited(issues, {}, 'DE_OPS');
 const LINE = 'Deleted by Amina through Rais, 8 Nov 2026';
 const remove = async (server: Started, id: string, subTasks: unknown = 0, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_delete', { id, subTasks }, userId));
-const removed = (undo: unknown): unknown => [200, { state: 'ok', undo }];
+/** `left`: of the minute of a delete that an earlier press made. */
+const removed = (undo: unknown, left?: number): unknown => [200, { state: 'ok', undo, ...(left === undefined ? {} : { left }) }];
 const ANY_UNDO: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/);
 /** The deletions of the Berlin day that count for this person. */
 const counted = ({ h }: Started, userId = AMINA): Promise<number> => h.rawStore.countChanges({ telegramUserId: userId, since: new Date('2026-11-07T23:00:00.000Z'), kinds: ['delete_issue'] });
@@ -1305,8 +1306,8 @@ describe('deleting a task', () => {
     const one = await remove(server, 'DE_OPS:issue-1');
     const two = await second;
     expect(one).toEqual(removed(ANY_UNDO));
-    expect(two).toEqual(one);
-    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(one);
+    expect(two).toEqual(removed(undoOf(one), 60_000));
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(two);
 
     expect(writes(de)).toEqual([LINE, 'issue-1']);
     expect(await counted(server)).toBe(1);
@@ -1322,7 +1323,7 @@ describe('deleting a task', () => {
     const second = undoOf(await remove(server, 'DE_OPS:issue-1'));
 
     expect(second).not.toBe(first);
-    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(removed(second));
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(removed(second, 60_000));
     expect(await takeBack(server, first)).toEqual(REFUSED);
     expect(trashedIn(de)).toEqual(['issue-1']);
     expect(await takeBack(server, second)).toEqual(DONE);
@@ -1366,7 +1367,9 @@ describe('deleting a task', () => {
     // Taking it back ends a minute after the first press, not after the one that found it.
     const pressed = server.h.now.value.getTime();
     server.h.now.value = new Date(pressed + 59_000);
-    const undo = undoOf(await remove(server, 'DE_OPS:issue-3'));
+    const found = await remove(server, 'DE_OPS:issue-3');
+    expect(found).toEqual(removed(ANY_UNDO, 1000));
+    const undo = undoOf(found);
     expect(await counted(server)).toBe(2);
     server.h.now.value = new Date(pressed + 60_001);
     expect(await takeBack(server, undo)).toEqual(REFUSED);
@@ -1376,7 +1379,7 @@ describe('deleting a task', () => {
 
     // Once found, it is sure: brought back in Linear and deleted anew, both deletions count.
     expect(await remove(server, 'DE_OPS:issue-2')).toEqual([200, { state: 'unsure' }]);
-    expect(await remove(server, 'DE_OPS:issue-2')).toEqual(removed(ANY_UNDO));
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual(removed(ANY_UNDO, 60_000));
     Object.assign(de.issues[1]!, { trashed: false, archivedAt: null });
     de.deleteIssue = original;
     expect(await remove(server, 'DE_OPS:issue-2')).toEqual(removed(ANY_UNDO));
@@ -1507,7 +1510,7 @@ describe('deleting a task for several people', () => {
     expect(trashedIn(de)).toEqual(['issue-1', 'issue-2']);
     de.mutations.length = 0;
     const undo = undoOf(first);
-    expect(await remove(server, MAIN, 2)).toEqual(removed(undo));
+    expect(await remove(server, MAIN, 2)).toEqual(removed(undo, 60_000));
     expect(de.mutations).toEqual([{ method: 'deleteIssue', args: ['issue-3'] }]);
     expect(await counted(server)).toBe(1);
 

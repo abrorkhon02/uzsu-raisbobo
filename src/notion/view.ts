@@ -520,7 +520,9 @@ export class NotionView {
     const { key, view, node } = found;
     const words: NamedPage['words'] = async () => {
       const stored = view.storedWords(node);
-      if (stored?.current && !this.contents.covers(`${key}:${id}`, node.lastEditedTime.toISOString())) return { state: 'ok', text: stored.text };
+      const version = [`${key}:${id}`, node.lastEditedTime.toISOString()] as const;
+      // A live read of this version that was cut still says that the page is long.
+      if (stored?.current && !this.contents.covers(...version)) return { state: 'ok', text: stored.text, ...(this.contents.known(...version)?.cut ? { cut: true as const } : {}) };
       const read = await this.content(key, node);
       if (read === 'closed') return read;
       if (read.state === 'down') return stored === null ? read : { state: 'ok', text: stored.text };

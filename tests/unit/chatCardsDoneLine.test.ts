@@ -414,9 +414,14 @@ describe('a card about the Linear access of a person', () => {
   it('closes an invite that found one pending already as "Nothing changed" at once', async () => {
     const payload = single(null);
     const results = cardResults(payload, { end: 'changed', outcome: 'done', note: 'pending' }, TODAY)!;
-    const page = await ended([asCard(payload)], [{ id: 'a', state: 'changed', results }]);
+    const server = world([asCard(payload)]);
+    const page = await open(server);
+    server.end('a', 'changed', { results });
+    await checked();
+    const outcome = page.shown().querySelector('.outcome')!.textContent;
+    await settled();
 
-    expect(line(page)).toEqual(['changed', 'Nothing changed']);
+    expect([outcome, line(page)]).toEqual(['Nothing changed', ['changed', 'Nothing changed']]);
   });
 
   it.each([

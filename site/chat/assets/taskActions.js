@@ -7,8 +7,9 @@ import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskPar
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
-/** How long the server holds the undo, a little short of its minute for the time the answer took. */
-const UNDO_HELD_MS = 55_000;
+/** How long the server holds the undo, and the same a little short of it for the time the answer took. */
+const SERVER_MS = 60_000;
+const UNDO_HELD_MS = SERVER_MS - 5000;
 const MOVE_LINES = { failed: 'Couldn’t move the task', unsure: 'Couldn’t confirm the move', limited: LIMIT_LINE };
 const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t confirm the change', limited: LIMIT_LINE };
 const UNDO_LINES = { failed: 'Couldn’t undo', unsure: 'Couldn’t confirm the undo', limited: LIMIT_LINE };
@@ -29,31 +30,25 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
   const engine = taskChanges({ api, changed, told });
   /** The choices last read of each task, the number of the last read, and whether it is under way or was `limited`. */
   const read = new Map();
-  /** When Delete was first pressed for a task whose answer could not be confirmed: the server's minute runs from then. */
-  const unconfirmed = new Map();
-
   /** What became of a delete. The row is back already where it did not happen. */
   function toldDelete(id, value, outcome, body) {
-    const earlier = unconfirmed.get(id);
-    // Past that minute, the server holds only what it deletes now.
-    const pressed = earlier !== undefined && value.at - earlier < UNDO_HELD_MS ? earlier : value.at;
-    if (outcome === 'unsure') unconfirmed.set(id, pressed);
-    // At the limit nothing was looked at.
-    else if (outcome !== 'limited') unconfirmed.delete(id);
+    // Of a delete that an earlier press made already, the server names what is `left` of its minute.
+    const until = value.at + UNDO_HELD_MS - (SERVER_MS - (body?.left ?? SERVER_MS));
+    const token = Date.now() < until ? body?.undo : undefined;
     if (outcome === 'ok') {
       toast.unsay(LINES);
       say('Deleted');
       deleted(id);
       // Its sub-tasks may be rows of the list too.
       if (value.subTasks > 0) reread();
-      if (typeof body?.undo === 'string') offer({ id, kind: 'deleted', token: body.undo, until: pressed + UNDO_HELD_MS }, 'Deleted', { keyboard: value.keyboard });
+      if (typeof token === 'string') offer({ id, kind: 'deleted', token, until }, 'Deleted', { keyboard: value.keyboard });
       return;
     }
     if (outcome === 'parts') {
       // The main task is gone all the same.
       deleted(id);
       const line = partsLine('delete', body.failed);
-      if (typeof body.undo === 'string') offer({ id, kind: 'deleted', token: body.undo, until: pressed + UNDO_HELD_MS }, line, { failed: true, keyboard: value.keyboard });
+      if (typeof token === 'string') offer({ id, kind: 'deleted', token, until }, line, { failed: true, keyboard: value.keyboard });
       else toast.tell(line);
       reread();
       return;

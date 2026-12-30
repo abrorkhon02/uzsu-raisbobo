@@ -30,6 +30,7 @@ const TALLY = ['done', 'skipped', 'left', 'partly', 'unconfirmed', 'changed', 'f
 
 export const sentenceOf = (item) => {
   if (item.state === 'refused' && item.kind === 'save_fact') return SAVE_REFUSED;
+  if (item.state === 'changed' && idle(item)) return [DID.nothing, ''];
   if (item.state !== 'failed' || item.again !== true) return SENTENCES[item.state];
   // A task for several people that not everyone has: what exists. Whose part is missing is a row of the card.
   return item.half === undefined ? SENTENCES.again : [`Not everyone has ${item.half.identifier}`, ''];

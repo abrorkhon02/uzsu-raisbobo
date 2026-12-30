@@ -506,6 +506,36 @@ describe('answering a question by replying', () => {
     expect(after(MALIKA)).toEqual(['Answer sent to Bek']);
   });
 
+  it('keeps an answer given in the app while an album was gathering, and takes an edit of the caption after it with the files of the album', async () => {
+    const { id, at } = await delivered(TG.bek, [MALIKA, RUSTAM]);
+    const inApp = { text: 'From the app', files: [{ fileId: 'app-file', name: 'Plan.pdf', kind: 'pdf' as const, size: 42 }] };
+    const answerInApp = async (): Promise<void> => {
+      h.now.value = new Date(h.now.value.getTime() + 1000);
+      await h.rawStore.questions.saveAnswer(id, MALIKA.id, inApp, h.now.value);
+      h.now.value = new Date(h.now.value.getTime() + 1000);
+    };
+    const captioned = photo(MALIKA, 'h1', 'The hall', { media_group_id: 'album-9', ...replyTo(MALIKA, at.get(MALIKA.id)!) });
+    const caption = (words: string) => edited({ ...captioned, message: { ...captioned.message!, caption: words } });
+    const held = async () => {
+      const answer = await answerOf(id, MALIKA);
+      return [answer?.answer, answer?.answerFiles.map((file) => file.fileId)];
+    };
+
+    await h.deliver(captioned);
+    await h.deliver(photo(MALIKA, 'h2', undefined, { media_group_id: 'album-9' }));
+    await answerInApp();
+    h.app.flushBursts();
+    await h.app.idle();
+    expect([await held(), after(MALIKA)]).toEqual([['From the app', ['app-file']], []]);
+
+    await h.send(caption('The hall today'));
+    expect(await held()).toEqual(['The hall today', ['h1', 'h2']]);
+    await answerInApp();
+    await h.send(caption('The hall as it is'));
+    expect(await held()).toEqual(['The hall as it is', ['h1', 'h2']]);
+    expect(after(MALIKA)).toEqual(['Answer changed', 'Answer changed']);
+  });
+
   it('takes a sticker for no answer', async () => {
     const { id, at } = await delivered(TG.bek, [MALIKA]);
 

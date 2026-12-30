@@ -1186,6 +1186,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       toast: { open: () => toast !== null && toast.stays !== true, close: (byKey) => dismiss(byKey) },
       // With the focus on it, the toast is stepped out of before the page it stands over.
       heldToast: { open: () => toast !== null && toast.stays !== true && toastslot.contains(document.activeElement), close: (byKey) => dismiss(byKey) },
+      // Escape alone ends an offer before the page it stands over; Telegram's Back is for the page.
+      offer: { open: (byKey) => byKey === true && toast !== null && toast.plain !== true && toast.stays !== true, close: (byKey) => dismiss(byKey) },
       drawer: { open: () => open, close: () => void closeMenu() },
     },
   };

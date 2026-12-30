@@ -64,18 +64,20 @@ export type QuestionAnswerSaved =
   | { outcome: 'closed' }
   /** The person was not sent this question, or it is gone. */
   | { outcome: 'not_asked' }
-  /** A newer message of the person holds the answer. */
+  /** The person gave a later answer, by a newer message or in the app, and it stays. */
   | { outcome: 'older' };
 
 /**
  * An answer as it is saved. `messageId`: the person's own message that holds it, none for one given in the app, which
- * keeps the newest message known. `replaces`: only while that message is still the newest.
+ * keeps the newest message known. `replaces`: only while that message is still the newest. `givenAt`: when the person sent
+ * it, where that is before the save, as for an album that was still gathering; an answer given after that stays.
  */
 export interface NewAnswer {
   text: string;
   files: QuestionFile[];
   messageId?: number;
   replaces?: number;
+  givenAt?: Date;
 }
 
 /** The question a private message of somebody asked belongs to. */

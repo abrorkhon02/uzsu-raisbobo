@@ -217,13 +217,19 @@ export class PrismaQuestionStore implements QuestionStore {
       const question = await lockQuestion(tx, questionId);
       const mine = { questionId, userId: BigInt(userId), state: 'sent' as const };
       const before = question === null ? null : await tx.questionPerson.findFirst({ where: mine, select: { answeredAt: true, answerMessageId: true } });
+      const given = answer.givenAt ?? at;
       if (before === null || (answer.replaces !== undefined && before.answerMessageId !== answer.replaces)) return { outcome: 'not_asked' } as const;
       if (question!.closed) return { outcome: 'closed' } as const;
       if (answer.messageId !== undefined && (before.answerMessageId ?? 0) > answer.messageId) return { outcome: 'older' } as const;
+      if (before.answeredAt !== null && before.answeredAt > given) {
+        // An answer from the app came in between and stays; the message is the newest one known, for an edit of it.
+        await tx.questionPerson.updateMany({ where: mine, data: { answerMessageId: answer.messageId } });
+        return { outcome: 'older' } as const;
+      }
       await tx.questionPerson.updateMany({
         where: mine,
         // Without a message, as from the app, the newest one known stays: an older message never replaces this answer.
-        data: { answer: answer.text, answerFiles: stored(answer.files), answeredAt: at, answerMessageId: answer.messageId },
+        data: { answer: answer.text, answerFiles: stored(answer.files), answeredAt: given, answerMessageId: answer.messageId },
       });
       const people = await tx.questionPerson.findMany({ where: { questionId }, select: { state: true, answeredAt: true } });
       return { outcome: 'saved', complete: complete(people), again: before.answeredAt !== null } as const;
@@ -251,10 +257,11 @@ export class PrismaQuestionStore implements QuestionStore {
     const owing: Prisma.QuestionPersonWhereInput = { answeredAt: null, state: { not: 'not_reached' } };
     const rows = await this.prisma.question.findMany({
       where: { closedAt: null, ...STANDING, OR: [{ people: { none: owing, some: { answeredAt: { not: null } } } }, { createdAt: { lte: madeBy } }] },
-      select: { id: true, people: { select: { state: true, answeredAt: true } } },
+      select: { id: true, createdAt: true, people: { select: { state: true, answeredAt: true } } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    return rows.map((row) => ({ questionId: row.id, why: complete(row.people) ? 'answered' : 'time' }));
+    // The people are read after the questions, and "Send again" may queue somebody in between: only its age ends a question by time.
+    return rows.map((row) => ({ questionId: row.id, why: complete(row.people) || row.createdAt > madeBy ? 'answered' : 'time' }));
   }
 
   async listUntold(): Promise<string[]> {

@@ -8,8 +8,8 @@ export const announcer = (node) => (line) => {
 
 /**
  * One step back, for Telegram's Back and for Escape. `layers` lists what can be open, the topmost first: `open()` says
- * whether it is, `close(byKey)` steps out of it and is left out where nothing may, as for a recording. A `quiet` one
- * does not call up Telegram's Back by itself. Returns the call that shows or hides that button.
+ * whether it is, told `byKey` where Escape asks, `close(byKey)` steps out of it and is left out where nothing may, as for
+ * a recording. A `quiet` one does not call up Telegram's Back by itself. Returns the call that shows or hides that button.
  */
 export function backSteps({ layers, webApp }) {
   const sync = () => {
@@ -22,7 +22,7 @@ export function backSteps({ layers, webApp }) {
   };
   /** False when nothing is open to step out of. */
   const step = (byKey) => {
-    const top = layers.find((layer) => layer.open());
+    const top = layers.find((layer) => layer.open(byKey));
     if (top === undefined) return false;
     top.close?.(byKey);
     sync();

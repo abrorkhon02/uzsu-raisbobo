@@ -27,25 +27,25 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=d770bcc10554';
 import { settingsPage } from './settings.js?v=efcf33eb7628';
 import { pagesPage } from './pages.js?v=985af20df2df';
-import { tasksPage } from './tasks.js?v=63c58f400078';
+import { tasksPage } from './tasks.js?v=004f23b5ae85';
 import { remindersPage, routinesPage } from './routines.js?v=b8722e7133f2';
 import { examplesPage, skillsPage } from './skills.js?v=ae6cfe0fe7d7';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=f66ef116c821';
 import { briefBlocks, isBrief } from './brief.js?v=071888e973af';
 import { feedbackForm } from './feedbackForm.js?v=2a129af0f44a';
 import { feedbackCases } from './feedbackCases.js?v=257c44817343';
-import { questionCards } from './questionCard.js?v=d9f19945b0f9';
-import { questionsPage } from './questions.js?v=35fc76a1a42f';
+import { questionCards } from './questionCard.js?v=075144bf16a6';
+import { questionsPage } from './questions.js?v=cea61cb164e3';
 import { peoplePage } from './people.js?v=62558e44a1b4';
 import { chatCalls, conversationStore } from './conversations.js?v=a25909f6fcd7';
 import { threadViews } from './thread.js?v=5384f8f9473e';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=20562218bd37';
-import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=03148b818b9d';
+import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
+import { DELETE_FAILED, navigation } from './menu.js?v=e83e057ff572';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=c5126ba77840';
+import { cardsView } from './cards.js?v=80fcf864a2a7';
 import { passOn as sendInvite } from './inviteSheet.js?v=0bd0cda8fd47';
 import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=56bf7d0abd19';
 import { leavingSheet } from './leavingSheet.js?v=f4fd82d4bb05';
@@ -4889,6 +4889,7 @@ function boot() {
       tell: (words, options) => menu?.tell(words, options),
       unsay: (lines) => menu?.unsay(lines),
       offer: (offer, keyboard) => menu?.offer(offer, keyboard),
+      layer: { open: (byKey) => menu?.layers.offer.open(byKey) === true, close: (byKey) => menu?.layers.offer.close(byKey) },
     },
     say,
     uuid,

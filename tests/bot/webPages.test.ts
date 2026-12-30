@@ -490,6 +490,10 @@ describe('a page Ask Rais is pressed on', () => {
     expect(await opened(server, START)).toBe('Start here');
     expect(await told(START, 5)).toContain('Welcome to the team');
     expect(pickedLines(server)[0]).toMatchObject({ truncated: true });
+    // Also once that read is no longer fresh.
+    server.h.now.value = new Date(server.h.now.value.getTime() + 25 * 60 * MINUTE);
+    expect(await told(START, 7)).toContain('Welcome to the team');
+    expect(pickedLines(server)[0]).toMatchObject({ truncated: true });
     de.texts.set(GALA, `Live gala${'\n'.repeat(700)}`);
     await server.h.rawStore.upsertKnowledgePage(knowledgePage({ id: GALA, text: 'Old gala', editedAt: new Date('2026-10-01T10:00:00.000Z') }));
     server.h.now.value = new Date(server.h.now.value.getTime() + 11 * MINUTE);
