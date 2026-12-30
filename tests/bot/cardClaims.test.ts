@@ -266,8 +266,9 @@ describe('an answer that names a card when none was posted', () => {
       };
       server.h.model.script(tool('update_person', { name: 'Zilola Karimova', team: 'Events' }), text(''));
       await say('add Zilola Karimova to events', 'client-0001');
-      server.h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'here' }), text(''));
-      await say('and remind me on Friday at 9 to send the receipts', 'client-0002');
+      server.h.model.script(tool('update_person', { name: 'Timur Aliyev', team: 'Events' }), text(''));
+      await say('and add Timur Aliyev to events', 'client-0002');
+      expect(server.h.tg.cardsIn(TG.amina.id)).toHaveLength(2);
       const newer = server.h.tg.cardsIn(TG.amina.id).at(-1)!;
       await server.h.press(TG.amina, newer, '✅ Do it');
       server.h.model.script(text('Press "Do it" on the card in Telegram.'), text('Nothing is set up.'));
