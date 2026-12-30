@@ -125,6 +125,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .me p,.ai p{text-wrap:pretty}
 .ui blockquote{margin:var(--s3) 0 0;padding-inline-start:var(--s3);border-inline-start:3px solid var(--line)}
 .ui blockquote:first-child{margin-top:0}
+.ui blockquote+*{margin-top:var(--s3)}
 .ui blockquote>*+*{margin-top:var(--s2)}
 .me b,.ai b,.ai strong{font-weight:600}
 .ai{position:relative;align-self:flex-start;width:fit-content;min-width:0;max-width:88%;padding:14px 20px;border-radius:24px;background:var(--surface)}
