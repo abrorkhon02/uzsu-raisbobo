@@ -448,6 +448,21 @@ describe('register fix round: seeding and Linear identity', () => {
     expect((await register_(h)).map((r) => [r.name, r.linearId])).toEqual([['Dana Card', 'u-9']]);
   });
 
+  it.each<[string, string, number, string | null]>([
+    ['gives no Linear id', 'the person wrote themselves', 9702, null],
+    ['gives its Linear id', 'leadership wrote', TG.amina.id, 'u-9'],
+  ])('%s to an entry whose email %s', async (_what, _who, writer, linearId) => {
+    const h = await createHarness();
+    const entry = (await h.rawStore.insertRegisterPerson({ name: 'Dana Card', email: 'dana@uzsu.example', telegramId: 9702, source: 'telegram', now: h.now.value }))!;
+    if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { emailBy: BigInt(writer) } });
+    else (h.rawStore as MemoryStore).register.set(entry.id, { ...entry, emailBy: writer });
+    setUsers(h, [{ id: 'u-9', name: 'Dana Good', email: 'dana@uzsu.example' }]);
+
+    await syncRegisterFromLinear(syncOptions(h));
+
+    expect((await register_(h)).map((r) => [r.name, r.linearId])).toEqual([['Dana Card', linearId]]);
+  });
+
   it('never links Linear to a card entry whose Telegram id came from a matching username', async () => {
     const h = await createHarness();
     await h.rawStore.insertRegisterPerson({

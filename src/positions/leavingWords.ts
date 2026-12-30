@@ -68,7 +68,8 @@ export type GroupsFound = Omit<GroupsLeft, 'groups'> & { titles: readonly string
 export const removeLabel = (name: string): string => `Remove ${firstName(name)}`;
 export const placesWords = (places: readonly TitledPlace[]): string => places.map(placeWords).join(', ');
 
-const tasksWords = (count: number | null, name: string): string => (count === null ? 'Not known' : count === 0 ? 'None' : `${count > 50 ? '50+' : count}, ${count === 1 ? 'stays' : 'stay'} with ${firstName(name)} for now`);
+/** `all`: counted over every team, as for the owner alone. For anybody else none says so of their teams, and thereby nothing of the others. */
+const tasksWords = (count: number | null, name: string, all: boolean): string => (count === null ? 'Not known' : count === 0 ? (all ? 'None' : 'No open tasks in your teams') : `${count > 50 ? '50+' : count}, ${count === 1 ? 'stays' : 'stay'} with ${firstName(name)} for now`);
 
 /** What removing them from the groups does; the access of a leading position ends with the position. */
 const ACCESS_WORDS: Record<GroupsLeft['access'], string> = { none: '', plain: ' (ends plain access to Rais)', all: ' (ends access to Rais)', stays: ' (access to Rais stays through other groups)' };
@@ -85,7 +86,7 @@ const closedWords = (linearInvite: boolean): string => (linearInvite ? 'Invites,
 const foundWords = ({ state, invite }: LinearFound): string => (invite === undefined ? FOUND_WORDS[state] : state === 'none' ? 'Open invite' : `${FOUND_WORDS[state]}, open invite`);
 
 /** What the card says before the press. `stays`: the places in other countries, with which everything but the position and the Linear of this country stays. */
-export function beforeFacts({ name, stays, linear, groups }: { name: string; stays: readonly TitledPlace[]; linear: readonly LinearFound[]; groups: GroupsFound }): Fact[] {
+export function beforeFacts({ name, stays, linear, groups, all }: { name: string; stays: readonly TitledPlace[]; linear: readonly LinearFound[]; groups: GroupsFound; all: boolean }): Fact[] {
   const ending = linear.filter(({ state }) => state === 'ends' || state === 'unknown');
   const uninvites = linear.some(({ invite }) => invite === 'ends');
   const ends = ['Position', ...(stays.length > 0 ? [] : ['reminders', 'routines', 'open questions']), 'open invites', ...(uninvites ? ['Linear invite'] : []), ...(ending.length === 0 ? [] : ['Linear account'])];
@@ -94,7 +95,7 @@ export function beforeFacts({ name, stays, linear, groups }: { name: string; sta
     { label: 'Ends', items: ends, as: 'ends' },
     ...(stays.length === 0 ? [] : [fact('Stays', `${placesWords(stays)}, with reminders and routines`)]),
     ...(linear.length === 0 ? [] : [fact('Linear', ...linear.map((found) => `${workspaceShown(found.workspace)}: ${foundWords(found)}`))]),
-    fact('Open tasks', tasksWords(tasks, name)),
+    fact('Open tasks', tasksWords(tasks, name, all)),
     fact('By hand', ...byHand(linear.filter(({ state }) => state === 'by_hand').map(({ workspace }) => workspace), linear.filter(({ invite }) => invite === 'stays').map(({ workspace }) => workspace), groups)),
     { label: 'Undo', items: [`24 hours. ${closedWords(uninvites)} stay closed.`], as: 'undo' },
   ];
@@ -121,15 +122,21 @@ export interface LeavingShown {
 /** The button that opens the list of their open tasks. */
 export const handLabel = (count: number | null): string => (count === null ? 'Hand over tasks' : `Hand over ${count > 50 ? '50+' : count} ${count === 1 ? 'task' : 'tasks'}`);
 
-/** The card with the tasks as they are now, in place of those counted when the account was suspended. */
+/** Everybody but the owner reads it on every card, with or without such tasks, so it tells nobody that there are any. */
+const OUTSIDE_TEAMS = 'Tasks outside your teams stay with the owner.';
+
+/** To the owner alone, once for each departure: how many open tasks lie outside the teams of whoever hands them over. */
+export const ownerTasksText = (name: string, country: PositionCountry, count: number): string =>
+  `${escapeHtml(singleLine(name))} left ${COUNTRY_NAMES[country]}. ${count > 50 ? '50+ open tasks wait' : count === 1 ? '1 open task waits' : `${count} open tasks wait`} for you to hand over.`;
+
+/** The card with the open tasks as they are now for its reader. */
 export function withOpenTasks(shown: LeavingShown, open: OpenTasks | null): LeavingShown {
-  const count = open === null ? null : open.count;
-  const others = open?.others === true;
+  if (open === null) return { ...shown, tasks: null };
+  const { count, outside } = open;
   const counted = shown.facts.some(({ label }) => label === 'Open tasks');
   // Nothing was said of tasks, and there is nothing to say.
-  if (count === null || (count === 0 && !others && !counted)) return { ...shown, tasks: count };
-  const left = 'Some are left for the owner';
-  const row = fact('Open tasks', ...(count === 0 && others ? [left] : [tasksWords(count, shown.name), ...(others ? [left] : [])]));
+  if (count === 0 && outside === null && !counted) return { ...shown, tasks: count };
+  const row = fact('Open tasks', tasksWords(count, shown.name, outside === null), ...(outside === null ? [] : [OUTSIDE_TEAMS]));
   const at = shown.facts.findIndex(({ label }) => label === (counted ? 'Open tasks' : 'By hand'));
   return { ...shown, tasks: count, facts: at < 0 ? [...shown.facts, row] : shown.facts.toSpliced(at, counted ? 1 : 0, row) };
 }
@@ -173,8 +180,6 @@ export function shownLeaving(departure: Departure, { name, places, stays, groups
   const linearFact = linear.length > 0 ? [fact('Linear', ...linearWords(linear))] : (back ? backSteps : steps).linear === undefined && !(state === 'left' || state === 'returned') ? [fact('Linear', on ? 'In progress' : 'Not done')] : [];
   const linearInvites = steps.linear?.linearInvites ?? [];
   const suspended = (steps.linear?.places ?? []).filter(({ outcome }) => outcome === 'suspended');
-  const counts = suspended.map(({ tasksLeft }) => tasksLeft ?? null);
-  const total = counts.reduce<number | null>((sum, one) => (sum === null || one === null ? null : sum + one), 0);
   const left = (backSteps.reminders?.stayedOff ?? []).length;
   const facts: Fact[] = back
     ? [
@@ -191,7 +196,7 @@ export function shownLeaving(departure: Departure, { name, places, stays, groups
         ...untoldFact(steps.questions, on),
         ...inviteFact(linearInvites),
         ...linearFact,
-        ...(suspended.length === 0 ? [] : [fact('Open tasks', tasksWords(total, name))]),
+        ...(suspended.length === 0 ? [] : [fact('Open tasks', tasksWords(null, name, false))]),
         fact('By hand', ...byHand(linear.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), linearInvites.filter(({ outcome }) => outcome === 'by_hand').map(({ workspace }) => workspace), groups)),
       ];
   const takeBack = !back && !isLate(departure, now);

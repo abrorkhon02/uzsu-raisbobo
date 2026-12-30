@@ -1500,6 +1500,21 @@ describe('the right to change access is read again before every change', () => {
     expect(sent()).toEqual([]);
   });
 
+  it.each<[string, Presser, string[], string, string]>([
+    ['the owner, a member of none of them', TG.amina, [], '2 open tasks stay with them: "Book the hall", "Order tea".', 'Suspended. 2 open tasks are still with them.'],
+    ['a leader in one of the two teams', TG.bek, ['team-ev'], '1 open task stays with them: "Book the hall".', 'Suspended. 1 open task is still with them.'],
+    ['a leader in neither team', TG.bek, [], 'No open tasks in your teams.', 'Suspended.'],
+  ])('names and counts the open tasks of the teams of whoever asks alone, for %s', async (_who, asker, teams, tasks, result) => {
+    const { h, deOps } = await workspaces({ leader: 'DE' });
+    for (const [team, members] of Object.entries(deOps.members)) if (!teams.includes(team)) members.splice(0, members.length, ...members.filter((id) => id !== 'lu-bek' && id !== 'lu-amina'));
+    const [card] = await wish(h, asker, 'suspend Rustam in DE Ops', suspendAt('DE_OPS'));
+
+    expect([card!.text, await pressed(h, asker, card!)]).toEqual([
+      `Suspend in Linear\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Loses access to the whole workspace. ${tasks}`,
+      `Rustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: ${result}\nLetting them back in undoes the suspension.`,
+    ]);
+  });
+
   it('stops after the first place when the asker is no leader any more', async () => {
     const { h, access, deIt, sent } = await workspaces({ leader: 'DE' });
     const [card] = await wish(h, TG.bek, 'take Rustam out of Linear', SUSPEND);
@@ -2245,7 +2260,7 @@ describe('everybody but the owner invites in the own country only', () => {
     const { h, sent } = await workspaces({ leader: 'UK' });
     const cards = await wish(h, TG.bek, 'take Rustam out of Linear', SUSPEND);
 
-    expect(cards.map((card) => card.text)).toEqual(['Suspend in Linear\n\nRustam Testov (rustam@example.test)\nUK_EXEC: Loses access to the whole workspace. No open tasks.\nUK_OPS: Loses access to the whole workspace. No open tasks.\nNot included: DE_EXEC_IT, only the top leadership of Germany can do this.\nNot included: DE_OPS_INFOCOM, only the top leadership of Germany can do this.']);
+    expect(cards.map((card) => card.text)).toEqual(['Suspend in Linear\n\nRustam Testov (rustam@example.test)\nUK_EXEC: Loses access to the whole workspace. No open tasks in your teams.\nUK_OPS: Loses access to the whole workspace. No open tasks in your teams.\nNot included: DE_EXEC_IT, only the top leadership of Germany can do this.\nNot included: DE_OPS_INFOCOM, only the top leadership of Germany can do this.']);
     await pressed(h, TG.bek, cards[0]!);
     expect(sent()).toEqual(['UK_EXEC suspendAccount lu-rustam', 'UK_OPS suspendAccount lu-rustam']);
   });

@@ -88,8 +88,8 @@ export interface RemindersDeps extends RemindersOptions {
   execGate?: ExecGate;
   /** Who may remind whom; absent, nobody asks Rais for a reminder of a task. */
   access?: Access;
-  /** Whose tasks somebody reaches, for the reminders they ask for; absent, nobody asks for one. */
-  teamAccess?: TeamAccess;
+  /** Whose tasks somebody reaches: for the reminders they ask for, and for the names of others on a shared task. */
+  teamAccess: TeamAccess;
   /** The stickers Rais sends on his own; a Done press may earn one. */
   stickers?: Stickers;
 }
@@ -142,7 +142,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
   // In owner mode nobody else is served; without an owner that is nobody at all, since no Telegram id is 0.
   const only = mode === 'owner' ? (owner ?? 0) : undefined;
   const sharedTasks = new SharedTasks({
-    store, linear, api, logger, clock, doneStateName, config: departments, people, users, posts, honks, raisUrl, mayUse,
+    store, linear, api, logger, clock, doneStateName, config: departments, people, users, posts, honks, raisUrl, mayUse, teamAccess: deps.teamAccess,
     ...(only === undefined ? {} : { only }),
   });
 
@@ -165,7 +165,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
     mayUse,
   });
   const nudges =
-    mode === 'all' && deps.access !== undefined && deps.teamAccess !== undefined
+    mode === 'all' && deps.access !== undefined
       ? new Nudges({
           ...shared, users, access: deps.access, teamAccess: deps.teamAccess, api, posts, clock, mayUse,
           exclusive: (work) => service.exclusive(work),

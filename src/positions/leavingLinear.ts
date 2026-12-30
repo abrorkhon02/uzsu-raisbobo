@@ -3,6 +3,7 @@ import type { RightsRegister } from '../accessRegister';
 import { workspaceCountry } from '../linear/country';
 import { linkOf } from '../linear/officerScope';
 import { isTheirs } from '../linear/peopleFacts';
+import type { TeamAccess } from '../linear/teamAccess';
 import type { LinearAccount, LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
@@ -17,6 +18,8 @@ import type { PositionCountry } from './types';
 
 export interface LeavingLinearDeps {
   linear: LinearClient;
+  /** Whose tasks the person who ends it reaches: only these are counted. */
+  teamAccess: Pick<TeamAccess, 'linearFor'>;
   access: RightsRegister;
   people: People;
   store: Store;
@@ -214,7 +217,7 @@ export class LeavingLinear {
 
   /** One request by a card of one place, with the proof read once more right before it. No result: it was not sent. */
   private async request({ actor, userId, gate }: RunFor, kind: PeopleCardKind, card: PeoplePayload): Promise<{ proven: boolean; result: PeoplePlaceResult | undefined }> {
-    const { linear, access, people, store, logger, clock } = this.deps;
+    const { linear, teamAccess, access, people, store, logger, clock } = this.deps;
     const [step] = card.places;
     let proven = true;
     const theirs = async (): Promise<boolean> => (proven = step !== undefined && (await this.theirs(actor, userId, { id: step.do === 'cancel_invite' ? step.inviteId : step.accountId, email: card.email })));
@@ -224,7 +227,7 @@ export class LeavingLinear {
       await store.logAction({ at: clock(), telegramUserId: actor, kind, linearIdentifier: `workspace:${place.workspace}`, outcome: came.outcome === 'already' ? 'done' : came.outcome });
     };
     try {
-      await runPeopleCard({ linear, logger, facts: { linear, access, people, store }, askerId: actor, gate: () => gate(theirs), record }, card);
+      await runPeopleCard({ linear, teamAccess, logger, facts: { linear, access, people, store }, askerId: actor, gate: () => gate(theirs), record }, card);
     } catch {
       // That it failed is in the recorded result, and why; without one nothing was sent.
     }

@@ -624,7 +624,7 @@ export function createApp(options: AppOptions): App {
   const inviteDesk = new InviteDesk({ positions, store: options.store, desk: positionDesk, facts: { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock, logger });
   const invites = new InviteService({ store: options.store, desk: inviteDesk, positions: positionService, groups, access, api: bot.api, nameOf: (userId) => questions.nameOf(userId), formUrl, owner: register.owner, botUsername: () => bot.botInfo.username, clock, logger });
   const leavingRights = new LeavingRights({ byFiles: (userId) => positions.byFiles(userId), execNow: (userId, log) => access.execGroupCountries(userId, { log }) });
-  const leavingLinear = new LeavingLinear({ linear: options.linear, access: register, people: options.people, store: options.store, clock, logger });
+  const leavingLinear = new LeavingLinear({ linear: options.linear, teamAccess, access: register, people: options.people, store: options.store, clock, logger });
   const leaving = new Leaving({
     store: options.store,
     positions,
@@ -639,7 +639,7 @@ export function createApp(options: AppOptions): App {
     api: bot.api,
     nameOf: (userId) => questions.nameOf(userId),
     background,
-    changed: (id) => background(() => leavingDesk.redraw(id)),
+    changed: (id) => background(() => leavingDesk.went(id)),
     clock,
     logger,
   });
@@ -647,8 +647,8 @@ export function createApp(options: AppOptions): App {
     options.askLeft !== true
       ? null
       : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: askLeftOver({ api: bot.api, nameOf: async (userId) => (await options.store.getMemberDetails(userId))?.fullName ?? (await questions.nameOf(userId)), logger }), clock, logger });
-  const leavingTasks: LeavingTasks = new LeavingTasks({ linear: options.linear, teamAccess, accounts: leavingLinear, rights: leavingRights, positions, access, actions, people: options.people, doneStateName: options.doneStateName, taskChanged, botToken: options.token, clock, logger });
-  const leavingDesk: LeavingDesk = new LeavingDesk({ store: options.store, leaving, groupLeavings: () => groupLeavings, rights: leavingRights, linear: leavingLinear, tasks: leavingTasks, button: (target) => questionLink(target, true), positions, access, memory, api: bot.api, names: (userIds) => structure.names(userIds), clock, logger });
+  const leavingTasks: LeavingTasks = new LeavingTasks({ linear: options.linear, teamAccess, accounts: leavingLinear, rights: leavingRights, positions, access, actions, people: options.people, doneStateName: options.doneStateName, taskChanged, tellOwner: (departure, count) => leavingDesk.tellOwner(departure, count), botToken: options.token, clock, logger });
+  const leavingDesk: LeavingDesk = new LeavingDesk({ store: options.store, leaving, groupLeavings: () => groupLeavings, rights: leavingRights, linear: leavingLinear, tasks: leavingTasks, button: (target) => questionLink(target, true), positions, access, memory, api: bot.api, owner: register.owner, names: (userIds) => structure.names(userIds), clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();

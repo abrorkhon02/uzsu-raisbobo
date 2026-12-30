@@ -12,6 +12,7 @@ import {
   privateCallback,
   qid,
   STATES,
+  TEAMS,
   testPrisma,
   TG,
   usingPrisma,
@@ -1256,6 +1257,31 @@ describe('a task for several people', () => {
       expect(lastTo(who).slice(0, 5)).toEqual(['🕵️ PSST. Due today.', `${own} Prepare the hall`, 'Operations · Tue 3 Nov', `With ${other}`, 'Open in group']);
       expect(lastHtmlTo(who)).toContain(`<a href="${url}">Open in group</a>`);
     }
+  });
+
+  it('is told, reminded and listed with the names of the others only to a member of its team', async () => {
+    await shared();
+    assign({ id: 'oldb', identifier: 'OPS-3', title: 'Bek has this already', dueDate: '2026-11-03' }, LINEAR_IDS.bek);
+    const teams = h.linear.userTeams.bind(h.linear);
+    h.linear.userTeams = async (id) => {
+      const found = await teams(id);
+      return found !== null && id === LINEAR_IDS.bek ? { ...found, teamIds: [TEAMS.design.id] } : found;
+    };
+    const names = (who: { id: number }): string[] => h.tg.message(who.id, h.tg.messagesTo(who.id).at(-1)!.messageId!).text.split('\n').filter((line) => line.startsWith('With '));
+    const tap = async (who: typeof TG.amina, label: string): Promise<string[]> => {
+      const message = h.tg.message(who.id, h.tg.messagesTo(who.id).at(-1)!.messageId!);
+      await press(h, who, message, message.buttons.find((button) => button.text === label)!.data!);
+      return names(who);
+    };
+    await h.app.poll();
+    const told = [names(TG.amina), names(TG.bek)];
+    at(DUE);
+    await h.app.reminders.run();
+    const seen = async (who: typeof TG.amina) => [names(who), [...(await tap(who, 'Go through them')), ...(await tap(who, 'Next'))], await tap(who, 'Back to the list')];
+
+    expect(told).toEqual([['With Bekzod'], []]);
+    expect([await seen(TG.amina), await seen(TG.bek)]).toEqual([[['With Bekzod'], ['With Bekzod'], ['With Bekzod']], [[], [], []]]);
+    expect(posts().map((call) => h.tg.message(GROUP.chatId, call.messageId!).text)).toContain(REMINDER('Amina, Bekzod'));
   });
 
   it('gets one reminder post a day whatever its parts are owed, showing the most pressing and mentioning all of them', async () => {

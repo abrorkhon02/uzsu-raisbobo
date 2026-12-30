@@ -495,7 +495,7 @@ export class ReminderService {
         await store.failJobRun(key);
         return;
       }
-      claimed = await this.claimTasks({ person, entry }, await this.withOthers(own), today, summary);
+      claimed = await this.claimTasks({ person, entry }, await this.withOthers(entry.telegramId, own), today, summary);
       delivery = await this.deliver({ person, entry }, await this.stillOpen(claimed, assigneeEmail), posted, day, fresh, summary);
     } catch (error) {
       await store.failJobRun(key);
@@ -646,11 +646,11 @@ export class ReminderService {
     return open ? 'retry' : 'done';
   }
 
-  /** The parts of tasks for several people say who else has one. */
-  private withOthers(tasks: readonly DueTask[]): Promise<DueTask[]> {
+  /** The parts of tasks for several people say who else has one, as far as this reader may know. */
+  private withOthers(reader: number, tasks: readonly DueTask[]): Promise<DueTask[]> {
     return Promise.all(
       tasks.map(async (task) => {
-        const others = await this.options.shared.others(task.issue);
+        const others = await this.options.shared.others(task.issue, reader);
         return others === undefined ? task : { ...task, others };
       }),
     );

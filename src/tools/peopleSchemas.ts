@@ -13,8 +13,8 @@ export const MAX_COUNTED_TASKS = 50;
 
 const label = z.string().min(1);
 const id = z.string().min(1);
-/** The open tasks a person has at a place when the card is made. */
-const tasksSchema = z.object({ count: z.number().int().min(0), titles: z.array(z.string()).max(MAX_TASK_TITLES) });
+/** The open tasks a person has at a place when the card is made, of those the asker may see. `all`: that is every team, as for the owner alone. */
+const tasksSchema = z.object({ count: z.number().int().min(0), titles: z.array(z.string()).max(MAX_TASK_TITLES), all: z.literal(true).optional() });
 export type OpenTasks = z.infer<typeof tasksSchema>;
 
 /** The person as Linear names the account of the place. */

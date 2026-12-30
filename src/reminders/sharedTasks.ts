@@ -2,6 +2,7 @@ import { GrammyError, type Api } from 'grammy';
 import type { AccessStatus } from '../access';
 import type { Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
+import type { TeamAccess } from '../linear/teamAccess';
 import { CLOSED_STATE_TYPES, type IssueUpdate, type LinearClient, type LinearIssue, type LinearLabel } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
@@ -32,6 +33,8 @@ export interface SharedTasksOptions {
   people: People;
   /** The Linear users, which tie a person to the assignee of a part. */
   users: Pick<LinearUsers, 'read'>;
+  /** The teams of whoever reads a private message, which decide whether it names the others. */
+  teamAccess: Pick<TeamAccess, 'teamsOf'>;
   posts: Pick<TaskPosts, 'inGroup'>;
   /** Removes the post a reminder replaced. */
   honks: Pick<HonkService, 'remove'>;
@@ -383,14 +386,31 @@ export class SharedTasks {
     return parentId == null || (await this.options.store.getSharedTask(parentId)) === null ? null : parentId;
   }
 
-  /** The first names of the others on a part of a task for several people; undefined for any other task, or without an answer. Never throws. */
-  async others(issue: LinearIssue): Promise<string[] | undefined> {
+  /** What `reader` is told of the others on a part of a task for several people: `namesFor`; undefined for any other task. Never throws. */
+  async others(issue: LinearIssue, reader: number): Promise<string[] | undefined> {
     const { linear, logger, doneStateName, people } = this.options;
     try {
       const mainId = await this.mainOf(issue);
       if (mainId === null) return undefined;
+      return await this.namesFor(reader, issue, async () => partHolders(await linear.listParts(mainId), doneStateName, people));
+    } catch (error) {
+      logError(logger, error, 'shared_others_failed');
+      return undefined;
+    }
+  }
+
+  /**
+   * The first names of the others who hold a part, for a private message to `reader` about `issue`: only while the team
+   * of that task is one of theirs, else undefined, as without an answer. The one place that decides it; a post in a group
+   * has `mayName`. Never throws.
+   */
+  async namesFor(reader: number, issue: LinearIssue, holders: () => Promise<readonly PartHolder[]>): Promise<string[] | undefined> {
+    const { teamAccess, logger } = this.options;
+    try {
+      const teamIds = await teamAccess.teamsOf(reader);
+      if (teamIds !== null && !teamIds.has(issue.team.id)) return undefined;
       const own = issue.assigneeEmail?.toLowerCase();
-      return partHolders(await linear.listParts(mainId), doneStateName, people).flatMap((holder) => (holder.email === own ? [] : [holder.firstName]));
+      return (await holders()).flatMap((holder) => (holder.email === own ? [] : [holder.firstName]));
     } catch (error) {
       logError(logger, error, 'shared_others_failed');
       return undefined;

@@ -1442,7 +1442,7 @@ export class ToolRunner {
     const stillExec = (): Promise<boolean> => this.options.actions.execNow(telegramId, context.placement.chatId);
     const notExec = 'You can no longer change who is in Linear from this chat. Nothing was proposed.';
     if (!(await stillExec())) return refuse('not_exec', notExec);
-    const drafted = await draftPeopleCard({ linear, access: register, people, store, team: async (team) => (await this.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '', context.turn.keepsPerson);
+    const drafted = await draftPeopleCard({ linear, access: register, people, store, teamAccess: this.options.teamAccess, team: async (team) => (await this.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '', context.turn.keepsPerson);
     if ('refused' in drafted) return refuse(drafted.reason, drafted.refused);
     if ('nothing' in drafted) return ok({ status: 'already_so', message: drafted.nothing });
     if (!(await stillExec())) return refuse('not_exec', notExec);

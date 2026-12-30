@@ -23,6 +23,7 @@ const FINANCE_GROUP = -1001000000403;
 const UMID = user(7301, 'Umid');
 const CHAIR = user(7120, 'Jasur'); // chairs the Global union, and is not the owner
 const INTERRUPTED = 'Interrupted';
+const OUTSIDE = 'Tasks outside your teams stay with the owner.';
 const EXECUTIVE: TitledPlace = { country: 'DE', rank: 'executive', team: 'finance-coop', title: null };
 const register: AccessRegister = { ...REGISTER, groups: [...REGISTER.groups, { key: 'de-finance', chatId: FINANCE_GROUP, country: 'DE', kind: 'members', branch: 'DE', team: 'finance-coop' }] };
 const people = [LENA, OYBEK, FARIDA].map(({ id, first_name: name }) => ({ name: `${name} Weber`, telegramId: id, linearEmail: `${name.toLowerCase()}@uzsu.example` }));
@@ -751,13 +752,13 @@ describe('the card of somebody who left, asked for in words', () => {
     const who = ['Farida Weber', 'Finance executive · Germany', ''];
     const hand = 'By hand: Notion; remove from Telegram group Germany exec';
     expect(before).toEqual([
-      ['Left UzSU', '', ...who.slice(0, 2), 'Ends: Position, reminders, routines, open questions, open invites, Linear account', 'Linear: DE_EXEC_IT: Found', 'Open tasks: None', hand, 'Undo: 24 hours. Invites and questions stay closed.'],
+      ['Left UzSU', '', ...who.slice(0, 2), 'Ends: Position, reminders, routines, open questions, open invites, Linear account', 'Linear: DE_EXEC_IT: Found', 'Open tasks: No open tasks in your teams', hand, 'Undo: 24 hours. Invites and questions stay closed.'],
       ['Remove Farida', 'Cancel'],
       ['confirmed'],
       [],
     ]);
     expect(after).toEqual([
-      [...who, 'Left UzSU', 'Position: Ended', 'Reminders and routines: Off', 'Linear: DE_EXEC_IT: Suspended', 'Open tasks: None', hand, '', 'Take back until 9 Nov 2026, 13:00 Berlin'],
+      [...who, 'Left UzSU', 'Position: Ended', 'Reminders and routines: Off', 'Linear: DE_EXEC_IT: Suspended', `Open tasks: No open tasks in your teams; ${OUTSIDE}`, hand, '', 'Take back until 9 Nov 2026, 13:00 Berlin'],
       ['Take back'],
       ['ended'],
       ['lu-farida'],
@@ -768,6 +769,16 @@ describe('the card of somebody who left, asked for in words', () => {
       ['confirmed'],
       [],
     ]);
+  });
+
+  it('says to the owner that there are no open tasks at all, before and after the press', async () => {
+    const w = await world();
+    await says(w, OWNER, 'person_left', { name: 'Farida' });
+    const card = cardOf(w, OWNER);
+    const line = (): string | undefined => w.h.tg.message(OWNER.id, card.messageId).text.split('\n').find((each) => each.startsWith('Open tasks'));
+    const before = line();
+    await press(w, OWNER, 'Remove Farida');
+    expect([before, line()]).toEqual(['Open tasks: None', 'Open tasks: None']);
   });
 
   it('says that plain access ends with the group, where the group alone still gives it', async () => {
@@ -1009,7 +1020,7 @@ describe('the card of somebody who left, asked for in words', () => {
           facts: [
             { label: 'Ends', items: ['Position', 'reminders', 'routines', 'open questions', 'open invites', 'Linear account'], as: 'ends' },
             { label: 'Linear', items: ['DE_EXEC_IT: Found'] },
-            { label: 'Open tasks', items: ['None'] },
+            { label: 'Open tasks', items: ['No open tasks in your teams'] },
             { label: 'By hand', items: ['Notion', 'remove from Telegram group Germany exec'] },
             { label: 'Undo', items: ['24 hours. Invites and questions stay closed.'], as: 'undo' },
           ],
@@ -1266,6 +1277,9 @@ describe('the card of somebody who left, asked for in words', () => {
         const entry = (await h.rawStore.findRegisterPersonByContact({ telegramId: RUSTAM.id })) ?? (await h.rawStore.insertRegisterPerson({ name: 'Rustam', telegramId: RUSTAM.id, source: 'telegram', now: h.now.value }))!;
         await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { linearId: 'DE_IT:lu-rustam' } });
       }
+      /** What reached the owner of tasks left for them. */
+      const toOwner = ({ h }: World): string[] =>
+        h.tg.calls.filter(({ method, payload, failed }) => method === 'sendMessage' && payload.chat_id === OWNER.id && !failed).map(({ payload }) => String(payload.text)).filter((words) => words.includes('to hand over'));
       const counted = (card: Card): unknown[] => [card.view!.buttons.map(({ label }) => label), card.view!.facts.find(({ label }) => label === 'Open tasks')?.items];
 
       it('lists them for who pressed, hands each over, says which did not go and takes it on a second try', async () => {
@@ -1277,12 +1291,12 @@ describe('the card of somebody who left, asked for in words', () => {
         const between = [held(), counted(await card())];
         const [, second] = await hand([['issue-1', 'Malika Weber']]);
 
-        expect(before).toEqual([['Take back', 'Hand over 3 tasks'], ['3, stay with Farida for now']]);
+        expect(before).toEqual([['Take back', 'Hand over 3 tasks'], ['3, stay with Farida for now', OUTSIDE]]);
         expect(shown.tasks.map(({ title, status }) => [title, status])).toEqual([['Count the cash', 'todo'], ['Send the report', 'progress'], ['Book the room', 'todo']]);
         expect(shown.people.map(({ name }) => name)).toEqual(['Lena Weber', 'Malika Weber', 'Oybek Weber']);
         expect(first).toEqual(['Not done', 'Handed to Lena', 'Handed to Malika']);
-        expect(between).toEqual([['lu-farida', 'lu-lena', 'lu-malika'], [['Take back', 'Hand over 1 task'], ['1, stays with Farida for now']]]);
-        expect([second, held(), counted(await card())]).toEqual([['Handed to Malika'], ['lu-malika', 'lu-lena', 'lu-malika'], [['Take back'], ['None']]]);
+        expect(between).toEqual([['lu-farida', 'lu-lena', 'lu-malika'], [['Take back', 'Hand over 1 task'], ['1, stays with Farida for now', OUTSIDE]]]);
+        expect([second, held(), counted(await card())]).toEqual([['Handed to Malika'], ['lu-malika', 'lu-lena', 'lu-malika'], [['Take back'], ['No open tasks in your teams', OUTSIDE]]]);
       });
 
       it.each<[string, string, Who, unknown[]]>([
@@ -1299,17 +1313,41 @@ describe('the card of somebody who left, asked for in words', () => {
       });
 
       it.each<[string, string[], unknown[]]>([
-        ['some of their teams', ['team-it'], [['Order the banner'], ['Changed meanwhile', 'Handed to Malika'], 'lu-farida', ['Some are left for the owner']]],
-        ['none of their teams', [], [[], ['Changed meanwhile', 'Changed meanwhile'], 'lu-farida', ['Some are left for the owner']]],
-      ])('lists and hands over only the tasks of the teams of whoever presses, a member of %s, and says that the owner has the rest', async (_which, teams, expected) => {
+        ['some of their teams', ['team-it'], [['Order the banner'], ['Changed meanwhile', 'Handed to Malika'], 'lu-farida', ['No open tasks in your teams', OUTSIDE], ['Farida Weber left Germany. 3 open tasks wait for you to hand over.']]],
+        ['none of their teams', [], [[], ['Changed meanwhile', 'Changed meanwhile'], 'lu-farida', ['No open tasks in your teams', OUTSIDE], []]],
+      ])('lists and hands over only the tasks of the teams of whoever presses, a member of %s, and tells the owner of the rest once some are handed over', async (_which, teams, expected) => {
         const { w, call, id, card, list, held } = await gone();
         w.de.issues.push({ ...task(9, 'Order the banner', 'farida'), team: TEAMS.find((team) => team.id === 'team-it')! });
         for (const [team, members] of Object.entries(w.de.members)) if (!teams.includes(team)) members.splice(members.indexOf('lu-lena'), 1);
         w.h.now.value = new Date(w.h.now.value.getTime() + 60 * 60 * 1000);
         const shown = await list();
+        await card();
+        const drawn = toOwner(w);
         const to = shown.people.find(({ name }) => name === 'Malika Weber')?.key ?? 'nobody';
         const [, body] = await call(LENA, 'leaving_hand', { id, picks: ['issue-1', 'issue-9'].map((issue) => ({ task: `DE_IT:${issue}`, to })) });
-        expect([shown.tasks.map(({ title }) => title), (body.results as { words: string }[]).map(({ words }) => words), held()[0], counted(await card())[1]]).toEqual(expected);
+        expect([shown.tasks.map(({ title }) => title), (body.results as { words: string }[]).map(({ words }) => words), held()[0], counted(await card())[1], toOwner(w)]).toEqual(expected);
+        expect(drawn).toEqual([]);
+      });
+
+      const TOLD = 'Farida Weber left Germany. 1 open task waits for you to hand over.';
+      it.each<[string, number, string[]]>([
+        ['once, however often it is handed over', 0, [TOLD]],
+        ['by the next hand-over when Telegram refuses it, and hands over all the same', 9, []],
+      ])('tells the owner of a task outside the teams of whoever ends it %s', async (_when, refusals, atFirst) => {
+        const w = await world([...people, { name: 'Malika Weber', telegramId: MALIKA.id, linearEmail: 'malika@uzsu.example' }]);
+        w.de.issues.push({ ...task(9, 'Order the banner', 'farida'), team: TEAMS.find((team) => team.id === 'team-it')! });
+        const members = w.de.members['team-it']!;
+        members.splice(members.indexOf('lu-lena'), 1);
+        for (let n = 0; n < refusals; n += 1) w.h.tg.failNext('sendMessage', 400, 'Bad Request: refused', OWNER.id);
+        const { card, hand, held } = await gone(LENA, 'Farida', undefined, { w, of: 'farida' });
+        const onceConfirmed = toOwner(w);
+        await card();
+        const [, first] = await hand([['issue-1', 'Malika Weber']]);
+        const arrived = toOwner(w);
+        w.h.tg.clearFailures();
+        const [, second] = await hand([['issue-2', 'Malika Weber']]);
+        await card();
+        expect([onceConfirmed, arrived, first, second, held(), toOwner(w)]).toEqual([atFirst, atFirst, ['Handed to Malika'], ['Handed to Malika'], ['lu-malika', 'lu-malika', 'lu-farida'], [TOLD]]);
       });
 
       it('leaves alone a task done meanwhile, and says the same of one of another country or another person', async () => {

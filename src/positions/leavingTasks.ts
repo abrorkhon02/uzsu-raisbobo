@@ -22,7 +22,7 @@ import { firstName } from './words';
 // so each account is looked up by itself. Nothing is reassigned unless somebody chose whom for.
 
 /** How long what a card says of the open tasks is trusted before it is asked again. */
-export const TASK_COUNT_TTL_MS = 60 * 1000;
+const TASK_COUNT_TTL_MS = 60 * 1000;
 
 export interface LeavingTasksDeps {
   linear: LinearClient;
@@ -38,6 +38,8 @@ export interface LeavingTasksDeps {
   doneStateName: string;
   /** Told of a task that was handed over, so that what a group reads of it follows. */
   taskChanged: (issueId: string) => Promise<void>;
+  /** Told after a hand-over how many open tasks lie outside the teams of whoever did it. Never rejects. */
+  tellOwner: (departure: Departure, count: number) => Promise<void>;
   botToken: string;
   clock: Clock;
   logger: Logger;
@@ -66,10 +68,10 @@ export interface LeftTask {
   can: string[];
 }
 
-/** What a card says of the open tasks: how many the reader can hand over, and whether some are left for the owner. */
+/** The open tasks as the reader of a card stands to them: how many they can hand over, and how many lie outside their teams, which is for the owner alone to hear; null for the owner, who reaches every team. */
 export interface OpenTasks {
   count: number;
-  others: boolean;
+  outside: number | null;
 }
 
 export interface HandOverList {
@@ -145,7 +147,7 @@ export class LeavingTasks {
     if (known !== undefined && now - known.at < TASK_COUNT_TTL_MS) return known.count;
     try {
       const open = (await this.may(actor, departure)) ? await this.open(actor, departure) : undefined;
-      const count = open === undefined ? undefined : { count: open.issues.length, others: open.others };
+      const count = open === undefined ? undefined : { count: open.issues.length, outside: open.outside };
       this.counts.set(key, { at: now, count });
       return count;
     } catch (error) {
@@ -193,13 +195,15 @@ export class LeavingTasks {
   async hand(actor: number, departure: Departure, picks: readonly { task: string; to: string }[]): Promise<HandedTask[] | null> {
     return this.runs.run(departure.id, async () => {
       if (!handable(departure) || !(await this.may(actor, departure))) return null;
-      const open = new Map((await this.open(actor, departure, { fresh: true })).issues.map((issue) => [issue.id, issue]));
+      const { issues, outside } = await this.open(actor, departure, { fresh: true });
+      const open = new Map(issues.map((issue) => [issue.id, issue]));
       const left = await this.accountsOf(actor, departure.userId, departure.country);
       const rights = await this.deps.actions.createRights(actor);
       const results: HandedTask[] = [];
       for (const { task, to } of picks) results.push(await this.handOne(actor, departure, rights?.askerName ?? '', left, open.get(task), task, to));
       this.forget(departure.id);
       this.deps.logger.info({ event: 'departure_tasks_handed', tasks: results.length, done: results.filter(({ state }) => state === 'done').length }, 'tasks of a departure handed over');
+      if (outside !== null && results.some(({ state }) => state === 'done')) await this.deps.tellOwner(departure, outside);
       return results;
     });
   }
@@ -243,8 +247,8 @@ export class LeavingTasks {
     this.given.set(departureId, (this.given.get(departureId) ?? new Map<string, string>()).set(task, to));
   }
 
-  /** The open tasks of every account of theirs in the country, the longest waiting first: those of the teams of `actor`, and whether there are `others`. */
-  private async open(actor: number, { userId, country }: Pick<Departure, 'userId' | 'country'>, options: { fresh?: boolean } = {}): Promise<{ issues: LinearIssue[]; others: boolean }> {
+  /** The open tasks of every account of theirs in the country, the longest waiting first: those of the teams of `actor`, and how many lie `outside` them, null for whoever reaches all. */
+  private async open(actor: number, { userId, country }: Pick<Departure, 'userId' | 'country'>, options: { fresh?: boolean } = {}): Promise<{ issues: LinearIssue[]; outside: number | null }> {
     const { linear, teamAccess } = this.deps;
     const teamIds = await teamAccess.teamsOf(actor, options);
     const found = new Map<string, LinearIssue>();
@@ -254,7 +258,7 @@ export class LeavingTasks {
       }
     }
     const issues = [...found.values()].filter((issue) => teamIds === null || teamIds.has(issue.team.id));
-    return { issues: orderTasks(issues), others: issues.length < found.size };
+    return { issues: orderTasks(issues), outside: teamIds === null ? null : found.size - issues.length };
   }
 
   /** The people of each of these teams, without the one who left. */

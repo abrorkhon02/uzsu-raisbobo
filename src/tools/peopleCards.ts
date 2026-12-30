@@ -32,7 +32,7 @@ export interface PeoplePlaceResult {
   name: string;
   outcome: 'done' | 'already' | 'failed' | 'unconfirmed';
   reason?: PlaceReason;
-  /** The open tasks still with the person after it; absent when they could not be counted. */
+  /** The open tasks still with the person after it, of those the asker may see; absent when they could not be counted. */
   tasksLeft?: number;
 }
 
@@ -51,8 +51,9 @@ const countShown = (count: number): string => (count > MAX_COUNTED_TASKS ? `${MA
 const TITLES_SHOWN = 2;
 
 /** `said` holds the title lists already on the card: a list stands once, and a later place that has it says the count alone. */
-function tasksLine({ count, titles }: OpenTasks, said: Set<string>): string {
-  if (count === 0) return 'No open tasks.';
+function tasksLine({ count, titles, all }: OpenTasks, said: Set<string>): string {
+  // The same whether or not there are tasks outside the teams of the asker.
+  if (count === 0) return all === true ? 'No open tasks.' : 'No open tasks in your teams.';
   const stays = `${countShown(count)} ${count === 1 ? 'stays' : 'stay'} with them`;
   const listed = titles.slice(0, TITLES_SHOWN);
   const names = listed.map((title) => `"${shown(title, 60)}"`).join(', ');

@@ -2072,6 +2072,7 @@ export class ActionService {
           linear,
           logger,
           facts: { linear, access: register, people, store },
+          teamAccess: this.options.teamAccess,
           askerId: row.telegramUserId,
           gate: writeGate(this.gateDeps(row, lookups), row, payload, role),
           record: async (place, result) => {
