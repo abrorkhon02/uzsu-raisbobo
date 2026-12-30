@@ -235,7 +235,7 @@ export function titleOf(markdown) {
     else if (first.node.tag === 'ul' || first.node.tag === 'ol') nodes = first.node.children[0]?.children ?? [];
     else nodes = first.node.children ?? [];
   }
-  const text = textOf(nodes).replace(/\s+/g, ' ').trim();
+  const text = spacedText(nodes).replace(/\s+/g, ' ').trim();
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 

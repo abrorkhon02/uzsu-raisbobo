@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { titleOf } from '../../site/chat/assets/chat.js';
 import { readBlocks, type TreeNode } from '../../site/chat/assets/markdown.js';
 
 const wordsOf = (node: TreeNode | string): string => (typeof node === 'string' ? node : node.tag === 'br' ? '\n' : (node.children ?? []).map(wordsOf).join(''));
@@ -62,4 +63,8 @@ it('draws lines that start with ">" as a quote, without the sign and with no HTM
       { tag: 'ul', children: [{ tag: 'li', children: ['bring chairs'] }] },
     ],
   });
+});
+
+it('keeps the lines of a quote apart in the title made from it', () => {
+  expect(titleOf('> First line\n>\n> Second line')).toBe('First line Second line');
 });
