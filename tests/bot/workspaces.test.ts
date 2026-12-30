@@ -79,6 +79,7 @@ describe('two Linear workspaces', () => {
         { key: 'OPS', name: 'Operations', workspace: 'IT' },
         { key: 'OPS', name: 'Operations', workspace: 'OPS' },
       ],
+      shown: expect.stringMatching(/^Only the boards and tasks of the Linear teams this person is a member of are shown/) as string,
     });
   });
 
@@ -115,7 +116,7 @@ describe('two Linear workspaces', () => {
     expect(listed!.is_error).toBe(true);
     expect(errorOf(listed!)).toMatch(/no team "EU_OPS:OPS"/);
     const [got] = h.model.toolResults(2);
-    expect(errorOf(got!)).toBe('no issue EU_OPS:OPS-12 in Linear');
+    expect(errorOf(got!)).toMatch(/^no issue EU_OPS:OPS-12 in Linear\. Only the boards and tasks of the Linear teams this person is a member of are shown/);
     // A configured prefix followed by something that is not a key is a name.
     const [byName] = h.model.toolResults(3);
     expect(byName!.is_error).toBeFalsy();
@@ -156,6 +157,12 @@ describe('two Linear workspaces', () => {
   it('assigns with the target workspace user, without looking the person up in every workspace', async () => {
     const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA] });
     const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA, BEK], issues: [issue('hr', 'HR', 1)] });
+    const askedOfIt: string[] = [];
+    const findInIt = it.findUserByEmail.bind(it);
+    it.findUserByEmail = (email) => {
+      askedOfIt.push(email);
+      return findInIt(email);
+    };
     const linear = new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'HR', client: hr }]);
     const h = await createHarness({ linearClient: linear });
     h.model.script(tool('assign', { identifier: 'HR-1', person: 'Bek' }), text('Card is up.'));
@@ -170,7 +177,7 @@ describe('two Linear workspaces', () => {
     ]);
     expect(it.mutations).toEqual([]);
     // The lookup runs in the issue's own workspace only.
-    expect(it.reads).not.toContain('findUserByEmail');
+    expect(askedOfIt).not.toContain(BEK.email);
     expect(hr.reads).toContain('findUserByEmail');
   });
 
@@ -261,6 +268,12 @@ describe('two Linear workspaces', () => {
     const SAMIRA = { id: 'lu-samira', name: 'Samira S.', email: 'samira@uzsu.example' };
     const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA, BEK, SAMIRA] });
     const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA], issues: [issue('hr', 'HR', 1)] });
+    const askedOfIt: string[] = [];
+    const findInIt = it.findUserByEmail.bind(it);
+    it.findUserByEmail = (email) => {
+      askedOfIt.push(email);
+      return findInIt(email);
+    };
     const linear = new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'HR', client: hr }]);
     const h = await createHarness({ linearClient: linear });
     h.model.script(tool('assign', { identifier: 'HR-1', person: 'Bek' }), text('Bek is not there.'));

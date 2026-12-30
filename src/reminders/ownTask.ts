@@ -1,5 +1,5 @@
 import type { Access } from '../access';
-import type { OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import type { Authorize, LinearClient, LinearIssue } from '../linear/types';
 import type { People } from '../people';
 import type { AnswerRank, Store } from '../store/types';
@@ -48,11 +48,11 @@ export async function ownTask(
 
 /**
  * The main task of a task for several people when the signed-in person asked for it, to read only, and could read it by
- * today's rules: an exec by the rank they hold now, an officer while its team is theirs. It is nobody's, so one that
+ * today's rules: an exec or an officer, while its team is theirs. It is nobody's, so one that
  * somebody took by hand is theirs alone. Null for every other task alike.
  */
 export async function askedTask(
-  { store, tasks, officers }: { store: Pick<Store, 'getSharedTask'>; tasks: Pick<TaskReads, 'linear'>; officers?: Pick<OfficerScopes, 'forTelegram'> | undefined },
+  { store, tasks, teamAccess }: { store: Pick<Store, 'getSharedTask'>; tasks: Pick<TaskReads, 'linear'>; teamAccess: Pick<TeamAccess, 'teamsOf'> },
   userId: number,
   rank: AnswerRank,
   issueId: string,
@@ -61,8 +61,8 @@ export async function askedTask(
   const issue = await tasks.linear.getIssue(issueId);
   if (issue === null || isRemoved(issue) || issue.assigneeId !== null) return null;
   if ((await store.getSharedTask(issue.id))?.askerId !== userId) return null;
-  if (rank === 'exec') return issue;
-  return (await officers?.forTelegram(userId, { fresh: true }))?.teamIds.has(issue.team.id) === true ? issue : null;
+  const teamIds = await teamAccess.teamsOf(userId, { fresh: true });
+  return teamIds === null || teamIds.has(issue.team.id) ? issue : null;
 }
 
 /**

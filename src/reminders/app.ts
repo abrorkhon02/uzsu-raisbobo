@@ -7,7 +7,7 @@ import type { Clock } from '../clock';
 import { ConfigError, type Env } from '../config';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import type { DetailsService } from '../details/service';
-import type { OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import { Nudges } from '../nudges/service';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
@@ -88,8 +88,8 @@ export interface RemindersDeps extends RemindersOptions {
   execGate?: ExecGate;
   /** Who may remind whom; absent, nobody asks Rais for a reminder of a task. */
   access?: Access;
-  /** The Linear teams of officers, for their asked reminders. */
-  officers?: OfficerScopes;
+  /** Whose tasks somebody reaches, for the reminders they ask for; absent, nobody asks for one. */
+  teamAccess?: TeamAccess;
   /** The stickers Rais sends on his own; a Done press may earn one. */
   stickers?: Stickers;
 }
@@ -165,9 +165,9 @@ export function createReminders(deps: RemindersDeps): Reminders {
     mayUse,
   });
   const nudges =
-    mode === 'all' && deps.access !== undefined
+    mode === 'all' && deps.access !== undefined && deps.teamAccess !== undefined
       ? new Nudges({
-          ...shared, users, access: deps.access, officers: deps.officers, api, posts, clock, mayUse,
+          ...shared, users, access: deps.access, teamAccess: deps.teamAccess, api, posts, clock, mayUse,
           exclusive: (work) => service.exclusive(work),
         })
       : null;

@@ -141,17 +141,19 @@ async function assignedTasksOf({ store, tasks }: Pick<AnswerTurnDeps, 'store' | 
 
 /**
  * For each part of a task for several people among these: how many of the other people are done, how many there are,
- * and whether everything else the reader holds of it is. All parts are read at once, not one task after another. A read
+ * and whether everything else the reader holds of it is; no counts for a part in a team that is not theirs. All parts are read at once, not one task after another. A read
  * that fails leaves the list without its counts.
  */
 async function sharedCounts(
-  { store, tasks, logger }: Pick<AnswerTurnDeps, 'store' | 'tasks' | 'logger'>,
-  email: string,
-  issues: readonly LinearIssue[],
+  { store, tasks, logger, teamAccess }: Pick<AnswerTurnDeps, 'store' | 'tasks' | 'logger' | 'teamAccess'>,
+  { userId, email }: { userId: number; email: string },
+  listed: readonly LinearIssue[],
 ): Promise<Map<string, { others: number; total: number; rest: boolean }>> {
   const { linear, doneStateName, people } = tasks;
   const counts = new Map<string, { others: number; total: number; rest: boolean }>();
   try {
+    const teamIds = await teamAccess.teamsOf(userId);
+    const issues = listed.filter((issue) => teamIds === null || teamIds.has(issue.team.id));
     const rows = await store.findSharedTasks([...new Set(issues.flatMap((issue) => issue.parentId ?? []))]);
     if (rows.length === 0) return counts;
     const mains = new Set(rows.map((row) => row.issueId));
@@ -211,7 +213,7 @@ export function failure(logger: Logger, error: unknown): ChatOutcome {
 }
 
 export interface TaskCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'officers' | 'nudges' | 'lock'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'teamAccess' | 'nudges' | 'lock'>;
   /** Counts one call of this kind by this person; false over the limit. */
   mayCall: (action: TaskAction, userId: number) => boolean;
   /** Told of a status that was moved here, so that no held undo brings an older one back. */
@@ -233,17 +235,19 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
     return name ? { askedBy: name } : {};
   };
 
-  /** What the page of a part shows of its task for several people; nothing for any other task. */
-  const sharedView = async (userId: number, { id, parentId, description }: LinearIssue, email: string) => {
+  /** What the page of a part shows of its task for several people; nothing for any other task. The other people are shown to a member of its team alone. */
+  const sharedView = async (userId: number, { id, parentId, description, team }: LinearIssue, email: string) => {
     const row = parentId == null ? null : await answer.store.getSharedTask(parentId);
     if (row === null) return {};
-    const [parts, main] = await Promise.all([linear.listParts(row.issueId), linear.getIssue(row.issueId)]);
+    const teamIds = await answer.teamAccess.teamsOf(userId);
+    const inTeam = teamIds === null || teamIds.has(team.id);
+    const [parts, main] = await Promise.all([inTeam ? linear.listParts(row.issueId) : null, linear.getIssue(row.issueId)]);
     // A part carries no text of its own, at most the line on who asked: the text of the task is on the main one, to read.
     const own = (description ?? '').trim();
     const text = own === '' || isRequestLineOnly(own) ? (main?.description ?? '') : '';
     return {
       ...(await askedBy(userId, row.askerId)),
-      people: shownPeople(partHolders(parts, doneStateName, people), doneStateName, { email: email.toLowerCase(), partId: id }),
+      ...(parts === null ? {} : { people: shownPeople(partHolders(parts, doneStateName, people), doneStateName, { email: email.toLowerCase(), partId: id }) }),
       ...(text.trim() === '' ? {} : { sharedText: truncate(text, TASK_TEXT_MAX) }),
     };
   };
@@ -312,7 +316,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           })
           .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.identifier.localeCompare(b.identifier, 'en', { numeric: true }))
           .slice(0, DONE_SHOWN_MAX);
-        const counts = await sharedCounts(answer, email, [...shownOpen, ...finished]);
+        const counts = await sharedCounts(answer, { userId, email }, [...shownOpen, ...finished]);
         const deletes = await deletesTasks(access, userId, rank);
         const rowOf = (issue: LinearIssue, status: TaskStatus) => {
           const shared = counts.get(issue.id);

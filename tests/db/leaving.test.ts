@@ -1259,6 +1259,13 @@ describe('the card of somebody who left, asked for in words', () => {
         const held = (): (string | null)[] => ['issue-1', 'issue-2', 'issue-3'].map((issue) => w.de.issues.find((each) => each.id === issue)!.assigneeId);
         return { w, ...web, id, card, list, hand, held };
       }
+      /** A Linear account for Rustam, a member of every team in Germany. */
+      async function inTeams({ de, h }: World): Promise<void> {
+        de.users.push({ id: 'lu-rustam', name: 'Rustam Weber', email: 'rustam@uzsu.example' });
+        for (const members of Object.values(de.members)) members.push('lu-rustam');
+        const entry = (await h.rawStore.findRegisterPersonByContact({ telegramId: RUSTAM.id })) ?? (await h.rawStore.insertRegisterPerson({ name: 'Rustam', telegramId: RUSTAM.id, source: 'telegram', now: h.now.value }))!;
+        await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { linearId: 'DE_IT:lu-rustam' } });
+      }
       const counted = (card: Card): unknown[] => [card.view!.buttons.map(({ label }) => label), card.view!.facts.find(({ label }) => label === 'Open tasks')?.items];
 
       it('lists them for who pressed, hands each over, says which did not go and takes it on a second try', async () => {
@@ -1284,10 +1291,25 @@ describe('the card of somebody who left, asked for in words', () => {
       ])('lists and hands over %s of an account by an address that %s', async (_what, _whose, writer, expected) => {
         const w = await world();
         await addressed(w.h, NODIR, 'malika@uzsu.example', writer);
+        await inTeams(w);
         const { list, hand, held } = await gone(RUSTAM, 'Nodir', undefined, { w, of: 'malika' });
         const shown = (await list()).tasks.map(({ title }) => title);
         const [, results] = await hand([['issue-1', 'Lena Weber']]);
         expect([shown, results, held()[0]]).toEqual(expected);
+      });
+
+      it.each<[string, string[], unknown[]]>([
+        ['some of their teams', ['team-it'], [['Order the banner'], ['Changed meanwhile', 'Handed to Malika'], 'lu-farida', ['Some are left for the owner']]],
+        ['none of their teams', [], [[], ['Changed meanwhile', 'Changed meanwhile'], 'lu-farida', ['Some are left for the owner']]],
+      ])('lists and hands over only the tasks of the teams of whoever presses, a member of %s, and says that the owner has the rest', async (_which, teams, expected) => {
+        const { w, call, id, card, list, held } = await gone();
+        w.de.issues.push({ ...task(9, 'Order the banner', 'farida'), team: TEAMS.find((team) => team.id === 'team-it')! });
+        for (const [team, members] of Object.entries(w.de.members)) if (!teams.includes(team)) members.splice(members.indexOf('lu-lena'), 1);
+        w.h.now.value = new Date(w.h.now.value.getTime() + 60 * 60 * 1000);
+        const shown = await list();
+        const to = shown.people.find(({ name }) => name === 'Malika Weber')?.key ?? 'nobody';
+        const [, body] = await call(LENA, 'leaving_hand', { id, picks: ['issue-1', 'issue-9'].map((issue) => ({ task: `DE_IT:${issue}`, to })) });
+        expect([shown.tasks.map(({ title }) => title), (body.results as { words: string }[]).map(({ words }) => words), held()[0], counted(await card())[1]]).toEqual(expected);
       });
 
       it('leaves alone a task done meanwhile, and says the same of one of another country or another person', async () => {
@@ -1339,6 +1361,7 @@ describe('the card of somebody who left, asked for in words', () => {
 
       it('writes no further task once the right is lost on the way', async () => {
         const { w, hand, held } = await gone(RUSTAM, 'Malika');
+        await inTeams(w);
         const write = w.de.updateIssue.bind(w.de);
         vi.spyOn(w.de, 'updateIssue').mockImplementationOnce(async (...args) => {
           await write(...args);

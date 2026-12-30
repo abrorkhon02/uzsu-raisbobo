@@ -1,7 +1,8 @@
 import type { Access } from '../access';
 import type { Clock } from '../clock';
 import type { KeyedLock } from '../keyedLock';
-import { LinearError, type LinearIssue } from '../linear/types';
+import type { TeamAccess } from '../linear/teamAccess';
+import { LinearError, type LinearClient, type LinearIssue } from '../linear/types';
 import { emailId } from '../linear/workspaces';
 import { logError, type Logger } from '../logger';
 import { workspaceOf } from '../reminders/departments';
@@ -41,6 +42,8 @@ export interface ChatDeletionDeps {
   clock: Clock;
   logger: Logger;
   taskChanged?: (issueId: string) => Promise<void>;
+  /** What the person sees of Linear, and whether a main task they asked for is still theirs to change. */
+  teamAccess: TeamAccess;
   /** Shared with the app, so that the deletions of one person run one after another wherever they were asked for. */
   lock: KeyedLock;
 }
@@ -82,7 +85,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
   const cards = new Map<string, KeptCard>();
   let kept = 0;
 
-  const service = taskDeletion(deps, {
+  const service = taskDeletion({ ...deps, mayChange: (userId, issueId) => deps.teamAccess.mayChange(userId, userId, { issueId }) }, {
     find: (userId, issueId) => {
       for (const [undo, held] of holds) if (held.userId === userId && held.issueId === issueId) return { undo, held, over: clock().getTime() - held.at > UNDO_MS };
       return null;
@@ -100,10 +103,10 @@ export function chatDeletion(deps: ChatDeletionDeps) {
   const inTurn = <T>(userId: number, run: () => Promise<T>): Promise<T> => lock.run(`delete:${userId}`, run);
 
   /** The person's own tasks, and the main tasks they asked for several people, whose title holds all of these words. */
-  const titled = async (userId: number, email: string, words: string[]): Promise<LinearIssue[]> => {
+  const titled = async (seen: LinearClient, userId: number, email: string, words: string[]): Promise<LinearIssue[]> => {
     const [assigned, unowned] = await Promise.all([
-      linear.listIssues({ assigneeId: emailId(email), words, openOnly: false, limit: SEARCH_LIMIT }),
-      linear.listIssues({ unassigned: true, words, openOnly: false, limit: SEARCH_LIMIT }),
+      seen.listIssues({ assigneeId: emailId(email), words, openOnly: false, limit: SEARCH_LIMIT }),
+      seen.listIssues({ unassigned: true, words, openOnly: false, limit: SEARCH_LIMIT }),
     ]);
     const asked = await Promise.all(unowned.map(async (issue) => ((await store.getSharedTask(issue.id))?.askerId === userId ? [issue] : [])));
     return [...assigned.filter((issue) => isAssignedTo(issue, email)), ...asked.flat()].filter((issue) => !isRemoved(issue) && words.every((word) => issue.title.toLowerCase().includes(word)));
@@ -135,12 +138,13 @@ export function chatDeletion(deps: ChatDeletionDeps) {
     const owner = await taskOwner(deps, userId);
     if (owner === null) return { reason: 'unlinked', refused: DELETE_UNLINKED };
 
+    const { linear: seen } = await deps.teamAccess.linearFor(userId, userId, { fresh: true });
     const found = new Map<string, LinearIssue>();
     /** Named by a key the person did not write themselves. */
     const picked: LinearIssue[] = [];
     for (const ref of tasks) {
       if (KEY.test(ref.trim())) {
-        const issue = await linear.getIssue(ref.trim());
+        const issue = await seen.getIssue(ref.trim());
         if (issue === null) return notFound(ref);
         if ((await service.ownOrRemoved(userId, issue.id)) === null) return { reason: 'not_own', refused: DELETE_NOT_OWN, line: true };
         found.set(issue.id, issue);
@@ -148,7 +152,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
         continue;
       }
       const words = wordsOf(ref);
-      const matches = words.length === 0 ? [] : await titled(userId, owner.assigneeEmail, words);
+      const matches = words.length === 0 ? [] : await titled(seen, userId, owner.assigneeEmail, words);
       const exact = matches.filter((issue) => plain(issue.title) === plain(ref));
       const hits = exact.length > 0 ? exact : matches;
       if (hits.length === 0) return notFound(ref);
@@ -158,7 +162,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
     // A key the model chose must not stand for one of several tasks of the same name, unless the person was asked which.
     if (!answering) {
       for (const issue of picked) {
-        const twins = (await titled(userId, owner.assigneeEmail, wordsOf(issue.title))).filter((twin) => plain(twin.title) === plain(issue.title));
+        const twins = (await titled(seen, userId, owner.assigneeEmail, wordsOf(issue.title))).filter((twin) => plain(twin.title) === plain(issue.title));
         if (twins.some((twin) => !found.has(twin.id))) return whichOne(twins);
       }
     }

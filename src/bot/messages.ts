@@ -22,7 +22,7 @@ import type { DetailsService } from '../details/service';
 import type { People, NamedPerson } from '../people';
 import { placementOptions, type CardUnderChange, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
-import type { OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import { pageLink, raisUrl } from '../pages/answerPages';
 import { drawnFromChats, joinOrigins, onlyFor, staysWith } from '../pages/pageAccess';
 import { quotesOthers } from '../questions/words';
@@ -86,8 +86,8 @@ export interface MessageHandlerOptions {
   store: Store;
   /** Reads the asked issues of a status round reply for the turn context. */
   linear: LinearClient;
-  /** The Linear teams of officers, for scoping the status reply context; absent, an officer's reply carries none. */
-  officers?: OfficerScopes;
+  /** Whose boards somebody sees, for the asked issues a status reply carries. */
+  teamAccess: TeamAccess;
   clock: Clock;
   /** Waits out Telegram's flood control between the guarded attempts of an answer. */
   sleep: Sleep;
@@ -924,11 +924,10 @@ function statusReplyOf(ctx: BotContext, message: Message, options: MessageHandle
   };
 }
 
-/** What a linked officer sees of a status reply: the teams of their Linear scope; a failed or missing scope means nothing. */
-async function officerAudience(turn: Turn, askerId: number): Promise<StatusAudience> {
+/** What an exec or officer sees of a status reply: the asked issues of their own Linear teams; teams that cannot be read mean nothing. */
+async function teamsAudience(turn: Turn, askerId: number, kind: 'exec' | 'officer'): Promise<StatusAudience> {
   try {
-    const scope = (await turn.options.officers?.forTelegram(askerId)) ?? null;
-    return scope === null ? { kind: 'member' } : { kind: 'officer', teamIds: scope.teamIds };
+    return { kind, teamIds: await turn.options.teamAccess.teamsOf(askerId) };
   } catch (error) {
     logError(turn.options.logger, error, 'status_reply_scope_failed');
     return { kind: 'member' };
@@ -1279,7 +1278,7 @@ async function handle(turn: Turn, person: NamedPerson): Promise<void> {
   if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0 && !taggedUnder(turn)) return sender(turn, !deep)(line('emptyMention', options.pick));
   await sayFilesNotRead(turn);
   const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
-  await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
+  await applyStatusReply(turn, () => teamsAudience(turn, turn.asker.id, 'exec'));
   const framed = followUpFrame(turn, question, replyContext);
 
   const answer = await askAssistant(options, {
@@ -1330,7 +1329,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0 && !taggedUnder(turn) && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
   if (!capped && !slotRefused) await sayFilesNotRead(turn);
   const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
-  await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
+  await applyStatusReply(turn, officer ? () => teamsAudience(turn, askerId, 'officer') : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
 
   const answer = await askAssistant(options, {

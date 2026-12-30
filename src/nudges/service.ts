@@ -4,7 +4,7 @@ import type { Access, AccessStatus } from '../access';
 import type { BotContext } from '../bot/context';
 import { addDays, berlinDate, type Clock, type IsoDate } from '../clock';
 import { workspaceCountry } from '../linear/country';
-import type { OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import { workspaceRight } from '../linear/peopleFacts';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
@@ -47,8 +47,8 @@ export interface NudgeDeps {
   users: Pick<LinearUsers, 'read'>;
   people: People;
   access: Access;
-  /** The Linear teams of officers; absent, no officer reminds anybody else. */
-  officers?: OfficerScopes | undefined;
+  /** Whose tasks somebody reaches: nobody is reminded of any other by them. */
+  teamAccess: TeamAccess;
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'sendChatAction' | 'getChat' | 'getChatMember'>;
   posts: Pick<TaskPosts, 'links' | 'appLinks'>;
   clock: Clock;
@@ -108,17 +108,21 @@ export class Nudges {
     return questionRole(this.deps.access, userId, { fresh });
   }
 
-  /** Whether the asker has a say on a task of this workspace and team: officers in own teams, everybody but the owner in the own country. */
+  /** Whether the asker has a say on this task: everybody but the owner in their own Linear teams alone, and there in the own country. */
   private async reaches(askerId: number, asker: QuestionRole, issue: LinearIssue): Promise<boolean> {
-    const { access, people, store, officers } = this.deps;
+    const { access, people, store } = this.deps;
     if (askerId === access.register.owner) return true;
+    if (asker.rank === 'member' || !(await this.inTeam(askerId, issue))) return false;
     if (asker.rank === 'officer') {
       const country = workspaceCountry(workspaceOf(issue.id));
-      const scope = await officers?.forTelegram(askerId, { fresh: true });
-      return scope != null && scope.teamIds.has(issue.team.id) && country !== null && asker.countries.includes(country);
+      return country !== null && asker.countries.includes(country);
     }
-    if (asker.rank === 'member') return false;
     return (await workspaceRight({ access: access.register, people, store }, askerId, workspaceOf(issue.id))).allowed;
+  }
+
+  private async inTeam(askerId: number, issue: LinearIssue): Promise<boolean> {
+    const teamIds = await this.deps.teamAccess.teamsOf(askerId, { fresh: true });
+    return teamIds === null || teamIds.has(issue.team.id);
   }
 
   /** The task and its parts when it is the main task of a task for several people, else the task alone. */
@@ -153,7 +157,7 @@ export class Nudges {
     const own = found.some(({ recipient }) => recipient?.entry.telegramId === askerId);
     const reaches = await this.reaches(askerId, asker, issue);
     // Somebody who has no say on the task learns nothing of it.
-    if (!reaches && !own) return { refused: asker.rank === 'officer' ? nudgeCopy.noTask : nudgeCopy.otherCountry };
+    if (!reaches && !own) return { refused: asker.rank === 'officer' || !(await this.inTeam(askerId, issue)) ? nudgeCopy.noTask : nudgeCopy.otherCountry };
     const { identifier, title, url } = snapshotOf(issue);
     if (!isOpen(issue, doneStateName)) return { refused: nudgeCopy.closed(identifier) };
     const assigned = found.filter(({ task }) => task.assigneeEmail !== null && isOpen(task, doneStateName));

@@ -106,7 +106,7 @@ const isDue = (value: unknown): value is string | null => value === null || (typ
  * elsewhere (`task_state`).
  */
 export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<EditAction, TaskCall>; stateMoved: (userId: number, issueId: string) => void } {
-  const { access, logger, clock } = answer;
+  const { access, logger, clock, teamAccess } = answer;
   const { linear, doneStateName, people } = answer.tasks;
   const columns = new NewTaskColumns(linear, clock, logger);
   const undos = new Map<string, Undo>();
@@ -114,6 +114,12 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   const deleting = <T>(userId: number, run: () => Promise<T>): Promise<T> => answer.lock.run(`delete:${userId}`, run);
 
   const membersOf = (teamId: string): Promise<Member[]> => teamPeople(linear, people, teamId);
+
+  /** Whether the person is in this team now: an own task elsewhere stays with them, and the people there are not shown. */
+  const inTeam = async (userId: number, teamId: string): Promise<boolean> => {
+    const teamIds = await teamAccess.teamsOf(userId, { fresh: true });
+    return teamIds === null || teamIds.has(teamId);
+  };
 
   /** Asked before the log comment: the change is made, so only the person's access is left to hold. */
   const stillAdmitted =
@@ -138,7 +144,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     return id;
   };
 
-  const deletion = taskDeletion(answer, {
+  const deletion = taskDeletion({ ...answer, mayChange: (userId, issueId) => teamAccess.mayChange(userId, userId, { issueId }) }, {
     find: (userId, issueId) => {
       for (const [undo, held] of undos) if (held.kind === 'deleted' && held.userId === userId && held.issueId === issueId) return { undo, held, over: clock().getTime() - held.at > UNDO_MS };
       return null;
@@ -260,7 +266,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     const issue = await linear.getIssue(issueId);
     if (!unchanged(issue)) return REFUSED;
     const admittedNow = stillAdmitted(userId);
-    await linear.updateIssue(issueId, { assigneeId: former }, async () => (await admittedNow()) && unchanged(await linear.getIssue(issueId)));
+    await linear.updateIssue(issueId, { assigneeId: former }, async () => (await admittedNow()) && (await inTeam(userId, teamId)) && unchanged(await linear.getIssue(issueId)));
     await logChange(linear, { kind: 'assign', askerName: owner.entry.name, issueId, identifier: issue.identifier, title: issue.title, assigneeId: former, assigneeName: owner.entry.name }, issue, admittedNow, people);
     await answer.taskChanged?.(issue.parentId ?? issueId);
     return ok();
@@ -387,7 +393,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           }
           const { issue } = found;
           const deletes = await deletesTask(access, userId, rank, issue.id);
-          const [{ states, labels, members }, below] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(issue.id) : undefined]);
+          const [{ states, labels, members: all }, below, open] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(issue.id) : undefined, inTeam(userId, issue.team.id)]);
+          const members = open ? all : [];
           return ok({
             ...below,
             states,
@@ -427,7 +434,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
             stale = kind === 'text' && !held;
             return held;
           };
-          await linear.updateIssue(issue.id, planned.update, stillOwnTask(answer, userId, issue.id, holds));
+          const stillOwn = stillOwnTask(answer, userId, issue.id, holds);
+          await linear.updateIssue(issue.id, planned.update, async () => (kind !== 'assignee' || (await inTeam(userId, issue.team.id))) && (await stillOwn()));
           logger.info({ event: 'task_changed', change: kind, ...planned.counts }, 'task changed');
           await answer.taskChanged?.(issue.parentId ?? issue.id);
           if (kind === 'state' || kind === 'assignee') forget(userId, issue.id, kind);

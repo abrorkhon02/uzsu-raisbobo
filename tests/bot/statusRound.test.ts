@@ -477,6 +477,64 @@ describe('status round access', () => {
     expect(toolNames).toEqual(expect.arrayContaining(['status_round', 'status_round_report']));
   });
 
+  describe('of an executive', () => {
+    const askBek = async (target: Harness, name: string, input: unknown): Promise<string> => {
+      target.model.script(tool(name, input), text('Done.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      return String(lastToolResult(target).content);
+    };
+
+    it('asks about no task of a team that is not theirs, in the words for one that does not exist', async () => {
+      const { target } = await officerHarness();
+
+      const outside = await askBek(target, 'status_round', { issues: ['OPS-12'] });
+      const missing = await askBek(target, 'status_round', { issues: ['OPS-999'] });
+
+      expect(outside).toContain('error');
+      expect(outside.replaceAll('OPS-12', '#')).toBe(missing.replaceAll('OPS-999', '#'));
+      expect(await target.rawStore.listStatusAsksSince(GROUP_ID, new Date(0))).toEqual([]);
+    });
+
+    it.each([
+      ['asks for somebody still in the team', true, 1],
+      ['asks nobody for somebody who left the team after the card', false, 0],
+    ])('the press %s', async (_what, stays, sent) => {
+      const { target, linear } = await officerHarness();
+      linear.members['team-ops']!.push('lu-bek');
+      target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12'] }), text('Confirm the card.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      if (!stays) linear.members['team-ops'] = ['lu-amina', 'lu-olim'];
+
+      await target.press(TG.bek, target.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
+
+      expect(await target.rawStore.listStatusAsksSince(GROUP_ID, new Date(0))).toHaveLength(sent);
+      expect(target.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toHaveLength(sent);
+    });
+
+    it('is reported to them with each ask cut to their teams', async () => {
+      const { target } = await officerHarness();
+      await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12', 'IT-7'] });
+      await seedAsk(target, { messageId: 501, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12'] });
+
+      const report = JSON.parse(await askBek(target, 'status_round_report', {})) as { asks: { issues: string[] }[] };
+
+      expect(report.asks.map((entry) => entry.issues)).toEqual([['IT-7']]);
+    });
+
+    it('carries into a reply only the asked issues of their teams', async () => {
+      const { target } = await officerHarness();
+      await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12', 'IT-7'] });
+      const before = target.model.requests.length;
+      target.model.script(text('Noted.'));
+
+      await target.send(replyToBotInTopic(TG.bek, GROUP_ID, OPS_TOPIC, 500, 'What about these?'));
+
+      const block = statusBlockOf(target, before)!;
+      expect(block).toContain('Asked issues: IT-7.');
+      expect(block).not.toMatch(/OPS-12|Book the hall/);
+    });
+  });
+
   it('offers members no status tool and refuses the call without sending anything', async () => {
     const MEMBERS = -1001000000400;
     const register: AccessRegister = {

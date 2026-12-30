@@ -234,6 +234,47 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
     expect(reminded(h, TG.bek)).toEqual([expect.stringContaining(said)]);
   });
 
+  describe('by an executive who is not in the team of the task', () => {
+    const leave = (): void => {
+      const teamsOf = de.userTeams.bind(de);
+      de.userTeams = async (userId) => {
+        const found = await teamsOf(userId);
+        return found === null || userId !== 'lu-dilnoza' ? found : { ...found, teamIds: [TEAMS.design.id] };
+      };
+    };
+
+    it('is refused in the words for a task that does not exist', async () => {
+      leave();
+
+      const outside = await ask(TG.dilnoza);
+      const missing = await ask(TG.dilnoza, { task: 'DE_OPS:OPS-999' });
+
+      expect(outside).toContain('error');
+      expect(outside.replace(':p1 ', ':# ')).toBe(missing.replace(':OPS-999 ', ':# '));
+      expect(h.tg.cardsIn(TG.dilnoza.id)).toEqual([]);
+    });
+
+    it('is not set by the press on a card made before they left', async () => {
+      await ask(TG.dilnoza);
+      leave();
+
+      await press(TG.dilnoza, cardOf(TG.dilnoza).messageId, '✅ Do it');
+
+      expect(reminded(h, TG.bek)).toEqual([]);
+      expect(await h.store.nudges.listWaiting(TG.dilnoza.id)).toEqual([]);
+    });
+
+    it('is not sent when they left while it waited', async () => {
+      await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+      leave();
+
+      await tickAt('2026-10-29 10:00');
+
+      expect(reminded(h, TG.bek)).toEqual([]);
+      expect(h.tg.textsTo(TG.dilnoza.id).filter((value) => value.includes('was not sent'))).toHaveLength(1);
+    });
+  });
+
   it('shows no address of an assignee who has no name in Linear', async () => {
     de.setIssue({ ...makeIssue({ ...GALA, assigneeId: 'lu-x' }), assigneeName: 'sardor.x@example.org', assigneeEmail: 'sardor.x@example.org' });
 

@@ -455,6 +455,19 @@ describe('a scheduled run', () => {
     expect(await server.h.rawStore.privateReminders(AMINA)).toEqual([]);
   });
 
+  it('reads the Linear teams its owner is in at the run, not those at its making', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9, BEK);
+    server.h.linear.members['team-ops'] = ['lu-amina'];
+    now(server, MONDAY_9);
+    server.h.model.script(tool('list_issues', {}), text('One task.'));
+
+    expect(await tick(server)).toEqual(['sent']);
+
+    const [{ issues }] = heardBack(server) as [{ issues: { identifier: string }[] }];
+    expect(issues.map(({ identifier }) => identifier)).toEqual(['IT-7']);
+  });
+
   it('still runs when it is exactly 6 hours late', async () => {
     const server = await start();
     await scheduled(server, MONDAY_9);

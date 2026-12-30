@@ -454,7 +454,7 @@ describe('one task for several people', () => {
     const create = h.linear.createIssue.bind(h.linear);
     let refuse = true;
     h.linear.createIssue = (input, authorize) => {
-      if (refuse && input.assigneeId === 'lu-part-0') h.linear.failNext = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+      if (refuse && input.assigneeId === 'lu-part-0') h.linear.failOn.createIssue = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
       return create(input, authorize);
     };
 
@@ -554,7 +554,7 @@ describe('one task for several people', () => {
     const create = h.linear.createIssue.bind(h.linear);
     let refuse = true;
     h.linear.createIssue = (input, authorize) => {
-      if (refuse && input.assigneeId === 'lu-part-0') h.linear.failNext = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+      if (refuse && input.assigneeId === 'lu-part-0') h.linear.failOn.createIssue = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
       return create(input, authorize);
     };
     await h.press(TG.amina, card, '✅ Do it');
@@ -578,7 +578,7 @@ describe('one task for several people', () => {
     const create = h.linear.createIssue.bind(h.linear);
     let refuse = true;
     h.linear.createIssue = (input, authorize) => {
-      if (refuse) h.linear.failNext = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+      if (refuse) h.linear.failOn.createIssue = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
       return create(input, authorize);
     };
 
@@ -1434,7 +1434,7 @@ describe('the Telegram card of several new tasks', () => {
   ])('keeps the columns of one task for several people apart on %s', async (_what, teams, states, lines) => {
     const people = ['Nodira', 'Farrux'];
     const linear = new FakeLinear({
-      users: people.map((name, index) => ({ id: `lu-card-${index}`, name, email: `card${index}@uzsu.example` })),
+      users: [...USERS, ...people.map((name, index) => ({ id: `lu-card-${index}`, name, email: `card${index}@uzsu.example` }))],
       states: {
         'team-ops': [{ id: 'ops-backlog', name: 'Backlog', type: 'backlog', position: 0 }, { id: 'ops-todo', name: 'Todo', type: 'unstarted', position: 1 }],
         'team-it': [{ id: 'it-request', name: 'Request', type: 'unstarted', position: 0 }],

@@ -3,6 +3,7 @@ import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { workspaceCountry } from '../linear/country';
+import type { TeamAccess } from '../linear/teamAccess';
 import { CLOSED_STATE_TYPES, LinearError, type LinearClient, type LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
@@ -25,6 +26,8 @@ export const TASK_COUNT_TTL_MS = 60 * 1000;
 
 export interface LeavingTasksDeps {
   linear: LinearClient;
+  /** Whose boards the person who hands over reaches: only tasks of these are listed and given away. */
+  teamAccess: Pick<TeamAccess, 'teamsOf'>;
   accounts: Pick<LeavingLinear, 'addresses' | 'theirs'>;
   rights: LeavingRights;
   positions: PositionStore;
@@ -63,6 +66,12 @@ export interface LeftTask {
   can: string[];
 }
 
+/** What a card says of the open tasks: how many the reader can hand over, and whether some are left for the owner. */
+export interface OpenTasks {
+  count: number;
+  others: boolean;
+}
+
 export interface HandOverList {
   tasks: LeftTask[];
   people: Offered[];
@@ -96,7 +105,7 @@ export const handable = ({ state, stopped }: Pick<Departure, 'state' | 'stopped'
 export class LeavingTasks {
   private readonly runs = new KeyedLock();
   /** By departure and reader. */
-  private readonly counts = new Map<string, { at: number; count: number | undefined }>();
+  private readonly counts = new Map<string, { at: number; count: OpenTasks | undefined }>();
   /** By departure: the tasks a press here has given, or may have given, to somebody, as the key of whom. */
   private readonly given = new Map<string, Map<string, string>>();
 
@@ -124,18 +133,19 @@ export class LeavingTasks {
   }
 
   /**
-   * What the card of this person says of the open tasks: how many, null when Linear did not say, and nothing for somebody
+   * What the card of this person says of the open tasks, null when Linear did not say, and nothing for somebody
    * who may not hand them over. The card is read every few seconds, so both are asked at most once a minute; the list and
    * the hand-over ask the right again each time.
    */
-  async onCard(actor: number, departure: Departure): Promise<number | null | undefined> {
+  async onCard(actor: number, departure: Departure): Promise<OpenTasks | null | undefined> {
     if (!handable(departure)) return undefined;
     const now = this.deps.clock().getTime();
     const key = `${departure.id}:${actor}`;
     const known = this.counts.get(key);
     if (known !== undefined && now - known.at < TASK_COUNT_TTL_MS) return known.count;
     try {
-      const count = (await this.may(actor, departure)) ? (await this.open(actor, departure)).length : undefined;
+      const open = (await this.may(actor, departure)) ? await this.open(actor, departure) : undefined;
+      const count = open === undefined ? undefined : { count: open.issues.length, others: open.others };
       this.counts.set(key, { at: now, count });
       return count;
     } catch (error) {
@@ -161,7 +171,7 @@ export class LeavingTasks {
   /** The open tasks and who the task form offers for each; null for somebody who may not. Fails when Linear does not answer. */
   async list(actor: number, departure: Departure): Promise<HandOverList | null> {
     if (!handable(departure) || !(await this.may(actor, departure))) return null;
-    const issues = await this.open(actor, departure);
+    const { issues } = await this.open(actor, departure);
     this.forget(departure.id);
     const teams = await this.teamsOf(departure, issues);
     const offered = new Map<string, string>();
@@ -183,7 +193,7 @@ export class LeavingTasks {
   async hand(actor: number, departure: Departure, picks: readonly { task: string; to: string }[]): Promise<HandedTask[] | null> {
     return this.runs.run(departure.id, async () => {
       if (!handable(departure) || !(await this.may(actor, departure))) return null;
-      const open = new Map((await this.open(actor, departure)).map((issue) => [issue.id, issue]));
+      const open = new Map((await this.open(actor, departure, { fresh: true })).issues.map((issue) => [issue.id, issue]));
       const left = await this.accountsOf(actor, departure.userId, departure.country);
       const rights = await this.deps.actions.createRights(actor);
       const results: HandedTask[] = [];
@@ -233,16 +243,18 @@ export class LeavingTasks {
     this.given.set(departureId, (this.given.get(departureId) ?? new Map<string, string>()).set(task, to));
   }
 
-  /** The open tasks of every account of theirs in the country, the longest waiting first. */
-  private async open(actor: number, { userId, country }: Pick<Departure, 'userId' | 'country'>): Promise<LinearIssue[]> {
-    const { linear } = this.deps;
+  /** The open tasks of every account of theirs in the country, the longest waiting first: those of the teams of `actor`, and whether there are `others`. */
+  private async open(actor: number, { userId, country }: Pick<Departure, 'userId' | 'country'>, options: { fresh?: boolean } = {}): Promise<{ issues: LinearIssue[]; others: boolean }> {
+    const { linear, teamAccess } = this.deps;
+    const teamIds = await teamAccess.teamsOf(actor, options);
     const found = new Map<string, LinearIssue>();
     for (const account of await this.accountsOf(actor, userId, country)) {
       for (const issue of await linear.listIssues({ assigneeId: account.id, openOnly: true, limit: PERSON_ISSUE_LIMIT })) {
         if (!isRemoved(issue) && isWith(account, issue)) found.set(issue.id, issue);
       }
     }
-    return orderTasks([...found.values()]);
+    const issues = [...found.values()].filter((issue) => teamIds === null || teamIds.has(issue.team.id));
+    return { issues: orderTasks(issues), others: issues.length < found.size };
   }
 
   /** The people of each of these teams, without the one who left. */

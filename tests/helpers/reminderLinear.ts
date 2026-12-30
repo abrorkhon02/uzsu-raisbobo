@@ -190,7 +190,7 @@ export class FakeLinear implements LinearClient {
     this.enter('listAssignedOpenIssues', [query.assigneeId]);
     const asked = (i: LinearIssue): boolean => (query.unassigned === true ? i.assigneeId === null : query.assigneeId === undefined || i.assigneeId === query.assigneeId);
     const holds = (i: LinearIssue): boolean => (query.words ?? []).every((word) => `${i.title} ${i.description ?? ''}`.toLowerCase().includes(word.toLowerCase()));
-    return Promise.resolve([...this.issues.values()].filter((i) => asked(i) && holds(i)).map((i) => ({ ...i })));
+    return Promise.resolve([...this.issues.values()].filter((i) => (query.teamId === undefined || i.team.id === query.teamId) && asked(i) && holds(i)).map((i) => ({ ...i })));
   }
 
   listTeams(): Promise<LinearTeam[]> {

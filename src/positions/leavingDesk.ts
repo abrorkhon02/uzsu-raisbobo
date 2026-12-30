@@ -212,8 +212,8 @@ export class LeavingDesk {
 
   /** The card with how many tasks wait for a new person, for whoever may hand them over. */
   private async withTasks(departure: Departure, shown: LeavingShown, actor: number): Promise<LeavingShown> {
-    const count = await this.deps.tasks.onCard(actor, departure);
-    return count === undefined ? shown : withOpenTasks(shown, count);
+    const open = await this.deps.tasks.onCard(actor, departure);
+    return open === undefined ? shown : withOpenTasks(shown, open);
   }
 
   /** Draws every card of a departure again. Never rejects. */

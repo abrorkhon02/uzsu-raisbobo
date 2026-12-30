@@ -633,6 +633,30 @@ describe('the changes of one task', () => {
     ]);
   });
 
+  it('of an own task in a team that is not theirs leave out its people and a new assignee, and nothing else', async () => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null)]);
+    de.members['team-ops'] = ['bek', 'lola'];
+    const server = await start({ linearClient, register: LED });
+
+    expect(await choices(server, { id: 'DE:issue-1' })).toMatchObject([200, { state: 'ok', members: [], present: { stateId: 'DE:ops-todo' } }]);
+    expect(await change(server, 'DE:issue-1', { assignee: 'DE:bek' })).toEqual(REFUSED);
+    expect(await change(server, 'DE:issue-1', { priority: 2 })).toEqual(DONE);
+    expect(writes(de)).toEqual([{ priority: 2 }]);
+  });
+
+  it('give nothing to anybody once the team is lost right before the write', async () => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    const write = de.updateIssue.bind(de);
+    de.updateIssue = (...args) => {
+      de.members['team-ops'] = ['bek', 'lola'];
+      return write(...args);
+    };
+
+    expect(await change(server, 'DE:issue-1', { assignee: 'DE:bek' })).toEqual(REFUSED);
+    expect(de.issues[0]!.assigneeId).toBe('amina');
+  });
+
   it('write one value a call and leave the log comment only for a new deadline or assignee', async () => {
     const { linearClient, de } = edited([task(1, 'Paint the door', amina, null)]);
     const server = await start({ linearClient });
@@ -795,6 +819,25 @@ describe('taking a change back', () => {
     now.value = new Date(began + 60_001);
     expect(await takeBack(server, second)).toEqual(REFUSED);
     expect(de.issues[1]!.assigneeId).toBe('bek');
+  });
+
+  it('leaves a task with the person it was given to once its team is not theirs, be it at the press or right before the write', async () => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null), task(2, 'Print', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    const inTeam = [...de.members['team-ops']!];
+    const undos = [undoOf(await change(server, 'DE:issue-1', { assignee: 'DE:bek' })), undoOf(await change(server, 'DE:issue-2', { assignee: 'DE:bek' }))];
+    const leave = (): void => void (de.members['team-ops'] = ['bek', 'lola']);
+
+    leave();
+    expect(await takeBack(server, undos[0])).toEqual(REFUSED);
+    de.members['team-ops'] = inTeam;
+    const write = de.updateIssue.bind(de);
+    de.updateIssue = (...args) => {
+      leave();
+      return write(...args);
+    };
+    expect(await takeBack(server, undos[1])).toEqual(REFUSED);
+    expect(de.issues.map(({ assigneeId }) => assigneeId)).toEqual(['bek', 'bek']);
   });
 
   it('gives a canceled task the state it had, and offers that for no other move', async () => {
@@ -1039,6 +1082,16 @@ describe('a new task from the page', () => {
     return { server, de };
   }
   const itTask = (n: number) => ({ id: `77777777-7777-4777-8777-${String(n).padStart(12, '0')}`, team: 'DE:team-it', title: `Task ${n}` });
+
+  it('goes into an executive’s own teams only, and into every team for the owner', async () => {
+    const { linearClient, de } = edited([], { members: { 'team-ops': ['amina'], 'team-it': ['bek'] } });
+    const server = await start({ linearClient });
+
+    expect(await createTeams(server, BEK)).toEqual([200, { state: 'ok', teams: [TEAM_CHOICES[1]] }]);
+    expect([await choices(server, { team: 'DE:team-ops' }, BEK), await create(server, { ...wanted, assignee: null }, BEK)]).toEqual([REFUSED, REFUSED]);
+    expect(await createTeams(server)).toEqual([200, { state: 'ok', teams: TEAM_CHOICES }]);
+    expect(de.mutations).toEqual([]);
+  });
 
   it('goes into an officer’s own teams only, for their members', async () => {
     const { server, de } = await officer();
@@ -1623,6 +1676,31 @@ describe('a task for several people on the page', () => {
     expect([written.text, 'sharedText' in written]).toEqual(['Bring your own tape.\n\nRequested by Amina through RaisBobo.', false]);
   });
 
+  it('shows a part in a team that is not its person’s with the text of the task, and neither the other people nor how many are done', async () => {
+    const { server, de } = await several(LED.leaders, { text: 'Chairs and sound.', lolaState: 3 });
+    de.members['team-ops'] = ['amina', 'lola'];
+
+    const [, { task: shown }] = (await taskOf(server, 'DE_OPS:issue-2', BEK)) as [number, { task: object }];
+    const [, { groups }] = (await tasks(server, BEK)) as [number, { groups: { tasks: object[] }[] }];
+
+    expect(shown).toMatchObject({ title: 'Hall', askedBy: 'Amina', sharedText: 'Chairs and sound.' });
+    expect(shown).not.toHaveProperty('people');
+    expect(groups.flatMap((group) => group.tasks)).toMatchObject([{ id: 'DE_OPS:issue-2' }]);
+    expect(groups[0]!.tasks[0]).not.toHaveProperty('shared');
+  });
+
+  it('gives an asker who is a leader the main task to read, to open by its link and to delete or bring back only while its team is theirs', async () => {
+    const { server, de } = await several();
+    const undo = undoOf(await remove(server, MAIN, 2));
+    de.members['team-ops'] = ['bek', 'lola'];
+    const written = de.mutations.length;
+
+    expect(await takeBack(server, undo)).toEqual(REFUSED);
+    for (const issue of de.issues) Object.assign(issue, { trashed: false, archivedAt: null });
+    expect([await taskOf(server, MAIN), outcome(await call(server, 'link_target', { url: urlOf(1) })), await choices(server, { id: MAIN }), await remove(server, MAIN, 2)]).toEqual([REFUSED, REFUSED, REFUSED, REFUSED]);
+    expect(de.mutations.length).toBe(written);
+  });
+
   it('gives an asker who is an officer the main task only while its team is theirs', async () => {
     const nobody = { assigneeId: null, assigneeName: null, assigneeEmail: null };
     const { de, linearClient } = edited([task(1, 'Hall', amina, null, IT, 1, nobody)], { members: { 'team-it': ['lola'] } });
@@ -1737,6 +1815,53 @@ describe('deleting a task by writing to Rais', () => {
     const third = await deleteOne('OPS-1');
     await server.h.advance(61_000);
     expect([shownNow(server, third).text, labels(shownNow(server, third))]).toEqual(['Deleted: Order the banners OPS-1', []]);
+  });
+
+  describe('of the main task somebody asked for several people', () => {
+    const asked = async (): Promise<{ server: Started; de: FakeLinear; card: ShownMessage }> => {
+      const { server, de } = await several();
+      await askToDelete(server, ['Hall'], 'delete the task Hall');
+      return { server, de, card: cardsOf(server)[0]! };
+    };
+    const leave = (de: FakeLinear): void => {
+      de.members['team-ops'] = ['bek', 'lola'];
+    };
+
+    it('deletes it with its parts for an asker still in its team, and not for one who left it before the press', async () => {
+      const stays = await asked();
+      await stays.server.h.press(TG.amina, stays.card, 'Delete');
+      expect(trashedIn(stays.de)).toContain('issue-1');
+
+      const left = await asked();
+      leave(left.de);
+      await left.server.h.press(TG.amina, left.card, 'Delete');
+      expect([left.de.mutations, trashedIn(left.de)]).toEqual([[], []]);
+    });
+
+    it('is not brought back by the Undo of an asker who left its team meanwhile', async () => {
+      const { server, de, card } = await asked();
+      await server.h.press(TG.amina, card, 'Delete');
+      const before = trashedIn(de);
+      const written = de.mutations.length;
+      leave(de);
+
+      await server.h.press(TG.amina, shownNow(server, card), 'Undo');
+
+      expect(before).toContain('issue-1');
+      expect([trashedIn(de), de.mutations.length]).toEqual([before, written]);
+    });
+
+    it.each(['Hall', 'T-1'])('is answered as a task that does not exist once its team is not theirs, asked for as %s', async (ref) => {
+      const { server, de } = await several();
+      leave(de);
+      const answered = async (name: string): Promise<string> => {
+        await askToDelete(server, [name], `delete the task ${name}`);
+        return toldModel(server).replaceAll(name, '#');
+      };
+
+      expect(await answered(ref)).toBe(await answered(ref === 'Hall' ? 'Nowhere' : 'T-999'));
+      expect(cardsOf(server)).toEqual([]);
+    });
   });
 
   it('gives no card in a group, or to somebody without the right, and says so in one line', async () => {

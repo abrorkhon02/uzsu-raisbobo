@@ -602,7 +602,7 @@ export class FakeLinear implements LinearClient {
     if (earlier && this.deletedIssues.has(earlier.identifier)) throw new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
     if (earlier) return { ...earlier, found: this.foundAfter() };
     this.mutations.push({ method: 'createIssue', args: [input] });
-    this.check();
+    this.check('createIssue');
     await this.gate;
     const team = this.teams.find((t) => t.id === input.teamId)!;
     this.nextNumber += 1;

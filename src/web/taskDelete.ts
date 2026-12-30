@@ -47,9 +47,10 @@ interface Holds {
  * Deletes an own task into Linear's trash and takes it back. A line in Linear and an audit row stand before the delete,
  * so that no deletion is without its name and none is missing from the count of the day after a restart. The caller runs
  * the calls of one person one after another. The main task of a task for several people goes with its parts; it is
- * nobody's, so whoever asked for it deletes it, with the same right as an own task.
+ * nobody's, so whoever asked for it deletes it, with the same right as an own task, while `mayChange` says that its team
+ * is still open to them.
  */
-export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'store' | 'tasks' | 'clock' | 'logger' | 'taskChanged'>, holds: Holds) {
+export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'store' | 'tasks' | 'clock' | 'logger' | 'taskChanged'> & { mayChange: (userId: number, issueId: string) => Promise<boolean> }, holds: Holds) {
   const { access, store, clock, logger } = answer;
   const { linear, people } = answer.tasks;
 
@@ -69,9 +70,13 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     if (owner === null) return null;
     const issue = await linear.getIssueOrRemoved(id);
     if (issue === null) return null;
-    const theirs = isAssignedTo(issue, owner.assigneeEmail) || (issue.assigneeId === null && (await store.getSharedTask(issue.id))?.askerId === userId);
+    const askedFor = async (): Promise<boolean> => issue.assigneeId === null && (await store.getSharedTask(issue.id))?.askerId === userId && (await answer.mayChange(userId, issue.id));
+    const theirs = isAssignedTo(issue, owner.assigneeEmail) || (await askedFor());
     return theirs ? { issue, name: owner.entry.name } : null;
   };
+
+  /** Whether what goes with this task may be written now: the task is still theirs, and so is the right. */
+  const stillMayDelete = async (userId: number, issueId: string, partId = issueId): Promise<boolean> => (await ownOrRemoved(userId, issueId)) !== null && (await mayDeleteNow(userId, partId));
 
   /** The parts of the main task of a task for several people, those in the trash included; none for any other task. */
   const partsOf = async (issueId: string): Promise<LinearIssue[]> => ((await isShared(issueId)) ? linear.listParts(issueId) : []);
@@ -97,13 +102,13 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
   /** Moves to the trash what Linear did not take there with the main task. */
   const deleteParts = async (userId: number, issueId: string): Promise<{ tried: number; failed: string[] }> => {
     const left = (await partsOf(issueId)).filter((part) => part.trashed !== true);
-    return { tried: left.length, failed: await eachPart(left, (id) => linear.deleteIssue(id, () => mayDeleteNow(userId, issueId))) };
+    return { tried: left.length, failed: await eachPart(left, (id) => linear.deleteIssue(id, () => stillMayDelete(userId, issueId))) };
   };
 
   /** Brings back what did not come back with the main task; a part that was in the trash before the delete stays there. */
   const restoreParts = async (userId: number, issueId: string, before: readonly string[]): Promise<string[]> => {
     const left = (await partsOf(issueId)).filter((part) => part.trashed === true && !before.includes(part.id));
-    return eachPart(left, (id) => linear.restoreIssue(id, () => mayDeleteNow(userId, issueId)));
+    return eachPart(left, (id) => linear.restoreIssue(id, () => stillMayDelete(userId, issueId)));
   };
 
   /** The answer of a delete, naming the parts that did not go. */
@@ -238,10 +243,10 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
   };
 
   /** Puts back in the trash what was there before the deletion. The task is back already, so a failure is only logged. */
-  const trashAgain = async (userId: number, ids: readonly string[]): Promise<void> => {
+  const trashAgain = async (userId: number, issueId: string, ids: readonly string[]): Promise<void> => {
     for (const id of ids) {
       try {
-        await linear.deleteIssue(id, () => mayDeleteNow(userId, id));
+        await linear.deleteIssue(id, () => stillMayDelete(userId, issueId, id));
       } catch (error) {
         logError(logger, error, 'task_trash_again_failed');
       }
@@ -255,7 +260,7 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     if (found === null || !(await mayDeleteNow(userId, issueId))) return REFUSED;
     if (found.issue.trashed === true) {
       try {
-        await linear.restoreIssue(issueId, async () => (await ownOrRemoved(userId, issueId)) !== null && (await mayDeleteNow(userId, issueId)));
+        await linear.restoreIssue(issueId, () => stillMayDelete(userId, issueId));
       } catch (error) {
         if (!(error instanceof LinearError) || !error.mayHaveWritten) throw error;
         const after = await readAgain(issueId);
@@ -268,7 +273,7 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     // A task somebody brought back in Linear stays as they left it.
     if (deleted.restoring === true) {
       const failed = await restoreParts(userId, issueId, deleted.trashed);
-      await trashAgain(userId, deleted.trashed);
+      await trashAgain(userId, issueId, deleted.trashed);
       if (deleted.lined !== true) await addLine(issueId, `Restored by ${found.name} through Rais`);
       deleted.lined = true;
       if (failed.length > 0) {

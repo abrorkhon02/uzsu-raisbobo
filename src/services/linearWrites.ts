@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { LookupLog } from '../access';
 import type { Clock } from '../clock';
 import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
+import type { ChangeTarget, TeamAccess } from '../linear/teamAccess';
 import { LinearError, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
-import type { ActionPayload, BatchPayload, BatchStep, ExecutionResult, FoundNote, LinearNote } from '../tools/actions';
+import { stepPayload, type ActionPayload, type BatchPayload, type BatchStep, type ExecutionResult, type FoundNote, type LinearNote } from '../tools/actions';
 import { isPeopleAction } from '../tools/peopleSchemas';
 
 // The one owner of two rules about a confirmed Linear change: whether it may be
@@ -15,7 +16,7 @@ import { isPeopleAction } from '../tools/peopleSchemas';
 /** Who may run a card: an exec, an officer for a Linear change only, or a member for the cards open to members. */
 export type AskerRole = 'exec' | 'officer' | 'member';
 
-/** An officer's Linear change refused before it is written, with the reason its card shows. */
+/** A Linear change refused before it is written, with the reason its card shows. */
 export class LinearRejection extends Error {
   constructor(readonly note: LinearNote) {
     super(`linear card rejected: ${note}`);
@@ -28,6 +29,7 @@ export type WriteRow = Pick<PendingAction, 'id' | 'telegramUserId' | 'chatId'>;
 /** What the checks before a write read. */
 export interface WriteGateDeps {
   officers?: OfficerScopes | undefined;
+  teamAccess: TeamAccess;
   linear: LinearClient;
   store: Store;
   clock: Clock;
@@ -42,53 +44,125 @@ export interface WriteGateDeps {
  * Whether this change of this card may be written now. The Linear client asks it as the last step before every send of
  * a mutation, each retry included, and a run asks it before a change starts. All of it is read fresh each time:
  *
- * - an officer is still linked, under the daily cap and a member of the change's current team, and a new assignee is in
- *   that team; otherwise it throws LinearRejection with the reason, also when a check cannot be made;
+ * - the change's current team is one of the asker's, or the task is assigned to them (`TeamAccess`), and an officer is
+ *   still linked and under the daily cap, and gives a task only to a member of its team; otherwise it throws
+ *   LinearRejection with the reason, also when a check cannot be made;
  * - an invite, a grant or another change of somebody's access is written only for an exec, from a private chat;
- * - the asker still holds the role the run started with. This is read last and wins over an officer's refusal: false,
+ * - the asker still holds the role the run started with. This is read last and wins over such a refusal: false,
  *   which the client turns into ACCESS_LAPSED.
  */
 export function writeGate(deps: WriteGateDeps, row: WriteRow, change: ActionPayload, runRole: AskerRole): Authorize {
+  let allowedBefore = false;
   return async () => {
     if ((change.kind === 'linear_invite' || isPeopleAction(change)) && (runRole !== 'exec' || row.chatId <= 0)) return false;
-    const refusal = runRole === 'officer' ? await officerRefusal(deps, row, change) : null;
+    const refusal = await changeRefusal(deps, row, change, runRole, allowedBefore);
     if ((await deps.role()) !== runRole) return false;
     if (refusal !== null) {
-      deps.logger.info({ event: 'officer_action_refused', kind: change.kind, note: refusal }, 'officer action refused');
+      deps.logger.info({ event: 'linear_change_refused', kind: change.kind, role: runRole, note: refusal }, 'linear change refused');
       throw new LinearRejection(refusal);
     }
+    allowedBefore = true;
     return true;
   };
 }
 
-/** Why an officer's change may not be written now, read past every cache; null when it may. A check that fails refuses. */
-async function officerRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionPayload): Promise<LinearNote | null> {
-  const { officers, linear, store, clock, logger } = deps;
+/** The tasks and teams a card is about; none for one that touches no task. Every kind by name, so that a new one is decided here before it compiles. */
+function targetsOf(change: ActionPayload): readonly ChangeTarget[] {
+  switch (change.kind) {
+    case 'create_issue':
+      return [{ teamId: change.teamId, parentId: change.parentId }];
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'add_comment':
+    case 'remind_task':
+      return [{ issueId: change.issueId }];
+    case 'delete_tasks':
+      return change.tasks.map(({ issueId }) => ({ issueId }));
+    case 'linear_batch':
+      return change.steps.flatMap((step) => targetsOf(stepPayload(change.askerName, step)));
+    // Its tasks are known by their keys alone; the press reads them again as the asker sees Linear then.
+    case 'status_round':
+    case 'linear_invite':
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+    case 'save_fact':
+    case 'forget_message':
+    case 'update_person':
+    case 'notion_create_page':
+    case 'notion_append':
+    case 'notion_remove_text':
+    case 'notion_change_text':
+    case 'notion_update_property':
+    case 'create_poll':
+    case 'close_poll':
+    case 'pin_message':
+    case 'unpin_message':
+    case 'chat_reminder':
+    case 'save_routine':
+    case 'ask_people':
+    case 'withdraw_question':
+    case 'person_left':
+    case 'invite_person':
+    case 'change_invite':
+    case 'send_idea':
+    case 'meeting_create':
+    case 'meeting_update':
+    case 'meeting_cancel':
+      return [];
+  }
+}
+
+/** Whether every task and team this card is about is still open to whoever asked for it, so that what it says may be shown to them again. A task Linear does not hold shuts nothing. */
+export async function cardInTeams({ linear, teamAccess }: Pick<WriteGateDeps, 'linear' | 'teamAccess'>, row: Pick<WriteRow, 'telegramUserId' | 'chatId'>, change: ActionPayload, options: { fresh?: boolean } = {}): Promise<boolean> {
+  const targets = targetsOf(change);
+  if (targets.length === 0) return true;
+  const teamIds = await teamAccess.teamsOf(row.telegramUserId, options);
+  if (teamIds === null) return true;
+  if (targets.some((target) => 'teamId' in target && !teamIds.has(target.teamId))) return false;
+  const ids = [...new Set(targets.flatMap((target) => ('teamId' in target ? (target.parentId ?? []) : target.issueId)))];
+  const issues = ids.length === 0 ? [] : await linear.listIssuesOrRemoved(ids);
+  return (await Promise.all(issues.map((issue) => teamAccess.maySee(row.telegramUserId, row.chatId, issue)))).every((open) => open);
+}
+
+/** Why a change may not be written now, read past every cache; null when it may. A check that fails refuses. */
+async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionPayload, role: AskerRole, allowedBefore: boolean): Promise<LinearNote | null> {
+  const { officers, teamAccess, store, clock, logger } = deps;
+  const targets = targetsOf(change);
   try {
-    if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(change.kind)) return 'team';
-    const scope = await officers.forTelegram(row.telegramUserId, { fresh: true });
-    if (scope === null) return 'unlinked';
-    if ((await officerChangesToday(store, clock, row.telegramUserId, { excludeId: row.id, countRunning: false })) >= OFFICER_DAILY_CHANGES) return 'limit';
-    let teamId: string;
-    let assigneeId: string | null | undefined;
-    if (change.kind === 'create_issue') {
-      teamId = change.teamId;
-      assigneeId = change.assigneeId;
-    } else if ('issueId' in change) {
-      const issue = await linear.getIssue(change.issueId);
-      if (issue === null) return 'team';
-      teamId = issue.team.id;
-      assigneeId = change.kind === 'assign' || change.kind === 'update_issue' ? change.assigneeId : undefined;
-    } else {
-      return 'team';
+    if (role === 'officer') {
+      if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(change.kind) || targets.length === 0) return 'team';
+      if ((await officers.forTelegram(row.telegramUserId, { fresh: true })) === null) return 'unlinked';
+      if ((await officerChangesToday(store, clock, row.telegramUserId, { excludeId: row.id, countRunning: false })) >= OFFICER_DAILY_CHANGES) return 'limit';
     }
-    if (!scope.teamIds.has(teamId)) return 'team';
-    if (typeof assigneeId === 'string' && !(await linear.teamMembers(teamId)).some((member) => member.id === assigneeId)) return 'assignee';
-    return null;
+    for (const target of targets) {
+      if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target)) continue;
+      return allowedBefore && (await isGivenAway(deps.linear, change)) ? null : 'team';
+    }
+    return role === 'officer' ? await assigneeRefusal(deps, change) : null;
   } catch (error) {
-    logError(logger, error, 'officer_check_failed');
+    logError(logger, error, 'linear_check_failed');
     return 'unchecked';
   }
+}
+
+/** Whether this change has given its task to whom it names: what is left of it then is its line in Linear, though the task may be the asker's no longer. */
+async function isGivenAway(linear: LinearClient, change: ActionPayload): Promise<boolean> {
+  if ((change.kind !== 'assign' && change.kind !== 'update_issue') || change.assigneeId === undefined) return false;
+  const issue = await linear.getIssue(change.issueId);
+  return issue !== null && (issue.assigneeId ?? null) === change.assigneeId;
+}
+
+/** An officer gives a task only to a member of its team. */
+async function assigneeRefusal({ linear }: WriteGateDeps, change: ActionPayload): Promise<LinearNote | null> {
+  const assigneeId = change.kind === 'create_issue' || change.kind === 'assign' || change.kind === 'update_issue' ? change.assigneeId : undefined;
+  if (typeof assigneeId !== 'string') return null;
+  const teamId = change.kind === 'create_issue' ? change.teamId : 'issueId' in change ? (await linear.getIssue(change.issueId))?.team.id : undefined;
+  if (teamId === undefined) return 'team';
+  return (await linear.teamMembers(teamId)).some((member) => member.id === assigneeId) ? null : 'assignee';
 }
 
 /** How long a new issue or comment whose outcome is open keeps its id for the same request made again. */

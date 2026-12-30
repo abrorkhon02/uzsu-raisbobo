@@ -3,6 +3,7 @@ import { workspaceShown } from '../tools/peopleCards';
 import { escapeHtml, singleLine } from '../text';
 import { againOf, BACK_FOR_MS, type Again, type Departure, type LinearInvitePlace, type LinearPlace, type StepRow } from './departures';
 import type { GroupsLeft } from './leaving';
+import type { OpenTasks } from './leavingTasks';
 import { COUNTRY_NAMES, firstName, placeWords } from './words';
 import type { PositionCountry, TitledPlace } from './types';
 
@@ -121,11 +122,14 @@ export interface LeavingShown {
 export const handLabel = (count: number | null): string => (count === null ? 'Hand over tasks' : `Hand over ${count > 50 ? '50+' : count} ${count === 1 ? 'task' : 'tasks'}`);
 
 /** The card with the tasks as they are now, in place of those counted when the account was suspended. */
-export function withOpenTasks(shown: LeavingShown, count: number | null): LeavingShown {
+export function withOpenTasks(shown: LeavingShown, open: OpenTasks | null): LeavingShown {
+  const count = open === null ? null : open.count;
+  const others = open?.others === true;
   const counted = shown.facts.some(({ label }) => label === 'Open tasks');
   // Nothing was said of tasks, and there is nothing to say.
-  if (count === null || (count === 0 && !counted)) return { ...shown, tasks: count };
-  const row = fact('Open tasks', tasksWords(count, shown.name));
+  if (count === null || (count === 0 && !others && !counted)) return { ...shown, tasks: count };
+  const left = 'Some are left for the owner';
+  const row = fact('Open tasks', ...(count === 0 && others ? [left] : [tasksWords(count, shown.name), ...(others ? [left] : [])]));
   const at = shown.facts.findIndex(({ label }) => label === (counted ? 'Open tasks' : 'By hand'));
   return { ...shown, tasks: count, facts: at < 0 ? [...shown.facts, row] : shown.facts.toSpliced(at, counted ? 1 : 0, row) };
 }

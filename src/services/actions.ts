@@ -9,6 +9,7 @@ import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy,
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, refusedByLinear, type Authorize, type LinearClient, type LinearIssue } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import type { KnowledgeIndex } from '../knowledge/index';
 import type { Nudges } from '../nudges/service';
 import { takeBackKeyboard, when } from '../nudges/words';
@@ -37,7 +38,7 @@ import { blocksToText } from '../notion/blocks';
 import { changedRichText, MAX_EDIT_BLOCKS, stillThere, unchanged, withBlockText, withoutBlocks, type TextLine } from '../notion/lines';
 import { containsEmail, propertyBody, textToBlocks, unshownChange } from '../notion/write';
 import { MEMORY_MS, messageOrigins, type ChatMemory } from '../memory/chatMemory';
-import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup, originsJudge, type BoundTo, type OriginsJudge, type PageVerdict } from '../pages/pageAccess';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { safeUrl } from '../reminders/html';
@@ -115,7 +116,7 @@ import { judgeCard } from './confirmCards';
 import { chatDeletion, type ChatDeletion, type ChatDeletionDeps, type DeleteAsked, type DeleteDraft, type DeletedCard } from './taskDeleteCard';
 import type { ReplyMeans } from '../tools/definitions';
 import { correctedCards, takesReplied, type MeantCard, type NextCard, type PostedCard } from './corrections';
-import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { cardInTeams, failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { batchTitles, dropCancelled, notIncludedNote, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 import { isRemoved } from '../reminders/issues';
 import type { People } from '../people';
@@ -242,11 +243,11 @@ const conversationKey = (telegramUserId: number, placement: Placement, conversat
 /** The card the message itself points at, by changing it or replying to it; words alone only name one. */
 const pointedAt = (meant: MeantCard | undefined): string | null => (meant === undefined || meant.by === 'words' ? null : meant.cardId);
 
-/** A waiting card a new one takes the place of. Not `open`, it is ended all the same: nothing it is bound to is joined, and nothing it says is told. */
+/** A waiting card a new one takes the place of. One that is shut is ended all the same: nothing it is bound to is joined, and nothing it says is told. */
 interface TakenCard {
   card: PostedCard;
-  /** Whether the chats it was drawn from are proven open to its asker now. */
-  open: boolean;
+  /** What is told instead of its words; null while it is open to its asker (`shutLine`). */
+  shut: string | null;
 }
 
 /** What a listed card says of the one that took its place. */
@@ -635,6 +636,8 @@ export interface ActionServiceOptions {
   linkTargets?: TelegramTargets;
   /** The Linear teams of officers; absent, no officer card is proposed or run. */
   officers?: OfficerScopes;
+  /** Whose boards and tasks somebody may change, asked right before every Linear write. */
+  teamAccess: TeamAccess;
   /** The Telegram ids of config/people.json: their reminder state stays under that file's e-mail. */
   stateKeptFor?: readonly number[];
   /** Google Calendar meetings; absent while the calendar is off, and then no meeting card is proposed or run. */
@@ -691,6 +694,10 @@ export type CreatedByPerson = 'done' | 'refused' | 'day_limit' | 'unchecked' | {
  */
 /** Longest a card check waits for its source message's queued writes. */
 const SOURCE_WAIT_MS = 5000;
+/** How long an open chat goes by the last answer whether a waiting card is still within the teams of its asker. */
+const CARD_TEAMS_TTL_MS = 60 * 1000;
+/** Stands for the words of a card about a team that is not open to its asker any more. */
+const CLOSED_CARD_LINE = 'A card that cannot be shown to this person now';
 
 export class ActionService {
   private readonly newId: () => string;
@@ -712,6 +719,8 @@ export class ActionService {
    * message has no row in the history (an officer's card in an exec group, a result sent anew as its card could not be edited).
    */
   private readonly drawnFrom = new Map<string, { origins: ListedCard['origins']; postedAt: Date }>();
+  /** By card: whether its tasks were open to its asker, and when that was asked. */
+  private readonly inTeams = new Map<string, { at: number; verdict: PageVerdict }>();
   private readonly saveFact: FactSink;
   private readonly pages: BatchPages;
 
@@ -745,7 +754,7 @@ export class ActionService {
     const role = await this.role(telegramUserId, telegramUserId, 'create_issue', true);
     if (role === 'exec') {
       const person = await this.options.access.execIn(telegramUserId, telegramUserId);
-      return person === null ? null : { askerName: person.name, teamIds: null };
+      return person === null ? null : { askerName: person.name, teamIds: await this.options.teamAccess.teamsOf(telegramUserId, { fresh: true }) };
     }
     if (role !== 'officer') return null;
     const scope = await this.options.officers?.forTelegram(telegramUserId, { fresh: true });
@@ -895,7 +904,7 @@ export class ActionService {
         return false;
       }
     }
-    const origins = boundWith(own, corrected.flatMap(({ card, open }) => (open ? [card] : [])));
+    const origins = boundWith(own, corrected.flatMap(({ card, shut }) => (shut === null ? [card] : [])));
     await store.createPending({
       id,
       telegramUserId,
@@ -988,7 +997,7 @@ export class ActionService {
   /**
    * A card the asker was sent in this conversation, as its title and fields, with what became of it: with `messageId`
    * their card in that message, however long ago it ended, else the newest one, when it waits, runs or ended less than
-   * CARD_MEANT_BY_WORDS_MS ago; null without one. The words of a card drawn from chats not proven open to the asker now
+   * CARD_MEANT_BY_WORDS_MS ago; null without one. The words of a card drawn from chats, or about teams, not proven open to the asker now
    * are a neutral line; whoever is told the words of an open one is told its `origins`, to which what is made of them is bound.
    */
   async sentCard(telegramUserId: number, placement: Placement, conversationId: ConversationId, messageId?: number): Promise<SentCard | null> {
@@ -1006,8 +1015,8 @@ export class ActionService {
     const state = row.state === 'pending' && row.expiresAt <= now ? 'expired' : row.state;
     const endedAt = state === 'pending' || state === 'running' ? null : state === 'expired' ? row.expiresAt : (row.resolvedAt ?? row.expiresAt);
     if (messageId === undefined && endedAt !== null && now.getTime() - endedAt.getTime() >= CARD_MEANT_BY_WORDS_MS) return null;
-    const open = origins !== undefined && (await this.judgeFor(telegramUserId)(origins)) === 'open';
-    return { id: row.id, kind: row.kind, card: open ? this.shownWords(payload) : CLOSED_ANSWER_LINE, payload, state, origins: open ? joinOrigins(origins) : {} };
+    const shut = await this.shutLine({ id: row.id, payload, origins }, telegramUserId, placement, this.judgeFor(telegramUserId));
+    return { id: row.id, kind: row.kind, card: shut ?? this.shownWords(payload), payload, state, origins: shut === null ? joinOrigins(origins ?? {}) : {} };
   }
 
   /** Whether the message of this chat is a card Rais posted, for anyone, by the rows kept of it. */
@@ -1058,6 +1067,7 @@ export class ActionService {
     if (role === null || !withinTier(payload, role === 'exec')) return null;
     const origins = await this.originsOf(row.id, row.chatId, row.cardMessageId);
     if (origins === undefined || !rankReaches(proven.kind, origins.rank ?? 'member') || (await this.judgeFor(telegramUserId)(origins)) !== 'open') return null;
+    if ((await this.teamsVerdict(row, payload, true)) !== 'open') return null;
     return {
       cardId: row.id,
       titles: this.shownTitles(payload),
@@ -1087,6 +1097,31 @@ export class ActionService {
   /** A card's title and fields as the asker was shown them, with no address a group or the memory may not hold; a neutral line for a card `judge` does not open. */
   private async cardWords({ payload, origins }: PostedCard, judge: OriginsJudge): Promise<string> {
     return (await judge(origins)) === 'open' ? this.shownWords(payload) : CLOSED_ANSWER_LINE;
+  }
+
+  /**
+   * Whether a waiting card may say again what it says, by the Linear teams of whoever asked for it as they are now; a
+   * read that fails leaves it unknown. An open chat asks every few seconds, so without `fresh` an answer holds for a minute.
+   */
+  private async teamsVerdict(row: Pick<PendingAction, 'id' | 'telegramUserId' | 'chatId'>, payload: ActionPayload, fresh = false): Promise<PageVerdict> {
+    const now = this.options.clock().getTime();
+    const known = this.inTeams.get(row.id);
+    if (!fresh && known !== undefined && now - known.at < CARD_TEAMS_TTL_MS) return known.verdict;
+    try {
+      const verdict = (await cardInTeams(this.options, row, payload, { fresh: true })) ? 'open' : 'closed';
+      for (const [id, { at }] of this.inTeams) if (now - at >= CARD_TEAMS_TTL_MS) this.inTeams.delete(id);
+      this.inTeams.set(row.id, { at: now, verdict });
+      return verdict;
+    } catch (error) {
+      logError(this.options.logger, error, 'card_teams_failed');
+      return 'unknown';
+    }
+  }
+
+  /** What the model is told instead of the words of an earlier card that is not proven open to its asker now; null for an open one. */
+  private async shutLine(card: Pick<PostedCard, 'id' | 'payload'> & { origins: ListedCard['origins'] | undefined }, telegramUserId: number, { chatId }: Placement, judge: OriginsJudge): Promise<string | null> {
+    if (card.origins === undefined || (await judge(card.origins)) !== 'open') return CLOSED_ANSWER_LINE;
+    return (await this.teamsVerdict({ id: card.id, telegramUserId, chatId }, card.payload, true)) === 'open' ? null : CLOSED_CARD_LINE;
   }
 
   private shownWords(payload: ActionPayload): string {
@@ -1145,12 +1180,12 @@ export class ActionService {
       const taken: TakenCard[] = [];
       let bound = own;
       for (const card of correctedCards(waiting, next, question.messageId, question.words ?? '', new Date(clock().getTime() - CARD_MEANT_BY_WORDS_MS), meant)) {
-        const open = (await judge(card.origins)) === 'open';
-        if (open) {
+        const shut = await this.shutLine(card, telegramUserId, placement, judge);
+        if (shut === null) {
           if (!oneGroup(bound, card.origins)) continue;
           bound = boundWith(bound, [card]);
         }
-        taken.push({ card, open });
+        taken.push({ card, shut });
       }
       return taken;
     } catch (error) {
@@ -1190,7 +1225,7 @@ export class ActionService {
     const key = conversationKey(telegramUserId, placement, question.conversationId);
     this.waiting.set(key, [...(this.waiting.get(key) ?? []), posted]);
     try {
-      for (const { card, open } of corrected) {
+      for (const { card, shut } of corrected) {
         const row = await store.getPending(card.id);
         if (row === null) continue;
         // A request of its own that writes all of the pointed card stays when that one was pressed, like beside any other.
@@ -1204,7 +1239,7 @@ export class ActionService {
           continue;
         }
         this.forgetWaiting(card.id);
-        question.replaced?.push({ card: open ? this.shownWords(card.payload) : CLOSED_ANSWER_LINE, origins: open ? joinOrigins(card.origins) : {} });
+        question.replaced?.push({ card: shut ?? this.shownWords(card.payload), origins: shut === null ? joinOrigins(card.origins) : {} });
         await this.afterwards(question, this.closeReplaced(row, card.payload, posted.id));
       }
     } catch (error) {
@@ -1403,7 +1438,8 @@ export class ActionService {
       const payload = parsePayload(row.payload);
       const role = payload === null ? null : this.privateRole(proven.kind, row.kind);
       if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
-      const verdict = await judge(row.origins);
+      const origins = await judge(row.origins);
+      const verdict = origins === 'open' ? await this.teamsVerdict(row, payload) : origins;
       if (verdict === 'unknown') return { cards: null, mark };
       if (verdict === 'closed') {
         if (row.state === 'running') cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, state: 'running' });
@@ -1531,7 +1567,12 @@ export class ActionService {
     }
     // A card that ran holds no payload any more: its Undo goes by what the service keeps of it.
     if (input.choice === 'un') return this.pressUndo(row);
-    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec', () => judgeCard(store, { ...row, cardMessageId: input.messageId }, this.judgeFor(input.fromId), this.drawnFrom.get(row.id)?.origins));
+    if (input.choice === 'pg') {
+      return this.pages.press(row, payload, input.page, role === 'exec', async () => {
+        const origins = await judgeCard(store, { ...row, cardMessageId: input.messageId }, this.judgeFor(input.fromId), this.drawnFrom.get(row.id)?.origins);
+        return origins === 'open' && row.state === 'pending' && payload !== null ? this.teamsVerdict(row, payload, true) : origins;
+      });
+    }
     if (row.state !== 'pending') return row.state === 'expired' ? { toast: toast.expired } : { toast: toast.handled, taken: true };
     if (!payload) return { toast: toast.stale };
     if (payload.kind === 'send_idea' && input.choice !== 'no' && this.options.ideasInbox !== true) return { toast: toast.stale };
@@ -1568,9 +1609,9 @@ export class ActionService {
   private deletions: ChatDeletion | null = null;
 
   private taskDeletions(): ChatDeletion | null {
-    const { deletion, access, store, clock, logger, taskChanged } = this.options;
+    const { deletion, access, store, clock, logger, taskChanged, teamAccess } = this.options;
     if (this.deletions === null && deletion !== undefined) {
-      this.deletions = chatDeletion({ ...deletion(), access, store, clock, logger, ...(taskChanged === undefined ? {} : { taskChanged }) });
+      this.deletions = chatDeletion({ ...deletion(), access, store, clock, logger, teamAccess, ...(taskChanged === undefined ? {} : { taskChanged }) });
     }
     return this.deletions;
   }
@@ -1926,8 +1967,8 @@ export class ActionService {
 
   /** What the write gate reads for this card: the role is asked of Telegram past the cache on every call. */
   private gateDeps(row: Pick<PendingAction, 'telegramUserId' | 'chatId' | 'kind'>, lookups: LookupLog): WriteGateDeps {
-    const { store, linear, clock, logger, officers } = this.options;
-    return { store, linear, clock, logger, officers, lookups, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true, lookups) };
+    const { store, linear, clock, logger, officers, teamAccess } = this.options;
+    return { store, linear, clock, logger, officers, teamAccess, lookups, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true, lookups) };
   }
 
   /**

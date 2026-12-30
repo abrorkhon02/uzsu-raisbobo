@@ -3,12 +3,12 @@ import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '.
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { linearStatus } from '../../src/copy';
-import type { LinearProject, LinearUser, LinearView } from '../../src/linear/types';
+import { LinearError, type LinearProject, type LinearUser, type LinearView } from '../../src/linear/types';
 import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, STATES, TEAMS, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupChat, groupText, topicText } from '../helpers/telegram';
+import { BOT_MENTION, groupChat, groupText, privateText, topicText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -422,5 +422,202 @@ describe('an officer invites someone outside their Linear teams', () => {
     expect(result(h, 1)).toEqual({ people: ['Amina', 'Olim Linear'], note: OWN_TEAMS });
     expect(result(h, 2)).toEqual({ status: 'awaiting_confirmation' });
     expect(h.tg.cardsIn(GROUP_ID).at(-1)!.text).toBe('Schedule a meeting\n\nFestival artists\n12 Nov 2026, 18:00 Berlin · 60 minutes\nInvitees: Sevara Example');
+  });
+});
+
+type Rank = 'owner' | 'executive' | 'leader' | 'head of department' | 'Global role' | 'officer' | 'member';
+
+const MEMBERS_CHAT = -1002000000001;
+const BEK_USER = USERS[1]!;
+
+/** Bek with this rank; Amina, who asked for nothing here, stays an exec. OPS holds the tasks, and Bek is in it or in IT alone. */
+async function rankHarness(rank: Rank, inTeam: boolean, users: LinearUser[] = [...USERS]): Promise<{ h: Harness; linear: FakeLinear }> {
+  const linear = new FakeLinear({
+    users,
+    members: { 'team-ops': ['lu-amina', ...(inTeam ? [BEK_USER.id] : [])], 'team-it': [BEK_USER.id] },
+    projects: [...PROJECTS],
+    views: [...VIEWS],
+  });
+  const h = await createHarness({
+    linearClient: linear,
+    register: {
+      ...register(['OPS', 'IT']),
+      groups: [...register(['OPS', 'IT']).groups, { key: 'members', chatId: MEMBERS_CHAT, country: 'DE', kind: 'members' }],
+      exec: rank === 'officer' || rank === 'member' ? [TG.amina.id] : [TG.amina.id, TG.bek.id],
+      owner: rank === 'owner' ? TG.bek.id : TG.amina.id,
+      ...(rank === 'leader' ? { leaders: [{ telegramId: TG.bek.id, country: 'DE' as const }] } : {}),
+      ...(rank === 'Global role' ? { globalRoles: [{ telegramId: TG.bek.id, level: 'chairperson' as const, team: 'operations' as const }] } : {}),
+    },
+  });
+  if (rank === 'member') h.tg.setStatus(GROUP_ID, TG.bek.id, 'left');
+  h.tg.setStatus(MEMBERS_CHAT, TG.bek.id, 'member');
+  await h.rawStore.insertRegisterPerson({ name: 'Bek', telegramId: TG.bek.id, ...(users.includes(BEK_USER) ? { linearId: BEK_USER.id } : {}), source: 'card', now: h.now.value });
+  if (rank === 'head of department') {
+    await h.rawStore.replaceStructureRoles('DE', [{ name: 'Bek', branch: 'DE', team: 'operations', role: 'Head of Operations', level: 'head-of-office', toConfirm: false }], h.now.value, h.now.value);
+  }
+  return { h, linear };
+}
+
+/** What a tool answers Bek, in the private chat unless a group is named. */
+async function answerTo(h: Harness, name: string, input: unknown, chatId: number = TG.bek.id): Promise<string> {
+  h.model.script(tool(name, input), text('Done.'));
+  await h.send(chatId === TG.bek.id ? privateText(TG.bek, 'please') : groupText(TG.bek, chatId, `${BOT_MENTION} please`));
+  const { content } = h.model.toolResults(h.model.requests.length - 1).at(-1)!;
+  return typeof content === 'string' ? content : JSON.stringify(content);
+}
+
+const TITLES: Record<string, string> = { 'OPS-12': 'Book the hall for the winter meetup', 'OPS-13': 'Order tea for the meetup' };
+
+/** Whether Bek is shown the title of a task, and whether a new due date of it reaches Linear. */
+async function reach({ h, linear }: { h: Harness; linear: FakeLinear }, identifier: string, chatId: number = TG.bek.id): Promise<{ sees: boolean; changes: boolean }> {
+  const sees = (await answerTo(h, 'get_issue', { identifier }, chatId)).includes(TITLES[identifier]!);
+  await answerTo(h, 'set_due_date', { identifier, due_date: '2026-11-30' }, chatId);
+  const card = h.tg.cardsIn(chatId).at(-1);
+  if (card !== undefined) await h.press(TG.bek, card, '✅ Do it');
+  return { sees, changes: linear.mutations.some(({ method }) => method === 'updateIssue') };
+}
+
+describe('whose boards and tasks somebody reaches', () => {
+  // OPS-12 is of Amina, OPS-13 of Bek.
+  it.each<[string, Rank, { inTeam: boolean; task: string; chat?: number }, { sees: boolean; changes: boolean }]>([
+    ['the owner outside the team', 'owner', { inTeam: false, task: 'OPS-12' }, { sees: true, changes: true }],
+    ['an executive in the team', 'executive', { inTeam: true, task: 'OPS-12' }, { sees: true, changes: true }],
+    ['an executive outside the team', 'executive', { inTeam: false, task: 'OPS-12' }, { sees: false, changes: false }],
+    ['the leader of the country in the team', 'leader', { inTeam: true, task: 'OPS-12' }, { sees: true, changes: true }],
+    ['the leader of the country outside the team', 'leader', { inTeam: false, task: 'OPS-12' }, { sees: false, changes: false }],
+    ['a head of department in the team', 'head of department', { inTeam: true, task: 'OPS-12' }, { sees: true, changes: true }],
+    ['a head of department outside the team', 'head of department', { inTeam: false, task: 'OPS-12' }, { sees: false, changes: false }],
+    ['a Global role in the team', 'Global role', { inTeam: true, task: 'OPS-12' }, { sees: true, changes: true }],
+    ['a Global role outside the team', 'Global role', { inTeam: false, task: 'OPS-12' }, { sees: false, changes: false }],
+    ['an officer in the team', 'officer', { inTeam: true, task: 'OPS-12' }, { sees: true, changes: true }],
+    ['an officer outside the team', 'officer', { inTeam: false, task: 'OPS-12' }, { sees: false, changes: false }],
+    ['a member in the team, whose rank opens no board', 'member', { inTeam: true, task: 'OPS-12' }, { sees: false, changes: false }],
+    ['a member outside the team', 'member', { inTeam: false, task: 'OPS-12' }, { sees: false, changes: false }],
+    ['an executive with an own task outside the team', 'executive', { inTeam: false, task: 'OPS-13' }, { sees: true, changes: true }],
+    ['an officer with an own task outside the team', 'officer', { inTeam: false, task: 'OPS-13' }, { sees: true, changes: true }],
+    ['an executive in the team, in a group', 'executive', { inTeam: true, task: 'OPS-12', chat: GROUP_ID }, { sees: true, changes: true }],
+    ['an executive outside the team, in a group', 'executive', { inTeam: false, task: 'OPS-12', chat: GROUP_ID }, { sees: false, changes: false }],
+    ['an executive with an own task outside the team, in a group', 'executive', { inTeam: false, task: 'OPS-13', chat: GROUP_ID }, { sees: false, changes: false }],
+    ['an officer with an own task outside the team, in a group', 'officer', { inTeam: false, task: 'OPS-13', chat: GROUP_ID }, { sees: false, changes: false }],
+  ])('%s', async (_who, rank, { inTeam, task, chat }, expected) => {
+    expect(await reach(await rankHarness(rank, inTeam), task, chat)).toEqual(expected);
+  });
+
+  it('opens no team to an executive without a linked account, and says how to get one', async () => {
+    const target = await rankHarness('executive', true, [USERS[0]!, USERS[2]!]);
+
+    expect(await reach(target, 'OPS-12')).toEqual({ sees: false, changes: false });
+    expect(await answerTo(target.h, 'list_teams', {})).toBe(
+      JSON.stringify({
+        teams: [],
+        shown:
+          'This person has no Linear account connected, so no boards are open to them, only the tasks assigned to them. Say so in one plain sentence, and that leadership can connect it in the people register. Never say or hint whether a team, project or task exists beyond that.',
+      }),
+    );
+  });
+
+  it.each(['executive', 'officer'] as const)('refuses an %s whose membership cannot be read, to see and at the press', async (rank) => {
+    const target = await rankHarness(rank, true);
+    await answerTo(target.h, 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    const card = target.h.tg.cardsIn(TG.bek.id).at(-1)!;
+    target.linear.userTeams = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK'));
+
+    await target.h.press(TG.bek, card, '✅ Do it');
+    target.h.now.value = new Date(target.h.now.value.getTime() + 60 * 60 * 1000);
+    const seen = await answerTo(target.h, 'get_issue', { identifier: 'OPS-12' });
+
+    expect(target.linear.mutations).toEqual([]);
+    expect(target.h.tg.message(TG.bek.id, card.messageId).text).toContain(linearStatus.rejected.unchecked);
+    expect(seen).not.toContain(TITLES['OPS-12']);
+  });
+
+  it.each<[string, Record<string, unknown>, (missing: boolean) => Record<string, unknown>]>([
+    ['get_issue', {}, (missing) => ({ identifier: missing ? 'OPS-999' : 'OPS-12' })],
+    ['list_issues', {}, (missing) => ({ team: missing ? 'Nowhere' : 'Operations' })],
+    ['list_team_members', {}, (missing) => ({ team: missing ? 'Nowhere' : 'Operations' })],
+    ['list_projects', {}, (missing) => ({ team: missing ? 'Nowhere' : 'Operations' })],
+    ['get_project', {}, (missing) => ({ project: missing ? 'Nowhere' : 'Winter hall' })],
+    ['list_views', {}, (missing) => ({ team: missing ? 'Nowhere' : 'Operations' })],
+  ])('answers %s about a team that is not theirs in the words for what does not exist', async (name, _none, input) => {
+    const { h } = await rankHarness('executive', false);
+
+    const outside = await answerTo(h, name, input(false));
+    const missing = await answerTo(h, name, input(true));
+
+    expect(outside).toContain('error');
+    expect(outside.replace(/OPS-12|Operations|Winter hall/g, '#')).toBe(missing.replace(/OPS-999|Nowhere/g, '#'));
+  });
+
+  it('leaves out of every list what lies in a team that is not theirs', async () => {
+    const { h } = await rankHarness('executive', false);
+    const said: string[] = [];
+    for (const [name, input] of [
+      ['list_teams', {}],
+      ['list_issues', {}],
+      ['list_issues', { assignee: 'me' }],
+      ['list_issues', { query: 'hall' }],
+      ['list_issues', { assignee: 'Amina' }],
+      ['list_projects', {}],
+      ['list_views', {}],
+    ] as const) said.push(await answerTo(h, name, input));
+
+    // The board that is theirs is there, and of the other only the own task.
+    expect(said[0]).toContain('Germany IT');
+    expect(said[1]).toContain('Renew the domain');
+    expect(said[2]).toContain('Order tea for the meetup');
+    expect(said[5]).toContain('Domain move');
+    expect(said[6]).toContain('IT backlog');
+    for (const answer of said) expect(answer).not.toMatch(/Book the hall|Archive old photos|Winter hall|Ops board/);
+    expect(said[0]).not.toContain('Operations');
+  });
+});
+
+describe('a card made while still in the team', () => {
+  const NEW_TASK = { team: 'OPS', title: 'Print the badges', no_due_date: true, assignee: 'Amina' };
+  const KINDS: [string, unknown, string[]][] = [
+    ['set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }, ['updateIssue', 'addComment']],
+    ['set_state', { identifier: 'OPS-12', state: 'done' }, ['updateIssue', 'addComment']],
+    ['assign', { identifier: 'OPS-12', person: 'Bek' }, ['updateIssue', 'addComment']],
+    ['update_issue', { identifier: 'OPS-12', title: 'Book the big hall' }, ['updateIssue', 'addComment']],
+    ['add_comment', { identifier: 'OPS-12', text: 'The hall is free.' }, ['addComment']],
+    ['create_issue', NEW_TASK, ['createIssue', 'addComment']],
+    [
+      'linear_batch',
+      { steps: [{ action: 'comment', identifier: 'OPS-12', text: 'The hall is free.' }, { action: 'update', identifier: 'OPS-14', due_date: '2026-11-30' }, { action: 'create', ...NEW_TASK }] },
+      ['addComment', 'updateIssue', 'addComment', 'createIssue', 'addComment'],
+    ],
+  ];
+
+  it.each(KINDS.flatMap(([kind, input, written]) => [[kind, 'is written for somebody still in it', true, input, written] as const, [kind, 'writes nothing for somebody who has left it', false, input, []] as const]))(
+    '%s %s',
+    async (kind, _what, stays, input, written) => {
+      const { h, linear } = await rankHarness('executive', true);
+      await answerTo(h, kind, input);
+      const card = h.tg.cardsIn(TG.bek.id).at(-1)!;
+      if (!stays) linear.members['team-ops'] = ['lu-amina'];
+
+      await h.press(TG.bek, card, card.buttons[0]!.text);
+      await h.app.idle();
+
+      expect(linear.mutations.map(({ method }) => method)).toEqual(written);
+      if (!stays) expect(h.tg.message(TG.bek.id, card.messageId).text).toContain('not one of your Linear teams now');
+    },
+  );
+
+  it('leaves its line in Linear when an executive gives an own task of another team away', async () => {
+    const { h, linear } = await rankHarness('executive', false);
+    await answerTo(h, 'assign', { identifier: 'OPS-13', person: 'Amina' });
+    const update = linear.updateIssue.bind(linear);
+    linear.updateIssue = async (issueId, change, authorize) => {
+      await update(issueId, change, authorize);
+      Object.assign(linear.issues.find(({ id }) => id === issueId)!, { assigneeId: 'lu-amina', assigneeName: 'Amina K.', assigneeEmail: 'amina@uzsu.example' });
+    };
+
+    await h.press(TG.bek, h.tg.cardsIn(TG.bek.id).at(-1)!, '✅ Do it');
+
+    expect(linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-13', { assigneeId: 'lu-amina' }] },
+      { method: 'addComment', args: ['issue-OPS-13', expect.stringMatching(/^Log: Bek asked to .*Amina.*Done\.$/)] },
+    ]);
   });
 });
