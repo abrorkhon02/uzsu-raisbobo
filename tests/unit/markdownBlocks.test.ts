@@ -50,3 +50,16 @@ it('takes the indent of a block in a list off each of its lines, as far as the l
 
   expect(wordsOf(block!)).toBe('Hello Aziza,\n  see you soon.\nBest');
 });
+
+it('draws lines that start with ">" as a quote, without the sign and with no HTML from the text', () => {
+  const [said, quote, after] = nodesOf('They wrote:\n> <img src=x onerror=alert(1)>\n> - bring chairs\n\nThat is all.');
+
+  expect([wordsOf(said!), after!.tag]).toEqual(['They wrote:', 'p']);
+  expect(quote).toEqual({
+    tag: 'blockquote',
+    children: [
+      { tag: 'p', children: ['<img src=x onerror=alert(1)>'] },
+      { tag: 'ul', children: [{ tag: 'li', children: ['bring chairs'] }] },
+    ],
+  });
+});

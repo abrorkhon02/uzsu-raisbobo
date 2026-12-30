@@ -3,9 +3,9 @@
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=f164eeb75fc1';
+import { dayOf } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
-import { mount } from './markdown.js?v=effb0055a0a2';
+import { mount } from './markdown.js?v=2406815bce6b';
 import { appear, spendTap, takeOff } from './motion.js?v=ffc0f527e727';
 import { plain } from './taskFilter.js?v=bd0106d1c02b';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';

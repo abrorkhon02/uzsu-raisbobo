@@ -5,15 +5,15 @@
 // Nothing of it is stored; a draft is kept while the app is open.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=f164eeb75fc1';
+import { movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
 import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { goesAlong, paintProgress } from './files.js?v=cfae48d0ae43';
-import { mount } from './markdown.js?v=effb0055a0a2';
+import { mount } from './markdown.js?v=2406815bce6b';
 import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=c6e79381918e';
 import { watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { finePointer, initials } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=178718330219';
+import { taskSurface } from './taskSurface.js?v=bab9aefc51b3';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */

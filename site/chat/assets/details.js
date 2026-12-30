@@ -8,8 +8,8 @@ import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from 
 import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { backSteps } from './layers.js?v=1a8f39af0cc9';
-import { mount } from './markdown.js?v=effb0055a0a2';
-import { pickList } from './pickList.js?v=4fe71183aa5a';
+import { mount } from './markdown.js?v=2406815bce6b';
+import { pickList } from './pickList.js?v=86348f596858';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen from a list. */
 const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];

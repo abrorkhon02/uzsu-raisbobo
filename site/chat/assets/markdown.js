@@ -12,7 +12,7 @@ const ESCAPABLE = '\\`*_[]()#+-.!|{}>~';
 
 const HTML_TAGS = new Set([
   'main', 'section', 'div', 'span', 'p', 'h1', 'h2', 'h3', 'b', 'strong', 'em', 'code', 'pre', 'a', 'br',
-  'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'time', 'img', 'button', 'i', 'header',
+  'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'time', 'img', 'button', 'i', 'header', 'blockquote',
 ]);
 const SVG_TAGS = new Set(['svg', 'path', 'circle', 'polyline', 'use']);
 const ATTRS = new Set([
@@ -337,6 +337,8 @@ export function parseInline(src, links = true, depth = 0) {
 // Blocks
 
 const FENCE_OPEN = /^\s*```/;
+/** The sign of a quoted line, with the one space after it. */
+const QUOTE_MARK = /^ {0,3}> ?/;
 const FENCE_CLOSE = /^\s*```\s*$/;
 /** A fence that names none of these holds code. */
 const PROSE_LANGUAGES = new Set(['', 'text', 'txt', 'md', 'markdown']);
@@ -370,7 +372,7 @@ function headingOf(line) {
 const isBlank = (line) => line.trim() === '';
 const isItem = (line) => ITEM.test(line) && !RULE.test(line);
 const startsTable = (line, next) => line.includes('|') && next !== undefined && next.includes('|') && TABLE_RULE.test(next);
-const startsBlock = (line, next) => FENCE_OPEN.test(line) || headingOf(line) !== null || isItem(line) || RULE.test(line) || startsTable(line, next);
+const startsBlock = (line, next) => FENCE_OPEN.test(line) || QUOTE_MARK.test(line) || headingOf(line) !== null || isItem(line) || RULE.test(line) || startsTable(line, next);
 
 function splitRow(line) {
   let row = line.trim();
@@ -445,7 +447,7 @@ function buildList(entries, start, depth) {
 export const tableBudget = () => ({ cells: TABLE_CELLS });
 
 /** Flat entries and blocks in document order: openers (h1, h2, bold-only paragraph) and ready nodes. */
-export function readBlocks(markdown, budget = tableBudget()) {
+export function readBlocks(markdown, budget = tableBudget(), depth = 0) {
   let heading = null;
   const typed = markdown.replace(/\r\n?/g, '\n').split('\n');
   const lines = typed.map((line) => line.replace(/\t/g, '    '));
@@ -496,6 +498,14 @@ export function readBlocks(markdown, budget = tableBudget()) {
         blocks.push({ node: tableNode(header, rows) });
       }
       if (rest.length > 0) blocks.push({ node: { tag: 'p', children: parseInline(rest.join('\n')) } });
+    } else if (QUOTE_MARK.test(line) && depth < MAX_LIST_DEPTH) {
+      const quoted = [];
+      while (i < lines.length && QUOTE_MARK.test(lines[i])) {
+        quoted.push(typed[i].replace(QUOTE_MARK, ''));
+        i += 1;
+      }
+      const inside = readBlocks(quoted.join('\n'), budget, depth + 1).map((block) => (block.opener === undefined ? block.node : { tag: 'p', children: [{ tag: 'strong', children: parseInline(block.opener) }] }));
+      if (inside.length > 0) blocks.push({ node: { tag: 'blockquote', children: inside } });
     } else if (isItem(line)) {
       const entries = [];
       while (i < lines.length) {
