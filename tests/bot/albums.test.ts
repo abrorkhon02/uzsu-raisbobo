@@ -104,7 +104,7 @@ describe('albums', () => {
     await h.app.idle();
     expect(h.model.requests).toHaveLength(1);
     expect(imageBlocks(h)).toHaveLength(BURST_MAX_FILES);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Seven.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 I read up to 5 files in one message, so 2 files were not read.', 'Seven.']);
   });
 
   it('stays silent on an album in a group that is not addressed to the bot', async () => {
