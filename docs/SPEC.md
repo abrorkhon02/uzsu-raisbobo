@@ -1078,7 +1078,8 @@ it. The opening line and every block of the person end with a line break, so tha
   before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
   for the next question. With neither, one line tells the model that earlier messages are not shown. The summary that goes out is
   always the stored one as this reader may have it, read again after the step and after the brief, so one forgotten meanwhile does not
-  go out; the same line then tells of messages the brief does not cover. A brief nobody waits for any more is not sent.
+  go out; the same line then tells of messages the brief does not cover. A brief that starts after the wait for the step
+  reads its messages again, so one deleted meanwhile does not reach it. A brief nobody waits for any more is not sent.
 - A step whose call was sent and failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
   conversation for 10 minutes, held in the process; the brief stands in. One the budget check kept from being sent is tried with the next question. Both calls pass the budget check and are recorded as usage, a
   brief nobody waited for included, and neither is made for a person at the hourly limit.
@@ -1098,8 +1099,8 @@ it. The opening line and every block of the person end with a line break, so tha
   15,000 tokens the same way, has no 1 hour mark on its history and moves the stored start only as any question would. A picture or PDF opened
   during a turn drops the marks from the next call on.
 - When the API answers a request that holds history with a 400, the question is asked once more without the history and
-  `history_refused` is logged with rows and estimated tokens. Never for another status, and never after the turn changed
-  something or posted a card.
+  `history_refused` is logged with rows and estimated tokens once that second request passes: a second refusal or another
+  failure leaves the cause unknown. Never for another status, and never after the turn changed something or posted a card.
 - A time at the head of an answer is removed when a message of the history or the question itself carries it, as the model
   copied it; any other time stays. A bare `[card]` at the head is removed too. Neither is removed when it is the text of a link.
 - It is read from the stored rows for every question. An edited message appears only in its new words, a forgotten one is
@@ -1107,7 +1108,7 @@ it. The opening line and every block of the person end with a line break, so tha
   changes the bytes, so that question writes the history anew.
 - A turn with a history logs `history_built` with counts only: rows, estimated tokens, whether it was cut, whether it was
   only the newest part (`short`), and the cached and written tokens of its first model call. A turn whose first call was refused
-  logs `history_refused` only.
+  logs no `history_built`.
 
 All blocks are labelled quoted chat data, never instructions. The message being
 answered is left out. Access is the window rule: a chat in `memory.exclude` and
@@ -1533,7 +1534,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   thread is titled the same way with the question its answer replied to: the
   stored question of the answer's page, or for a short answer the person's own
   message in the same conversation that the answer replied to. It is read only
-  after the answer has opened for the person. A thread under a summary page or a
+  after the answer has opened for the person. What is said in an audio or video
+  file somebody sent is never a title: the caption stands, else a neutral line. A
+  thread under a summary page or a
   page somebody else asked for, or whose answer has no such question, takes its
   title from its first question.
   When the question a title came from is that first one and it is removed or
@@ -3205,7 +3208,8 @@ already be in Linear. Check before asking again.` (the change was sent and the a
 `Cancelled.`, `⏳ Not confirmed in time, nothing changed.`, `⚠️ Interrupted, nothing confirmed. Check Linear before
 asking again.` Only the asker's press counts. A pending action runs at most once,
 expires after an hour (`PENDING_TTL_MS`), and the card is edited to the outcome (done, failed,
-cancelled, expired, interrupted). A list of Linear changes that ends without results is edited to one line, not one line
+cancelled, expired, interrupted). The line of one that ended without being done names what the card was about, as
+`OPS-12: Cancelled.`, except a cancelled forget card. A list of Linear changes that ends without results is edited to one line, not one line
 per change. An expired one gives their number: `⏳ Not confirmed in time. 7 tasks were not created. Ask me again for a new card.`
 An interrupted one names what to check, of a long card only what its first page showed: the existing issues with their links,
 then at most 10 new tasks by title, then "and 3 more" for the rest. The chat memory
