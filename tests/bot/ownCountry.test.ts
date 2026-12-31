@@ -72,7 +72,8 @@ describe('pages of the asker’s own country', () => {
     await h.send(privateText(TG.member, 'how do I ask for help?'));
 
     expect(h.model.requests).toHaveLength(3);
-    expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
+    // Once for the country and once for the Linear link of the entry.
+    expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(2);
   });
 
   it('leave a place for the best page of the other country, however many there are', async () => {

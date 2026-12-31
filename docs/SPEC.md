@@ -173,11 +173,19 @@ person gets no tier.
   the log comment and the retry after a rate limit included.
 - Linear writes: an officer may propose `set_due_date`, `set_state`, `assign`,
   `update_issue`, `linear_batch`, `add_comment` and `create_issue`, each
-  behind a confirmation card, at most 20 confirmed changes per Berlin day
-  (`OFFICER_DAILY_CHANGES`; a `linear_batch` card counts its steps, and a change
-  whose outcome is unconfirmed counts like a done one). The
-  cap is checked at the proposal and again at the press. An assignee must be
+  behind a confirmation card, with no limit of a day. An assignee must be
   a member of the issue's team.
+- **A member with teams.** A member whose register entry carries a Linear id and whose account is in at least one
+  Linear team gets the same Linear and status round tools (`OFFICER_LINEAR_TOOLS`) for those teams, with the checks of an
+  officer at the proposal and at the press, beside all of a member's own tools, and what an officer is told about Linear.
+  The rounds are those of an officer, the late Linear write included; the day's requests and the pool stay the member's.
+  Whether they are offered is read from the register link and the teams kept for 10 minutes; Linear is asked only for a
+  linked person whose teams are not kept, and a failed read offers nothing (`memberHasBoards`). Without a link or a team
+  the request is that of any member. In a group every Linear tool, the tasks included, reaches only those of their teams that the
+  group's `linearTeams` name, and in a group without any none is offered. An answer drawn from the boards in the private chat
+  is its asker's alone and is never posted into a group from the app. Asking people, reminders of tasks, deleting, inviting
+  and removing people stay with those who had them, and a task is made or handed over without a card in the app
+  (`createByPerson`, `assignByPerson`) by nobody of the member rank.
 - `linear_batch`: one card, each step a create, an update or a comment (the tool
   accepts 2 to 120 steps). The card holds up to 100 steps for an exec and up to 10
   for a member or an officer; the limit follows the asker's tier in the card builder,
@@ -2947,9 +2955,9 @@ Read tools (run immediately):
   and a shared view beyond the first 250 views of a team is not listed. A group without
   `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
   chat, and reads nothing. A private chat keeps the reader's own scope.
-  This rule of `linearTeams` does not reach `list_teams`, `list_people` and the issue tools, which keep to the reader's teams. A name Linear gives that is
+  This rule of `linearTeams` does not reach `list_teams`, `list_people` and the issue tools of an exec or an officer, which keep to the reader's teams; for a member it holds for every Linear tool. A name Linear gives that is
   shaped like an address (Linear falls back to the email when the name is empty) is masked to its
-  first letter and domain in rosters, project members and leads, and view owners. A member gets none of them
+  first letter and domain in rosters, project members and leads, and view owners. A member without a Linear team gets none of them
   (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
@@ -3329,13 +3337,12 @@ still be the one the press ran with. A lapse before the card's first write ends 
 silently as cancelled with nothing written (the card keeps its text, one `cancelled`
 audit row, event `action_dropped_access_lost`); a lapse after the change and before
 its log comment leaves the change done and sends no log. An officer's log comment is also skipped when
-a check before it cannot be made (a failed scope, limit or role read); this is accepted, and the change stays done. An action still running at startup, or
+a check before it cannot be made (a failed scope or role read); this is accepted, and the change stays done. An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
 the card reads "Interrupted, nothing confirmed. Check Linear before asking
 again." Recovery writes an audit row only for a change that has none yet (a `cancelled` row counts as one),
 in one transaction with the end of the action. A single Linear change,
-or the first step of a batch without a row, was possibly sent: its row is `unconfirmed` and counts
-toward an officer's daily limit. Later steps are `interrupted`, and so is the first when this process
+or the first step of a batch without a row, was possibly sent: its row is `unconfirmed`. Later steps are `interrupted`, and so is the first when this process
 knows that the run ended before anything was sent (its claim was too old, its row could not be read, or access lapsed
 and neither the end nor its audit row could be stored).
 When the store cannot tell what is logged or cannot store the end, the action stays running until the

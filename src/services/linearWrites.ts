@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { LookupLog } from '../access';
 import type { Clock } from '../clock';
-import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, type OfficerScopes } from '../linear/officerScope';
 import type { ChangeTarget, TeamAccess } from '../linear/teamAccess';
 import { LinearError, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
@@ -13,7 +13,7 @@ import { isPeopleAction } from '../tools/peopleSchemas';
 // written now, and under which id a new issue or comment is sent. Single cards,
 // every step of a batch card, invites and every retry go through it.
 
-/** Who may run a card: an exec, an officer for a Linear change only, or a member for the cards open to members. */
+/** Who may run a card: an exec, an officer for a Linear change only, or a member for the cards open to members, a Linear change in their own teams among them. */
 export type AskerRole = 'exec' | 'officer' | 'member';
 
 /** A Linear change refused before it is written, with the reason its card shows. */
@@ -44,8 +44,8 @@ export interface WriteGateDeps {
  * Whether this change of this card may be written now. The Linear client asks it as the last step before every send of
  * a mutation, each retry included, and a run asks it before a change starts. All of it is read fresh each time:
  *
- * - the change's current team is one of the asker's, or the task is assigned to them (`TeamAccess`), and an officer is
- *   still linked and under the daily cap, and gives a task only to a member of its team; who has a task is changed by
+ * - the change's current team is one of the asker's, or the task is assigned to them (`TeamAccess`), and an officer or
+ *   a member is still linked and gives a task only to a member of its team; who has a task is changed by
  *   somebody in its team alone (`TeamAccess.mayChange`); otherwise it throws
  *   LinearRejection with the reason, also when a check cannot be made;
  * - an invite, a grant or another change of somebody's access is written only for an exec, from a private chat;
@@ -137,19 +137,18 @@ export async function cardInTeams({ linear, teamAccess }: Pick<WriteGateDeps, 'l
 
 /** Why a change may not be written now, read past every cache; null when it may. A check that fails refuses. */
 async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionPayload, role: AskerRole): Promise<LinearNote | null> {
-  const { officers, teamAccess, store, clock, logger } = deps;
+  const { officers, teamAccess, logger } = deps;
   const targets = targetsOf(change);
   try {
-    if (role === 'officer') {
+    if (role !== 'exec') {
       if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(change.kind) || targets.length === 0) return 'team';
       if ((await officers.forTelegram(row.telegramUserId, { fresh: true })) === null) return await noAccount(deps, row);
-      if ((await officerChangesToday(store, clock, row.telegramUserId, { excludeId: row.id, countRunning: false })) >= OFFICER_DAILY_CHANGES) return 'limit';
     }
     for (const target of targets) {
       if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target)) continue;
       return (await teamAccess.hasAccount(row.telegramUserId)) ? 'team' : await noAccount(deps, row);
     }
-    return role === 'officer' ? await assigneeRefusal(deps, change) : null;
+    return role === 'exec' ? null : await assigneeRefusal(deps, change);
   } catch (error) {
     logError(logger, error, 'linear_check_failed');
     return 'unchecked';
@@ -159,7 +158,7 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
 /** What is said to somebody without a Linear account: whether theirs is gone, or none is linked to them. */
 const noAccount = async ({ teamAccess }: WriteGateDeps, row: WriteRow): Promise<LinearNote> => ((await teamAccess.accountGone(row.telegramUserId)) ? 'account_gone' : 'unlinked');
 
-/** An officer gives a task only to a member of its team. */
+/** An officer or a member gives a task only to a member of its team. */
 async function assigneeRefusal({ linear }: WriteGateDeps, change: ActionPayload): Promise<LinearNote | null> {
   const assigneeId = change.kind === 'create_issue' || change.kind === 'assign' || change.kind === 'update_issue' ? change.assigneeId : undefined;
   if (typeof assigneeId !== 'string') return null;

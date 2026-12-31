@@ -8,7 +8,7 @@ import { HELD_WRITTEN, redactAddresses, withHeldTitles } from '../format/cardAdd
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, refusedByLinear, type Authorize, type LinearClient, type LinearIssue } from '../linear/types';
-import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, type OfficerScopes } from '../linear/officerScope';
 import type { TeamAccess } from '../linear/teamAccess';
 import type { KnowledgeIndex } from '../knowledge/index';
 import type { Nudges } from '../nudges/service';
@@ -117,7 +117,7 @@ import { chatDeletion, type ChatDeletion, type ChatDeletionDeps, type DeleteAske
 import type { ReplyMeans } from '../tools/definitions';
 import { correctedCards, takesReplied, type MeantCard, type NextCard, type PostedCard } from './corrections';
 import { cardInTeams, failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
-import { batchTitles, dropCancelled, notIncludedNote, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
+import { batchTitles, dropCancelled, notIncludedNote, runIssues, type CancelDeps } from './updateIssues';
 import { isRemoved } from '../reminders/issues';
 import type { People } from '../people';
 
@@ -667,7 +667,7 @@ export interface ActionServiceOptions {
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
   withdrawQuestion?: (questionId: string, askerId: number) => Promise<boolean>;
   /** `ToolRunner.statusRoundPressed`, for the press on a status round card; how many messages were sent, and who was not asked. */
-  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, officer: boolean) => Promise<{ asked: number; notAsked: string[] }>;
+  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, role: AskerRole) => Promise<{ asked: number; notAsked: string[] }>;
 }
 
 /** A new task as a create card holds it. */
@@ -809,8 +809,9 @@ export class ActionService {
 
   /**
    * How the person may act on a card of this kind in this chat: as an exec,
-   * as a member on a meeting card (calendar on) or an idea card, as an officer
-   * when the card is a Linear change, or not at all (null). The one rule for
+   * as a member on a meeting card (calendar on), an idea card or, with a linked
+   * Linear account, a Linear change, as an officer when the card is a Linear
+   * change, or not at all (null). Which teams a change may touch is `writeGate`'s. The one rule for
    * proposing, pressing and running a card. `lookups` then says whether a lookup of this answer failed.
    */
   private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean, lookups: LookupLog = { failed: false }): Promise<AskerRole | null> {
@@ -825,18 +826,32 @@ export class ActionService {
     if (question) return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
     if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (IDEA_KINDS.includes(kind)) return (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
-    // An officer asks their own teams for a status, which changes nothing in Linear.
+    // An officer or a member asks their own teams for a status, which changes nothing in Linear.
     if (officers === undefined || !(OFFICER_CHANGE_KINDS.includes(kind) || kind === 'status_round')) return null;
-    return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
+    if (await access.officerIn(telegramUserId, chatId, { fresh })) return 'officer';
+    return (await this.isLinked(officers, telegramUserId, lookups)) && (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
   }
 
-  /** What `role` answers in a private chat for a person of this proven tier, without a lookup. */
-  private privateRole(tier: ReaderTier, kind: PendingKind): AskerRole | null {
+  /** Whether the register links this person to a Linear account; a failed read says no and is noted in `lookups`. */
+  private async isLinked(officers: OfficerScopes, telegramUserId: number, lookups: LookupLog = { failed: false }): Promise<boolean> {
+    try {
+      return await officers.linked(telegramUserId);
+    } catch (error) {
+      logError(this.options.logger, error, 'member_link_check_failed');
+      lookups.failed = true;
+      return false;
+    }
+  }
+
+  /** What `role` answers in a private chat for a person of this proven tier, without a lookup at Telegram. */
+  private async privateRole(userId: number, tier: ReaderTier, kind: PendingKind): Promise<AskerRole | null> {
     if (tier === 'exec') return 'exec';
     if (MEETING_KINDS.includes(kind)) return this.options.meetings === undefined ? null : 'member';
     if (IDEA_KINDS.includes(kind)) return 'member';
     if (kind === 'ask_people' || kind === 'withdraw_question' || kind === 'remind_task') return tier === 'officer' ? 'officer' : null;
-    return tier === 'officer' && this.options.officers !== undefined && OFFICER_CHANGE_KINDS.includes(kind) ? 'officer' : null;
+    const { officers } = this.options;
+    if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
+    return tier === 'officer' || (await this.isLinked(officers, userId)) ? tier : null;
   }
 
   /**
@@ -1065,7 +1080,7 @@ export class ActionService {
     const payload = parsePayload(row.payload);
     const proven = await access.provenTier(telegramUserId, { fresh: true });
     if (payload === null || proven === null || proven.kind === 'none') return null;
-    const role = this.privateRole(proven.kind, row.kind);
+    const role = await this.privateRole(telegramUserId, proven.kind, row.kind);
     if (role === null || !withinTier(payload, role === 'exec')) return null;
     const origins = await this.originsOf(row.id, row.chatId, row.cardMessageId);
     if (origins === undefined || !rankReaches(proven.kind, origins.rank ?? 'member') || (await this.judgeFor(telegramUserId)(origins)) !== 'open') return null;
@@ -1318,7 +1333,7 @@ export class ActionService {
   private async leavingCards(rows: readonly ListedCard[], prove: () => ReturnType<Access['provenTier']>, judge: OriginsJudge, now: Date): Promise<LeavingCard[] | null> {
     const proven = await prove();
     if (proven === null) return null;
-    if (proven.kind === 'none' || this.privateRole(proven.kind, 'person_left') === null) return [];
+    if (proven.kind === 'none' || (await this.privateRole(rows[0]!.telegramUserId, proven.kind, 'person_left')) === null) return [];
     const cards: LeavingCard[] = [];
     for (const row of rows) {
       if (row.cardMessageId === null || wasReplaced(row)) continue;
@@ -1371,7 +1386,7 @@ export class ActionService {
     const { store, linear, clock, logger, people } = this.options;
     const lookups: LookupLog = { failed: false };
     const role = await this.role(telegramUserId, telegramUserId, 'assign', true, lookups);
-    if (role === null) return 'refused';
+    if (role === null || role === 'member') return 'refused';
     const row = { id: this.newId(), telegramUserId, chatId: telegramUserId, kind: 'assign' as const };
     const gate = writeGate(this.gateDeps(row, lookups), row, payload, role);
     const log = async (outcome: ActionOutcome): Promise<void> => {
@@ -1379,29 +1394,25 @@ export class ActionService {
         await store.logAction({ at: clock(), telegramUserId, kind: 'assign', linearIdentifier: payload.identifier, outcome });
       } catch (error) {
         logError(logger, error, 'action_log_failed');
-        if (role === 'officer') recordUnloggedOfficerChange(store, clock, telegramUserId);
       }
     };
-    const assign = async (): Promise<'done' | 'refused' | 'changed'> => {
-      let changed = false;
-      try {
-        const before = await linear.getIssue(payload.issueId);
-        await linear.updateIssue(payload.issueId, { assigneeId: payload.assigneeId }, async () => {
-          if (!(await gate())) return false;
-          changed = !(await holds());
-          return !changed;
-        });
-        await log('done');
-        await logChange(linear, payload, before, gate, people);
-        return 'done';
-      } catch (error) {
-        if (changed) return 'changed';
-        if (error instanceof LinearRejection || (error instanceof LinearError && error.code === 'ACCESS_LAPSED')) return 'refused';
-        if (error instanceof LinearError && error.mayHaveWritten) await log('unconfirmed');
-        throw error;
-      }
-    };
-    return role === 'officer' ? withOfficerLock(telegramUserId, assign) : assign();
+    let changed = false;
+    try {
+      const before = await linear.getIssue(payload.issueId);
+      await linear.updateIssue(payload.issueId, { assigneeId: payload.assigneeId }, async () => {
+        if (!(await gate())) return false;
+        changed = !(await holds());
+        return !changed;
+      });
+      await log('done');
+      await logChange(linear, payload, before, gate, people);
+      return 'done';
+    } catch (error) {
+      if (changed) return 'changed';
+      if (error instanceof LinearRejection || (error instanceof LinearError && error.code === 'ACCESS_LAPSED')) return 'refused';
+      if (error instanceof LinearError && error.mayHaveWritten) await log('unconfirmed');
+      throw error;
+    }
   }
 
   private async decked(initial: ListedCard[], rowsFor: (tier: ReaderTier) => Promise<ListedCard[]>, prove: () => ReturnType<Access['provenTier']>, reader: ReaderTier, judge: OriginsJudge, now: Date): Promise<OpenCards> {
@@ -1411,7 +1422,7 @@ export class ActionService {
     const left = (row: ListedCard, state: CardEnd, told: { results?: CardResult[] } = {}): LeftCard[] =>
       row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...replacement(row), ...restoredBy(row), ...told }];
     const resultsFor = async (row: ListedCard, proven: ReaderTier): Promise<{ results?: CardResult[] }> => {
-      const told = this.toldResults(row, proven);
+      const told = await this.toldResults(row, proven);
       return told.results === undefined || (await judge(row.origins)) === 'open' ? told : {};
     };
     // Of the open ones only: an end that is no longer told is no news.
@@ -1438,7 +1449,7 @@ export class ActionService {
         continue;
       }
       const payload = parsePayload(row.payload);
-      const role = payload === null ? null : this.privateRole(proven.kind, row.kind);
+      const role = payload === null ? null : await this.privateRole(row.telegramUserId, proven.kind, row.kind);
       if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
       const origins = await judge(row.origins);
       if (origins === 'unknown') return { cards: null, mark };
@@ -1454,9 +1465,9 @@ export class ActionService {
   }
 
   /** What became of the actions of an ended card, for someone of this proven tier who may see an open card of its kind; with the link rule applied. */
-  private toldResults(row: PendingAction, proven: ReaderTier): { results?: CardResult[] } {
+  private async toldResults(row: PendingAction, proven: ReaderTier): Promise<{ results?: CardResult[] }> {
     const kept = keptResults(row);
-    const role = kept === null ? null : this.privateRole(proven, row.kind);
+    const role = kept === null ? null : await this.privateRole(row.telegramUserId, proven, row.kind);
     if (kept === null || role === null || !resultsWithinTier(row.kind, kept, role === 'exec')) return {};
     const ruled = (text: string): string => filterPlainLinks(text, this.cardLinkPolicy());
     return {
@@ -1813,12 +1824,6 @@ export class ActionService {
       let share: InviteShare | undefined;
       let departure: string | undefined;
       let identifier = payloadIdentifier(payload);
-      if (role === 'officer') {
-        if ((await this.currentRun(row.id)) === null) {
-          logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-          return cardEnd({ state: 'interrupted' });
-        }
-      }
       let lapsed = false;
       // Whether the change may have been made although the card could not be told.
       let unclear = false;
@@ -1872,17 +1877,10 @@ export class ActionService {
       const end = cardEnd({ state: unclear ? 'unconfirmed' : outcome, note, parts: parts ?? targets?.map((target) => target.outcome) });
       const results = builtResults(logger, () => cardResults(payload, { end, outcome, created, note, targets }, berlinDate(clock())));
       const kept = await finishKeeping(this.options, row.id, outcome === 'unconfirmed' ? 'failed' : outcome, { end, ...(departure === undefined ? {} : { departure }), ...(payload.kind === 'person_left' && note !== undefined ? { note } : {}), ...(results === null ? {} : { results }) });
-      // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id or the daily count.
+      // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id.
       // A card for several places has written a row after each of them.
-      const logged = targets?.some(({ target }) => target === 'place')
-        ? true
-        : targets === undefined || targets.length === 0
-        ? await this.log(row.telegramUserId, row, payload, outcome, identifier, ids)
-        : await this.logTargets(row, payload, targets);
-      // The daily cap of an officer counts Linear changes alone.
-      if (role === 'officer' && outcome !== 'failed' && !logged && OFFICER_CHANGE_KINDS.includes(row.kind)) {
-        recordUnloggedOfficerChange(this.options.store, clock, row.telegramUserId);
-      }
+      if (targets === undefined || targets.length === 0) await this.log(row.telegramUserId, row, payload, outcome, identifier, ids);
+      else if (!targets.some(({ target }) => target === 'place')) await this.logTargets(row, payload, targets);
       if (share !== undefined) shared?.(share);
       if (departure === undefined) await this.editCard(row, payload, outcome, created, note, undefined, targets, share);
       else await this.options.leavings?.redraw(departure);
@@ -1892,7 +1890,7 @@ export class ActionService {
     };
     this.dispatched.add(row.id);
     try {
-      return role === 'officer' ? await withOfficerLock(row.telegramUserId, executeCard) : await executeCard();
+      return await executeCard();
     } finally {
       this.dispatched.delete(row.id);
     }
@@ -1907,7 +1905,7 @@ export class ActionService {
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (payload.kind === 'status_round') {
-      const { asked, notAsked } = (await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role === 'officer')) ?? { asked: 0, notAsked: [] };
+      const { asked, notAsked } = (await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role)) ?? { asked: 0, notAsked: [] };
       if (asked === 0) throw new NobodyAsked(notAsked);
       return { identifier: null, notAsked };
     }

@@ -1,7 +1,6 @@
 import { escapeText } from '../format/html';
-import { OFFICER_DAILY_CHANGES } from '../linear/officerScope';
 import { MEMORY_DAYS } from '../memory/constants';
-import { memberToolList, officerToolList, QUESTION_TOOL_NAMES, ROUTINE_TOOL_NAMES, toolList, type ToolName } from '../tools/definitions';
+import { memberLinearToolList, memberToolList, officerToolList, QUESTION_TOOL_NAMES, ROUTINE_TOOL_NAMES, toolList, type ToolName } from '../tools/definitions';
 
 // The guide RaisBobo gives when asked to introduce himself, what he can do or
 // how he works. The abilities are built from the tool lists actually offered
@@ -11,8 +10,8 @@ import { memberToolList, officerToolList, QUESTION_TOOL_NAMES, ROUTINE_TOOL_NAME
 /** The sections the guide is grouped into, in display order. */
 export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'reminders' | 'meetings' | 'mail';
 
-/** The tiers that get a guide: executives, ordinary members and officers (members in exec groups). */
-export type GuideTier = 'exec' | 'member' | 'officer';
+/** The tiers that get a guide: executives, ordinary members, members with Linear teams and officers (members in exec groups). */
+export type GuideTier = 'exec' | 'member' | 'member_linear' | 'officer';
 
 /** One ability: its section, what it does for the person, and a request they could send. */
 export interface GuideLine {
@@ -22,6 +21,19 @@ export interface GuideLine {
 }
 
 const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'reminders', 'meetings', 'mail'];
+
+const OWN_TEAMS_TITLES: Record<GuideGroup, string> = {
+  uzsu: '🏛 UzSU and life abroad',
+  people: '👥 People',
+  linear: '📋 Linear, your teams only',
+  changes: '✏️ Linear changes in your teams, each on a card you confirm',
+  knowledge: '📚 Knowledge',
+  memory: '💬 Chat memory',
+  polls: '🗳 Polls',
+  reminders: '⏰ Private reminders',
+  meetings: '📅 Meetings with a Meet link, each on a card you confirm',
+  mail: '✉️ Mail',
+};
 
 const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   exec: {
@@ -48,18 +60,8 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
     meetings: '📅 Meetings with a Meet link, each on a card you confirm',
     mail: '✉️ Mail',
   },
-  officer: {
-    uzsu: '🏛 UzSU and life abroad',
-    people: '👥 People',
-    linear: '📋 Linear, your teams only',
-    changes: '✏️ Linear changes in your teams, each on a card you confirm',
-    knowledge: '📚 Knowledge',
-    memory: '💬 Chat memory',
-    polls: '🗳 Polls',
-    reminders: '⏰ Private reminders',
-    meetings: '📅 Meetings with a Meet link, each on a card you confirm',
-    mail: '✉️ Mail',
-  },
+  member_linear: OWN_TEAMS_TITLES,
+  officer: OWN_TEAMS_TITLES,
 };
 
 /** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file, delete_task, the routines and Rais's notes about the person have none either: the introduction is full. */
@@ -136,7 +138,7 @@ export interface GuideConfig {
 /** The tool names offered to a tier in a configuration. */
 export function offeredToolNames(tier: GuideTier, config: GuideConfig): string[] {
   const features = { knowledge: config.notion };
-  const tools = tier === 'exec' ? toolList({ ...features, mail: config.mail }) : tier === 'officer' ? officerToolList(features) : memberToolList(features);
+  const tools = tier === 'exec' ? toolList({ ...features, mail: config.mail }) : tier === 'officer' ? officerToolList(features) : tier === 'member_linear' ? memberLinearToolList(features) : memberToolList(features);
   return tools.map((tool) => tool.name);
 }
 
@@ -226,7 +228,7 @@ const MEMBER_BASE: GuideLine[] = [
   { group: 'uzsu', ability: 'How to use Linear (guidance only)', example: 'How do I create a task?' },
 ];
 
-/** An officer already has Linear tools, so the guidance-only line is left out. */
+/** Whoever has the Linear tools gets the lines of those, so the guidance-only line is left out. */
 const OFFICER_BASE: GuideLine[] = MEMBER_BASE.filter((line) => !line.ability.startsWith('How to use Linear'));
 
 /** What each section is called inside the one-line summary of the guide. */
@@ -265,7 +267,7 @@ const HOW_MEMBER = `- The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: no access to Linear, mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.`;
 
-const HOW_OFFICER = `- A Linear change posts a card and happens only when you press its button, at most ${OFFICER_DAILY_CHANGES} a day.
+const HOW_OFFICER = `- A Linear change posts a card and happens only when you press its button.
 - I see and change only issues of the Linear teams you are a member of.
 - The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
@@ -273,11 +275,11 @@ const HOW_OFFICER = `- A Linear change posts a card and happens only when you pr
 
 function baseAbilities(tier: GuideTier): GuideLine[] {
   if (tier === 'exec') return [EXEC_BASE, FILE_LINE];
-  return tier === 'officer' ? OFFICER_BASE : MEMBER_BASE;
+  return tier === 'member' ? MEMBER_BASE : OFFICER_BASE;
 }
 
 function howText(tier: GuideTier): string {
-  return tier === 'exec' ? HOW_EXEC : tier === 'officer' ? HOW_OFFICER : HOW_MEMBER;
+  return tier === 'exec' ? HOW_EXEC : tier === 'member' ? HOW_MEMBER : HOW_OFFICER;
 }
 
 /** The guide text for the system prompt of a tier. */

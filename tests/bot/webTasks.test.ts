@@ -1377,6 +1377,16 @@ describe('a new task from the page', () => {
     expect(await create(server, itTask(1), MEMBER)).toEqual(REFUSED);
     expect(de.mutations).toEqual([]);
   });
+
+  it('has no limit of a day, and one sent again is not made twice', async () => {
+    const { server, de } = await officer();
+    for (let n = 1; n <= 20; n += 1) await server.h.rawStore.logAction({ at: server.h.now.value, telegramUserId: MEMBER, kind: 'create_issue', linearIdentifier: null, outcome: 'done' });
+
+    expect(await create(server, itTask(21), MEMBER)).toMatchObject([200, { state: 'ok' }]);
+    holds(de, itTask(21).id, itTask(21).title, lola, IT, { description: 'Requested by Lola through RaisBobo.' });
+    expect(await create(server, itTask(21), MEMBER)).toEqual([200, { state: 'ok', id: `DE:${itTask(21).id}` }]);
+    expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(1);
+  });
 });
 
 /** The register of the deletion tests: Amina leads, Bek is an exec like any other, and nobody is the owner. */

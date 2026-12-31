@@ -97,7 +97,7 @@ import { Mentions } from './mentions/mentions';
 import { membershipTracker } from './membership/tracker';
 import type { Store } from './store/types';
 import { randomPick, realSleep, TELEGRAM_MAX_TEXT, truncate, type Pick, type Sleep } from './text';
-import { memberToolList, officerToolList, toolList } from './tools/definitions';
+import { memberLinearToolList, memberToolList, officerToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The update types the bot asks Telegram for. `chat_member` always arrives: joins and leaves feed the membership register and the door. */
@@ -361,6 +361,7 @@ export function createApp(options: AppOptions): App {
   });
   const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep, appButton });
   const officers = new OfficerScopes({ store: options.store, linear: options.linear, clock });
+  const groupLinearTeams = (chatId: number): readonly string[] | null => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null;
   const teamAccess = new TeamAccess({ owner: register.owner, officers, store: options.store, people: options.people, linear: options.linear, users: linearUsers });
   const calendarOptions = options.calendar;
   const google = calendarOptions
@@ -408,7 +409,7 @@ export function createApp(options: AppOptions): App {
     questionStored: () => background(() => questions.tick()),
     nudges: () => reminders?.nudges ?? null,
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
-    statusRound: (askerId, chatId, round, officer): Promise<{ asked: number; notAsked: string[] }> => tools.statusRoundPressed(askerId, chatId, round, officer),
+    statusRound: (askerId, chatId, round, role): Promise<{ asked: number; notAsked: string[] }> => tools.statusRoundPressed(askerId, chatId, round, role),
     store: options.store,
     linear: options.linear,
     officers,
@@ -498,7 +499,7 @@ export function createApp(options: AppOptions): App {
       const country = register.groups.find((group) => group.chatId === chatId)?.country;
       return country === undefined || person.telegramId === null || person.telegramIdByUsername ? named : places.teamIn(person.telegramId, country, named);
     },
-    groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
+    groupLinearTeams,
     groupCountry: (chatId) => register.groups.find((group) => group.chatId === chatId)?.country ?? null,
     teamChats: register.groups.filter((group) => group.kind === 'exec').map((group) => group.chatId),
     ...(meetings ? { meetings } : {}),
@@ -523,11 +524,13 @@ export function createApp(options: AppOptions): App {
       toolDefinitions: toolList(features),
       memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       memberTools: memberToolList(features),
+      memberLinearSystem: memberSystemBlocks(memberKnowledge, { linear: true, notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
+      memberLinearTools: memberLinearToolList(features),
       officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       officerTools: officerToolList(features),
       officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
-      groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }) },
+      groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }), member_linear: groupRules('member_linear', { notion, details }) },
     };
   };
   const withForm = offer(true);
@@ -571,6 +574,14 @@ export function createApp(options: AppOptions): App {
     get memberTools() {
       return offered().memberTools;
     },
+    get memberLinearSystem() {
+      return offered().memberLinearSystem;
+    },
+    get memberLinearTools() {
+      return offered().memberLinearTools;
+    },
+    // Linear is asked only for a linked person whose teams were not read in the last ten minutes.
+    memberHasBoards: async (telegramId, chatId) => (chatId > 0 || (groupLinearTeams(chatId) ?? []).length > 0) && ((await officers.forTelegram(telegramId))?.teamIds.size ?? 0) > 0,
     get officerSystem() {
       return offered().officerSystem;
     },

@@ -5,7 +5,7 @@ import type { Transcriber } from '../../src/model/transcribe';
 import { LinearError, type LinearProject, type LinearTeam, type LinearUser, type LinearView } from '../../src/linear/types';
 import { parseCallbackData } from '../../src/services/actions';
 import { cardResultText, type ActionPayload } from '../../src/tools/actions';
-import { guestAsked, INVITE_NOT_TYPED, INVITE_PRIVATE_ONLY, INVITE_UNTRUSTED_TURN, LINEAR_LISTS_PRIVATE, MEMBER_TOOL_REFUSAL, newTurnPings, OFFICER_TOOL_REFUSAL, SCHEDULED_TURN_REFUSAL, type TurnFacts } from '../../src/tools/runner';
+import { guestAsked, INVITE_NOT_TYPED, INVITE_PRIVATE_ONLY, INVITE_UNTRUSTED_TURN, LINEAR_LISTS_PRIVATE, MEMBER_LINEAR_TOOL_REFUSAL, newTurnPings, OFFICER_TOOL_REFUSAL, SCHEDULED_TURN_REFUSAL, type TurnFacts } from '../../src/tools/runner';
 import { onlyOwnWords, PEOPLE_NOT_NAMED, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY } from '../../src/tools/peopleTools';
 import { routineRunner } from '../../src/skills/schedule';
 import { FakeLinear, TEAMS, USERS } from '../helpers/fakeLinear';
@@ -251,17 +251,18 @@ describe('officer reads of members, projects and views are scoped to their teams
 });
 
 describe('a member never gets the Linear people tools', () => {
-  it('is offered none and is refused each of them without touching Linear', async () => {
+  it('is offered none and is refused each of them, in a Linear team or not', async () => {
     const { h, linear } = await setup();
     h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     const outsider = TG.member;
-    h.model.script(tools(...[...READS, 'linear_invite'].map((name) => ({ name, input: { team: 'OPS', project: 'Winter hall', person: MALIKA.email } }))), text('Nothing.'));
+    const ACCESS = ['linear_invite', 'linear_remove', 'linear_suspend'];
+    h.model.script(tools(...ACCESS.map((name) => ({ name, input: { team: 'OPS', person: MALIKA.email } }))), text('Nothing.'));
     await h.send(privateText(outsider, 'show me'));
 
-    // Only three tool calls of one response run; each is refused like any other Linear tool.
-    for (const outcome of h.model.toolResults(1).slice(0, 3)) expect(outcome.content).toBe(JSON.stringify({ error: MEMBER_TOOL_REFUSAL }));
-    expect(toolNames(h, 0).filter((name) => [...READS, 'linear_invite'].includes(name))).toEqual([]);
-    expect(linear.reads).toEqual([]);
+    // The register links them to an account in OPS.
+    expect(h.model.toolResults(1).map(({ content }) => content)).toEqual(ACCESS.map(() => JSON.stringify({ error: MEMBER_LINEAR_TOOL_REFUSAL })));
+    expect(toolNames(h, 0)).toContain('list_team_members');
+    expect(toolNames(h, 0).filter((name) => ACCESS.includes(name))).toEqual([]);
     expect(linear.mutations).toEqual([]);
   });
 });
