@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { readSpeechFile } from './files';
 import { betterReading, isOtherLanguage, languagesToRead, type Spoken } from './language';
 import { uzbekLetters } from './text';
 
@@ -38,7 +37,7 @@ export interface Reading {
 
 /** The recognizer and the language ID in one WebAssembly instance; models are loaded when first needed and kept. */
 export function loadEngine(dir: string, codes: Partial<Record<Spoken, string>> = {}): (pcm: Float32Array) => Reading {
-  const read = (name: string): Buffer => (name.endsWith('.gz') ? gunzipSync(readFileSync(join(dir, name))) : readFileSync(join(dir, name)));
+  const read = (name: string): Buffer => (name.endsWith('.gz') ? gunzipSync(readSpeechFile(dir, name)) : readSpeechFile(dir, name));
   const module = new WebAssembly.Module(new Uint8Array(read('tinyasr-relaxed.wasm')));
   // `lib.es` carries no WebAssembly types for the exports; the shape is the C API's.
   const x = new WebAssembly.Instance(module, { env: { now: () => performance.now() / 1000 } }).exports as unknown as Exports;

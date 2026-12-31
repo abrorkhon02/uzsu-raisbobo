@@ -1,12 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SttOtherLanguage, SttOverloaded, SttUnavailable, type Audio } from '../../src/model/transcribe';
+import { loadEngine } from '../../src/speech/engine';
 import { faststart } from '../../src/speech/faststart';
-import { speechFilesReady } from '../../src/speech/files';
+import { SpeechFilesWrong, speechFilesReady } from '../../src/speech/files';
 import { betterReading, isOtherLanguage, languagesToRead } from '../../src/speech/language';
 import { uzbekLetters } from '../../src/speech/text';
 import { MAX_WAITING, tinyAsrTranscriber, type TinyAsr, type TinyAsrOptions } from '../../src/speech/tinyasr';
@@ -75,9 +76,34 @@ describe('the speech engine in its child process', () => {
     expect(pid()).not.toBe(killed);
   });
 
+  it('leaves no ffmpeg behind when the engine is stopped', async () => {
+    const tools = mkdtempSync(join(tmpdir(), 'speech-stop-'));
+    const ffmpeg = join(tools, 'ffmpeg');
+    writeFileSync(ffmpeg, `#!/bin/sh\necho $$ > '${join(tools, 'pid')}'\nexec sleep 30\n`, { mode: 0o755 });
+    const { engine } = start({ decode: undefined, ffmpeg });
+    const running = engine(recording(1)).catch((error: unknown) => error);
+    const waiting = engine(recording(1)).catch((error: unknown) => error);
+    const pid = await vi.waitFor(() => {
+      const written = Number(readFileSync(join(tools, 'pid'), 'utf8'));
+      expect(written).toBeGreaterThan(0);
+      return written;
+    });
+    rmSync(join(tools, 'pid'));
+    engine.stop();
+    await vi.waitFor(() => expect(alive(pid)).toBe(false));
+    expect(await running).toBeInstanceOf(Error);
+    expect(await waiting).toBeInstanceOf(Error);
+    expect(existsSync(join(tools, 'pid'))).toBe(false);
+    rmSync(tools, { recursive: true });
+  });
+
   it('says that voice is not available when the child crashes, and starts a new one for the next', async () => {
     const { engine } = start();
     await expect(engine(recording(3))).rejects.toBeInstanceOf(SttUnavailable);
+    expect((await engine(recording(1))).text).toBe('heard 1');
+    // Broken without ending: it is dropped when that shows, not kept for the recording after.
+    await engine(recording(8));
+    await expect(engine(recording(1))).rejects.toBeInstanceOf(SttUnavailable);
     expect((await engine(recording(1))).text).toBe('heard 1');
   });
 
@@ -121,12 +147,34 @@ describe('the speech engine in its child process', () => {
     await expect(engine(recording(1))).rejects.toBeInstanceOf(SttUnavailable);
     expect(lines.filter((line) => line.includes('speech_files_missing'))).toHaveLength(1);
     expect(log()).toEqual([]);
+    // A file that is there but is not the pinned one counts as missing, and none of it runs.
+    writeFileSync(join(empty, 'tinyasr-relaxed.wasm'), 'not the pinned file');
+    expect(() => loadEngine(empty)).toThrow(SpeechFilesWrong);
+    const wrong = start();
+    await expect(wrong.engine(recording(7))).rejects.toThrow('missing');
+    await expect(wrong.engine(recording(7))).rejects.toBeInstanceOf(SttUnavailable);
+    expect(wrong.lines.filter((line) => line.includes('speech_files_missing'))).toHaveLength(1);
     rmSync(empty, { recursive: true });
   });
 
   it('says that voice is not available without ffmpeg', async () => {
     const { engine } = start({ decode: undefined, ffmpeg: '/nonexistent/ffmpeg' });
     await expect(engine(recording(1))).rejects.toBeInstanceOf(SttUnavailable);
+    // An mp4 whose index holds boxes in boxes without end is taken as unreadable.
+    const box = (type: string, body: Buffer): Buffer => {
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(8 + body.length);
+      head.write(type, 4, 'latin1');
+      return Buffer.concat([head, body]);
+    };
+    const depth = 100_000;
+    const nest = Buffer.alloc(depth * 8);
+    for (let level = 0; level < depth; level += 1) {
+      nest.writeUInt32BE((depth - level) * 8, level * 8);
+      nest.write('trak', level * 8 + 4, 'latin1');
+    }
+    const deep = Buffer.concat([box('ftyp', Buffer.alloc(4)), box('mdat', Buffer.alloc(4)), box('moov', nest)]);
+    expect(faststart(deep)).toBe(deep);
   });
 });
 

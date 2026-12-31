@@ -23,14 +23,18 @@ export function faststart(input: Uint8Array): Uint8Array {
   return Buffer.concat([source.subarray(0, mdat.start), index, source.subarray(mdat.start, moov.start), source.subarray(moov.end)]);
 }
 
+/** The sample tables stand four boxes deep in the index; an index nested deeper than this is taken as unreadable. */
+const MAX_DEPTH = 8;
+
 /** Adds `by` to every chunk offset below `below` in the sample tables; false when a table does not fit or overflows. */
-function shiftOffsets(index: Buffer, from: number, to: number, by: number, below: number): boolean {
+function shiftOffsets(index: Buffer, from: number, to: number, by: number, below: number, depth = 1): boolean {
+  if (depth > MAX_DEPTH) return false;
   for (let at = from; at + 8 <= to; ) {
     const size = index.readUInt32BE(at);
     if (size < 8 || at + size > to) return false;
     const type = index.toString('latin1', at + 4, at + 8);
     if (type === 'trak' || type === 'mdia' || type === 'minf' || type === 'stbl') {
-      if (!shiftOffsets(index, at + 8, at + size, by, below)) return false;
+      if (!shiftOffsets(index, at + 8, at + size, by, below, depth + 1)) return false;
     } else if (type === 'stco' || type === 'co64') {
       const width = type === 'stco' ? 4 : 8;
       if (size < 16) return false;

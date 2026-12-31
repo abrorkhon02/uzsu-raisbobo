@@ -39,7 +39,7 @@ export function privacyPage(): string {
     `<h1>Privacy notice</h1>
 <p>Rais is the Telegram assistant of the Uzbekistan Students Union (UzSU). This notice covers voice messages, the Google data Rais uses and the pictures people choose for the People page.</p>
 <h2>Voice messages</h2>
-<p>A voice or video message to Rais is turned into text, either on UzSU's server or by the speech service ElevenLabs, as the server is set up. When our server reads voice messages, recordings in Uzbek, Russian, German and English stay on it and are sent to nobody. A recording it takes for another language, or one it fails to read, is sent to ElevenLabs when that service is set up. Rais never stores the recording; the text is kept like a typed message.</p>
+<p>A voice or video message to Rais is turned into text, either on UzSU's server or by the speech service ElevenLabs, as the server is set up. When our server reads voice messages, recordings in Uzbek, Russian, German and English stay on it and are sent to nobody. A recording it takes for another language, or one it fails to read or is too busy to read, is sent to ElevenLabs when that service is set up. Rais never stores the recording; the text is kept like a typed message.</p>
 <h2>What Rais does with Google</h2>
 <ul>
 <li>One UzSU Google account is connected to Rais, once, by an administrator. Members connect no account and share no calendar.</li>
