@@ -75,7 +75,7 @@ function fields(line: string): Record<string, unknown> {
   return rest;
 }
 const reference = async (): Promise<string> => (await prisma.feedbackCase.findFirstOrThrow()).reference;
-const chatRows = async (): Promise<string[]> => (await prisma.chatMessage.findMany({ select: { text: true } })).map((row) => row.text);
+const chatRows = async (): Promise<string[]> => (await prisma.chatMessage.findMany({ select: { text: true }, orderBy: [{ chatId: 'desc' }, { messageId: 'asc' }] })).map((row) => row.text);
 /** `who` answers a message of their private chat. */
 const answering = (who: typeof TG.bek, message: { message_id: number; text: string }, words: string) =>
   privateText(who, words, { reply_to_message: { ...message, date: 0, chat: privateChat(who) } });
