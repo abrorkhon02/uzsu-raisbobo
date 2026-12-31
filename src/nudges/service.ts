@@ -14,7 +14,7 @@ import type { QuestionRole } from '../questions/rules';
 import { reachable } from '../questions/telegram';
 import { registeredCountry } from '../register/country';
 import { workspaceOf } from '../reminders/departments';
-import { reminderDirectory, type Recipient } from '../reminders/directory';
+import { findRecipient, reminderDirectory, type Recipient } from '../reminders/directory';
 import type { LinearUsers } from '../reminders/dueReads';
 import { HTML_OPTIONS } from '../reminders/html';
 import { addressName, assigneeLabel, firstName, isAssignedTo, isOpen, isRemoved, snapshotOf } from '../reminders/issues';
@@ -39,7 +39,7 @@ import {
   type Zone,
 } from './rules';
 import type { Nudge, NudgeDropReason } from './types';
-import { nudgeCard, nudgeCopy, nudgeText, TAKE_BACK_PREFIX, takeBackKeyboard, when } from './words';
+import { nudgeCard, nudgeCopy, nudgeText, TAKE_BACK_PREFIX, takeBackKeyboard, unnamedCard, when } from './words';
 
 export interface NudgeDeps {
   store: Store;
@@ -149,19 +149,21 @@ export class Nudges {
     const noTask = async (): Promise<string> => (askerId === access.register.owner || (await teamAccess.hasAccount(askerId)) ? nudgeCopy.noTask : nudgeCopy.unlinked);
     const issue = await linear.getIssue(issueId);
     if (issue === null || isRemoved(issue)) return { refused: await noTask() };
-    const tasks = await this.tasksOf(issue);
     const recipients = await this.recipients();
-    const found = tasks.map((task) => ({ task, recipient: task.assigneeEmail === null ? undefined : recipients.get(task.assigneeEmail.toLowerCase()) }));
+    const all = (await this.tasksOf(issue)).map((task) => ({ task, recipient: task.assigneeEmail === null ? undefined : recipients.get(task.assigneeEmail.toLowerCase()) }));
     const reaches = await this.reaches(askerId, asker, issue);
-    // Whoever has one part reaches that part, and the main task only when they asked for it.
-    const whole = reaches || (await this.deps.store.getSharedTask(issue.id))?.askerId === askerId;
-    const own = found.some(({ task, recipient }) => recipient?.entry.telegramId === askerId && (whole || task.id === issue.id));
+    // Whoever has one part reaches that part, and the main task only when they asked for it: all its people while its team is open to them, else their own part.
+    const asked = (await this.deps.store.getSharedTask(issue.id))?.askerId === askerId;
+    const whole = reaches || (asked && (await teamAccess.inTeam(askerId, issue.team.id, { fresh: true })));
+    const isOwn = ({ recipient }: { recipient: Recipient | undefined }): boolean => recipient?.entry.telegramId === askerId;
+    const found = asked && !whole ? all.filter(isOwn) : all;
+    const own = found.some((each) => isOwn(each) && (asked || whole || each.task.id === issue.id));
     // Somebody who has no say on the task learns nothing of it.
     if (!reaches && !own) return { refused: asker.rank === 'officer' || !(await this.deps.teamAccess.inTeam(askerId, issue.team.id, { fresh: true })) ? await noTask() : nudgeCopy.otherCountry };
     const { identifier, title, url } = snapshotOf(issue);
     if (!isOpen(issue, doneStateName)) return { refused: nudgeCopy.closed(identifier) };
     const assigned = found.filter(({ task }) => task.assigneeEmail !== null && isOpen(task, doneStateName));
-    if (assigned.length === 0) return { refused: tasks.some((task) => task.assigneeEmail !== null) ? nudgeCopy.closed(identifier) : nudgeCopy.nobody(identifier) };
+    if (assigned.length === 0) return { refused: found.some(({ task }) => task.assigneeEmail !== null) ? nudgeCopy.closed(identifier) : nudgeCopy.nobody(identifier) };
     const wanted = userIds === null ? assigned : assigned.filter(({ recipient }) => recipient !== undefined && userIds.includes(recipient.entry.telegramId));
     if (wanted.length === 0) return { refused: nudgeCopy.notTheirs(identifier) };
 
@@ -289,20 +291,32 @@ export class Nudges {
     }
   }
 
+  /** Whether the tasks of these reminders are open to the asker now; what cannot be read is not. */
+  private async areOpen(askerId: number, rows: readonly Nudge[]): Promise<boolean> {
+    try {
+      for (const issueId of new Set(rows.map((row) => row.issueId))) if (!(await this.deps.teamAccess.mayChange(askerId, askerId, { issueId }))) return false;
+      return true;
+    } catch (error) {
+      logError(this.deps.logger, error, 'nudge_task_unread');
+      return false;
+    }
+  }
+
   private async drop(row: Nudge, reason: NudgeDropReason): Promise<true> {
     const { store, api, logger } = this.deps;
     // Taken back meanwhile: nothing was lost, so nothing is said.
     if (!(await store.nudges.settle(row.id, 'dropped', reason))) return true;
     logger.info({ event: 'nudge_dropped', reason }, 'reminder not sent');
+    const notice = (await this.areOpen(row.askerId, [row])) ? nudgeCopy.notSent(row.name, row.identifier, reason) : nudgeCopy.notSentUnnamed;
     await api
-      .sendMessage(row.askerId, nudgeCopy.notSent(row.name, row.identifier, reason))
+      .sendMessage(row.askerId, notice)
       .catch((error: unknown) => logError(logger, error, 'nudge_notice_failed'));
     return true;
   }
 
   /** Everything is read fresh right before the send; what cannot be read is tried again. */
   private async deliver(row: Nudge): Promise<boolean> {
-    const { store, linear, clock, doneStateName, mayUse } = this.deps;
+    const { store, linear, people, users, clock, doneStateName, mayUse } = this.deps;
     const now = clock();
     const zone = await this.zone(row.userId);
     const today = berlinDate(now);
@@ -321,8 +335,8 @@ export class Nudges {
     }
     const issue = await linear.getIssue(row.issueId);
     if (issue === null || isRemoved(issue) || !isOpen(issue, doneStateName)) return this.drop(row, 'closed');
-    const recipient = [...(await this.recipients()).values()].find(({ entry }) => entry.telegramId === row.userId);
-    if (recipient === undefined || !isAssignedTo(issue, recipient.assigneeEmail)) return this.drop(row, 'moved');
+    const recipient = await findRecipient({ store, people, users: await users.read(), linear }, row.userId);
+    if (recipient === null || !isAssignedTo(issue, recipient.assigneeEmail)) return this.drop(row, 'moved');
     if (row.askerId !== row.userId) {
       const [asker, theirs] = [await this.role(row.askerId), await this.role(row.userId)];
       if (asker === null || theirs === null) return false;
@@ -393,8 +407,10 @@ export class Nudges {
     const messageId = rows[0]?.cardMessageId;
     if (messageId == null) return;
     const keyboard = rows.some((row) => row.state === 'waiting') ? { reply_markup: takeBackKeyboard(batch) } : {};
+    // One that went was judged right before it was sent.
+    const named = rows.every((row) => row.state === 'sent' || row.state === 'claimed') || (await this.areOpen(askerId, rows));
     await api
-      .editMessageText(askerId, messageId, nudgeCard(rows), { ...HTML_OPTIONS, ...keyboard })
+      .editMessageText(askerId, messageId, named ? nudgeCard(rows) : unnamedCard(rows), { ...HTML_OPTIONS, ...keyboard })
       .catch((error: unknown) => logError(logger, error, 'card_edit_failed'));
   }
 

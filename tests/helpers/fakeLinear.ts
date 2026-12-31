@@ -256,7 +256,8 @@ export class FakeLinear implements LinearClient {
     this.reads.push('getIssueOrRemoved');
     this.check();
     const found = this.issues.find((i) => i.id === issueId);
-    return Promise.resolve(found ? { ...found } : null);
+    const parentId = this.parents[issueId];
+    return Promise.resolve(found ? { ...found, ...(parentId === undefined ? {} : { parentId }) } : null);
   }
 
   /** The issues below this one over all levels, removed ones included. */

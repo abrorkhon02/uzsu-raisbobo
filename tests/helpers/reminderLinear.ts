@@ -5,6 +5,7 @@ import {
   type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
+  type LinearAccount,
   type LinearClient,
   type LinearComment,
   type LinearIssue,
@@ -259,8 +260,8 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve('invited');
   }
 
-  /** The accounts and the mutations on them are not used by the reminder features. */
-  account(): Promise<null> {
+  /** None is held but for a test that gives one. The mutations on accounts are not used by the reminder features. */
+  account(_userId: string): Promise<LinearAccount | null> {
     return Promise.resolve(null);
   }
 

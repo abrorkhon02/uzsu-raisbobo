@@ -71,6 +71,8 @@ export const nudgeCopy = {
   set: (at: string): string => `Reminder set for ${at}.`,
   notSet: 'Reminder not set.',
   notSent: (name: string, identifier: string, reason: NudgeDropReason): string => `⚠️ Reminder to ${name} about ${identifier} was not sent: ${DROPPED[reason]}.`,
+  /** For an asker to whom the task is not open now. */
+  notSentUnnamed: '⚠️ A reminder you asked for was not sent.',
 };
 
 const DROPPED: Readonly<Record<NudgeDropReason, string>> = {
@@ -101,4 +103,10 @@ function status(row: Nudge): string {
 export function nudgeCard(rows: readonly Nudge[]): string {
   const states = rows.map((row) => (rows.length === 1 ? status(row) : `${escapeHtml(row.name)}: ${status(row)}`));
   return [bold(nudgeCopy.header), '', escapeHtml(rows[0]!.line), '', ...states].join('\n');
+}
+
+/** The same card for an asker to whom the task is not open now: neither the task nor anybody of it. */
+export function unnamedCard(rows: readonly Nudge[]): string {
+  const states = rows.map((row) => (row.state === 'dropped' ? nudgeCopy.notSentUnnamed : status(row)));
+  return [bold(nudgeCopy.header), '', ...new Set(states)].join('\n');
 }

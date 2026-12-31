@@ -290,6 +290,8 @@ export class ReminderService {
     const yesterdayOpen = yesterday === 'failed' || yesterday === 'running';
     const directory = await reminderDirectory({ store, people, users: read.users, linear: this.options.linear });
     summary.unproven = directory.unproven;
+    // Whose address Linear did not say may have a task due, so the run stays open for them.
+    summary.failures += directory.unread.filter((telegramId) => mode !== 'owner' || telegramId === owner).length;
 
     const ready: { recipient: Recipient; unread: string[] }[] = [];
     for (const recipient of directory.recipients) {

@@ -257,11 +257,22 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     return withParts(failed, { undo });
   };
 
-  /** Puts back in the trash what was there before the deletion. The task is back already, so a failure is only logged. */
+  /** Whether this sub-task stands below that task now, on whatever level. */
+  const standsBelow = async (partId: string, issueId: string): Promise<boolean> => {
+    const seen = new Set<string>();
+    for (let at: string | null = partId; at !== null && !seen.has(at); ) {
+      seen.add(at);
+      at = (await linear.getIssueOrRemoved(at))?.parentId ?? null;
+      if (at === issueId) return true;
+    }
+    return false;
+  };
+
+  /** Puts back in the trash what was there before the deletion and still stands below the task. The task is back already, so a failure is only logged. */
   const trashAgain = async (userId: number, issueId: string, ids: readonly string[]): Promise<void> => {
     for (const id of ids) {
       try {
-        await linear.deleteIssue(id, () => stillMayDelete(userId, issueId, id));
+        await linear.deleteIssue(id, async () => (await standsBelow(id, issueId)) && (await stillMayDelete(userId, issueId, id)));
       } catch (error) {
         logError(logger, error, 'task_trash_again_failed');
       }

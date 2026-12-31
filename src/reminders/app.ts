@@ -147,13 +147,13 @@ export function createReminders(deps: RemindersDeps): Reminders {
   });
 
   const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock, passOn: (watched) => sharedTasks.passOnAll(watched) });
-  const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
+  const members = createMemberCommands({ ...shared, users, clock, reminderHour, departments });
 
   const composer = new Composer<BotContext>();
   const served = only === undefined ? composer : composer.filter((ctx) => ctx.from?.id === only);
   served.use(actionsComposer({ ...shared, clock, departments, users, posts, shared: sharedTasks, ...(execGate ? { mayUse } : {}), ...(stickers ? { stickers } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
-  served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
+  served.use(privateComposer({ ...shared, users, clock, reminderHour, departments, details, mayUse, ...gate }));
 
   const service = new ReminderService({
     ...shared, posts, api, clock, reminderHour, departments, mode,

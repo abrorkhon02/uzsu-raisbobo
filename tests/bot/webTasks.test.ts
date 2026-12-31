@@ -1523,9 +1523,19 @@ describe('deleting a task', () => {
     expect(trashedIn(de)).toEqual([]);
     expect(server.h.logs.join('')).toContain('task_trash_again_failed');
 
+    // One of them was brought back in Linear and moved below another task before Undo: it stays there. The other goes back.
+    delete de.failOn.deleteIssue;
+    Object.assign(de.parents, { 'issue-4': 'issue-2' });
+    for (const old of [de.issues[2]!, de.issues[3]!]) Object.assign(old, { trashed: true, archivedAt: '2026-11-01T09:00:00.000Z' });
+    const moved = undoOf(await remove(server, 'DE_OPS:issue-1', 1));
+    Object.assign(de.issues[2]!, { trashed: false, archivedAt: null });
+    Object.assign(de.parents, { 'issue-3': 'issue-5' });
+    expect(await takeBack(server, moved)).toEqual(DONE);
+    expect(trashedIn(de)).toEqual(['issue-4']);
+    Object.assign(de.parents, { 'issue-3': 'issue-1', 'issue-4': 'issue-3' });
+
     // Somebody brought all of it back in Linear before Undo: it stays as they left it.
     for (const old of [de.issues[2]!, de.issues[3]!]) Object.assign(old, { trashed: true, archivedAt: '2026-11-01T09:00:00.000Z' });
-    delete de.failOn.deleteIssue;
     const left = undoOf(await remove(server, 'DE_OPS:issue-1', 1));
     for (const issue of de.issues) Object.assign(issue, { trashed: false, archivedAt: null });
     de.mutations.length = 0;
