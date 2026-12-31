@@ -88,6 +88,7 @@ export const boardLines = {
 export const readerLines = {
   notAvailable: 'Not available',
   useButtons: 'Use the buttons under this feedback.',
+  notRead: 'I do not read feedback.',
   textOnly: 'Answer the question with text.',
   tooLong: (length: number | string): string => `At most ${READER_TEXT_MAX} characters, please. This has ${length}. Answer the question again.`,
   notSaved: 'Your answer was not saved. Answer the question again.',

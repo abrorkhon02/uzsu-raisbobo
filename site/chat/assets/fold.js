@@ -21,10 +21,10 @@ function linesOf(text) {
 
 /**
  * The own texts of the list, typed or spoken. `fit` shortens the long ones after each draw, before the list is scrolled;
- * what the reader opened stays open until a reload. `clear` is the line below the header, `resized` follows a change of
- * size and `settled` follows a tap.
+ * what the reader opened stays open until a reload. `clear` is the line below the header, `closeToEnd` takes a list
+ * that stands almost at its end the rest of the way, `resized` follows a change of size and `settled` follows a tap.
  */
-export function longTexts({ msgs, build, rows, reduced, clear, resized, settled }) {
+export function longTexts({ msgs, build, rows, reduced, clear, closeToEnd, resized, settled }) {
   /** The texts the reader opened, by `keyOf`. */
   const open = new Set();
   /** A question sent here keeps its own id for the whole visit, also once the server gives it another. */
@@ -79,6 +79,8 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
     };
     if (!opening && was < clear) {
       msgs.scrollTop += above() - clear;
+      // A few pixels short of the end, the last row would stay cut with no button to the latest.
+      closeToEnd();
       done();
       appear([text], reduced() ? undefined : 150);
       return;

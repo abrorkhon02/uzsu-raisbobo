@@ -135,8 +135,9 @@ export function chatCalls(initData, told = () => {}) {
     /** Whether this is the send that started the conversation, which it names the same way however often it is repeated. */
     const opens = (clientId) => entry.start?.clientId === clientId;
     const first = (clientId, pageId) => {
-      if (unborn() && !opens(clientId)) entry.start = { clientId, names: { ...starts(), ...page(pageId) } };
-      return opens(clientId) ? entry.start.names : { ...own(), ...page(pageId) };
+      // A start kept from an earlier visit has its id alone.
+      if (unborn() && (!opens(clientId) || entry.start.names === undefined)) entry.start = { ...(opens(clientId) ? entry.start : {}), clientId, names: { ...starts(), ...page(pageId) } };
+      return opens(clientId) && entry.start.names !== undefined ? entry.start.names : { ...own(), ...page(pageId) };
     };
     /**
      * Takes from a reply where the conversation stands: named, it is stored. While the first send is under way, its own
@@ -169,7 +170,7 @@ export function chatCalls(initData, told = () => {}) {
      * Resolves to true when a call that failed in passing left that open, for the next check to look again.
      */
     const adopt = async () => {
-      const lost = new Set((entry.chat?.state.failed ?? []).filter((item) => item.lost === true).map((item) => item.clientId));
+      const lost = new Set((entry.chat?.state.failed ?? []).filter((item) => item.lost === true).map((item) => item.sentAs ?? item.clientId));
       if (!unborn() || lost.size === 0) return;
       const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/conversations', {});
       if (status !== 200 || !Array.isArray(body?.conversations)) return passes(status);
@@ -205,9 +206,9 @@ export function chatCalls(initData, told = () => {}) {
         const unstored = () => nothing({ mark: 'new' });
         if (!unborn()) return hears(within(CHECK_LIMIT_MS, '/api/chat/changes', own()), { unstored });
         if (clientId === undefined) return { ...(await unstored()), seeking };
-        const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/changes', { clientId });
+        const { status, body } = await hears(within(CHECK_LIMIT_MS, '/api/chat/changes', { clientId }));
         if (status !== 200 || body === null || typeof body !== 'object') return { status, body, seeking };
-        // The reply may name the chat by now; only the work is taken from it.
+        // The reply names the chat once it is stored, which the next check then reads; of this one only the work is taken.
         return { status, body: { unborn: true, work: body.work }, seeking };
       },
       send: (text, clientId, pageId, reply, files, change, mentions) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(change === undefined ? {} : { change }), ...(mentions === undefined ? {} : { mentions }) }),

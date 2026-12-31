@@ -298,6 +298,27 @@ describe('a thread as a view in its chat', () => {
     expect(msgs(page).textContent).toContain('One hundred and twenty.');
   });
 
+  it('keeps a quote bar through going back from a thread nobody has written in', async () => {
+    const page = await open(world());
+    await page.click(fullAnswer(page, 2));
+    const words = msgs(page).querySelector('.ans')!.querySelector('.rais, .card')!.querySelector('p')!.childNodes[0]!;
+    const range = { startContainer: words, endContainer: words, startOffset: 4, endOffset: 11, intersectsNode: (node: unknown) => node === words, cloneRange: () => range, getBoundingClientRect: () => ({ top: 100, bottom: 120, left: 0, right: 80 }) };
+    Object.assign(page.doc, { getSelection: () => ({ rangeCount: 1, isCollapsed: false, toString: () => 'B hold', getRangeAt: () => range, removeAllRanges: () => {} }) });
+    fire(page.doc.body, 'selectionchange');
+    await flush();
+    await page.click(page.find('.qpop button'));
+    Object.assign(page.doc, { getSelection: () => null });
+    const bar = () => page.byId('reply').querySelector('.rb-t')?.textContent ?? null;
+    const before = bar();
+
+    await goBack(page);
+    await wait(400);
+    await page.click(fullAnswer(page, 2));
+    await wait(400);
+
+    expect([before, bar()]).toEqual(['B hold', 'B hold']);
+  });
+
   it('leaves nothing behind when a thread is opened and left without a question', async () => {
     const page = await open(world());
 

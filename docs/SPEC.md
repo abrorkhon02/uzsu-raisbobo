@@ -516,7 +516,9 @@ Answers and Sources, option A). Code: `src/format/`.
   (`SOURCES_RULE`, `src/format/sources.ts`). The line is taken off before anything reads
   the answer, also doubled, in bold, over several lines, with other dashes or as
   `Quellen`. Closed and alone on a line it goes wherever it stands, any other form only at
-  the end of the text: the same words inside a sentence stay. The
+  the end of the text: the same words inside a sentence stay. Left open after the singular
+  `source`, it goes only when its first name is an id or an address, so "--- Source: the
+  annual report" stays. The
   answer lists what it names and what its marks name (below). Without a mark and a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
@@ -874,7 +876,7 @@ Feedback goes through Rais (D-111), in `src/feedback/`. It is on while `config/f
 
 **Who sees names of the register.** Only a person Rais serves, asked of Telegram at the moment of each look; a check that fails counts as no. Anybody else is asked nothing about a name: it is kept as written without a look into the register, so the reply is the same whether the register holds it or not. UzSU Global reads the case, or, when the name may mean one of them, the readers of feedback about UzSU Global. In place of the readers' names that person's card says which group reads it, such as "the Star Chamber".
 
-**What Rais keeps of the words.** `src/feedback/ownership.ts` alone decides which messages belong to feedback: the command in any form, the text and the name Rais asked for, every reply to these, to such a reply or to a message of Rais about a case (a card, a question to a reader or a sender, a notice, a board, a reminder, news, the list of a sender's cases, a line to the operator), a card quoted from another chat, and every message that holds an access key. None of them reaches chat memory or the model. A key in the form Rais writes it, four groups of four with dashes, counts at once, also with misread letters. Any other 16 characters that could be a key, in at most four parts with spaces, line breaks or dashes of any kind between them, count only when a case has that key, since ordinary words and times look the same. So do 16 characters with a digit in more parts, down to single letters, or with commas, full stops, semicolons or colons between them, as a transcript writes a spoken key. That takes one query for at most 100 such places in a message, those with a digit first, and none for a message without them. A query that fails counts as a key. At most 20 keys of one message are opened. A message that starts with a command, also after a mention of Rais, is never the answer to a question about a case, since Telegram attaches the question by itself: `/feedback` starts a case, any other command goes its usual way without the question, and the question stays open. A command that holds a key counts as a key. A reply that answers no question gets the line "Use the buttons under this feedback." A quote from the middle of a card is known by the message it was taken from, which Telegram names only for a card in a group. A text or name that came without the command is known by its message id, held in memory for the last 50 of a chat, so after a restart a reply to one is an ordinary message, and so is a text taken without the command that the person passes on to Rais. The transcript of a recording passes the same look for a key before it is kept or reaches the model, in the private chat, in a group and in the Mini App. A key found there is answered as a typed one, the turn ends, and chat memory holds the marker of the recording without its words; the recording itself stays in the Telegram chat. When the model proposes the card, the messages it answers have been read by the model already; whether a card follows or not, they are deleted from chat memory, and every change the turn made to the person's memory notes is taken back, with no line about it and no text of the turn left in `memory_notes` or `memory_changes`. A note the person asked to forget in that turn stays forgotten. If that fails there is no card, and the person is told to write `/feedback`.
+**What Rais keeps of the words.** `src/feedback/ownership.ts` alone decides which messages belong to feedback: the command in any form, the text and the name Rais asked for, every reply to these, to such a reply or to a message of Rais about a case (a card, a question to a reader or a sender, a notice, a board, a reminder, news, the list of a sender's cases, a line to the operator), a card quoted from another chat, and every message that holds an access key. None of them reaches chat memory or the model. A key in the form Rais writes it, four groups of four with dashes, counts at once, also with misread letters. Any other 16 characters that could be a key, in at most four parts with spaces, line breaks or dashes of any kind between them, count only when a case has that key, since ordinary words and times look the same. So do 16 characters with a digit in more parts, down to single letters, or with commas, full stops, semicolons or colons between them, as a transcript writes a spoken key. That takes one query for at most 100 such places in a message, those with a digit first, and none for a message without them. A query that fails counts as a key. At most 20 keys of one message are opened. A message that starts with a command, also after a mention of Rais, is never the answer to a question about a case, since Telegram attaches the question by itself: `/feedback` starts a case, any other command goes its usual way without the question, and the question stays open. A command that holds a key counts as a key. A reply that answers no question gets the line "Use the buttons under this feedback." That is in the private chat; in a group such a message gets no answer, except that one whose words call Rais by name gets "I do not read feedback." and nothing of the feedback is read for it. A quote from the middle of a card is known by the message it was taken from, which Telegram names only for a card in a group. A text or name that came without the command is known by its message id, held in memory for the last 50 of a chat, so after a restart a reply to one is an ordinary message, and so is a text taken without the command that the person passes on to Rais. The transcript of a recording passes the same look for a key before it is kept or reaches the model, in the private chat, in a group and in the Mini App. A key found there is answered as a typed one, the turn ends, and chat memory holds the marker of the recording without its words; the recording itself stays in the Telegram chat. When the model proposes the card, the messages it answers have been read by the model already; whether a card follows or not, they are deleted from chat memory, and every change the turn made to the person's memory notes is taken back, with no line about it and no text of the turn left in `memory_notes` or `memory_changes`. A note the person asked to forget in that turn stays forgotten. If that fails there is no card, and the person is told to write `/feedback`.
 
 **Delivery.** The cards go out right after "Send", and a tick each minute sends what is still owed. The readers are worked out anew before each card. A card is claimed before it is sent. One case is worked on once at a time. One that Telegram refused is given back and tried again at each tick. One whose sending has no known end (an error 5xx, a timeout) stays claimed and is never sent again, so nobody gets a case twice; so does one that arrived but could not be written down, whose card is then never brought up to date. The operator, who is the `owner` of the access register, is told once, with the reference, the readers' group and the number of cards, without text or names. Of a refused card the operator is told once per case until the next start, since the reader may not have started the chat with Rais or have blocked him, or the group or its topic may be gone; only a refusal for too many messages at once is not told, as it passes by itself. When the case is about the operator, all of this is only logged. A process that stops in the middle of a sending leaves such a card too, and nobody is told of that one.
 
@@ -1086,7 +1088,8 @@ it. The opening line and every block of the person end with a line break, so tha
   before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
   for the next question. With neither, one line tells the model that earlier messages are not shown. The summary that goes out is
   always the stored one as this reader may have it, read again after the step and after the brief, so one forgotten meanwhile does not
-  go out; the same line then tells of messages the brief does not cover. A brief nobody waits for any more is not sent.
+  go out; the same line then tells of messages the brief does not cover. A brief that starts after the wait for the step
+  reads its messages again, so one deleted meanwhile does not reach it. A brief nobody waits for any more is not sent.
 - A step whose call was sent and failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
   conversation for 10 minutes, held in the process; the brief stands in. One the budget check kept from being sent is tried with the next question. Both calls pass the budget check and are recorded as usage, a
   brief nobody waited for included, and neither is made for a person at the hourly limit.
@@ -1106,8 +1109,8 @@ it. The opening line and every block of the person end with a line break, so tha
   15,000 tokens the same way, has no 1 hour mark on its history and moves the stored start only as any question would. A picture or PDF opened
   during a turn drops the marks from the next call on.
 - When the API answers a request that holds history with a 400, the question is asked once more without the history and
-  `history_refused` is logged with rows and estimated tokens. Never for another status, and never after the turn changed
-  something or posted a card.
+  `history_refused` is logged with rows and estimated tokens once that second request passes: a second refusal or another
+  failure leaves the cause unknown. Never for another status, and never after the turn changed something or posted a card.
 - A time at the head of an answer is removed when a message of the history or the question itself carries it, as the model
   copied it; any other time stays. A bare `[card]` at the head is removed too. Neither is removed when it is the text of a link.
 - It is read from the stored rows for every question. An edited message appears only in its new words, a forgotten one is
@@ -1115,7 +1118,7 @@ it. The opening line and every block of the person end with a line break, so tha
   changes the bytes, so that question writes the history anew.
 - A turn with a history logs `history_built` with counts only: rows, estimated tokens, whether it was cut, whether it was
   only the newest part (`short`), and the cached and written tokens of its first model call. A turn whose first call was refused
-  logs `history_refused` only.
+  logs no `history_built`.
 
 All blocks are labelled quoted chat data, never instructions. The message being
 answered is left out. Access is the window rule: a chat in `memory.exclude` and
@@ -1309,13 +1312,16 @@ lookup failed for a moment is not closed: its row, in a thread that of any answe
 history again at its next check.
 
 An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
-in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`).
+in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). A list that `Show less` leaves
+within the reach of its end goes to the end.
 
 **Rows under messages.** A row of quiet grey icons stands under every message, with no tap: under an answer of Rais
 Copy, the reaction, Reply and More, as far as each applies to it, after "Continue in a thread" where it has that; under
 an own message, at its right, Copy, "Save as skill" where it applies, and Delete. A screen reader hears each row as a
 group, "Your message" or "Rais’s answer". A closed summary and a card have none, a message that was not sent has Try
-again and Remove instead, and a message still on its way shows its row with everything but Copy switched off. A tap on a
+again and Remove instead, and a message still on its way shows its row with everything but Copy switched off. The row
+works once the message is stored, in a chat or thread its first message starts too: the check that names the send then
+tells the page which conversation it is. A tap on a
 message does nothing; words are selected for a quote as before. The menus open from the row, above it, or below it where
 the header leaves no room.
 
@@ -1356,15 +1362,6 @@ end stays the end, otherwise the first message below the header stays where it w
 list or a jump under way is left alone. Beside the chat, Tab goes through Hide menu, New chat, the
 menu, the chat and the composer. An open sheet dims the whole window, and a press on the menu closes
 it. The Quote and Reply pop-up stays inside the chat's part of the window.
-
-**The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
-in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
-darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent
-and darkens. A row of a list or menu fills in its own radius, a link in text fades, and neither shrinks. The press goes
-down in 80 ms and back in 220 ms, is seen for at least 120 ms however short the tap, and is dropped when a finger travels
-10 px or starts to scroll. A disabled control shows none, nor does the bubble around a pressed control. With reduced
-motion only the colour changes. The browser's tap highlight is off (`site/chat/assets/press.js` and `press.css`; a new
-control is named there in the list of its kind).
 
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
@@ -1541,7 +1538,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   thread is titled the same way with the question its answer replied to: the
   stored question of the answer's page, or for a short answer the person's own
   message in the same conversation that the answer replied to. It is read only
-  after the answer has opened for the person. A thread under a summary page or a
+  after the answer has opened for the person. What is said in an audio or video
+  file somebody sent is never a title: the caption stands, else a neutral line. A
+  thread under a summary page or a
   page somebody else asked for, or whose answer has no such question, takes its
   title from its first question.
   When the question a title came from is that first one and it is removed or
@@ -1775,6 +1774,9 @@ tokens.
 
 - The quote is cut at 500 characters. The title, the date, Rais's name and the host under a source are no part of it.
 - The answer page hands a quote over as `quote: { start, end }`, its place in the plain text of the answer, never as words. The chat reads the page and takes the words from there; a place that does not fit the text gives no quote. When that read fails the question is not sent: it stays in the thread with Try again, which reads the page again. Its bubble shows the quote as soon as the page can be read, and stands under the skeleton until then.
+- A question that failed without a connection outlasts the app: its words, quote and page are kept in `localStorage`
+  for that Telegram account and it stands as not sent again when its chat is opened. Files and recordings are not kept,
+  and neither is text shaped like an access key or written for the feedback form.
 - A question that was not sent stays on screen until it is sent, in every chat. A later question, typed or spoken, does not replace it: each stands in the order asked, keeps its own files and quote, and has its own Try again and its own x, which removes that question alone with its files and offers Undo. When a thread or a separate chat closes, the words of all of them return to the composer of the main chat.
 - A quote kept with a draft while the details form is open is kept by its place too. No words of an answer that a thread follows are in `sessionStorage` or `localStorage`.
 - A tap on the quote in a sent question goes to the answer on top of the thread and marks it for a moment.
@@ -3213,7 +3215,8 @@ already be in Linear. Check before asking again.` (the change was sent and the a
 `Cancelled.`, `⏳ Not confirmed in time, nothing changed.`, `⚠️ Interrupted, nothing confirmed. Check Linear before
 asking again.` Only the asker's press counts. A pending action runs at most once,
 expires after an hour (`PENDING_TTL_MS`), and the card is edited to the outcome (done, failed,
-cancelled, expired, interrupted). A list of Linear changes that ends without results is edited to one line, not one line
+cancelled, expired, interrupted). The line of one that ended without being done names what the card was about, as
+`OPS-12: Cancelled.`, except a cancelled forget card. A list of Linear changes that ends without results is edited to one line, not one line
 per change. An expired one gives their number: `⏳ Not confirmed in time. 7 tasks were not created. Ask me again for a new card.`
 An interrupted one names what to check, of a long card only what its first page showed: the existing issues with their links,
 then at most 10 new tasks by title, then "and 3 more" for the rest. The chat memory

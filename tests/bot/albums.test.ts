@@ -2,12 +2,12 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
-import { BURST_MAX_FILES, BurstCollector, type BurstPart } from '../../src/bot/bursts';
+import { BURST_FORWARDS_QUIET_MS, BURST_MAX_FILES, BurstCollector, type BurstPart } from '../../src/bot/bursts';
 import { contextOf, turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness as createDoor } from '../helpers/doorHarness';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot } from '../helpers/telegram';
+import { BOT_MENTION, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot, voiceMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -133,6 +133,16 @@ describe('albums', () => {
     expect(h.model.requests).toHaveLength(0);
     expect(h.tg.textsTo(TG.amina.id)).toHaveLength(sent);
     expect(h.tg.textsTo(TG.amina.id).join()).not.toContain('left out');
+  });
+
+  it('says why none of the forwarded recordings could be heard, and how many were past the cap', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    for (let i = 1; i <= 7; i++) await h.deliver(voiceMessage(TG.amina, chat, { id: `v${i}`, duration: 4000 }, undefined, { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
+    await vi.advanceTimersByTimeAsync(BURST_FORWARDS_QUIET_MS);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 2 files were left out: one message takes at most 5.', expect.any(String)]);
   });
 
   it('says nothing about the files left out to a member over the daily cap', async () => {

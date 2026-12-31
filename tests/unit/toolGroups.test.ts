@@ -202,6 +202,9 @@ describe('words that load a group before the first call', () => {
     ['OPS-12 ni menga ber'],
     ["Don't forget this"],
     ['Where is the ping pong table?'],
+    ['What does ping mean?'],
+    ['Did the rules change for covid-19?'],
+    ['Put it on the top-10 list'],
     ['How many days are left until the event?'],
     ['Has Timur left the venue key with somebody?'],
   ])('loads nothing for: %s', (question) => {
