@@ -1,8 +1,6 @@
 import type { Clock } from '../clock';
 import { MAX_LABEL_NAME_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
-import { KeyedLock } from '../keyedLock';
-import { recordUnloggedOfficerChange } from '../linear/officerScope';
 import { redactEmails } from '../notion/write';
 import { LinearError, priorityLabel, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
@@ -350,14 +348,6 @@ export const PROGRESS_EVERY_STEPS = 10;
 /** ...and never more often than this, so the edits stay inside Telegram's edit rate. */
 export const PROGRESS_MIN_GAP_MS = 2000;
 
-/** One officer's cards run one at a time in this process, so two presses never count against the daily cap together. */
-const officerLocks = new KeyedLock();
-
-/** Runs one card's work under the per-user officer lock. */
-export function withOfficerLock<T>(telegramUserId: number, work: () => Promise<T>): Promise<T> {
-  return officerLocks.run(`officer:${telegramUserId}`, work);
-}
-
 /** What a silent cancel needs. */
 export interface CancelDeps {
   store: Store;
@@ -394,18 +384,16 @@ export async function dropCancelled(deps: CancelDeps, row: PendingAction, identi
   return end;
 }
 
-/** The audit row of step `step` (counted from 1; none for a single card), with the issue it changed or made (null when a create step made none); false when the store refused it. */
+/** The audit row of step `step` (counted from 1; none for a single card), with the issue it changed or made (null when a create step made none); a row the store refuses is logged. */
 export async function logStep(
   deps: Pick<UpdateIssuesDeps, 'store' | 'clock' | 'logger'>,
   row: PendingAction,
   entry: Pick<ActionLogEntry, 'linearIdentifier' | 'outcome' | 'step'> & WriteIds,
-): Promise<boolean> {
+): Promise<void> {
   try {
     await deps.store.logAction({ at: deps.clock(), telegramUserId: row.telegramUserId, kind: row.kind, actionId: row.id, ...entry });
-    return true;
   } catch (error) {
     logError(deps.logger, error, 'action_log_failed');
-    return false;
   }
 }
 
@@ -448,12 +436,11 @@ type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped'
  * steps get an Open button. Each step's audit row is written right after it
  * is applied or fails. The asker's role must equal the one the run started
  * with. When it does not before any step is sent the
- * card ends silently as cancelled. When it does not later, an officer's audit
- * row cannot be written, or a write fails with an unknown outcome (any other
+ * card ends silently as cancelled. When it does not later, or a write fails with an unknown outcome (any other
  * error: it may have reached Linear; one that was sent and unanswered is
  * recorded as unconfirmed and never sent again by this card), the remaining steps are not
  * run, each gets an interrupted audit row, and the card ends as interrupted
- * with the results already obtained. Officer cards of one person run one at a time.
+ * with the results already obtained.
  * A step the asker left out is not run and gets no audit row; the others keep
  * their numbers. Returns what the card answers.
  *
@@ -470,8 +457,7 @@ export async function runIssues(
   deps.dispatched.add(row.id);
   let outcome: StepsOutcome = { state: 'done', end: 'done', done: 0, failed: 0, unconfirmed: 0 };
   try {
-    const work = async (): Promise<StepsOutcome> => applySteps(deps, row, payload, role);
-    outcome = role === 'officer' ? await withOfficerLock(row.telegramUserId, work) : await work();
+    outcome = await applySteps(deps, row, payload, role);
   } finally {
     deps.dispatched.delete(row.id);
   }
@@ -562,10 +548,6 @@ async function applyStepsInOrder(
   role: AskerRole,
 ): Promise<{ outcome: IssuesOutcome; end: CardEnd; results: IssuesItemResult[] }> {
   const { clock, logger } = deps;
-  if (role === 'officer' && (await deps.currentRun(row.id)) === null) {
-    logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-    return { outcome: 'dropped', end: cardEnd({ state: 'interrupted' }), results: [] };
-  }
   const withParts = hasMainTask(payload);
   let main = withParts ? payload.main?.made : undefined;
   const made = (index: number) => {
@@ -616,18 +598,13 @@ async function applyStepsInOrder(
       main = { id: issueId, identifier: result.identifier, url: result.url ?? '' };
       await storeMain(main);
     }
-    const logged = await logStep(deps, row, {
+    await logStep(deps, row, {
       step: 0,
       linearIdentifier: result.identifier ?? null,
       outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
       ...ids,
     });
-    if (!logged && role === 'officer') {
-      if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
-      stopped = true;
-    } else if (main === undefined) {
-      again = retryable(result);
-    }
+    if (main === undefined) again = retryable(result);
   }
   for (let index = 0; index < payload.steps.length; index += 1) {
     if (isLeftOut(payload, index)) {
@@ -662,19 +639,12 @@ async function applyStepsInOrder(
       // Should it not be stored, a run cut off sends this part again under its id, which makes nothing twice.
       await hold({ ...held, steps }).catch((error: unknown) => logError(logger, error, 'shared_part_store_failed'));
     }
-    const logged = await logStep(deps, row, {
+    await logStep(deps, row, {
       step: index + 1,
       linearIdentifier: step.action === 'create' ? (result.identifier ?? null) : step.identifier,
       outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
       ...ids,
     });
-    if (!logged && role === 'officer') {
-      if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
-      // With every step made there is nothing left to stop, and the card says so.
-      stopped = finished < toRun || result.state !== 'done';
-      again = false;
-      break;
-    }
     // A change Linear did not take ends the run of a list; a definite failure of one part leaves the others to be made.
     if (result.state === 'unknown' || (!withParts && result.state === 'failed' && result.note === undefined)) {
       stopped = true;

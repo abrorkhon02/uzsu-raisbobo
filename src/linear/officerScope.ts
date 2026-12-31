@@ -1,69 +1,14 @@
-import { berlinDate, berlinDayStart, type Clock } from '../clock';
+import type { Clock } from '../clock';
 import type { PendingKind, RegisterPerson, Store } from '../store/types';
 import type { LinearClient, UserTeams } from './types';
 
 /** How long the teams of one Linear user are trusted without asking Linear again. */
 export const OFFICER_TEAMS_TTL_MS = 10 * 60 * 1000;
 
-/** Confirmed Linear changes one officer may make per Berlin day. */
-export const OFFICER_DAILY_CHANGES = 20;
-
-/** The card kinds an officer may propose and run: the Linear changes, never an archive, poll, Notion or register card. */
+/** The card kinds an officer, and a member with a linked Linear account, may propose and run: the Linear changes, never an archive, poll, Notion or register card. */
 export const OFFICER_CHANGE_KINDS: readonly PendingKind[] = ['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'linear_batch', 'add_comment', 'create_issue'];
 
-/** Officer Linear writes, done or unconfirmed, whose audit row failed to write, counted in this process per store, user and Berlin day. */
-const unloggedSuccesses = new WeakMap<Store, Map<string, number>>();
-
-function unloggedKey(clock: Clock, telegramUserId: number): string {
-  return `${telegramUserId}:${berlinDate(clock())}`;
-}
-
-/** Counts one officer Linear write that landed, or may have, although its audit row could not be stored. */
-export function recordUnloggedOfficerChange(store: Store, clock: Clock, telegramUserId: number): void {
-  let byKey = unloggedSuccesses.get(store);
-  if (byKey === undefined) {
-    byKey = new Map();
-    unloggedSuccesses.set(store, byKey);
-  }
-  const key = unloggedKey(clock, telegramUserId);
-  byKey.set(key, (byKey.get(key) ?? 0) + 1);
-}
-
-/** Officer Linear writes of today whose audit row could not be stored, so the cap still counts them. */
-export function unloggedOfficerSuccesses(store: Store, clock: Clock, telegramUserId: number): number {
-  return unloggedSuccesses.get(store)?.get(unloggedKey(clock, telegramUserId)) ?? 0;
-}
-
-/** Options for counting an officer's Linear changes today against the daily cap. */
-export interface OfficerChangesOptions {
-  /** The pending action being checked, its own running row left out. */
-  excludeId?: string;
-  /** Whether other running rows count. Defaults to true; the check inside the officer lock sets false. */
-  countRunning?: boolean;
-}
-
-/**
- * The officer's Linear changes counted against the daily cap: done or
- * unconfirmed today (Berlin day), including unlogged in-process ones, plus still running
- * rows unless `countRunning` is false, except the action `excludeId`.
- */
-export async function officerChangesToday(
-  store: Store,
-  clock: Clock,
-  telegramUserId: number,
-  options: OfficerChangesOptions = {},
-): Promise<number> {
-  const logged = await store.countChanges({
-    telegramUserId,
-    since: berlinDayStart(berlinDate(clock())),
-    kinds: OFFICER_CHANGE_KINDS,
-    ...(options.excludeId === undefined ? {} : { excludeId: options.excludeId }),
-    ...(options.countRunning === undefined ? {} : { countRunning: options.countRunning }),
-  });
-  return logged + unloggedOfficerSuccesses(store, clock, telegramUserId);
-}
-
-/** An officer as Linear knows them: the register name, the Linear user and the teams they are a member of. */
+/** An officer, or a member with a linked account, as Linear knows them: the register name, the Linear user and the teams they are a member of. */
 export interface OfficerScope {
   /** The name of the register entry: the name the change logs show. */
   name: string;
@@ -75,6 +20,8 @@ export interface OfficerScope {
   teamIds: ReadonlySet<string>;
   /** The tasks assigned to them count too, whatever the team. */
   ownTasks?: boolean;
+  /** Cut to the teams a group chat may be shown (`TeamScope`). */
+  chat?: boolean;
 }
 
 export interface OfficerScopesOptions {

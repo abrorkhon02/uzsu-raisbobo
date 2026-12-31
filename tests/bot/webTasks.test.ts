@@ -1155,35 +1155,14 @@ describe('a new task from the page', () => {
     expect(de.mutations).toEqual([]);
   });
 
-  it('counts against an officer’s 20 Linear changes of the Berlin day, two sent at once included', async () => {
+  it('has no limit of a day, and one sent again is not made twice', async () => {
     const { server, de } = await officer();
-    const { now } = server.h;
-    const began = now.value.getTime();
-    for (let n = 1; n <= 19; n += 1) expect(await create(server, itTask(n), MEMBER)).toMatchObject([200, { state: 'ok' }]);
-    now.value = new Date(began + 60_000);
-    // Both are held at their last read before the write and let go together, so their checks run side by side.
-    const original = de.listTeamLabels.bind(de);
-    const held: (() => void)[] = [];
-    de.listTeamLabels = async (teamId: string) => {
-      await new Promise<void>((release) => {
-        held.push(release);
-        if (held.length === 2) for (const go of held) go();
-      });
-      return original(teamId);
-    };
+    for (let n = 1; n <= 20; n += 1) await server.h.rawStore.logAction({ at: server.h.now.value, telegramUserId: MEMBER, kind: 'create_issue', linearIdentifier: null, outcome: 'done' });
 
-    const last = await Promise.all([create(server, itTask(20), MEMBER), create(server, itTask(21), MEMBER)]);
-    de.listTeamLabels = original;
-
-    expect(last.map((reply) => (reply as [number, { state: string }])[1].state).sort()).toEqual(['day_limit', 'ok']);
-    expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(20);
-    // The answer to one that was made is lost and it is sent again, with the day already full.
-    const made = 20 + last.findIndex((reply) => (reply as [number, { state: string }])[1].state === 'ok');
-    holds(de, itTask(made).id, itTask(made).title, lola, IT, { description: 'Requested by Lola through RaisBobo.' });
-    expect(await create(server, itTask(made), MEMBER)).toEqual([200, { state: 'ok', id: `DE:${itTask(made).id}` }]);
-    expect(await create(server, itTask(23), MEMBER)).toEqual([200, { state: 'day_limit' }]);
-    now.value = new Date(began + 24 * 60 * 60_000);
-    expect(await create(server, itTask(22), MEMBER)).toMatchObject([200, { state: 'ok' }]);
+    expect(await create(server, itTask(21), MEMBER)).toMatchObject([200, { state: 'ok' }]);
+    holds(de, itTask(21).id, itTask(21).title, lola, IT, { description: 'Requested by Lola through RaisBobo.' });
+    expect(await create(server, itTask(21), MEMBER)).toEqual([200, { state: 'ok', id: `DE:${itTask(21).id}` }]);
+    expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(1);
   });
 });
 

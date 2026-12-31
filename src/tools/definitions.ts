@@ -877,11 +877,14 @@ export const LINEAR_PEOPLE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['line
 /** The Linear write tools; each posts a confirmation card and changes Linear only on the asker's press. */
 export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue']);
 
-/** Status round tools: execs, and officers for their own teams only; never members. */
+/** Status round tools: execs, and officers and members with a team for their own teams only. */
 export const STATUS_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['status_round', 'status_round_report']);
 
-/** The Linear tools of an officer: every read and write and the status round tools, scoped by the runner to the officer's own teams. */
+/** The Linear tools of an officer and of a member with a team: every read and write and the status round tools, scoped by the runner to their own teams. */
 export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS, ...STATUS_TOOL_NAMES]);
+
+/** The only tools a member with a linked Linear account and a team may run: the member tools plus the Linear tools of their own teams. */
+export const MEMBER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS]);
 
 /** The only tools an officer may run: the member tools plus the Linear tools of their own teams. */
 export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question', 'remind_about_task']);
@@ -919,6 +922,17 @@ export function memberToolList({ knowledge = false, calendar = false, code = fal
   return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
 }
 
+/** The Linear tools as anyone below exec is offered them. */
+const ownTeamLinearTools = (): Anthropic.Tool[] =>
+  TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name)).map((tool) =>
+    tool.name === 'linear_batch' ? { ...tool, description: tool.description!.replace(EXEC_BATCH_LIMIT, OFFICER_BATCH_LIMIT) } : tool,
+  );
+
+/** The tools offered to a member with a linked Linear account and a team: the Linear tools, then all of a member's own. */
+export function memberLinearToolList(features: ToolFeatures = {}): Anthropic.Tool[] {
+  return [...ownTeamLinearTools(), ...memberToolList(features)];
+}
+
 /**
  * The tools offered to an officer. Linked to Linear in the register: the
  * Linear read and write tools (the runner scopes them to the officer's own
@@ -929,11 +943,8 @@ export function memberToolList({ knowledge = false, calendar = false, code = fal
 export function officerToolList({ linked = true, ...features }: ToolFeatures & { linked?: boolean } = {}): Anthropic.Tool[] {
   if (!linked) return [...memberToolList(features), ...QUESTION_TOOLS];
   const { knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false, stickers = false } = features;
-  const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name)).map((tool) =>
-    tool.name === 'linear_batch' ? { ...tool, description: tool.description!.replace(EXEC_BATCH_LIMIT, OFFICER_BATCH_LIMIT) } : tool,
-  );
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...QUESTION_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
+  return [...ownTeamLinearTools(), ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...QUESTION_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
 }
 
 const identifierProperty = {
