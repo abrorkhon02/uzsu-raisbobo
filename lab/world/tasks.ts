@@ -1,7 +1,8 @@
-import type { LinearIssue, LinearLabel, LinearProject, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
+import type { BoardQuery, LinearIssue, LinearLabel, LinearProject, LinearState, LinearTeam, LinearUser, TeamBoard } from '../../src/linear/types';
 import { emailId } from '../../src/linear/workspaces';
 import { FakeLinear } from '../../tests/helpers/fakeLinear';
 import type { Authorize, CreatedIssue, IssueQuery, IssueUpdate, NewIssue } from '../../src/linear/types';
+import { BOARD_LABELS, BOARD_MEMBERS, BOARD_STATES, BOARD_TEAM, boardIssues, LONG_USERS } from './board';
 import { ago, dated, dayAt } from './dates';
 import { LAB_PEOPLE } from './people';
 
@@ -67,6 +68,18 @@ export class LabLinear extends FakeLinear {
     return super.listIssues(person === undefined ? query : { ...query, assigneeId: person.id });
   }
 
+  /** As the real one reads a board: five labels a card, and no number past what one request tells. */
+  override async teamBoard(teamId: string, query: BoardQuery): Promise<TeamBoard> {
+    const board = await super.teamBoard(teamId, query);
+    const cut = ({ comments, parts, ...card }: TeamBoard['open'][number]) => ({
+      ...card,
+      labels: card.labels.slice(0, 5),
+      ...(comments !== undefined && comments < 10 ? { comments } : {}),
+      ...(parts !== undefined && parts.total < 6 ? { parts } : {}),
+    });
+    return { ...board, open: board.open.map(cut), done: board.done.map(cut) };
+  }
+
   override async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
     await super.updateIssue(issueId, update, authorize);
     const issue = this.issues.find((each) => each.id === issueId);
@@ -116,8 +129,8 @@ export class LabLinear extends FakeLinear {
 }
 
 export function labLinear(now: Date): LabLinear {
-  const users: LinearUser[] = LAB_PEOPLE.flatMap(({ key, linearName, email }) => (linearName === null ? [] : [{ id: `lab-user-${key}`, name: linearName, email }]));
-  const states = Object.fromEntries(TEAMS.map((team) => [team.id, statesOf(team.id)]));
+  const users: LinearUser[] = [...LAB_PEOPLE.flatMap(({ key, linearName, email }) => (linearName === null ? [] : [{ id: `lab-user-${key}`, name: linearName, email }])), ...LONG_USERS];
+  const states = { ...Object.fromEntries(TEAMS.map((team) => [team.id, statesOf(team.id)])), [BOARD_TEAM.id]: BOARD_STATES };
   const numbers = [0, 0, 0];
   const issues = ROWS.map(([at, title, state, who, due, priority, description], row): LinearIssue => {
     const team = TEAMS[at]!;
@@ -165,17 +178,19 @@ export function labLinear(now: Date): LabLinear {
   const card = tagged('Digital member card: first version', 'lab-label-members', 'lab-label-design');
   const form = tagged('Contact form sends every message twice', 'lab-label-bug');
   const said = (id: string, name: string, days: number, body: string) => ({ id, body, createdAt: ago(now, days).toISOString(), authorName: name, own: false });
+  const full = boardIssues(now, users);
   const linear = new LabLinear({
     comments: {
+      ...full.comments,
       [card]: [said('lab-comment-1', 'Sardor Namunazoda', 2, 'Photos for one branch are still missing.'), said('lab-comment-2', 'Jahon Sinovov', 1, 'They come tonight. The rest is ready.')],
       [form]: [said('lab-comment-3', 'Jahon Sinovov', 1, 'Who can check it on an older phone?')],
     },
-    teams: TEAMS,
+    teams: [...TEAMS, BOARD_TEAM],
     states,
     users,
-    issues,
-    labels: LABELS,
-    members: { 'lab-ops': by('anora', 'bahrom', 'dilshod'), 'lab-it': by('jahon', 'sardor', 'anora', 'sardorn'), 'lab-uk': by('malika', 'kamola') },
+    issues: [...issues, ...full.issues],
+    labels: { ...LABELS, [BOARD_TEAM.id]: BOARD_LABELS },
+    members: { 'lab-ops': by('anora', 'bahrom', 'dilshod'), 'lab-it': by('jahon', 'sardor', 'anora', 'sardorn'), 'lab-uk': by('malika', 'kamola'), [BOARD_TEAM.id]: BOARD_MEMBERS },
     projects: [
       project('spring-festival', 'Spring Festival', TEAMS[0]!, 'Bahrom Mashqov', 88, 0.3, 'Everything for the festival: hall, food, stage, tickets.'),
       project('digital-card', 'Digital member card', TEAMS[1]!, 'Jahon Sinovov', 40, 0.45, 'A card on the phone that a shop can check.'),
@@ -183,6 +198,7 @@ export function labLinear(now: Date): LabLinear {
     ],
     projectMembers: { 'spring-festival': by('bahrom', 'anora'), 'digital-card': by('jahon', 'sardor'), 'uk-events': by('malika', 'kamola') },
   });
+  Object.assign(linear.parents, full.parents);
   for (const title of ['Two ticket prices in the shop', 'Alarm 14 days before a certificate ends']) linear.parents[issues.find((each) => each.title === title)!.id] = card;
   return linear;
 }
