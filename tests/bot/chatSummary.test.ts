@@ -5,11 +5,14 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { CONVERSATION_SUMMARY_SYSTEM } from '../../src/memory/contextBrief';
 import { BRIEF_BLOCK, EARLIER_GAP, HISTORY_INTRO, SUMMARY_BLOCK } from '../../src/model/prompt';
 import type { ChatAnswerOf } from '../../src/store/types';
+import { noteMeetLinks } from '../../src/tools/runner';
 import { turnContent } from '../helpers/context';
 import { message, text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 import { answered, ask, start } from '../helpers/webConversations';
+
+vi.mock('../../src/tools/runner', { spy: true });
 
 // The running summary of a private conversation in the requests of the turns after the start of its history moved.
 
@@ -209,6 +212,26 @@ describe('the running summary of a private conversation', () => {
     await asked;
 
     expect(material(h.model.requests[1]!).match(/row \d+/g)).toEqual(['row 0', 'row 2', 'row 3', 'row 4']);
+    end(text('the summary'));
+  });
+
+  it('that takes 4.5 seconds, with every waiting message deleted meanwhile, names no gap and keeps no Meet link of theirs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const gone = 'https://meet.google.com/abc-defg-hij';
+    const h = await quietChat({ 1: { text: `The call is at ${gone}. ${'a'.repeat(2900)}` } });
+    const { step, begun, end } = heldStep();
+    h.model.script(step, text('One.'));
+    const asked = say(h, 'What did we settle?');
+    await begun;
+    for (const id of [901, 902, 903, 904, 905]) await h.rawStore.deleteChatMessage(TG.amina.id, null, id);
+    vi.mocked(noteMeetLinks).mockClear();
+    await vi.advanceTimersByTimeAsync(4500);
+    await vi.advanceTimersByTimeAsync(3500);
+    await asked;
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(texts(answering(h)[0]!)).not.toContain(EARLIER_GAP);
+    expect(vi.mocked(noteMeetLinks).mock.calls.flatMap(([, lines]) => lines).join('\n')).not.toContain(gone);
     end(text('the summary'));
   });
 

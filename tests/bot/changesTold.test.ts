@@ -199,6 +199,18 @@ describe('a change before a reply that ends the turn from inside a tool', () => 
     const history = JSON.parse((await post(server.port, 'history', { initData: signed(server.h, TG.amina.id) })).body) as { rows: { role: string; markdown: string; firstPart?: string }[] };
     expect(history.rows.filter((row) => row.role === 'rais').map((row) => row.firstPart ?? row.markdown)).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
   });
+
+  it('is marked as not saved on top of the answer when its row cannot be written', async () => {
+    server = await startChatServer({ register: REGISTER, pages: true });
+    await withSummary(server.h);
+    const record = server.h.rawStore.recordChatMessage.bind(server.h.rawStore);
+    server.h.rawStore.recordChatMessage = (row, shownText) => (row.answer === undefined ? record(row, shownText) : Promise.reject(new Error('database down')));
+    server.h.model.script(call(REMINDER), tool('summarize_chat', { chat: 'DE Infocom' }), text('Bek found a hall.'));
+
+    const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'remind me on Friday about receipts and summarise DE Infocom');
+
+    expect((JSON.parse(body) as { told: object }).told).toMatchObject({ markdown: ALREADY, unsaved: true });
+  });
 });
 
 describe('a change made in a separate chat', () => {

@@ -22,7 +22,7 @@ const PAGE_QUESTION_CHARS = 300;
 export interface KeepDeps {
   store: Pick<Store, 'createAnswerPage'>;
   /** Absent keeps no rows: a post into a group leaves no copy in that group's memory. */
-  memory?: Pick<ChatMemory, 'recordAnswer'>;
+  memory?: Pick<ChatMemory, 'writeAnswer'>;
   logger: Logger;
   clock: () => Date;
 }
@@ -129,8 +129,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
     record: async (messageId, text, carries) => {
       if (row === null || deps.memory === undefined) return false;
       if (summary !== undefined && (page === null || !carries.page)) return false;
-      let written = false;
-      await deps.memory.recordAnswer({
+      return deps.memory.writeAnswer({
         ...row,
         messageId,
         text: summary === undefined ? text : summary.line,
@@ -140,8 +139,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         ...(originChatId === undefined ? {} : { originChatId }),
         ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }),
         ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources, { row: input.markdownRows === true ? text : undefined, page: carries.page && page !== null }) } : {}),
-      }, () => (written = true));
-      return written;
+      });
     },
   };
 }

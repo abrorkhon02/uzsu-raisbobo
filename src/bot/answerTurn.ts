@@ -649,8 +649,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
   const at = clock();
   input.onRow?.(answerId);
-  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, facts.quoted) });
-  return { kind: 'answered', question, ...dropped, answer: { id: answerId, at, markdown, sources: [] }, rank, ...cardsReadOf(deps, input, rank, facts), ...(await placedNotes(deps, userId, answerId, facts)) };
+  const written = await memory.writeAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, facts.quoted) });
+  return { kind: 'answered', question, ...dropped, answer: { id: answerId, at, markdown, sources: [], ...(written ? {} : { unsaved: true as const }) }, rank, ...cardsReadOf(deps, input, rank, facts), ...(await placedNotes(deps, userId, answerId, facts)) };
 }
 
 /**
@@ -773,10 +773,12 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
         ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
         : await modelAnswer(deps, input, reply, facts, { ...keep, ...followUpKeep(input.followUp) });
   const alreadyDone = reply.kind === 'fixed' ? undefined : reply.alreadyDone;
-  const told = alreadyDone === undefined ? {} : { told: { id: toldId, at: clock(), markdown: alreadyDone } };
-  if (told.told !== undefined) {
+  let told: { told?: { id: number; at: Date; markdown: string; unsaved?: true } } = {};
+  if (alreadyDone !== undefined) {
+    const at = clock();
     input.onRow?.(toldId);
-    await (await keepAnswer(deps, { ...keep, page: null })).record(toldId, told.told.markdown, { page: false, sources: false });
+    const stored = await (await keepAnswer(deps, { ...keep, page: null })).record(toldId, alreadyDone, { page: false, sources: false });
+    told = { told: { id: toldId, at, markdown: alreadyDone, ...(stored ? {} : { unsaved: true as const }) } };
   }
   input.onRow?.(answerId);
   const answeredAt = clock();

@@ -1327,15 +1327,22 @@ export class Assistant {
     const timers: ReturnType<typeof setTimeout>[] = [];
     const after = (ms: number): Promise<null> => new Promise((resolve) => timers.push(setTimeout(() => resolve(null), ms)));
     const end = after(briefTimeoutMs);
+    let beside: ReturnType<typeof setTimeout> | undefined;
+    /** The messages a brief after a wait no longer found: they are told of by nothing, neither a gap nor their links. */
+    const gone = new Set<number>();
     // One brief a turn, of the lines it is first asked for.
     let started: Promise<{ text: string; rows: number } | null> | undefined;
     let waited = false;
     const briefOn = (lines: readonly ContextLine[]): NonNullable<typeof started> => {
       const write = async (): Promise<{ text: string; rows: number } | null> => {
         const stored = waited ? await memory.stillStored(key, lines) : lines;
+        // A read that failed proves nothing gone.
+        if (stored === null) return null;
+        const found = new Set(stored.map((line) => line.messageId));
+        for (const line of lines) if (!found.has(line.messageId)) gone.add(line.messageId);
         const timeoutMs = briefTimeoutMs - (clock().getTime() - startedAt);
         const text = stored.length === 0 || timeoutMs <= 0 ? null : await this.briefOf(turn, key, stored, { timeoutMs, stop: stop.signal });
-        return text === null ? null : { text, rows: lines.length };
+        return text === null ? null : { text, rows: stored.length };
       };
       return (started ??= write());
     };
@@ -1346,9 +1353,10 @@ export class Assistant {
         const step = memory.summaries.fill(key, (earlier, messages) => this.brief.condense(earlier, transcript(messages, markedAsker(key)), { pool: turn.pool, userId: turn.userId }));
         waited = true;
         // Only a wait: a brief that is there first ends it, one that failed does not.
-        await Promise.race([step, end, after(BRIEF_BESIDE_MS).then(async () => (await briefOn(beyond(stored))) ?? end)]);
+        const due = new Promise<void>((resolve) => timers.push((beside = setTimeout(resolve, BRIEF_BESIDE_MS))));
+        await Promise.race([step, end, due.then(async () => (await briefOn(beyond(stored))) ?? end)]);
         // The step was first: the timer beside it must not start a brief of messages the summary now covers.
-        clearTimeout(timers.at(-1));
+        clearTimeout(beside);
         summary = await memory.summaries.stored(key, rank);
       }
       if (beyond(summary).length > 0) {
@@ -1356,8 +1364,11 @@ export class Assistant {
         summary = await memory.summaries.stored(key, rank);
       }
       // A summary forgotten after the brief began leaves messages that neither tells of.
-      const uncovered = beyond(summary).length;
-      return { summary: summary?.text ?? null, brief: brief?.text ?? null, older, gap: uncovered === 0 ? !reachesStart(summary, start) : uncovered > (brief?.rows ?? 0) };
+      const left = beyond(summary);
+      const uncovered = left.filter((line) => !gone.has(line.messageId)).length;
+      // Where all that was left to tell of has been deleted, nothing is missing.
+      const gap = uncovered === 0 ? left.length === 0 && !reachesStart(summary, start) : uncovered > (brief?.rows ?? 0);
+      return { summary: summary?.text ?? null, brief: brief?.text ?? null, older: older.filter((line) => !gone.has(line.messageId)), gap };
     } finally {
       stop.abort();
       timers.forEach(clearTimeout);

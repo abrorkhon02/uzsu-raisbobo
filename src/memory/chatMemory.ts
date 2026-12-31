@@ -388,9 +388,15 @@ export class ChatMemory {
    * Stores one of the bot's own answers, tied to the exchange it belongs to,
    * only while the asker may read the chat it went to at the tier it was
    * answered in: an answer to the member tier in an exec group is never
-   * stored. `stored` is called once the row is written. Never throws.
+   * stored. Never throws.
    */
-  recordAnswer(row: AnswerRow, stored?: () => void): Promise<void> {
+  recordAnswer(row: AnswerRow): Promise<void> {
+    return this.writeAnswer(row).then(() => undefined);
+  }
+
+  /** `recordAnswer`, giving back whether the row was written. */
+  writeAnswer(row: AnswerRow): Promise<boolean> {
+    let written = false;
     return this.inOrder(row.chatId, row.messageId, async () => {
       const chats = await this.policy.readableChats({ id: row.askerId, tier: row.tier }, row.chatId, {
         fresh: false,
@@ -419,8 +425,8 @@ export class ChatMemory {
           ...(row.sourceChatIds === undefined || row.sourceChatIds.length === 0 ? {} : { sourceChatIds: row.sourceChatIds }),
           ...(row.sources === undefined || row.sources.length === 0 ? {} : { sources: row.sources }),
         },
-      }, row.shownText ?? null, stored);
-    });
+      }, row.shownText ?? null, () => (written = true));
+    }).then(() => written);
   }
 
   /**
@@ -460,11 +466,11 @@ export class ChatMemory {
    * These lines of the window as they stand now: without the messages deleted since they were read, or closed to the asker,
    * and an edited one in its new words. A failed read gives nothing.
    */
-  async stillStored(key: WindowKey, lines: readonly ContextLine[]): Promise<ContextLine[]> {
+  async stillStored(key: WindowKey, lines: readonly ContextLine[]): Promise<ContextLine[] | null> {
     if (lines.length === 0) return [];
     const since = new Date(Math.min(...lines.map((line) => line.date.getTime())));
     const read = await this.rows(key, since, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
-    if (read === null) return [];
+    if (read === null) return null;
     const now = new Map((await this.toLines(read.rows)).map((line) => [line.messageId, line]));
     return lines.flatMap((line) => {
       const found = now.get(line.messageId);
