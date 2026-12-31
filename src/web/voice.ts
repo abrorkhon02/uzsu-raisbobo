@@ -15,7 +15,7 @@ export const MAX_WEB_VOICE_BYTES = 6 * 1024 * 1024;
 export const VOICES_AT_ONCE = 8;
 
 /** Why the page's recording was not heard. */
-export type WebVoiceRefusal = 'off' | 'too_big' | 'too_long' | 'capped' | 'budget' | 'empty' | 'failed';
+export type WebVoiceRefusal = 'off' | 'too_big' | 'too_long' | 'capped' | 'budget' | 'empty' | 'language' | 'unavailable' | 'failed';
 
 const REASONS: Readonly<Record<VoiceRefusal, WebVoiceRefusal>> = {
   off: 'off',
@@ -25,6 +25,8 @@ const REASONS: Readonly<Record<VoiceRefusal, WebVoiceRefusal>> = {
   held: 'budget',
   spent: 'budget',
   empty: 'empty',
+  language: 'language',
+  unavailable: 'unavailable',
   failed: 'failed',
 };
 

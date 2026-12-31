@@ -270,6 +270,7 @@ describe('voice messages: the upload and the send', () => {
   it.each([
     ['too_long', 'Over 5 minutes', false],
     ['capped', 'Up to 10 voice messages a day', false],
+    ['language', 'Can’t hear that language now. Type it', false],
     ['failed', 'Couldn’t listen to it', true],
   ])('shows the line of the refusal %s, with Retry only when another try can pass', async (reason, line, retry) => {
     const page = await open();
