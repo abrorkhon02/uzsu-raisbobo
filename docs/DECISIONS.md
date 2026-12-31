@@ -1653,7 +1653,10 @@ Decided by: owner on 2026-12-26 ("allow petting Mosh", "I approve it"). The plac
 - No counts, streaks or guilt (D-188).
 - A page with tasks loads nothing of him. A page on which the pictures do not load looks as it did before.
 - Changed by the owner on 2026-12-30 ("We need to change petting him to click and play animation. Each click otherwise stops it."): one press plays the whole petting, a press while he is awake sends him back to sleep. Stroking with a finger is gone. His pictures are packed for screens with three dots a point ("kinda low res").
-Status: released 2026-12-30 with #212, changed with the next release. Status of the decision: active.
+- Changed by the owner on 2026-12-30 ("I have problem w his eyes", "his neutral face comes in in between", "kinda weird too on what he does"): one calm take, he presses one cheek and then the other into the hand and sinks back to sleep. His eyes stay shut, their lids are built after real sleeping cats. A press while it plays changes nothing.
+- Changed by the owner on 2026-12-31 ("looks great!" on his eyes, "Yes to both" on his face): his head, face, eyes, paws and lying body are built anew after real cats. Petted, he wakes, looks up and shuts his eyes again. Now and then he smiles in his sleep, by himself.
+- Changed by the owner on 2026-12-31 ("I pick 10% narrower, that's purrfect"): his head is a tenth narrower, and asleep his lids lie soft and level.
+Status: released 2026-12-30 with #212 and #213, changed again with the next release. Status of the decision: active.
 
 ### D-223 2026-12-30 Sticker packs of Rais and Mosh
 Decision: the stickers of Rais and those of Mosh are two packs. A new sticker is shown to the owner before it is added. Every sticker has 30 pictures a second, the most Telegram takes.
