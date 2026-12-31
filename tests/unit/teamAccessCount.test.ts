@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { teamAccessCounts } from '../../scripts/team-access-count';
 import { linkOf } from '../../src/linear/officerScope';
 import { parsePeople } from '../../src/people';
-import { isOwnWord } from '../../src/reminders/directory';
+import { isOwnWord } from '../../src/register/ownWord';
 import type { RegisterPerson } from '../../src/store/types';
 
 const EXECS = -1001000000900;
@@ -60,5 +60,6 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
     'officer: every team 0, member of teams 0, member of none 0, no linked account 0, not read 1',
     'register entries with a Telegram id and an address but no usable link, members included: 5',
     'register entries whose address nothing but their own word proves, members included: 1',
+    'linked register entries whose address the person wrote, without a confirmed position: 1',
   ]);
 });

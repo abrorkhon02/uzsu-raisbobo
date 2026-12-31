@@ -1292,11 +1292,11 @@ describe('the card of somebody who left, asked for in words', () => {
         const between = [held(), counted(await card())];
         const [, second] = await hand([['issue-1', 'Malika Weber']]);
 
-        expect(before).toEqual([['Take back', 'Hand over 3 tasks'], ['3, stay with Farida for now', OUTSIDE]]);
+        expect(before).toEqual([['Take back', 'Hand over 3 tasks'], ['3 in your teams, stay with Farida for now', OUTSIDE]]);
         expect(shown.tasks.map(({ title, status }) => [title, status])).toEqual([['Count the cash', 'todo'], ['Send the report', 'progress'], ['Book the room', 'todo']]);
         expect(shown.people.map(({ name }) => name)).toEqual(['Lena Weber', 'Malika Weber', 'Oybek Weber']);
         expect(first).toEqual(['Not done', 'Handed to Lena', 'Handed to Malika']);
-        expect(between).toEqual([['lu-farida', 'lu-lena', 'lu-malika'], [['Take back', 'Hand over 1 task'], ['1, stays with Farida for now', OUTSIDE]]]);
+        expect(between).toEqual([['lu-farida', 'lu-lena', 'lu-malika'], [['Take back', 'Hand over 1 task'], ['1 in your teams, stays with Farida for now', OUTSIDE]]]);
         expect([second, held(), counted(await card())]).toEqual([['Handed to Malika'], ['lu-malika', 'lu-lena', 'lu-malika'], [['Take back'], ['No open tasks in your teams', OUTSIDE]]]);
       });
 

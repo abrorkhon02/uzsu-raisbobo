@@ -69,7 +69,7 @@ export const removeLabel = (name: string): string => `Remove ${firstName(name)}`
 export const placesWords = (places: readonly TitledPlace[]): string => places.map(placeWords).join(', ');
 
 /** `all`: counted over every team, as for the owner alone. For anybody else none says so of their teams, and thereby nothing of the others. */
-const tasksWords = (count: number | null, name: string, all: boolean): string => (count === null ? 'Not known' : count === 0 ? (all ? 'None' : 'No open tasks in your teams') : `${count > 50 ? '50+' : count}, ${count === 1 ? 'stays' : 'stay'} with ${firstName(name)} for now`);
+const tasksWords = (count: number | null, name: string, all: boolean): string => (count === null ? 'Not known' : count === 0 ? (all ? 'None' : 'No open tasks in your teams') : `${count > 50 ? '50+' : count}${all ? '' : ' in your teams'}, ${count === 1 ? 'stays' : 'stay'} with ${firstName(name)} for now`);
 
 /** What removing them from the groups does; the access of a leading position ends with the position. */
 const ACCESS_WORDS: Record<GroupsLeft['access'], string> = { none: '', plain: ' (ends plain access to Rais)', all: ' (ends access to Rais)', stays: ' (access to Rais stays through other groups)' };

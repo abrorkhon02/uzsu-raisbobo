@@ -54,7 +54,7 @@ const TITLES_SHOWN = 2;
 function tasksLine({ count, titles, all }: OpenTasks, said: Set<string>): string {
   // The same whether or not there are tasks outside the teams of the asker.
   if (count === 0) return all === true ? 'No open tasks.' : 'No open tasks in your teams.';
-  const stays = `${countShown(count)} ${count === 1 ? 'stays' : 'stay'} with them`;
+  const stays = `${countShown(count)}${all === true ? '' : ' in your teams'} ${count === 1 ? 'stays' : 'stay'} with them`;
   const listed = titles.slice(0, TITLES_SHOWN);
   const names = listed.map((title) => `"${shown(title, 60)}"`).join(', ');
   if (said.has(names)) return `${stays}.`;

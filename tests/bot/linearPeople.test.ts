@@ -1502,7 +1502,7 @@ describe('the right to change access is read again before every change', () => {
 
   it.each<[string, Presser, string[], string, string]>([
     ['the owner, a member of none of them', TG.amina, [], '2 open tasks stay with them: "Book the hall", "Order tea".', 'Suspended. 2 open tasks are still with them.'],
-    ['a leader in one of the two teams', TG.bek, ['team-ev'], '1 open task stays with them: "Book the hall".', 'Suspended. 1 open task is still with them.'],
+    ['a leader in one of the two teams', TG.bek, ['team-ev'], '1 open task in your teams stays with them: "Book the hall".', 'Suspended. 1 open task is still with them.'],
     ['a leader in neither team', TG.bek, [], 'No open tasks in your teams.', 'Suspended.'],
   ])('names and counts the open tasks of the teams of whoever asks alone, for %s', async (_who, asker, teams, tasks, result) => {
     const { h, deOps } = await workspaces({ leader: 'DE' });
@@ -1684,7 +1684,7 @@ describe('linear_remove', () => {
     deOps.members['team-ops'] = ['lu-amina', 'lu-rustam'];
     const cards = await wish(h, TG.bek, 'take Rustam out of EV', remove('EV'));
 
-    expect(cards.map((card) => card.text)).toEqual(['Remove from a Linear team\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Loses access to team Events. 1 open task stays with them: "Book the hall".\nStays in DE_OPS_INFOCOM. Only the top leadership of Germany can suspend there.']);
+    expect(cards.map((card) => card.text)).toEqual(['Remove from a Linear team\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Loses access to team Events. 1 open task in your teams stays with them: "Book the hall".\nStays in DE_OPS_INFOCOM. Only the top leadership of Germany can suspend there.']);
   });
 
   it('refuses an exec to suspend where Rais may not see every team', async () => {
@@ -1932,7 +1932,7 @@ describe('an invite of somebody who is in none of the teams it names', () => {
     expect(sent()).toEqual([]);
   });
 
-  it('is made for a team of the country they lead, and not for one of the other country', async () => {
+  it('is made for a team of the country they lead, and one of the other country cannot be named, for a removal neither', async () => {
     const { h, sent } = await outside();
 
     const [card, ...more] = await wish(h, TG.bek, 'add Rustam to EV', inviteTo('Rustam Testov', 'EV'));
@@ -1941,6 +1941,8 @@ describe('an invite of somebody who is in none of the teams it names', () => {
     expect(sent()).toEqual(['DE_OPS addTeamMember team-ev']);
 
     await wish(h, TG.bek, 'add Rustam to UKE', inviteTo('Rustam Testov', 'UKE'));
+    expect(lastError(h)).toBe('no team "UKE"; call list_teams for the keys');
+    await wish(h, TG.bek, 'take Rustam out of UKE', remove('UKE'));
     expect(lastError(h)).toBe('no team "UKE"; call list_teams for the keys');
     expect(sent()).toHaveLength(1);
   });

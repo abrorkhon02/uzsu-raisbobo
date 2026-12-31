@@ -267,12 +267,12 @@ describe('update_person card', () => {
     expect((await register_(h)).map((r) => [r.name, r.country, r.team])).toEqual([['Malika Yusupova', 'UK', 'InfoCom']]);
   });
 
-  it('writes the same address again when nobody knows who wrote it, and not when somebody does', async () => {
+  it.each([['when nobody knows who wrote it', 0], ['when only the person did', 88001]])('writes the same address again %s, and not when somebody else has', async (_when, writer) => {
     const h = await createHarness();
-    await h.rawStore.insertRegisterPerson({ name: 'Malika', email: 'malika@example.com', source: 'card', now: NOW });
+    await h.rawStore.insertRegisterPerson({ name: 'Malika', telegramId: 88001, email: 'malika@example.com', source: 'card', now: NOW });
     const [entry] = await register_(h);
-    if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry!.id }, data: { emailBy: 0n } });
-    else (h.rawStore as MemoryStore).register.set(entry!.id, { ...entry!, emailBy: 0 });
+    if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry!.id }, data: { emailBy: BigInt(writer) } });
+    else (h.rawStore as MemoryStore).register.set(entry!.id, { ...entry!, emailBy: writer });
     const again = () => ask(h, 'update_person', { person: 'Malika', email: 'malika@example.com' });
 
     await again();

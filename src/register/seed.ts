@@ -2,10 +2,10 @@ import { berlinDate, type Clock } from '../clock';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
-import { isOwnWord } from '../reminders/directory';
 import type { Store } from '../store/types';
 import { isUniqueViolation } from '../store/uniqueViolation';
 import { isValidName, MAX_NAME, normalizeEmail, normalizeUsername } from './fields';
+import { isOwnWord } from './ownWord';
 
 // The first roster of the people register: the people of config/people.json at
 // startup, and the active Linear users once a day. Both only fill gaps: an entry

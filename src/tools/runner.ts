@@ -55,7 +55,7 @@ import type { MeantCard } from '../services/corrections';
 import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard, HalfMade } from '../services/actions';
 import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { EMAIL_WRITER_UNKNOWN, rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
+import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -78,6 +78,7 @@ import { CARD_MARGIN } from '../services/batchPages';
 import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
 import { inviteRight, type Invitee } from '../linear/peopleFacts';
 import { setsOwnCountry } from '../register/ownCountry';
+import { confirmsAddress, isOwnWord } from '../register/ownWord';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
@@ -1442,7 +1443,9 @@ export class ToolRunner {
     const stillExec = (): Promise<boolean> => this.options.actions.execNow(telegramId, context.placement.chatId);
     const notExec = 'You can no longer change who is in Linear from this chat. Nothing was proposed.';
     if (!(await stillExec())) return refuse('not_exec', notExec);
-    const drafted = await draftPeopleCard({ linear, access: register, people, store, teamAccess: this.options.teamAccess, team: async (team) => (await this.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '', context.turn.keepsPerson);
+    // A team outside their reach is answered as one that does not exist, as for an invite.
+    const reach = await this.invitingAs(context);
+    const drafted = await draftPeopleCard({ linear, access: register, people, store, teamAccess: this.options.teamAccess, team: async (team) => (await reach.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '', context.turn.keepsPerson);
     if ('refused' in drafted) return refuse(drafted.reason, drafted.refused);
     if ('nothing' in drafted) return ok({ status: 'already_so', message: drafted.nothing });
     if (!(await stillExec())) return refuse('not_exec', notExec);
@@ -2170,8 +2173,8 @@ export class ToolRunner {
       if (value === undefined) continue;
       const after = normalizeField(field, value);
       const before = current === null ? null : current[field];
-      // An address nobody knows the writer of can be written again: from then on it counts as written by the asker.
-      if (current !== null && before === after && !(field === 'email' && current.emailBy === EMAIL_WRITER_UNKNOWN)) continue;
+      // Such an address counts as written by the asker from then on.
+      if (current !== null && before === after && !(field === 'email' && confirmsAddress(current, context.asker.telegramId))) continue;
       changes.push({ field, before, after });
     }
     if (changes.length === 0) return fail('Nothing would change: the entry already holds those values.');
@@ -3542,14 +3545,16 @@ export class ToolRunner {
 
   /** The register entry of an issue's assignee, by Linear id first and email second; null when the register has none. */
   private async registerForAssignee(issue: LinearIssue): Promise<RegisterPerson | null> {
-    const { store } = this.options;
+    const { people, store } = this.options;
     if (issue.assigneeId !== null) {
       const byLinear = await store.findRegisterPersonByContact({ linearId: issue.assigneeId });
       if (byLinear !== null) return byLinear;
     }
     if (issue.assigneeEmail !== null) {
       const byEmail = await store.findRegisterPersonByContact({ email: issue.assigneeEmail });
-      if (byEmail !== null) return byEmail;
+      // Whoever only claims the address is not asked about the tasks of its account.
+      const listed = byEmail?.telegramId == null ? undefined : people.byTelegramId(byEmail.telegramId);
+      if (byEmail !== null && (!isOwnWord(byEmail) || listed?.linearEmail.toLowerCase() === issue.assigneeEmail.toLowerCase())) return byEmail;
     }
     return null;
   }

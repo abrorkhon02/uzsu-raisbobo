@@ -1,5 +1,6 @@
 import type { LinearUser } from '../linear/types';
 import type { People, Person } from '../people';
+import { isOwnWord } from '../register/ownWord';
 import type { RegisterPerson, Store } from '../store/types';
 
 /** More than the register will hold; the read is one query. */
@@ -112,15 +113,6 @@ export async function stateNames(deps: { store: Pick<Store, 'findRegisterPeople'
   const wanted = new Set(emails.map((email) => email.toLowerCase()));
   const entries = await registeredPeople(deps.store, deps.people);
   return entries.filter((entry) => wanted.has(entry.linearEmail.toLowerCase())).map((entry) => entry.name).sort((a, b) => a.localeCompare(b, 'en'));
-}
-
-/**
- * Whether nothing but the person's own word says that the address of their register entry is theirs. Such an address
- * stands for no Linear account. A Linear link proves one, and so does the link of a confirmed position, which writes the
- * person as the writer of the address and the Linear id with it. An address of an unknown writer counts as before.
- */
-export function isOwnWord(person: Pick<RegisterPerson, 'telegramId' | 'email' | 'emailBy' | 'linearId'>): boolean {
-  return person.telegramId !== null && person.email !== null && person.emailBy === person.telegramId && person.linearId === null;
 }
 
 /** Only a username ties the Telegram id to the entry, or only the person's own word the address, and config/people.json does not confirm it. */

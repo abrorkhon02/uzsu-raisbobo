@@ -5,9 +5,10 @@
  *
  * Reads the config files, the database and Linear, and writes nothing. Prints counts only, no names, addresses or ids.
  * Everybody is counted once, at the highest rank they hold; somebody whose every position has ended is not counted.
- * Members are left out: their rank opens no board. The last two lines are about the register instead, members included: whose
+ * Members are left out: their rank opens no board. The last three lines are about the register instead, members included: whose
  * entry has a Telegram id and an address, but no Linear link that counts for them; and who of those stands for no Linear
- * account at all, because nothing but their own word says that the address is theirs.
+ * account at all, because nothing but their own word says that the address is theirs;
+ * and whose link may come from such an address.
  */
 import type { PrismaClient as Prisma } from '@prisma/client';
 import type { AccessRegister } from '../src/accessRegister';
@@ -19,7 +20,7 @@ import type * as HttpModule from '../src/linear/http';
 import type * as WorkspacesModule from '../src/linear/workspaces';
 import type * as OfficerScopeModule from '../src/linear/officerScope';
 import type * as TeamAccessModule from '../src/linear/teamAccess';
-import type * as DirectoryModule from '../src/reminders/directory';
+import type * as OwnWordModule from '../src/register/ownWord';
 import type * as DueReadsModule from '../src/reminders/dueReads';
 import type * as PrismaStoreModule from '../src/store/prismaStore';
 import type { TeamAccess as Access } from '../src/linear/teamAccess';
@@ -40,7 +41,7 @@ interface Sources {
   entries: readonly RegisterPerson[];
   people: Pick<People, 'byTelegramId'>;
   linkOf: typeof OfficerScopeModule.linkOf;
-  isOwnWord: typeof DirectoryModule.isOwnWord;
+  isOwnWord: typeof OwnWordModule.isOwnWord;
 }
 
 function ranksOf({ register, positions, memberships }: Pick<Sources, 'register' | 'positions' | 'memberships'>): Map<number, Rank> {
@@ -65,7 +66,7 @@ function ranksOf({ register, positions, memberships }: Pick<Sources, 'register' 
   return highest;
 }
 
-/** The lines to print: one for each rank somebody holds, and two for the register. Asked one by one, so that Linear is not flooded. */
+/** The lines to print: one for each rank somebody holds, and three for the register. Asked one by one, so that Linear is not flooded. */
 export async function teamAccessCounts(sources: Sources, access: Pick<Access, 'teamsOf' | 'hasAccount'>): Promise<string> {
   const rows = new Map<Rank, { every: number; some: number; none: number; unlinked: number; unread: number }>();
   for (const [userId, rank] of ranksOf(sources)) {
@@ -84,13 +85,16 @@ export async function teamAccessCounts(sources: Sources, access: Pick<Access, 't
   const { entries, people, linkOf, isOwnWord } = sources;
   const unlinkedEntries = entries.filter((entry) => entry.telegramId !== null && entry.email !== null && linkOf(entry, entry.telegramId) === null).length;
   const ownWord = entries.filter((entry) => isOwnWord(entry) && people.byTelegramId(entry.telegramId!) === undefined).length;
+  // Linked by an earlier sync from the person's own word, or by a position that has ended: to be looked at by hand.
+  const placed = new Set(sources.positions.filter(({ state }) => state === 'confirmed').map(({ userId }) => userId));
+  const unsureLinks = entries.filter(({ telegramId, emailBy, linearId }) => telegramId !== null && linearId !== null && emailBy === telegramId && !placed.has(telegramId) && people.byTelegramId(telegramId) === undefined).length;
   const ranks = RANKS.flatMap((rank) => {
     const row = rows.get(rank);
     if (row === undefined) return [];
     const { every, some, none, unlinked, unread } = row;
     return [`${rank}: every team ${every}, member of teams ${some}, member of none ${none}, no linked account ${unlinked}, not read ${unread}`];
   });
-  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`].join('\n');
+  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`, `linked register entries whose address the person wrote, without a confirmed position: ${unsureLinks}`].join('\n');
 }
 
 /** A module of the build: node reads this file as it is, but not the sources, whose imports name no file ending. */
@@ -106,7 +110,7 @@ async function main(print: (line: string) => void): Promise<void> {
   const { WorkspaceLinearClient } = await built<typeof WorkspacesModule>('linear/workspaces');
   const { OfficerScopes, linkOf } = await built<typeof OfficerScopeModule>('linear/officerScope');
   const { TeamAccess } = await built<typeof TeamAccessModule>('linear/teamAccess');
-  const { isOwnWord } = await built<typeof DirectoryModule>('reminders/directory');
+  const { isOwnWord } = await built<typeof OwnWordModule>('register/ownWord');
   const { LinearUsers } = await built<typeof DueReadsModule>('reminders/dueReads');
   const { PrismaStore } = await built<typeof PrismaStoreModule>('store/prismaStore');
 

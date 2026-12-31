@@ -10,6 +10,7 @@ import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import type { MemoryStore } from '../helpers/memoryStore';
 import { BOT_MENTION, groupChat, groupText, privateText, replyToBotInTopic, topicCreated, topicEdited, topicText } from '../helpers/telegram';
 
 let h: Harness;
@@ -265,18 +266,25 @@ describe('status_round', () => {
     await addRegister(h, { name: 'Amina', telegramId: TG.amina.id, telegramUsername: 'aminak', linearId: 'lu-amina', team: 'Strategy' });
     await addRegister(h, { name: 'No Handle', email: 'nohandle@uzsu.example', linearId: 'lu-nohandle' });
     addOpsIssue(h, 'OPS-15', 'Scan the old letters', { id: 'lu-nohandle', name: 'No Handle Linear', email: 'nohandle@uzsu.example' });
+    // Nobody but Olim says that this address is theirs: they are not asked about a task of its account.
+    await addRegister(h, { name: 'Olim', telegramId: 88002, telegramUsername: 'olim_t', email: 'claimed@uzsu.example' });
+    const claimed = (await h.rawStore.findRegisterPersonByContact({ telegramId: 88002 }))!;
+    if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: claimed.id }, data: { emailBy: 88002n } });
+    else (h.rawStore as MemoryStore).register.set(claimed.id, { ...claimed, emailBy: 88002 });
+    addOpsIssue(h, 'OPS-16', 'Order the chairs', { id: 'lu-claimed', name: 'Claimed Linear', email: 'claimed@uzsu.example' });
     const unassigned = h.linear.issues.find((issue) => issue.identifier === 'IT-7')!;
     unassigned.assigneeId = null;
     unassigned.assigneeName = null;
     unassigned.assigneeEmail = null;
 
-    const result = await runRound(h, { issues: ['OPS-12', 'OPS-15', 'IT-7'] }, 30);
+    const result = await runRound(h, { issues: ['OPS-12', 'OPS-15', 'OPS-16', 'IT-7'] }, 30);
 
     expect(result.asked).toEqual([
       { name: 'Amina', topic: 'topic 30', threadId: 30, messageId: anyNumber, issues: ['OPS-12'] },
     ]);
     expect(result.skipped).toEqual([
       { identifier: 'OPS-15', assignee: 'No Handle Linear', reason: 'no Telegram handle in the register' },
+      { identifier: 'OPS-16', assignee: 'Claimed Linear', reason: 'no Telegram handle in the register' },
       { identifier: 'IT-7', assignee: null, reason: 'unassigned' },
     ]);
     const askId = result.asked[0]!.messageId;
