@@ -24,7 +24,7 @@ import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversat
 import { isLong } from '../pages/wholeAnswers';
 import type { PictureRefusal } from '../pictures/check';
 import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
-import { conversationTitle, wordsOfStored } from '../conversationTitle';
+import { conversationTitle, shownStored, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
 import { hasCodeBlock } from '../format/html';
 import type { FeedbackDesk } from '../feedback/desk';
@@ -894,7 +894,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         rows: rows.map((row) => {
           const state = shut.get(row.messageId);
           const reply = row.reply !== undefined && shutQuotes.has(row.messageId) ? withoutQuote(row.reply) : row.reply;
-          const text = row.card === true ? cardText(row.text, cardTexts.get(row.messageId)) : row.text;
+          const text = row.card === true ? cardText(row.text, cardTexts.get(row.messageId)) : row.bot ? row.text : shownStored(row.text);
           return {
             id: row.messageId,
             role: row.bot ? 'rais' : 'user',
@@ -939,7 +939,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const target = clientId === undefined ? await conversations.find(userId, body.conversation) : { id: runningIn(userId, clientId) };
     if (target === null) return { kind: 'refused' };
     if (target.id === undefined) return { kind: 'ok', body: {} };
-    return { kind: 'ok', body: await chatState(userId, target.id, tier.kind, 'check', () => newDecision(answer, { retry: false })) };
+    // A chat still without an id learns where it stands once its question is stored, to copy and delete it there before the answer.
+    const stored = clientId === undefined || target.id === null ? null : await answer.store.getConversation(userId, target.id);
+    const state = await chatState(userId, target.id, tier.kind, 'check', () => newDecision(answer, { retry: false }));
+    return { kind: 'ok', body: stored === null ? state : { ...state, conversation: conversationName(stored) } };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {

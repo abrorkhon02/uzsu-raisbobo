@@ -38,6 +38,12 @@ describe('reading the marks', () => {
     ['before the next word', 'Book it [[s1]] then go.', 'Book it then go.', [{ at: 7, url: A }]],
     ['written against the next word', 'Book it [[s1]]then go.', 'Book it then go.', [{ at: 7, url: A }]],
     ['after an emoji, counted in UTF-16 units', '👍 Go [[s1]].', '👍 Go.', [{ at: 5, url: A }]],
+    ['between two links', '[a](https://a.de) [[s1]][b](https://b.de)', '[a](https://a.de) [b](https://b.de)', [{ at: 17, url: A }]],
+    ['before a link in brackets', '[a](https://a.de) [[s1]]([b](https://b.de))', '[a](https://a.de) ([b](https://b.de))', [{ at: 17, url: A }]],
+    ['before a long row of marks, read at once', 'Book it [[s1]]************************************', 'Book it************************************', [{ at: 7, url: A }]],
+    ['before a link in emphasis', '[a](https://a.de) [[s1]]**[b](https://b.de)**', '[a](https://a.de) **[b](https://b.de)**', [{ at: 17, url: A }]],
+    ['that is the whole list behind a label, which goes with it', 'Book it.\n\n**Sources:** (s1)', 'Book it.', []],
+    ['in brackets behind a label, which goes with it', 'Book it.\nSources: ([[s1]])', 'Book it.', []],
   ])('keeps the place of a mark %s', (_, answer, text, marks) => {
     expect(turn().read(answer)).toEqual({ text, marks });
   });

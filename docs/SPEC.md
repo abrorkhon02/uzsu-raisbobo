@@ -156,7 +156,15 @@ person gets no tier.
   Linear id (`linearId`). An officer with no register entry or no Linear id
   gets the member tools alone and is told to ask leadership to link their
   Linear account.
-- Linear scope: the person's Linear user must exist and be active, and the
+- **Teams (D-225, `src/linear/teamAccess.ts`).** Everybody but the owner of the register sees and changes only boards and tasks
+  of the Linear teams they are a member of, as far as their rank allows; rank alone opens no team, for executives, leadership
+  and global roles too. A task assigned to somebody stays theirs to see and change in the private chat and the app, that task
+  alone, and only the owner gives an own task outside their teams to somebody else. Without a linked Linear account no team
+  is open. A membership that cannot be read refuses, and it is read past the cache right before every send of a write.
+  A group is never shown more than a private chat. Cards about a person count and name tasks of the reader's teams alone and
+  say so, whether or not there are others; the owner gets one message with the number left after a departure or a hand-over.
+  An address in the register that nobody but the person wrote stands for no account until leadership writes it again.
+- Linear scope of an officer: the person's Linear user must exist and be active, and the
   teams are the Linear teams that user is a member of (`OfficerScope`), cached
   per Linear user for 10 minutes. Every Linear read and write is limited to
   those teams; `me` resolves by the person's Linear email. A failed Linear
@@ -508,7 +516,9 @@ Answers and Sources, option A). Code: `src/format/`.
   (`SOURCES_RULE`, `src/format/sources.ts`). The line is taken off before anything reads
   the answer, also doubled, in bold, over several lines, with other dashes or as
   `Quellen`. Closed and alone on a line it goes wherever it stands, any other form only at
-  the end of the text: the same words inside a sentence stay. The
+  the end of the text: the same words inside a sentence stay. Left open after the singular
+  `source`, it goes only when its first name is an id or an address, so "--- Source: the
+  annual report" stays. The
   answer lists what it names and what its marks name (below). Without a mark and a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
@@ -866,7 +876,7 @@ Feedback goes through Rais (D-111), in `src/feedback/`. It is on while `config/f
 
 **Who sees names of the register.** Only a person Rais serves, asked of Telegram at the moment of each look; a check that fails counts as no. Anybody else is asked nothing about a name: it is kept as written without a look into the register, so the reply is the same whether the register holds it or not. UzSU Global reads the case, or, when the name may mean one of them, the readers of feedback about UzSU Global. In place of the readers' names that person's card says which group reads it, such as "the Star Chamber".
 
-**What Rais keeps of the words.** `src/feedback/ownership.ts` alone decides which messages belong to feedback: the command in any form, the text and the name Rais asked for, every reply to these, to such a reply or to a message of Rais about a case (a card, a question to a reader or a sender, a notice, a board, a reminder, news, the list of a sender's cases, a line to the operator), a card quoted from another chat, and every message that holds an access key. None of them reaches chat memory or the model. A key in the form Rais writes it, four groups of four with dashes, counts at once, also with misread letters. Any other 16 characters that could be a key, in at most four parts with spaces, line breaks or dashes of any kind between them, count only when a case has that key, since ordinary words and times look the same. So do 16 characters with a digit in more parts, down to single letters, or with commas, full stops, semicolons or colons between them, as a transcript writes a spoken key. That takes one query for at most 100 such places in a message, those with a digit first, and none for a message without them. A query that fails counts as a key. At most 20 keys of one message are opened. A message that starts with a command, also after a mention of Rais, is never the answer to a question about a case, since Telegram attaches the question by itself: `/feedback` starts a case, any other command goes its usual way without the question, and the question stays open. A command that holds a key counts as a key. A reply that answers no question gets the line "Use the buttons under this feedback." A quote from the middle of a card is known by the message it was taken from, which Telegram names only for a card in a group. A text or name that came without the command is known by its message id, held in memory for the last 50 of a chat, so after a restart a reply to one is an ordinary message, and so is a text taken without the command that the person passes on to Rais. The transcript of a recording passes the same look for a key before it is kept or reaches the model, in the private chat, in a group and in the Mini App. A key found there is answered as a typed one, the turn ends, and chat memory holds the marker of the recording without its words; the recording itself stays in the Telegram chat. When the model proposes the card, the messages it answers have been read by the model already; whether a card follows or not, they are deleted from chat memory, and every change the turn made to the person's memory notes is taken back, with no line about it and no text of the turn left in `memory_notes` or `memory_changes`. A note the person asked to forget in that turn stays forgotten. If that fails there is no card, and the person is told to write `/feedback`.
+**What Rais keeps of the words.** `src/feedback/ownership.ts` alone decides which messages belong to feedback: the command in any form, the text and the name Rais asked for, every reply to these, to such a reply or to a message of Rais about a case (a card, a question to a reader or a sender, a notice, a board, a reminder, news, the list of a sender's cases, a line to the operator), a card quoted from another chat, and every message that holds an access key. None of them reaches chat memory or the model. A key in the form Rais writes it, four groups of four with dashes, counts at once, also with misread letters. Any other 16 characters that could be a key, in at most four parts with spaces, line breaks or dashes of any kind between them, count only when a case has that key, since ordinary words and times look the same. So do 16 characters with a digit in more parts, down to single letters, or with commas, full stops, semicolons or colons between them, as a transcript writes a spoken key. That takes one query for at most 100 such places in a message, those with a digit first, and none for a message without them. A query that fails counts as a key. At most 20 keys of one message are opened. A message that starts with a command, also after a mention of Rais, is never the answer to a question about a case, since Telegram attaches the question by itself: `/feedback` starts a case, any other command goes its usual way without the question, and the question stays open. A command that holds a key counts as a key. A reply that answers no question gets the line "Use the buttons under this feedback." That is in the private chat; in a group such a message gets no answer, except that one whose words call Rais by name gets "I do not read feedback." and nothing of the feedback is read for it. A quote from the middle of a card is known by the message it was taken from, which Telegram names only for a card in a group. A text or name that came without the command is known by its message id, held in memory for the last 50 of a chat, so after a restart a reply to one is an ordinary message, and so is a text taken without the command that the person passes on to Rais. The transcript of a recording passes the same look for a key before it is kept or reaches the model, in the private chat, in a group and in the Mini App. A key found there is answered as a typed one, the turn ends, and chat memory holds the marker of the recording without its words; the recording itself stays in the Telegram chat. When the model proposes the card, the messages it answers have been read by the model already; whether a card follows or not, they are deleted from chat memory, and every change the turn made to the person's memory notes is taken back, with no line about it and no text of the turn left in `memory_notes` or `memory_changes`. A note the person asked to forget in that turn stays forgotten. If that fails there is no card, and the person is told to write `/feedback`.
 
 **Delivery.** The cards go out right after "Send", and a tick each minute sends what is still owed. The readers are worked out anew before each card. A card is claimed before it is sent. One case is worked on once at a time. One that Telegram refused is given back and tried again at each tick. One whose sending has no known end (an error 5xx, a timeout) stays claimed and is never sent again, so nobody gets a case twice; so does one that arrived but could not be written down, whose card is then never brought up to date. The operator, who is the `owner` of the access register, is told once, with the reference, the readers' group and the number of cards, without text or names. Of a refused card the operator is told once per case until the next start, since the reader may not have started the chat with Rais or have blocked him, or the group or its topic may be gone; only a refusal for too many messages at once is not told, as it passes by itself. When the case is about the operator, all of this is only logged. A process that stops in the middle of a sending leaves such a card too, and nobody is told of that one.
 
@@ -1078,7 +1088,8 @@ it. The opening line and every block of the person end with a line break, so tha
   before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
   for the next question. With neither, one line tells the model that earlier messages are not shown. The summary that goes out is
   always the stored one as this reader may have it, read again after the step and after the brief, so one forgotten meanwhile does not
-  go out; the same line then tells of messages the brief does not cover. A brief nobody waits for any more is not sent.
+  go out; the same line then tells of messages the brief does not cover. A brief that starts after the wait for the step
+  reads its messages again, so one deleted meanwhile does not reach it. A brief nobody waits for any more is not sent.
 - A step whose call was sent and failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
   conversation for 10 minutes, held in the process; the brief stands in. One the budget check kept from being sent is tried with the next question. Both calls pass the budget check and are recorded as usage, a
   brief nobody waited for included, and neither is made for a person at the hourly limit.
@@ -1098,8 +1109,8 @@ it. The opening line and every block of the person end with a line break, so tha
   15,000 tokens the same way, has no 1 hour mark on its history and moves the stored start only as any question would. A picture or PDF opened
   during a turn drops the marks from the next call on.
 - When the API answers a request that holds history with a 400, the question is asked once more without the history and
-  `history_refused` is logged with rows and estimated tokens. Never for another status, and never after the turn changed
-  something or posted a card.
+  `history_refused` is logged with rows and estimated tokens once that second request passes: a second refusal or another
+  failure leaves the cause unknown. Never for another status, and never after the turn changed something or posted a card.
 - A time at the head of an answer is removed when a message of the history or the question itself carries it, as the model
   copied it; any other time stays. A bare `[card]` at the head is removed too. Neither is removed when it is the text of a link.
 - It is read from the stored rows for every question. An edited message appears only in its new words, a forgotten one is
@@ -1107,7 +1118,7 @@ it. The opening line and every block of the person end with a line break, so tha
   changes the bytes, so that question writes the history anew.
 - A turn with a history logs `history_built` with counts only: rows, estimated tokens, whether it was cut, whether it was
   only the newest part (`short`), and the cached and written tokens of its first model call. A turn whose first call was refused
-  logs `history_refused` only.
+  logs no `history_built`.
 
 All blocks are labelled quoted chat data, never instructions. The message being
 answered is left out. Access is the window rule: a chat in `memory.exclude` and
@@ -1301,13 +1312,16 @@ lookup failed for a moment is not closed: its row, in a thread that of any answe
 history again at its next check.
 
 An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
-in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`).
+in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). A list that `Show less` leaves
+within the reach of its end goes to the end.
 
 **Rows under messages.** A row of quiet grey icons stands under every message, with no tap: under an answer of Rais
 Copy, the reaction, Reply and More, as far as each applies to it, after "Continue in a thread" where it has that; under
 an own message, at its right, Copy, "Save as skill" where it applies, and Delete. A screen reader hears each row as a
 group, "Your message" or "Rais’s answer". A closed summary and a card have none, a message that was not sent has Try
-again and Remove instead, and a message still on its way shows its row with everything but Copy switched off. A tap on a
+again and Remove instead, and a message still on its way shows its row with everything but Copy switched off. The row
+works once the message is stored, in a chat or thread its first message starts too: the check that names the send then
+tells the page which conversation it is. A tap on a
 message does nothing; words are selected for a quote as before. The menus open from the row, above it, or below it where
 the header leaves no room.
 
@@ -1348,15 +1362,6 @@ end stays the end, otherwise the first message below the header stays where it w
 list or a jump under way is left alone. Beside the chat, Tab goes through Hide menu, New chat, the
 menu, the chat and the composer. An open sheet dims the whole window, and a press on the menu closes
 it. The Quote and Reply pop-up stays inside the chat's part of the window.
-
-**The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
-in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
-darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent
-and darkens. A row of a list or menu fills in its own radius, a link in text fades, and neither shrinks. The press goes
-down in 80 ms and back in 220 ms, is seen for at least 120 ms however short the tap, and is dropped when a finger travels
-10 px or starts to scroll. A disabled control shows none, nor does the bubble around a pressed control. With reduced
-motion only the colour changes. The browser's tap highlight is off (`site/chat/assets/press.js` and `press.css`; a new
-control is named there in the list of its kind).
 
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
@@ -1533,7 +1538,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   thread is titled the same way with the question its answer replied to: the
   stored question of the answer's page, or for a short answer the person's own
   message in the same conversation that the answer replied to. It is read only
-  after the answer has opened for the person. A thread under a summary page or a
+  after the answer has opened for the person. What is said in an audio or video
+  file somebody sent is never a title: the caption stands, else a neutral line. A
+  thread under a summary page or a
   page somebody else asked for, or whose answer has no such question, takes its
   title from its first question.
   When the question a title came from is that first one and it is removed or
@@ -1767,6 +1774,9 @@ tokens.
 
 - The quote is cut at 500 characters. The title, the date, Rais's name and the host under a source are no part of it.
 - The answer page hands a quote over as `quote: { start, end }`, its place in the plain text of the answer, never as words. The chat reads the page and takes the words from there; a place that does not fit the text gives no quote. When that read fails the question is not sent: it stays in the thread with Try again, which reads the page again. Its bubble shows the quote as soon as the page can be read, and stands under the skeleton until then.
+- A question that failed without a connection outlasts the app: its words, quote and page are kept in `localStorage`
+  for that Telegram account and it stands as not sent again when its chat is opened. Files and recordings are not kept,
+  and neither is text shaped like an access key or written for the feedback form.
 - A question that was not sent stays on screen until it is sent, in every chat. A later question, typed or spoken, does not replace it: each stands in the order asked, keeps its own files and quote, and has its own Try again and its own x, which removes that question alone with its files and offers Undo. When a thread or a separate chat closes, the words of all of them return to the composer of the main chat.
 - A quote kept with a draft while the details form is open is kept by its place too. No words of an answer that a thread follows are in `sessionStorage` or `localStorage`.
 - A tap on the quote in a sent question goes to the answer on top of the thread and marks it for a moment.
@@ -2294,7 +2304,7 @@ Anybody else gets the refusal of a task that is not theirs.
   `down` or `unsure` the page offers Undo again while the server holds it. On `gone` the row stays away, and a late `subtasks`
   asks again only where the person was asked, over the same list or task.
 - **A new task** has the rights of a create card of the person's private chat (`ActionService.createRights` and
-  `createByPerson`, on the role rule and `writeGate` of the cards): an exec any team, a linked officer their own teams with
+  `createByPerson`, on the role rule and `writeGate` of the cards): the owner any team, an exec their own teams, a linked officer their own teams with
   members of the team as assignee and within the 20 Linear changes of the day, anyone else no team (`task_teams` answers an
   empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
   the text, the log comment, and an audit row of kind `create_issue`. Without `stateId` it goes to the column of D-194, without
@@ -2894,13 +2904,13 @@ Read tools (run immediately):
   active members (names), milestones (name, target date) and the description cut to 1500 characters.
 - `list_views(team?)`: at most 50 saved custom views the key can see: name, description (cut
   to 300), owner, shared flag, team and url. A view's filter is never run.
-  Scope: execs read every team; an officer reads only their own teams (an out-of-scope team is
+  Scope: the owner reads every team, anybody else only their own teams (an out-of-scope team is
   refused like `list_issues`; a project is visible when any of its teams is theirs, a view only
   when it belongs to one of their teams, so a workspace-wide view is hidden; an out-of-scope project
   answers `no project "<name>"; call list_projects for the names`).
   Group audience: in a group chat these four lists never show more than the narrowest reader of
   that group may see. The access register may give a group `linearTeams` (Linear team keys or
-  names, up to 20); in that group an exec sees only those teams and an officer only those of them
+  names, up to 20); in that group the owner sees only those teams and anybody else only those of them
   that are also theirs. A team outside that set answers `"<team>" is not one of this chat's
   Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. Only an exec in a
   private chat sees unshared views (ones the key's owner keeps to themselves); a group, and an
@@ -2909,8 +2919,8 @@ Read tools (run immediately):
   reads up to 250 views per team before it keeps the first 50 shared ones; that window is a limit,
   and a shared view beyond the first 250 views of a team is not listed. A group without
   `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
-  chat, and reads nothing. A private chat keeps the reader's own scope (all teams for an exec).
-  `list_teams`, `list_people` and the issue tools are not affected. A name Linear gives that is
+  chat, and reads nothing. A private chat keeps the reader's own scope.
+  This rule of `linearTeams` does not reach `list_teams`, `list_people` and the issue tools, which keep to the reader's teams. A name Linear gives that is
   shaped like an address (Linear falls back to the email when the name is empty) is masked to its
   first letter and domain in rosters, project members and leads, and view owners. A member gets none of them
   (`member_tool_refused`).
@@ -3205,7 +3215,8 @@ already be in Linear. Check before asking again.` (the change was sent and the a
 `Cancelled.`, `⏳ Not confirmed in time, nothing changed.`, `⚠️ Interrupted, nothing confirmed. Check Linear before
 asking again.` Only the asker's press counts. A pending action runs at most once,
 expires after an hour (`PENDING_TTL_MS`), and the card is edited to the outcome (done, failed,
-cancelled, expired, interrupted). A list of Linear changes that ends without results is edited to one line, not one line
+cancelled, expired, interrupted). The line of one that ended without being done names what the card was about, as
+`OPS-12: Cancelled.`, except a cancelled forget card. A list of Linear changes that ends without results is edited to one line, not one line
 per change. An expired one gives their number: `⏳ Not confirmed in time. 7 tasks were not created. Ask me again for a new card.`
 An interrupted one names what to check, of a long card only what its first page showed: the existing issues with their links,
 then at most 10 new tasks by title, then "and 3 more" for the rest. The chat memory
@@ -3502,14 +3513,23 @@ Both tiers get `read_google_file` (one input, `url`), so a question that carries
 
 ## Voice messages
 
-A voice message (and, on the same path, an audio message, a round video note, a video message or a video sent as a file) that addresses RaisBobo (the text rules: private chat, a reply to him, a caption mentioning him), or that a text addressed to him replies to, or that its sender forwards (see "Message bursts"), is transcribed with ElevenLabs Scribe (`scribe_v3`, `POST https://api.elevenlabs.io/v1/speech-to-text`, header `xi-api-key`, language detected by the API, 60 s timeout; every request carries up to 100 keyterms, the product names and the people's names from `people.json`, sanitized to what the API accepts; if the API rejects a request carrying them with a 400 or 422, that request is repeated once without them; only when that retry succeeds are the keyterms dropped, `stt_keyterms_rejected` is logged once with the status and the count, and no later request sends any; any other failure is never retried) and then handled as a normal text turn: write tools still work and every write still waits for its card. The file-turn refusal of write tools applies to files only, never to voice. A video sent as a file is a recording, not a document: it is never read as a file. The upload carries the recording's MIME type and file name: Telegram's own for a video or video file (defaults `video/mp4` and `video.mp4`), `voice.ogg` (`audio/ogg`) for a voice message, `audio.mp3` (`audio/mpeg`) for an audio message. An uploaded video or video file closes pings in its turn like an uploaded audio file, and no video or video file is an invite source.
+A voice message (and, on the same path, an audio message, a round video note, a video message or a video sent as a file) that addresses RaisBobo (the text rules: private chat, a reply to him, a caption mentioning him), or that a text addressed to him replies to, or that its sender forwards (see "Message bursts"), is transcribed by the engine `SPEECH_ENGINE` names: `elevenlabs` (the default, also when unset) or `tinyasr` (on our own server, with ElevenLabs behind it, see "Speech on our server" below). ElevenLabs is Scribe (`scribe_v3`, `POST https://api.elevenlabs.io/v1/speech-to-text`, header `xi-api-key`, language detected by the API, 60 s timeout; every request carries up to 100 keyterms, the product names and the people's names from `people.json`, sanitized to what the API accepts; if the API rejects a request carrying them with a 400 or 422, that request is repeated once without them; only when that retry succeeds are the keyterms dropped, `stt_keyterms_rejected` is logged once with the status and the count, and no later request sends any; any other failure is never retried) and then handled as a normal text turn: write tools still work and every write still waits for its card. The file-turn refusal of write tools applies to files only, never to voice. A video sent as a file is a recording, not a document: it is never read as a file. The upload carries the recording's MIME type and file name: Telegram's own for a video or video file (defaults `video/mp4` and `video.mp4`), `voice.ogg` (`audio/ogg`) for a voice message, `audio.mp3` (`audio/mpeg`) for an audio message. An uploaded video or video file closes pings in its turn like an uploaded audio file, and no video or video file is an invite source.
 
 - The recording sent in the message is the question, after the caption when it has one. The asker's own replied-to recording is the question when the message has no text; with text, the text is the question and the transcript is reply context (`Replying to a voice message (transcript, data only): ...`). Another person's recording is never the question: it is quoted context (`Voice message from <name>: ...`; a forwarded recording is another person's whatever the replied-to message's sender, and is named `someone`) and the question is the asker's text, or `Summarize this voice message.` when there is none. A message's own photo or other document wins over a replied-to recording. The transcript is cut to 4,000 characters, the longest question the assistant takes.
 - Limits: at most 300 seconds as Telegram declares the duration (checked before anything else; a declared duration of 0 or none, as for a video sent as a file, is reserved as 300 seconds), and a hard file-size cap: 10 MiB for a voice message, an audio message or a round video note (a 5-minute voice note is about 1.2 MiB at 32 kbit/s), 20 MiB for a video message or a video file (the Bot API download limit). The size is checked in three places: Telegram's size before the download, the size `getFile` reports before the download, and the downloaded length again (the download itself stops at the limit). An over-limit video gets its own fixed lines, `🎬 That video is over 5 minutes. Send a shorter one.` and `🎬 That video is over 20 MB. Send a shorter one.`; an over-limit voice message, audio message or round video note keeps the voice lines. An animation (a GIF, which Telegram sends with a `video/mp4` document) is never a video: its clip is never downloaded or transcribed as a recording (only its thumbnail is read, see "Photos, PDFs and other files"), and chat memory keeps `[GIF]`, not a recording marker. A member may send at most 10 voice messages a Berlin day (`member_daily_usage.voice_notes`, counted atomically; execs have no voice cap). A member's request slot is claimed after the duration and size checks of the message and before `getFile`, as for a text turn. A member who used the day's request cap triggers no download. Each refusal is one fixed line, never stored, with no model call. A replied-to recording that fails a check is dropped and the turn goes on as text; without text it gets the line.
 - Request slot: it is consumed once claimed, and kept for every outcome after the claim: a failed `getFile` or download, a size refusal from `getFile` or the downloaded length, an empty file, a daily voice-cap refusal, a spend refusal, a failed or indeterminate transcription and a successful one. It is not consumed, because the claim is never made, when the request cap is already used, the key is missing, or the declared duration or Telegram's size is over the limit.
-- Without `ELEVENLABS_API_KEY` a voice message gets one fixed line saying Rais cannot listen yet, and nothing is downloaded. A failed download or transcription, or a recording with no speech, gets a fixed line too (`voice_download_failed` and `voice_transcribe_failed` in the logs).
-- RaisBobo never stores audio or video: it stays in process memory for the request and goes to ElevenLabs, whose own retention policy then applies to what it received. Chat memory keeps the transcript after a `[voice message]` marker as the message text, like a typed message (only the marker until the text is read); a video message and a video file get the same marker. Logs carry event names, seconds, byte counts and the keyterm count only, never audio, video or text.
-- Cost: USD 0.20 per hour of audio, plus USD 0.05 per hour while keyterms are sent (0.25 in all), reserved per second of the declared duration (300 seconds when none) and rounded up to a micro-USD. Each transcription reserves its cost in the asker's pool before the call and, once transcribed, is stored as a `UsageRecord` with the model `scribe_v3`, zero tokens and that cost: the audio length Scribe reports (`audio_duration_secs`) when it reports one, else the reservation. The seconds are not a column of their own; they follow from the cost. A request is never retried, except that a 400 or 422 on a request carrying keyterms is repeated once without them. The price booked is the one of the request that was read (0.25 with keyterms, 0.20 without), and an indeterminate failed retry is booked at the plain price. Once the upload request has started, a definite 4xx rejection from Scribe is not recorded; every other failure (a timeout, a connection reset or other fetch rejection, a 5xx, an unreadable body) is recorded at the reservation. At the 5-minute limit one message costs about USD 0.021 with keyterms (0.017 without).
+- With `elevenlabs` and no `ELEVENLABS_API_KEY` a voice message gets one fixed line saying Rais cannot listen yet, and nothing is downloaded. When the engine or its credits are gone (ElevenLabs 401, 402 or 429; TinyASR's files or `ffmpeg` missing, or its process crashed, and no ElevenLabs key to take over) the line says that voice is not available right now and to type it. The operator (the chat of the operating alerts) is told of those failures, also when ElevenLabs then reads the recording, and of TinyASR's full queue or time limit, at most once a Berlin day in all (`job_runs` key `voice-outage:<date>`). Any other failed download or transcription, or a recording with no speech, gets a fixed line too (`voice_download_failed` and `voice_transcribe_failed` in the logs).
+- RaisBobo never stores audio or video: it stays in process memory for the request. With `tinyasr` a recording it reads leaves the server for nobody; one handed over (see "Speech on our server"), and every recording with `elevenlabs`, goes to ElevenLabs, whose own retention policy then applies to what it received. Chat memory keeps the transcript after a `[voice message]` marker as the message text, like a typed message (only the marker until the text is read); a video message and a video file get the same marker. Logs carry event names, seconds, byte counts, the keyterm count and, for `voice_read`, the engine, the language, the duration of the work and why it was handed over (`handover`: `language`, `engine_failed`, `engine_busy` or `length`) only, never audio, video or text.
+- Cost: a recording TinyASR reads costs nothing: no reservation, no usage row, and a spent budget does not stop it (the member's daily limits stay). A recording handed to ElevenLabs is reserved and booked as below. ElevenLabs: USD 0.20 per hour of audio, plus USD 0.05 per hour while keyterms are sent (0.25 in all), reserved per second of the declared duration (300 seconds when none) and rounded up to a micro-USD. Each transcription reserves its cost in the asker's pool before the call and, once transcribed, is stored as a `UsageRecord` with the model `scribe_v3`, zero tokens and that cost: the audio length Scribe reports (`audio_duration_secs`) when it reports one, else the reservation. The seconds are not a column of their own; they follow from the cost. A request is never retried, except that a 400 or 422 on a request carrying keyterms is repeated once without them. The price booked is the one of the request that was read (0.25 with keyterms, 0.20 without), and an indeterminate failed retry is booked at the plain price. Once the upload request has started, a definite 4xx rejection from Scribe is not recorded; every other failure (a timeout, a connection reset or other fetch rejection, a 5xx, an unreadable body) is recorded at the reservation. At the 5-minute limit one message costs about USD 0.021 with keyterms (0.017 without).
+
+**Speech on our server.** TinyASR (github.com/dkaraush/tinyasr, Apache-2.0) at the commit in `src/speech/files.json`, its WebAssembly build, in a child process of the bot (`src/speech/`). Its files (about 106 MB) are not in the repository: `scripts/fetch-speech.ts` downloads them into `SPEECH_DIR` (default `~/.raisbobo/speech`), checks each SHA-256 and leaves matching files alone. Without them the bot starts as usual, logs `speech_files_missing` once and answers voice with the line above. The server's `ffmpeg` decodes any accepted recording to 16 kHz mono through pipes (an MP4 with its index at the end is reordered in memory first); no file is written. At most the first 301 seconds are decoded.
+
+- One recording at a time, four more may wait. The work on one recording (decoding and reading) has 60 seconds, then the processes are killed. The child and `ffmpeg` get `PATH`, `LD_LIBRARY_PATH`, `LANG` and `LC_ALL` of the bot's environment, nothing else. The child runs below the bot's priority, ends after 5 idle minutes and was measured at up to 380 MB.
+- Languages: Uzbek (Latin), Russian, German, English. `tinylid` hears the speech only (Silero VAD) and its probabilities are limited to these four. When the likeliest has 85 percent or more of them, the recording is read by that language's model. Otherwise it is read in the two likeliest, and the reading of the likelier one is kept unless it has under 60 percent of the other's letters and digits (a model mostly writes little for a language that is not its own). Uzbek is read as `uz-Latin-Russian`; its letters `ö ğ ş ç` become `oʻ gʻ sh ch`.
+- A recording over two minutes is read with a beam of 1: faster, slightly less accurate. When an ElevenLabs key is set (a fallback exists), TinyASR is given a longest recording of 120 seconds (`maxSeconds`): once the sound is decoded, a recording longer than that throws `SttTooLong` before recognition, logging `handover: length` with no outage alert and no error; exactly 120 seconds is still read by TinyASR. Without a key, long recordings are tried as usual. The decoded sound is what counts, so the length Telegram declares, or its absence (a video sent as a file, a recording from the Mini App chat), makes no difference.
+- Another language: before the limit to four, `tinylid`'s likeliest language of all it knows is looked at. When it is none of the four and the four together have under 50 percent, nothing is read.
+- Hand-over to ElevenLabs: such a recording, one TinyASR fails on (files or `ffmpeg` missing, a crash, the time limit, a full queue, sound `ffmpeg` cannot read), and one whose decoded sound is over two minutes, go to ElevenLabs once when `ELEVENLABS_API_KEY` is set, with its keyterms, reservation and booking. It counts once in the member's daily limits. A recording over two minutes that the fallback cannot hear for a spent budget or an unavailable engine gets that refusal as it is, not the line about languages.
+- Without the key, another language gets the line that this language cannot be heard just now and that typing works; a failed engine gets the "voice is not available" line, and a full queue or the time limit the "send it again" line. When ElevenLabs refuses the key or its credits, or the budget is spent, another language gets the language line; a failed engine gets the line it would get without the key, or the "voice is not available" line for a refused key.
 
 **Web chat.** A recording made in the Mini App chat goes through the same checker as a Telegram voice message (`hearAudio` in `src/bot/voice.ts`): the same duration limit, member voice cap, request slot, spend reservation, booking, keyterms and logging. Audio and video files from disk are not taken. The code is `src/web/voice.ts`.
 
@@ -3519,7 +3539,7 @@ A voice message (and, on the same path, an audio message, a round video note, a 
 |---|---|---|
 | 200 | `{ state: "heard", transcript }` | transcribed, or the transcript already held for this client id |
 | 200 | `{ answer: null, notice: "limit" }` | a member's daily requests are used up, as for a send |
-| 422 | `{ state: "voice_refused", reason }` | `off` (no `ELEVENLABS_API_KEY`), `too_big` (over 6 MB), `too_long` (the transcriber reports over 300 seconds), `capped` (ten voice messages that day), `budget`, `empty` (no speech) or `failed` (the transcription, or counting the request, failed) |
+| 422 | `{ state: "voice_refused", reason }` | `off` (no engine: `elevenlabs` without `ELEVENLABS_API_KEY`), `language` (another language that cannot be heard just now), `unavailable` (the engine or its credits are gone), `too_big` (over 6 MB), `too_long` (the transcriber reports over 300 seconds), `capped` (ten voice messages that day), `budget`, `empty` (no speech) or `failed` (the transcription, or counting the request, failed) |
 | 413 | nginx's HTML page, not JSON | a body over nginx's limit of the upload location, refused before it reaches the bot |
 | 429 | `{ state: "rate_limited", notice: "limit" }` | over 30 recordings; without `notice`, over the client's request limit |
 | 503 | `{ state: "busy" }` | the person has another recording in work, or eight are in work for everyone |
@@ -4694,7 +4714,7 @@ reconnect it with `/calendar`.
 
 ## Status rounds
 
-Execs and linked officers (for their own teams only) have two tools, `status_round` and
+Execs and linked officers, each for their own teams, have two tools, `status_round` and
 `status_round_report`; members never get them. Both work only in a group chat; asked in
 private chat, the tool returns a refusal and sends nothing. The code is
 `src/statusRound.ts`, `src/statusRoundRules.ts` and the `status_round` and
@@ -4704,8 +4724,8 @@ private chat, the tool returns a refusal and sends nothing. The code is
   (at least one of `team`, `due_within_days` 0 to 60, `states`), not both and not neither.
   A filter reads open issues unless `states` is given, matches states by the Linear
   workflow state of the issue's own team, sorts by due date then identifier, and asks
-  about at most 20 issues in one round; the rest are reported as truncated. An officer's
-  filter and every asked issue are limited to the officer's own teams.
+  about at most 20 issues in one round; the rest are reported as truncated. The
+  filter and every asked issue are limited to the asker's own teams.
 - In a turn that has read a task or mail of others (the list under "Forget"), nothing is
   sent at once: a card lists the issues, and the round goes out at the press, with the
   rights read again.
@@ -4734,15 +4754,15 @@ private chat, the tool returns a refusal and sends nothing. The code is
   same person with the same ask time); a reply to a later Rais message in the topic
   resolves the replier's most recent round before that message within 7 days. The reply
   block carries the asked person, the replier and the current Linear state (state, due
-  date, assignee, link) of the round's issues; a member gets no context block, and an
-  officer sees only issues of their own teams. The block tells the model to put every
+  date, assignee, link) of the round's issues; a member gets no context block, and
+  anybody else sees only issues of their own teams. The block tells the model to put every
   change the reply implies into one `linear_batch` card (`update_issue` when one issue
   changes) for the replier to press, or no card when nothing changes. Only a reply by the
   asked person marks the round's unanswered asks answered, and the mark runs when the turn
   is admitted (after the daily cap and hourly rate checks).
 - `status_round_report` lists the status asks of this chat in the last 7 days, oldest
-  first: who was asked in which topic, whether they answered, and the issues; an officer
-  sees only asks that include an issue of their own teams.
+  first: who was asked in which topic, whether they answered, and the issues; only
+  asks that include an issue of the reader's own teams are listed.
 
 ## Application alerts
 
@@ -5549,7 +5569,7 @@ characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 150), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
 `WEB_SEARCH_DAILY_PER_USER` (default 50, 0 to 1000, 0 is off),
 `ELEVENLABS_API_KEY` (optional, no spaces, at least 20 characters; unset means
-voice messages are not transcribed), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
+voice messages are not transcribed by ElevenLabs), `SPEECH_ENGINE` (`elevenlabs`, the default, or `tinyasr`), `SPEECH_DIR`, `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
 `DEBUG` (must be unset; the start is refused when it is set),
 `BRIEF_TELEGRAM_ID` (fallback only: without `config/access.json` it is the one
 brief recipient; with the file present, setting it stops the start),

@@ -136,6 +136,21 @@ describe('show more: opening and closing', () => {
     expect(textOfMessage(page, 1)).toBe(text);
   });
 
+  it('takes a list left a few pixels short of its end the rest of the way after Show less, and only such a one', async () => {
+    const page = await open(chatServer([q(1, lines(30)), a(2, 'Noted.')]));
+    const msgs = Object.assign(list(page), { scrollHeight: 1000, clientHeight: 600 });
+    // The reader stands at the end, and the message starts above the line below the header: closing it brings its top there.
+    const closedAt = async (top: number): Promise<number> => {
+      await page.click(buttonUnder(page, 1));
+      msgs.scrollTop = 400;
+      Object.assign(bubble(page, 1), { getBoundingClientRect: () => ({ top }) });
+      await page.click(buttonUnder(page, 1));
+      return msgs.scrollTop;
+    };
+
+    expect([await closedAt(54), await closedAt(-116)]).toEqual([400, 200]);
+  });
+
   it('keeps an opened message open when news draws the list again', async () => {
     const server = chatServer([q(1, lines(13)), a(2, 'Noted.')]);
     const page = await open(server);

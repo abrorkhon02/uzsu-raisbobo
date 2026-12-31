@@ -1468,6 +1468,7 @@ Status: done with this change.
 Decision: except for the owner of the register, a leader deletes tasks, and leaders and executives invite, remove, suspend and reactivate people, only in the Linear workspaces of their own country. The owner acts everywhere.
 Decided by: owner ("make sure that each one of them can only, edit and delete and add their own branches workspace in the first place").
 Overrules: D-192 where any executive invites to any team. Open, asked: whether creating and editing tasks is limited in the same way; until then it stays as it is.
+Answered by D-225: boards and tasks follow the Linear teams of the person. This entry still holds for deleting and for inviting and removing people.
 Status: done, live since 27 Dec.
 
 ### D-202 2026-12-27 InfoCom tasks of the UK Executive Circle have their own topic
@@ -1654,6 +1655,7 @@ Decided by: owner on 2026-12-26 ("allow petting Mosh", "I approve it"). The plac
 - Changed by the owner on 2026-12-30 ("We need to change petting him to click and play animation. Each click otherwise stops it."): one press plays the whole petting, a press while he is awake sends him back to sleep. Stroking with a finger is gone. His pictures are packed for screens with three dots a point ("kinda low res").
 - Changed by the owner on 2026-12-30 ("I have problem w his eyes", "his neutral face comes in in between", "kinda weird too on what he does"): one calm take, he presses one cheek and then the other into the hand and sinks back to sleep. His eyes stay shut, their lids are built after real sleeping cats. A press while it plays changes nothing.
 - Changed by the owner on 2026-12-31 ("looks great!" on his eyes, "Yes to both" on his face): his head, face, eyes, paws and lying body are built anew after real cats. Petted, he wakes, looks up and shuts his eyes again. Now and then he smiles in his sleep, by himself.
+- Changed by the owner on 2026-12-31 ("I pick 10% narrower, that's purrfect"): his head is a tenth narrower, and asleep his lids lie soft and level.
 Status: released 2026-12-30 with #212 and #213, changed again with the next release. Status of the decision: active.
 
 ### D-223 2026-12-30 Sticker packs of Rais and Mosh
@@ -1662,3 +1664,30 @@ Decided by: owner on 2026-12-30 ("ok I like the stickerpack", "Own Mosh pack", "
 - `scripts/sticker-pack.ts` refuses a sticker with fewer pictures a second.
 - Rais sends only from his own pack, by the rules in SPEC "Stickers".
 Status: both packs are public; the three stickers of Mosh were replaced on 2026-12-30 by ones with 30 pictures a second and a repaired chin. Status of the decision: active.
+
+### D-224 2026-12-30 Voice messages can be read by TinyASR on our own server
+
+Decision: `SPEECH_ENGINE=tinyasr` reads voice and video messages with TinyASR (Apache-2.0, pinned commit, WebAssembly in a child process) in Uzbek, Russian, German and English, the language found by `tinylid`. The default stays `elevenlabs`, the way back. The PyPI package `tinyasr` is not used (unknown publisher, GPL).
+A recording in none of the four languages, or one TinyASR fails on, goes once to ElevenLabs when its key is set, so that no language is lost by the switch.
+Why: a recording in the four languages then leaves our server for nobody and costs nothing.
+Overrules: D-022 where the engine is set to `tinyasr`.
+Status: built; switched on by the server's `.env`.
+
+### D-225 2026-12-30 Boards and tasks follow the Linear teams
+Decision: everybody sees and changes only the boards and tasks of the Linear teams they are a member of, as far as their rank allows. Executives, leadership and global roles are no exception. Only the owner of the register sees every team.
+Decided by: owner on 2026-12-30 ("you see your own teams dashboard", "Global ppl yes the same rule"). The points below are rulings of the orchestrator.
+- An own task stays with its person whatever its team. Only the owner gives one outside the person's teams to somebody else.
+- Without a linked Linear account no team is open. A membership that cannot be read refuses.
+- Cards about a person speak of the reader's teams alone and say so. The owner is told the number of tasks left after a departure or a hand-over.
+- An address in the people register that nobody but the person wrote stands for no Linear account until leadership writes it again.
+- What a person was already answered stays in their own history.
+- Leaders still add people, themselves too, to teams of their country (D-205; confirmed by the owner on 2026-12-31).
+Overrules: executives read and change every team. Settles the open question of D-201.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-226 2026-12-31 TinyASR reads voice messages up to two minutes, ElevenLabs the rest
+Decision: the server is switched to `SPEECH_ENGINE=tinyasr` once this change is live. Recordings over two minutes go straight to ElevenLabs, like other languages and recordings TinyASR fails on. A spoken turn tells the model that names can be misspelled: one clear match is used and named, otherwise he asks who is meant. Names inside a reminder or a text, and new people, stay as heard.
+Decided by: owner on 2026-12-31 ("Yeah, sounds good to me. We can use that."), after his own recordings were read on the server. The two-minute limit is a ruling of the orchestrator.
+Why: 120 seconds of speech took 38 seconds on the server and 300 seconds ran into the 60-second limit. Mixed Uzbek, Russian and English was read well; one name of four was wrong.
+Overrules: nothing; completes D-224.
+Status: built; the switch follows the release.

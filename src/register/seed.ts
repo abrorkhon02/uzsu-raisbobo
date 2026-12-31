@@ -5,6 +5,7 @@ import type { People } from '../people';
 import type { Store } from '../store/types';
 import { isUniqueViolation } from '../store/uniqueViolation';
 import { isValidName, MAX_NAME, normalizeEmail, normalizeUsername } from './fields';
+import { isOwnWord } from './ownWord';
 
 // The first roster of the people register: the people of config/people.json at
 // startup, and the active Linear users once a day. Both only fill gaps: an entry
@@ -78,7 +79,8 @@ export interface LinearRosterOptions {
 /**
  * Inserts the active Linear users the register does not hold, once per Berlin
  * day (a failed run of the day is retried by the next tick). A user matches by
- * Linear id first, then by email; an email match only gains its Linear id. A user
+ * Linear id first, then by email; an email match only gains its Linear id, unless the person wrote that email themselves
+ * (counted, never logged). A user
  * whose name is blank or holds an @ is skipped, never named by their email, and so is one whose name already
  * belongs to another entry (counted, never logged). The Linear id attaches only while the entry still holds the email it matched on.
  * Other fields of existing entries are never touched. A Linear failure logs one error event and leaves
@@ -100,6 +102,7 @@ export async function syncRegisterFromLinear(options: LinearRosterOptions): Prom
     let added = 0;
     let skipped = 0;
     let clashed = 0;
+    let unproven = 0;
     for (const user of users) {
       const email = normalizeEmail(user.email);
       if (email === bot) continue;
@@ -118,7 +121,10 @@ export async function syncRegisterFromLinear(options: LinearRosterOptions): Prom
             skipped += 1;
             continue;
           }
-          if (byEmail.linearId === null) await store.fillRegisterPerson(byEmail.id, { linearId: user.id, expectEmail: email }, now);
+          if (byEmail.linearId !== null) continue;
+          // It would open teams (TeamAccess) on the person's own word.
+          if (isOwnWord(byEmail)) unproven += 1;
+          else await store.fillRegisterPerson(byEmail.id, { linearId: user.id, expectEmail: email }, now);
           continue;
         }
         if (await store.insertRegisterPerson({ name: name.slice(0, MAX_NAME), email, linearId: user.id, source: 'linear', now })) added += 1;
@@ -129,7 +135,7 @@ export async function syncRegisterFromLinear(options: LinearRosterOptions): Prom
       }
     }
     await store.finishJobRun(key, now);
-    logger.info({ event: 'people_linear_synced', added, skippedName: skipped, clashed }, 'people register synced from Linear');
+    logger.info({ event: 'people_linear_synced', added, skippedName: skipped, clashed, unproven }, 'people register synced from Linear');
     return true;
   } catch (error) {
     await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'people_linear_sync_failed'));

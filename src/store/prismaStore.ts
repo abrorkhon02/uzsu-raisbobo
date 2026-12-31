@@ -26,10 +26,11 @@ import { PrismaStickerStore } from '../stickers/prismaStickerStore';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
+import { confirmsAddress } from '../register/ownWord';
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
 import { titleOfStored, UNTITLED } from '../conversationTitle';
-import { AT_MOST_ONCE_PREFIXES, EMAIL_WRITER_UNKNOWN, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
+import { AT_MOST_ONCE_PREFIXES, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
   ActionOutcome,
@@ -1653,7 +1654,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
           if (current[key] !== change.before[key]) throw new RegisterRollback('stale');
         }
         const email = change.after.email == null ? null : normalizeEmail(change.after.email);
-        const emailWritten = change.after.email !== undefined && (email !== current.email || current.emailBy === EMAIL_WRITER_UNKNOWN);
+        const emailWritten = change.after.email !== undefined && (email !== current.email || confirmsAddress(current, change.updatedBy));
         await tx.registerPerson.update({
           where: { id: change.personId },
           data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), ...(emailWritten ? { emailBy: BigInt(change.updatedBy) } : {}), updatedAt: change.now },

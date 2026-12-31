@@ -3,17 +3,17 @@
 // imports this only then. His pictures are eight sheets and pet-mosh.json, which says where their pieces lie and in which
 // order they come. Thirty pictures a second; nothing of him is kept once he is stopped.
 
-const PLACES = '/app/assets/pet-mosh.json?v=34a6fdef1ffe';
+const PLACES = '/app/assets/pet-mosh.json?v=12dcdcae43a2';
 /** The first holds all of his sleep. */
 const SHEETS = [
-  '/app/assets/pet-mosh-0.webp?v=fd8ff0b4cbcc',
-  '/app/assets/pet-mosh-1.webp?v=d93b9512af01',
-  '/app/assets/pet-mosh-2.webp?v=5d739cfba7de',
-  '/app/assets/pet-mosh-3.webp?v=4fd07eeb8309',
-  '/app/assets/pet-mosh-4.webp?v=8ca6e5d56a6d',
-  '/app/assets/pet-mosh-5.webp?v=d8cdf61a51ca',
-  '/app/assets/pet-mosh-6.webp?v=236ee33dbb61',
-  '/app/assets/pet-mosh-7.webp?v=01e5279b9072',
+  '/app/assets/pet-mosh-0.webp?v=086467c6ed84',
+  '/app/assets/pet-mosh-1.webp?v=414f3f685bbd',
+  '/app/assets/pet-mosh-2.webp?v=9cb14b9a70f5',
+  '/app/assets/pet-mosh-3.webp?v=c185626acdbf',
+  '/app/assets/pet-mosh-4.webp?v=873cdc346021',
+  '/app/assets/pet-mosh-5.webp?v=45dc7c184a4a',
+  '/app/assets/pet-mosh-6.webp?v=627a345948fb',
+  '/app/assets/pet-mosh-7.webp?v=1bc2288bce63',
 ];
 const PICTURE_MS = 1000 / 30;
 /** Pressed in the middle of a breath or of a smile, he first ends it, this many pictures at a time. */

@@ -2,11 +2,11 @@
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
+import { make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { outcomeOf } from './taskChanges.js?v=464574f6068e';
+import { outcomeOf } from './taskChanges.js?v=adfbcd7b959d';
 import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
-import { chipNode } from './taskSurface.js?v=bab9aefc51b3';
+import { chipNode } from './taskSurface.js?v=e99b66b4b5fc';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
@@ -367,7 +367,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
 
   /**
    * The one question before a task is deleted. `count()` is how many sub-tasks go with it, null while that is read,
-   * `{ limited }` when it could not be and `{ gone }` when the task is not there; `parts()` names whose parts they are
+   * `{ limited }` when it could not be, `{ gone }` when the task is not there and `{ refusal }` when it is not deleted here; `parts()` names whose parts they are
    * for a task of several people, `load()` reads it anew, and `run(count, keyboard)` deletes.
    */
   const remove = ({ title, under, back, count, parts, load, run }) => {
@@ -381,9 +381,10 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     const paint = () => {
       const known = count();
       const failed = typeof known === 'object' && known !== null;
-      const gone = known?.gone === true;
+      const refusal = known?.refusal;
+      const gone = known?.gone === true || refusal !== undefined;
       line.classList.toggle('warn', failed);
-      line.textContent = gone ? GONE_LINE : failed ? (known.limited ? LIMIT_LINE : CREATE_LINES.down) : known === null ? '' : goesLine(known, parts?.());
+      line.textContent = gone ? (refusal ?? GONE_LINE) : failed ? (known.limited ? LIMIT_LINE : CREATE_LINES.down) : known === null ? '' : goesLine(known, parts?.());
       cancel.textContent = gone ? 'Close' : 'Cancel';
       // Hidden and disabled, so that Tab does not stop on it.
       again.hidden = again.disabled = !failed || gone;

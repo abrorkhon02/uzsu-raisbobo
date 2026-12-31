@@ -75,7 +75,7 @@ function fields(line: string): Record<string, unknown> {
   return rest;
 }
 const reference = async (): Promise<string> => (await prisma.feedbackCase.findFirstOrThrow()).reference;
-const chatRows = async (): Promise<string[]> => (await prisma.chatMessage.findMany({ select: { text: true } })).map((row) => row.text);
+const chatRows = async (): Promise<string[]> => (await prisma.chatMessage.findMany({ select: { text: true }, orderBy: [{ chatId: 'desc' }, { messageId: 'asc' }] })).map((row) => row.text);
 /** `who` answers a message of their private chat. */
 const answering = (who: typeof TG.bek, message: { message_id: number; text: string }, words: string) =>
   privateText(who, words, { reply_to_message: { ...message, date: 0, chat: privateChat(who) } });
@@ -121,6 +121,21 @@ describe('a named case', () => {
     expect(shows(h, TG.bek.id)).toBe(`Sent. Your feedback is ${await reference()}.`);
     expect(h.model.requests).toHaveLength(1);
     expect(JSON.stringify(await prisma.chatMessage.findMany({ select: { text: true } }))).not.toContain(WORDS);
+  });
+
+  it('gets one fixed line, and nothing of it, when somebody in a group asks Rais about its card', async () => {
+    const h = await inGroups();
+    await sendCase(h, TG.dilnoza);
+    const posted = card(h, DE_TEAM);
+    const before = sentTo(h, DE_TEAM).length;
+    // Talk under the card that does not call Rais by name is nobody's question to him.
+    await h.send(answers(TG.bek, posted, 'who takes this?'));
+    expect(sentTo(h, DE_TEAM)).toHaveLength(before);
+
+    await h.send(answers(TG.bek, posted, `${BOT_MENTION} what do you think?`));
+    expect(sentTo(h, DE_TEAM).slice(before)).toEqual(['I do not read feedback.']);
+    expect(h.model.requests).toEqual([]);
+    expect(await chatRows()).not.toContain(`${BOT_MENTION} what do you think?`);
   });
 
   it.each(['/cases', '/my-cases', '/my_feedback', '/my-feedback', `/cases@${BOT_INFO.username}`])('is found by %s in the private chat, without a model call', async (typed) => {

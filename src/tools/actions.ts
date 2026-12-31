@@ -450,7 +450,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
       .max(MAX_DELETE_TASKS),
     /** Set by the press: what became of each task, in order. */
     outcomes: z
-      .array(z.object({ state: z.enum(['done', 'parts', 'gone', 'changed', 'limit', 'refused', 'failed', 'unsure', 'restored', 'restored_parts', 'kept']), failed: z.array(z.string()).optional() }))
+      .array(z.object({ state: z.enum(['done', 'parts', 'gone', 'changed', 'limit', 'refused', 'hidden', 'failed', 'unsure', 'restored', 'restored_parts', 'kept']), failed: z.array(z.string()).optional() }))
       .optional(),
   }),
   /** Deletes a question of the asker with its answers; `text` is what was asked, to know it by. */
@@ -558,6 +558,7 @@ const DELETE_WORDS: Readonly<Record<DeletionOutcome['state'], string>> = {
   changed: 'Changed meanwhile, left as it is',
   limit: 'Daily limit of 10 deletions reached',
   refused: 'You cannot delete this task, ask your executive',
+  hidden: 'This task has parts you cannot see, so it cannot be deleted here',
   failed: 'Linear did not answer, not deleted',
   unsure: 'Couldn’t confirm, it may be deleted',
   restored: 'Restored',
@@ -1891,7 +1892,9 @@ export function cardResultText(
 ): string {
   if (state === 'replaced') return cardStatus.replaced;
   if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, results, page);
-  if (state === 'cancelled') return cardStatus.cancelled;
+  // Without the card's title the line, which is all the models read of the card, names nothing. A forget card stays
+  // without it: a result would go on naming the message.
+  if (state === 'cancelled' && payload.kind === 'forget_message') return cardStatus.cancelled;
   // A delete that ran says of each task what became of it.
   if (payload.kind === 'delete_tasks' && payload.outcomes !== undefined) {
     return payload.tasks.map((task, index) => `${escapeHtml(deletionWords(payload.outcomes![index]!))}: ${issueLine(task)}`).join('\n');
@@ -2707,6 +2710,9 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
 export function newIssueDescription({ description, sourceUrl, askerName }: { description: string | null; sourceUrl?: string | null; askerName: string }): string {
   return [description, sourceUrl ? `Source: ${sourceUrl}` : null, `Requested by ${askerName} through RaisBobo.`].filter(Boolean).join('\n\n');
 }
+
+/** The text of a part of a task for several people: it has none of its own, at most the line on who asked, and then that of the main task counts. */
+export const partText = (own: string | null, main: string | null): string => (own === null || own.trim() === '' || isRequestLineOnly(own) ? (main ?? '') : '');
 
 /** Whether a description holds nothing but the line on who asked, as `newIssueDescription` leaves it on a new part. */
 export const isRequestLineOnly = (description: string): boolean => /^Requested by [^\n]+ through RaisBobo\.$/.test(description.trim());

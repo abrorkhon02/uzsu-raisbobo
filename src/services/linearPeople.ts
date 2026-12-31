@@ -1,5 +1,6 @@
 import { KeyedLock } from '../keyedLock';
 import { accountRight, inviteCancelRight, type PeopleFactsDeps } from '../linear/peopleFacts';
+import type { TeamAccess } from '../linear/teamAccess';
 import { LinearError, refusedByLinear, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { ExecutionResult } from '../tools/actions';
@@ -16,6 +17,8 @@ const peopleLock = new KeyedLock();
 export interface PeoplePressDeps {
   linear: LinearClient;
   facts: PeopleFactsDeps;
+  /** Whose tasks the asker reaches: the result counts no others. */
+  teamAccess: Pick<TeamAccess, 'linearFor'>;
   logger: Logger;
   askerId: number;
   /** Whether the asker still has the access the run started with, read last before every send. */
@@ -110,9 +113,10 @@ async function refusalNow({ facts, askerId }: PeoplePressDeps, email: string, pl
   return right.allowed ? null : right.reason;
 }
 
-/** The open tasks the person still has there; nothing when they cannot be read, since the change itself is made. */
-async function tasksLeft({ linear, logger }: PeoplePressDeps, accountId: string, teamId?: string): Promise<Pick<PeoplePlaceResult, 'tasksLeft'>> {
+/** The open tasks the person still has there, of those the asker may see; nothing when they cannot be read, since the change itself is made. */
+async function tasksLeft({ teamAccess, askerId, logger }: PeoplePressDeps, accountId: string, teamId?: string): Promise<Pick<PeoplePlaceResult, 'tasksLeft'>> {
   try {
+    const { linear } = await teamAccess.linearFor(askerId, askerId);
     return { tasksLeft: (await linear.listIssues({ assigneeId: accountId, openOnly: true, limit: MAX_COUNTED_TASKS + 1, ...(teamId === undefined ? {} : { teamId }) })).length };
   } catch (error) {
     logError(logger, error, 'linear_people_tasks_failed');

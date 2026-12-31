@@ -40,7 +40,7 @@ export interface NewTaskServiceOptions {
   departments: DepartmentsConfig;
   posts: TaskPosts;
   /** The tasks for several people, whose one post stands for all their parts. */
-  shared: Pick<SharedTasks, 'refresh'>;
+  shared: Pick<SharedTasks, 'refresh' | 'namesFor'>;
   /** The Superheroes group, whose exec rule decides who is served. */
   groupChatId: number;
   /** With the access register: only execs in the reminders group are read from Linear and written to. */
@@ -146,8 +146,8 @@ export class NewTaskService {
 
   /** The people the daily run would write to, by Telegram id. */
   private async recipients(): Promise<Map<number, Recipient>> {
-    const { store, people, users } = this.options;
-    const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+    const { store, people, users, linear } = this.options;
+    const { recipients } = await reminderDirectory({ store, people, users: await users.read(), linear });
     return new Map(recipients.map((recipient) => [recipient.entry.telegramId, recipient]));
   }
 
@@ -263,7 +263,7 @@ export class NewTaskService {
     const { person, entry } = member;
     const unposted = (issue: LinearIssue): News => ({ issue, post: 'none' });
     const mainId = await this.sharedMain(listed);
-    if (mainId !== null) return this.partNews(listed, mainId, inGroup, summary);
+    if (mainId !== null) return this.partNews(member, listed, mainId, inGroup, summary);
     if (posts.placeOf(listed) === null) return unposted(listed);
     const issue = await this.readAgain(listed, summary);
     if (issue === null) return null;
@@ -321,7 +321,7 @@ export class NewTaskService {
   }
 
   /** A part of a task for several people: no post of its own, the private message links the one post of all of them. */
-  private async partNews(listed: LinearIssue, mainId: string, inGroup: (place: Place) => Promise<AccessStatus>, summary: NewTaskSummary): Promise<News | null> {
+  private async partNews(member: Member, listed: LinearIssue, mainId: string, inGroup: (place: Place) => Promise<AccessStatus>, summary: NewTaskSummary): Promise<News | null> {
     // First, so that the part is read with what its main task passed on to it.
     const state = await this.options.shared.refresh(mainId);
     const issue = await this.readAgain(listed, summary);
@@ -329,20 +329,21 @@ export class NewTaskService {
     // The main task somebody took by hand is nobody's part.
     const part = issue.id === mainId ? {} : { part: true as const };
     if (state === null) return { issue, post: 'none', ...part };
-    const own = issue.assigneeEmail?.toLowerCase();
-    const others = state.holders.filter((holder) => holder.email !== own).map((holder) => holder.firstName);
+    const { holders } = state;
+    const named = await this.options.shared.namesFor(member.entry.telegramId, issue, () => Promise.resolve(holders));
+    const others = named === undefined ? {} : { others: named };
     const { post } = state;
     if (typeof post !== 'object') {
       if (post === 'try-again') summary.failures += 1;
-      return { issue, post, others, ...part };
+      return { issue, post, ...others, ...part };
     }
     const status = await inGroup(post.place);
     if (status === 'unknown') {
       summary.failures += 1;
-      return { issue, post: 'try-again', others, ...part };
+      return { issue, post: 'try-again', ...others, ...part };
     }
     const url = status === 'denied' ? null : groupMessageUrl(post.place.chatId, post.place.topicId ?? null, post.messageId);
-    return { issue, post: url === null ? 'none' : { url }, others, ...part };
+    return { issue, post: url === null ? 'none' : { url }, ...others, ...part };
   }
 
   /** One private message, claim-then-send: about several posted tasks, or the card of one task. */

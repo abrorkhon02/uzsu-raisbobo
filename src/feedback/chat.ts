@@ -126,7 +126,11 @@ export class FeedbackChat {
       this.take(message.chat.id, [message.message_id]);
       if (belonging.as === 'answer') await this.options.readers.answer(message, belonging);
       else if (belonging.as === 'answer_with_key') await this.options.readers.refuseKey(message, belonging.reference);
-      else if (belonging.as === 'command' && (message.from?.is_bot !== true || message.sender_chat !== undefined)) await this.sendToPrivate(message);
+      else if (message.from?.is_bot !== true || message.sender_chat !== undefined) {
+        if (belonging.as === 'command') await this.reply(message, copy.inPrivate);
+        // Somebody calls Rais to a message of feedback: without a word it looks as if he had not heard.
+        else if (belonging.as === 'reply' && namesRais(message, ctx.me)) await this.reply(message, readerLines.notRead);
+      }
     };
   }
 
@@ -192,10 +196,10 @@ export class FeedbackChat {
     }
   }
 
-  private async sendToPrivate(message: Message): Promise<void> {
+  private async reply(message: Message, text: string): Promise<void> {
     const thread = message.is_topic_message === true && message.message_thread_id !== undefined ? { message_thread_id: message.message_thread_id } : {};
     await this.options.api
-      .sendMessage(message.chat.id, copy.inPrivate, { ...thread, reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true } })
+      .sendMessage(message.chat.id, text, { ...thread, reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true } })
       .catch((error: unknown) => this.failed('feedback_answer_failed', error));
   }
 
@@ -464,6 +468,10 @@ function draftOf(from: User, choices: Choices): Draft {
   const sender = { telegramId: from.id, username: from.username ?? null, displayName: [from.first_name, from.last_name].filter(Boolean).join(' ') };
   return { id: randomBytes(6).toString('base64url'), sender, messageId: null, choices, shown: null, askedName: null, sending: false };
 }
+
+/** Whether the sender's own words call Rais by his name; a forwarded message calls nobody. */
+const namesRais = (message: Message, me: BotContext['me']): boolean =>
+  message.forward_origin === undefined && new RegExp(`@${me.username}(?!\\w)`, 'i').test(message.text ?? message.caption ?? '');
 
 /** Hands on what is not feedback, without the question about a case that a command stands under: nothing after this may read it. */
 function passOn(message: Message, { underQuestion }: Extract<Belonging, { as: 'none' }>, next: () => Promise<void>): Promise<void> {

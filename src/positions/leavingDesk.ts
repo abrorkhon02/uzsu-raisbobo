@@ -9,6 +9,7 @@ import type { ChatMemory } from '../memory/chatMemory';
 import { sendFailure } from '../reminders/privateSend';
 import { notModified } from '../services/batchPages';
 import type { Store } from '../store/types';
+import { HTML_OPTIONS } from '../text';
 import type { PersonLeftPayload } from '../tools/positionSchemas';
 import { UNNAMED_PERSON } from './directory';
 import { againOf, endedBy, type Departure } from './departures';
@@ -18,7 +19,7 @@ import type { LeavingTasks } from './leavingTasks';
 import type { Leaving } from './leaving';
 import type { LeavingLinear } from './leavingLinear';
 import type { LeavingRights } from './leavingRights';
-import { beforeFacts, handLabel, isLate, leavingCopy, leavingText, leftTitle, leftWords, placesWords, shownLeaving, viewAfter, withOpenTasks, type GroupsFound, type LeavingShown, type LeavingView, type LeftNote } from './leavingWords';
+import { beforeFacts, handLabel, isLate, leavingCopy, leavingText, leftTitle, leftWords, ownerTasksText, placesWords, shownLeaving, viewAfter, withOpenTasks, type GroupsFound, type LeavingShown, type LeavingView, type LeftNote } from './leavingWords';
 import { decidesFrom, standing } from './rules';
 import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionStore, type PositionTeam } from './types';
 import { COUNTRY_NAMES, positionCopy, TEAM_NAMES } from './words';
@@ -35,7 +36,7 @@ type LeavingChoice = (typeof LEFT_CHOICES)[keyof typeof LEFT_CHOICES];
 export const isLeftPress = (data: string | undefined): boolean => data?.startsWith(PREFIX) === true;
 
 export interface LeavingDeskDeps {
-  store: Pick<Store, 'departures' | 'leavingCards' | 'chatTitles'>;
+  store: Pick<Store, 'departures' | 'leavingCards' | 'chatTitles' | 'claimJobRun' | 'retryJobRun' | 'finishJobRun' | 'failJobRun'>;
   leaving: Pick<Leaving, 'look' | 'leftToday' | 'leave' | 'retry' | 'takeBack' | 'groupsLeft'>;
   /** Null while nobody is asked about somebody who left a group. */
   groupLeavings: () => Pick<GroupLeavings, 'answer'> | null;
@@ -48,7 +49,9 @@ export interface LeavingDeskDeps {
   positions: PositionStore;
   access: Pick<Access, 'freshTier'>;
   memory: Pick<ChatMemory, 'recordEdit'>;
-  api: Pick<Api, 'editMessageText'>;
+  api: Pick<Api, 'editMessageText' | 'sendMessage'>;
+  /** Who hears of the open tasks nobody else can hand over; undefined when nobody is named. */
+  owner: number | undefined;
   /** What people are called, as the People page and list_positions call them. */
   names: (userIds: readonly number[]) => Promise<ReadonlyMap<number, string>>;
   clock: Clock;
@@ -104,20 +107,20 @@ export class LeavingDesk {
     if (look.outcome === 'under_way') {
       const departure = await store.departures.find(look.id);
       if (departure === null || departure.stopped === null) return { outcome: 'going' };
-      const { name, place, facts } = await this.show(departure);
+      const { name, place, facts } = await this.withTasks(departure, await this.show(departure), actor);
       return { card: { ...base, name, place, title: leftTitle(country, (await elsewhere()).length > 0), facts, again: departure.id } };
     }
     if (look.outcome === 'left') {
       // "Left" on a question says that they are gone, so it never opens the way back.
       const departure = asks === undefined ? await store.departures.find(look.id) : null;
       if (departure === null) return { outcome: 'gone' };
-      const { name, place, facts } = await this.show(departure);
+      const { name, place, facts } = await this.withTasks(departure, await this.show(departure), actor);
       return { card: { ...base, name, place, title: leftTitle(country, (await elsewhere()).length > 0), facts, back: departure.id } };
     }
     if (look.outcome !== 'allowed') return { outcome: look.outcome };
     const stays = await elsewhere();
     const [name, found, groups] = await Promise.all([this.name(userId), linear.found(actor, userId, country), this.groups({ userId, country })]);
-    return { card: { ...base, name, place: placesWords(look.places), title: leftTitle(country, stays.length > 0), facts: beforeFacts({ name, stays, linear: found, groups }) } };
+    return { card: { ...base, name, place: placesWords(look.places), title: leftTitle(country, stays.length > 0), facts: beforeFacts({ name, stays, linear: found, groups, all: actor === this.deps.owner }) } };
   }
 
   /** The confirming press. The rights are asked again by the leaving itself. */
@@ -212,8 +215,41 @@ export class LeavingDesk {
 
   /** The card with how many tasks wait for a new person, for whoever may hand them over. */
   private async withTasks(departure: Departure, shown: LeavingShown, actor: number): Promise<LeavingShown> {
-    const count = await this.deps.tasks.onCard(actor, departure);
-    return count === undefined ? shown : withOpenTasks(shown, count);
+    const open = await this.deps.tasks.onCard(actor, departure);
+    return open === undefined ? shown : withOpenTasks(shown, open);
+  }
+
+  /** After every stored change of a confirmed departure: draws its cards, and once the person is out tells the owner of the tasks left for them. Never rejects. */
+  async went(departureId: string): Promise<void> {
+    await this.redraw(departureId);
+    try {
+      const departure = await this.deps.store.departures.find(departureId);
+      const open = departure === null ? null : await this.deps.tasks.onCard(departure.actor, departure);
+      if (departure !== null && open != null && open.outside !== null) await this.tellOwner(departure, open.outside);
+    } catch (error) {
+      logError(this.deps.logger, error, 'departure_owner_failed');
+    }
+  }
+
+  /** Tells the owner, once for each departure, how many open tasks lie outside the teams of whoever ended it or handed over; nothing without any. Only a message that surely did not go out is tried again, by the next hand-over. Never rejects. */
+  async tellOwner({ id, userId, country }: Departure, count: number): Promise<void> {
+    const { store, api, owner, clock, logger } = this.deps;
+    if (owner === undefined || count === 0) return;
+    const now = clock();
+    const key = `departure-owner:${id}`;
+    try {
+      const text = ownerTasksText(await this.name(userId), country, count);
+      if (!(await store.claimJobRun(key, now)) && !(await store.retryJobRun(key, now))) return;
+      try {
+        await api.sendMessage(owner, text, HTML_OPTIONS);
+      } catch (error) {
+        logError(logger, error, 'departure_owner_failed');
+        if (sendFailure(error) === 'refused') return await store.failJobRun(key);
+      }
+      await store.finishJobRun(key, now);
+    } catch (error) {
+      logError(logger, error, 'departure_owner_failed');
+    }
   }
 
   /** Draws every card of a departure again. Never rejects. */

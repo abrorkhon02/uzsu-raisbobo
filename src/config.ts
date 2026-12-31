@@ -233,6 +233,10 @@ export const envSchema = z.object({
   /** Read-only Notion integration token; unset turns the sync and the knowledge tools off. */
   /** ElevenLabs key for voice messages; unset means RaisBobo does not listen to voice. */
   ELEVENLABS_API_KEY: z.string().regex(/^\S{20,}$/, 'must be an ElevenLabs API key without spaces').optional(),
+  /** Who reads voice messages: ElevenLabs, or TinyASR on this server (files from `scripts/fetch-speech.ts`). */
+  SPEECH_ENGINE: z.enum(['elevenlabs', 'tinyasr'], { error: 'must be elevenlabs or tinyasr' }).optional().default('elevenlabs'),
+  /** The folder of TinyASR's files; default ~/.raisbobo/speech. */
+  SPEECH_DIR: z.string().min(1).optional(),
   NOTION_TOKEN: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
   /** Read-only Notion token of the UzSU Germany workspace; the legacy NOTION_TOKEN means the same workspace. */
   NOTION_TOKEN_DE: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),

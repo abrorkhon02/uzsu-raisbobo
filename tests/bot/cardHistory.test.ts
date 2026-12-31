@@ -70,7 +70,7 @@ describe('card outcomes in the conversation history', () => {
     const card = await propose();
     await h.press(TG.amina, card, 'Cancel');
 
-    expect(await nextHistory()).toBe(`${question}\n${resolvedLine('cancelled', 'Cancelled.')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedLine('cancelled', 'OPS-12: Cancelled.')}`);
   });
 
   it('records a failed card when Linear refuses', async () => {

@@ -10,6 +10,7 @@ import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import type { MemoryStore } from '../helpers/memoryStore';
 import { BOT_MENTION, groupChat, groupText, privateText, replyToBotInTopic, topicCreated, topicEdited, topicText } from '../helpers/telegram';
 
 let h: Harness;
@@ -265,18 +266,25 @@ describe('status_round', () => {
     await addRegister(h, { name: 'Amina', telegramId: TG.amina.id, telegramUsername: 'aminak', linearId: 'lu-amina', team: 'Strategy' });
     await addRegister(h, { name: 'No Handle', email: 'nohandle@uzsu.example', linearId: 'lu-nohandle' });
     addOpsIssue(h, 'OPS-15', 'Scan the old letters', { id: 'lu-nohandle', name: 'No Handle Linear', email: 'nohandle@uzsu.example' });
+    // Nobody but Olim says that this address is theirs: they are not asked about a task of its account.
+    await addRegister(h, { name: 'Olim', telegramId: 88002, telegramUsername: 'olim_t', email: 'claimed@uzsu.example' });
+    const claimed = (await h.rawStore.findRegisterPersonByContact({ telegramId: 88002 }))!;
+    if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: claimed.id }, data: { emailBy: 88002n } });
+    else (h.rawStore as MemoryStore).register.set(claimed.id, { ...claimed, emailBy: 88002 });
+    addOpsIssue(h, 'OPS-16', 'Order the chairs', { id: 'lu-claimed', name: 'Claimed Linear', email: 'claimed@uzsu.example' });
     const unassigned = h.linear.issues.find((issue) => issue.identifier === 'IT-7')!;
     unassigned.assigneeId = null;
     unassigned.assigneeName = null;
     unassigned.assigneeEmail = null;
 
-    const result = await runRound(h, { issues: ['OPS-12', 'OPS-15', 'IT-7'] }, 30);
+    const result = await runRound(h, { issues: ['OPS-12', 'OPS-15', 'OPS-16', 'IT-7'] }, 30);
 
     expect(result.asked).toEqual([
       { name: 'Amina', topic: 'topic 30', threadId: 30, messageId: anyNumber, issues: ['OPS-12'] },
     ]);
     expect(result.skipped).toEqual([
       { identifier: 'OPS-15', assignee: 'No Handle Linear', reason: 'no Telegram handle in the register' },
+      { identifier: 'OPS-16', assignee: 'Claimed Linear', reason: 'no Telegram handle in the register' },
       { identifier: 'IT-7', assignee: null, reason: 'unassigned' },
     ]);
     const askId = result.asked[0]!.messageId;
@@ -475,6 +483,97 @@ describe('status round access', () => {
     expect(result.asked.map((entry) => [entry.name, entry.topic, entry.issues])).toEqual([['Amina', 'Operations', ['OPS-12']]]);
     const toolNames = ((target.model.requests[0]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name);
     expect(toolNames).toEqual(expect.arrayContaining(['status_round', 'status_round_report']));
+  });
+
+  describe('of an executive', () => {
+    const askBek = async (target: Harness, name: string, input: unknown): Promise<string> => {
+      target.model.script(tool(name, input), text('Done.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      return String(lastToolResult(target).content);
+    };
+
+    it('asks about no task of a team that is not theirs, in the words for one that does not exist', async () => {
+      const { target } = await officerHarness();
+
+      const outside = await askBek(target, 'status_round', { issues: ['OPS-12'] });
+      const missing = await askBek(target, 'status_round', { issues: ['OPS-999'] });
+
+      expect(outside).toContain('error');
+      expect(outside.replaceAll('OPS-12', '#')).toBe(missing.replaceAll('OPS-999', '#'));
+      expect(await target.rawStore.listStatusAsksSince(GROUP_ID, new Date(0))).toEqual([]);
+    });
+
+    it.each([
+      ['asks for somebody still in the team', true, 1],
+      ['asks nobody for somebody who left the team after the card', false, 0],
+    ])('the press %s', async (_what, stays, sent) => {
+      const { target, linear } = await officerHarness();
+      linear.members['team-ops']!.push('lu-bek');
+      target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12'] }), text('Confirm the card.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      if (!stays) linear.members['team-ops'] = ['lu-amina', 'lu-olim'];
+
+      await target.press(TG.bek, target.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
+
+      expect(await target.rawStore.listStatusAsksSince(GROUP_ID, new Date(0))).toHaveLength(sent);
+      expect(target.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toHaveLength(sent);
+    });
+
+    it('leaves out at the press only the task they do not reach any more, and a reply to the card gives its words no longer', async () => {
+      const { target, linear } = await officerHarness();
+      linear.members['team-ops']!.push('lu-bek');
+      Object.assign(linear.issues.find(({ identifier }) => identifier === 'IT-7')!, { assigneeId: 'lu-amina', assigneeName: 'Amina K.', assigneeEmail: 'amina@uzsu.example' });
+      target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12', 'IT-7'] }), text('Confirm the card.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      const card = target.tg.cardsIn(GROUP_ID).at(-1)!;
+      linear.members['team-ops'] = ['lu-amina', 'lu-olim'];
+      target.now.value = new Date(target.now.value.getTime() + 11 * 60 * 1000);
+      target.model.script(text('Noted.'));
+      await target.send(replyToBotInTopic(TG.bek, GROUP_ID, ASK_TOPIC, card.messageId, 'what is this?'));
+
+      await target.press(TG.bek, card, '✅ Do it');
+
+      expect(JSON.stringify(target.model.requests.at(-1)!.messages)).toContain('A card that cannot be shown to this person now');
+      expect(target.tg.textsIn(GROUP_ID, OPS_TOPIC)).toEqual([expect.stringContaining('Renew the domain')]);
+      expect(target.tg.message(GROUP_ID, card.messageId).text).toContain('✅ Status asked.\nNot asked: OPS-12 (not found).');
+    });
+
+    it('asks nobody once no Linear account is linked to them, and says that on the card', async () => {
+      const { target, linear } = await officerHarness();
+      linear.members['team-ops']!.push('lu-bek');
+      target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12'] }), text('Confirm the card.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      const card = target.tg.cardsIn(GROUP_ID).at(-1)!;
+      linear.users.splice(linear.users.findIndex(({ id }) => id === 'lu-bek'), 1);
+
+      await target.press(TG.bek, card, '✅ Do it');
+
+      expect(target.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toEqual([]);
+      expect(target.tg.message(GROUP_ID, card.messageId).text).toContain('no Linear account is linked to you now. Leadership can connect it in the people register.');
+    });
+
+    it('is reported to them with each ask cut to their teams', async () => {
+      const { target } = await officerHarness();
+      await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12', 'IT-7'] });
+      await seedAsk(target, { messageId: 501, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12'] });
+
+      const report = JSON.parse(await askBek(target, 'status_round_report', {})) as { asks: { issues: string[] }[] };
+
+      expect(report.asks.map((entry) => entry.issues)).toEqual([['IT-7']]);
+    });
+
+    it('carries into a reply only the asked issues of their teams', async () => {
+      const { target } = await officerHarness();
+      await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12', 'IT-7'] });
+      const before = target.model.requests.length;
+      target.model.script(text('Noted.'));
+
+      await target.send(replyToBotInTopic(TG.bek, GROUP_ID, OPS_TOPIC, 500, 'What about these?'));
+
+      const block = statusBlockOf(target, before)!;
+      expect(block).toContain('Asked issues: IT-7.');
+      expect(block).not.toMatch(/OPS-12|Book the hall/);
+    });
   });
 
   it('offers members no status tool and refuses the call without sending anything', async () => {
@@ -800,21 +899,14 @@ describe('status_round_report officer scope reads', () => {
 });
 
 describe('status_round_report officer scope with workspaces', () => {
-  const OFFICER_ID = 'lu-olim';
-  const TEAMS_BY_ID: LinearTeam[] = [
-    { id: 'DE:ops', key: 'OPS', name: 'DE Operations' },
-    { id: 'UK:ops', key: 'OPS', name: 'UK Operations' },
-    { id: 'DE:it', key: 'IT', name: 'DE IT' },
-  ];
-
-  async function workspaceOfficer(): Promise<{ target: Harness; linear: FakeLinear }> {
-    const linear = Object.assign(
-      new FakeLinear({ teams: TEAMS_BY_ID, users: [...USERS, OFFICER_USER], members: { 'DE:ops': [OFFICER_ID], 'UK:ops': [], 'DE:it': [] } }),
-      { workspaceLabels: (): readonly string[] => ['DE', 'UK'] },
-    );
-    const target = await createHarness({ register: officerRegister(), linearClient: linear });
-    await target.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, linearId: OFFICER_ID, source: 'card', now: target.now.value });
-    return { target, linear };
+  /** Two workspaces with an Operations team each; the officer is in the German one alone. */
+  async function workspaceOfficer(): Promise<{ target: Harness; de: FakeLinear }> {
+    const de = new FakeLinear({ users: [...USERS, OFFICER_USER], members: { 'team-ops': [OFFICER_USER.id], 'team-it': [] } });
+    const uk = new FakeLinear({ users: [...USERS] });
+    const linearClient = new WorkspaceLinearClient([{ label: 'DE', client: de }, { label: 'UK', client: uk }]);
+    const target = await createHarness({ register: officerRegister(), linearClient });
+    await target.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, linearId: `DE:${OFFICER_USER.id}`, source: 'card', now: target.now.value });
+    return { target, de };
   }
 
   async function report(target: Harness): Promise<{ asks: { issues: string[] }[] }> {
@@ -823,15 +915,19 @@ describe('status_round_report officer scope with workspaces', () => {
     return JSON.parse(String(lastToolResult(target).content)) as { asks: { issues: string[] }[] };
   }
 
-  it('keeps only the issues of the officer own workspace and team, reading teams once', async () => {
-    const { target, linear } = await workspaceOfficer();
+  it('keeps only the issues whose team now, in the officer own workspace, is theirs, whatever team they were asked about in', async () => {
+    const { target, de } = await workspaceOfficer();
     await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['DE:OPS-12', 'UK:OPS-12', 'DE:IT-7'] });
     await seedAsk(target, { messageId: 501, personTelegramId: TG.bek.id, issueIdentifiers: ['UK:OPS-12', 'de:OPS-13'] });
-    const teams = vi.spyOn(linear, 'listTeams');
-    const result = await report(target);
 
-    expect(result.asks.map((entry) => entry.issues)).toEqual([['OPS-12'], ['OPS-13']]);
-    expect(teams).toHaveBeenCalledTimes(1);
+    expect((await report(target)).asks.map((entry) => entry.issues)).toEqual([['OPS-12'], ['OPS-13']]);
+
+    // Linear still finds a task by the key of the team it was in.
+    const [operations, it] = [de.teams.find(({ key }) => key === 'OPS')!, de.teams.find(({ key }) => key === 'IT')!];
+    de.issues.find(({ identifier }) => identifier === 'OPS-12')!.team = it;
+    de.issues.find(({ identifier }) => identifier === 'IT-7')!.team = operations;
+
+    expect((await report(target)).asks.map((entry) => entry.issues)).toEqual([['IT-7'], ['OPS-13']]);
   });
 
   it('does not read the teams for a report of bare identifiers only', async () => {

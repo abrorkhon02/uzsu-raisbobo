@@ -371,18 +371,6 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('canceledAt');
   });
 
-  it('counts the sub-issues of every level and page without the removed ones, names those in the trash, and never gives a count it could not read whole', async () => {
-    const page = (ids: string[], next: string | null = null, extra: object[] = []) =>
-      json({ data: { issues: { nodes: [...ids.map((id) => ({ id, trashed: null, archivedAt: null })), ...extra], pageInfo: { hasNextPage: next !== null, endCursor: next } } } });
-    const { linear, sent } = client([page(['a'], 'more', [{ id: 'x', trashed: true, archivedAt: '2026-11-18T10:00:00.000Z' }]), page(['b'], null, [{ id: 'old', trashed: null, archivedAt: '2026-10-01T10:00:00.000Z' }]), page(['c']), page([]), json({ data: { issues: { nodes: [] } } })]);
-
-    expect(await linear.subIssues('uuid-1')).toEqual({ count: 3, trashed: ['x'] });
-    expect(sent.map(({ variables }) => [variables.ids, variables.after])).toEqual([[['uuid-1'], null], [['uuid-1'], 'more'], [['a', 'b', 'old'], null], [['c'], null]]);
-    // Linear leaves out what was removed unless it is asked for.
-    expect(sent[0]!.query).toContain('includeArchived: true');
-    await expect(linear.subIssues('uuid-1')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
-  });
-
   it('rejects an unsuccessful mutation', async () => {
     const { linear } = client([json({ data: { issueUpdate: { success: false } } })]);
 

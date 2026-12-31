@@ -22,7 +22,7 @@ import { withoutOldFaces } from './format/oldFaces';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, sentCardBlock, MANNER_RULE, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, SPOKEN_RULE, STATES_BLOCK, SUMMARY_BLOCK, countryNote, sentCardBlock, MANNER_RULE, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -246,6 +246,8 @@ export interface Question {
   replyContext?: string;
   /** A web chat turn: Rais may react to the person's message. */
   reactions?: true;
+  /** The words of the turn come wholly or partly from a recording read just now. */
+  spoken?: true;
   /** The files sent with the question. */
   files?: AttachedFile[];
   context: ExecToolContext;
@@ -262,6 +264,8 @@ export interface MemberQuestion {
   replyContext?: string;
   /** A web chat turn: Rais may react to the person's message. */
   reactions?: true;
+  /** The words of the turn come wholly or partly from a recording read just now. */
+  spoken?: true;
   /** The files sent with the question. */
   files?: AttachedFile[];
   /** The outcome of the daily request slot when the turn claimed it earlier (a recording is not transcribed without it); absent means answerMember claims it. */
@@ -328,6 +332,8 @@ interface Turn {
   mailNote?: string;
   /** The Linear team for a new task of this chat, sent before the question. */
   teamNote?: string;
+  /** The words of the turn come wholly or partly from a recording read just now. */
+  spoken?: true;
   reactions?: true;
   /** Sent right before the question; kept for every round of the loop. */
   files: AttachedFile[];
@@ -450,6 +456,7 @@ export class Assistant {
       ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
+      ...(question.spoken === true ? { spoken: true as const } : {}),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
       ...(followUp ? {} : await this.mailWord(userId, question.context.chat)),
@@ -573,6 +580,7 @@ export class Assistant {
       ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
+      ...(question.spoken === true ? { spoken: true as const } : {}),
       files: question.files ?? [],
       at: now,
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random, officer),
@@ -731,6 +739,7 @@ export class Assistant {
       ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${citations.withIds('search_knowledge', pages.content)}` }]),
       ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
       ...(turn.teamNote === undefined ? [] : [{ type: 'text' as const, text: turn.teamNote }]),
+      ...(turn.spoken === true ? [{ type: 'text' as const, text: SPOKEN_RULE }] : []),
       ...(this.asksRoutineElsewhere(turn.context, turn.text) ? [{ type: 'text' as const, text: ROUTINE_ELSEWHERE }] : []),
       ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
@@ -784,6 +793,8 @@ export class Assistant {
     // The question takes its slot of the hourly limit once, right before its first model call.
     let slotTaken = false;
     let historyLogged = false;
+    // Set while the request goes once more without its history: only a second try that passes shows the history was the cause.
+    let refusedHistory: { rows: number; estimated_tokens: number } | undefined;
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
@@ -860,13 +871,17 @@ export class Assistant {
           // One row the API does not take would fail every later question of the chat too, so the question goes once more
           // without the history, unless the turn already changed something, which a second try could do twice.
           if (history !== undefined && history.rows > 0 && error instanceof Anthropic.APIError && error.status === 400 && !leftBehind(left)) {
-            logger.warn({ event: 'history_refused', rows: history.rows, estimated_tokens: history.tokens }, 'request with the history refused, asking once without it');
+            refusedHistory = { rows: history.rows, estimated_tokens: history.tokens };
             history = undefined;
             continue;
           }
           // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages); a 413 means the request is too large for the API.
           if (firstAnswer === undefined && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { ...this.fixedEnding('fileRejected'), record: false };
           return noOther(isBusyError(error) ? 'busy' : 'failed');
+        }
+        if (refusedHistory !== undefined) {
+          logger.warn({ event: 'history_refused', ...refusedHistory }, 'the request passed without its history');
+          refusedHistory = undefined;
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
         sources.noteWeb(response.content);
@@ -1310,7 +1325,8 @@ export class Assistant {
    * BRIEF_BESIDE_MS, or at once when it gave nothing or ended short of the start. The turn waits BRIEF_TIMEOUT_MS for both
    * together; a step that takes longer is stored for the next question, a brief nobody waits for any more is stopped. The
    * summary is always the stored one as this reader may have it, read again after every wait, since a message it covers may
-   * have been forgotten meanwhile. Earlier messages in neither are told as a gap.
+   * have been forgotten meanwhile. A brief that starts after a wait reads its messages again for the same reason. Earlier
+   * messages in neither are told as a gap.
    */
   private async earlierPart(turn: Turn, key: WindowKey, { older, start, summary: stored, rank }: ConversationHistory): Promise<EarlierPart> {
     const { memory, clock, briefTimeoutMs = BRIEF_TIMEOUT_MS } = this.options;
@@ -1320,13 +1336,22 @@ export class Assistant {
     const timers: ReturnType<typeof setTimeout>[] = [];
     const after = (ms: number): Promise<null> => new Promise((resolve) => timers.push(setTimeout(() => resolve(null), ms)));
     const end = after(briefTimeoutMs);
+    let beside: ReturnType<typeof setTimeout> | undefined;
+    /** The messages a brief after a wait no longer found: they are told of by nothing, neither a gap nor their links. */
+    const gone = new Set<number>();
     // One brief a turn, of the lines it is first asked for.
     let started: Promise<{ text: string; rows: number } | null> | undefined;
+    let waited = false;
     const briefOn = (lines: readonly ContextLine[]): NonNullable<typeof started> => {
       const write = async (): Promise<{ text: string; rows: number } | null> => {
+        const stored = waited ? await memory.stillStored(key, lines) : lines;
+        // A read that failed proves nothing gone.
+        if (stored === null) return null;
+        const found = new Set(stored.map((line) => line.messageId));
+        for (const line of lines) if (!found.has(line.messageId)) gone.add(line.messageId);
         const timeoutMs = briefTimeoutMs - (clock().getTime() - startedAt);
-        const text = lines.length === 0 || timeoutMs <= 0 ? null : await this.briefOf(turn, key, lines, { timeoutMs, stop: stop.signal });
-        return text === null ? null : { text, rows: lines.length };
+        const text = stored.length === 0 || timeoutMs <= 0 ? null : await this.briefOf(turn, key, stored, { timeoutMs, stop: stop.signal });
+        return text === null ? null : { text, rows: stored.length };
       };
       return (started ??= write());
     };
@@ -1335,8 +1360,12 @@ export class Assistant {
       let brief: Awaited<ReturnType<typeof briefOn>> = null;
       if (!reachesStart(stored, start) && this.limiter.hasRoom(turn.userId, startedAt)) {
         const step = memory.summaries.fill(key, (earlier, messages) => this.brief.condense(earlier, transcript(messages, markedAsker(key)), { pool: turn.pool, userId: turn.userId }));
+        waited = true;
         // Only a wait: a brief that is there first ends it, one that failed does not.
-        await Promise.race([step, end, after(BRIEF_BESIDE_MS).then(async () => (await briefOn(beyond(stored))) ?? end)]);
+        const due = new Promise<void>((resolve) => timers.push((beside = setTimeout(resolve, BRIEF_BESIDE_MS))));
+        await Promise.race([step, end, due.then(async () => (await briefOn(beyond(stored))) ?? end)]);
+        // The step was first: the timer beside it must not start a brief of messages the summary now covers.
+        clearTimeout(beside);
         summary = await memory.summaries.stored(key, rank);
       }
       if (beyond(summary).length > 0) {
@@ -1344,8 +1373,11 @@ export class Assistant {
         summary = await memory.summaries.stored(key, rank);
       }
       // A summary forgotten after the brief began leaves messages that neither tells of.
-      const uncovered = beyond(summary).length;
-      return { summary: summary?.text ?? null, brief: brief?.text ?? null, older, gap: uncovered === 0 ? !reachesStart(summary, start) : uncovered > (brief?.rows ?? 0) };
+      const left = beyond(summary);
+      const uncovered = left.filter((line) => !gone.has(line.messageId)).length;
+      // Where all that was left to tell of has been deleted, nothing is missing.
+      const gap = uncovered === 0 ? left.length === 0 && !reachesStart(summary, start) : uncovered > (brief?.rows ?? 0);
+      return { summary: summary?.text ?? null, brief: brief?.text ?? null, older: older.filter((line) => !gone.has(line.messageId)), gap };
     } finally {
       stop.abort();
       timers.forEach(clearTimeout);

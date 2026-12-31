@@ -7,12 +7,12 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { taskPage } from './task.js?v=bca03c6a0833';
-import { taskActions } from './taskActions.js?v=7fefefbbdb90';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bd0106d1c02b';
-import { taskForms } from './taskForms.js?v=7eef9cda427f';
+import { taskPage } from './task.js?v=f17f450d1fb5';
+import { taskActions } from './taskActions.js?v=c8284162d2f4';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
+import { taskForms } from './taskForms.js?v=8c0e71f2c61d';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=bab9aefc51b3';
+import { taskSurface } from './taskSurface.js?v=e99b66b4b5fc';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -220,7 +220,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       petSlot.className = !there ? 'tkpet' : atOnce ? 'tkpet kept' : `tkpet kept glide${later ? ' later' : ''}`;
       petCame = there;
     };
-    import('./petMosh.js?v=a0b43d91bdb8').then(
+    import('./petMosh.js?v=93382448bb82').then(
       ({ petMosh }) => {
         if (!dropped) pet = petMosh({ host: petSlot, reduced, webApp, came, covered: () => detail.isOpen() });
       },

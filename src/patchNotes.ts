@@ -614,6 +614,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-31-1',
     version: '0.53',
     date: '2026-12-31',
+    title: 'The boards of your teams',
+    items: [
+      'Rais shows you the boards and tasks of the Linear teams you are in. Tasks assigned to you are always there.',
+      'This goes for leaders and execs too. To see the board of another team, have yourself added to that team in Linear.',
+    ],
+  },
+  {
+    id: '2026-12-31-2',
+    version: '0.54',
+    date: '2026-12-31',
     title: 'Mosh smiles in his sleep',
     items: ['Mosh now and then smiles in his sleep, and petting him on My tasks looks new.'],
   },

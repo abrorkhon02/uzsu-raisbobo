@@ -50,4 +50,18 @@ export default tseslint.config(
       },
     },
   },
+  {
+    files: ['tests/helpers/*.mjs'],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      sourceType: 'module',
+      parserOptions: { projectService: false },
+      globals: { process: 'readonly', setInterval: 'readonly', clearInterval: 'readonly' },
+    },
+  },
+  {
+    // Command-line tools: what they print is their output.
+    files: ['scripts/fetch-speech.ts', 'scripts/speech-bench.ts'],
+    rules: { 'no-console': 'off' },
+  },
 );

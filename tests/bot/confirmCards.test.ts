@@ -342,6 +342,62 @@ describe('the cards of a conversation', () => {
   });
 });
 
+describe('a waiting card about a team its asker has left', () => {
+  const leaveOps = ({ h }: Started): void => {
+    h.linear.members['team-ops'] = ['lu-amina'];
+    h.now.value = new Date(h.now.value.getTime() + MINUTE);
+  };
+
+  it('is not listed any more, and confirming it writes nothing', async () => {
+    const s = await start();
+    const { id } = await card(s, DUE, {}, BEK);
+    const other = await card(s, ASSIGN, {}, BEK);
+    leaveOps(s);
+
+    expect((await shown(s, {}, BEK)).cards!.map((listed) => listed.id)).toEqual([other.id]);
+    await confirm(s, { cards: [id] }, BEK);
+    expect(updates(s)).toEqual([]);
+  });
+
+  it('turns no page', async () => {
+    const s = await start();
+    const steps = Array.from({ length: 40 }, (_, index) => ({ action: 'create', title: `Kite ${index + 1} ${'x'.repeat(80)}`, team: 'OPS' }));
+    await card(s, { name: 'linear_batch', input: { steps } }, {}, BEK);
+    const first = s.h.tg.cardsIn(BEK).at(-1)!;
+    leaveOps(s);
+
+    await s.h.press(TG.bek, first, 'Next ›');
+
+    expect(s.h.tg.toasts.at(-1)).toBe('This button no longer works.');
+    expect(s.h.tg.latestShown(BEK).text).toBe(first.text);
+  });
+
+  it('is not told to the model as the card a message changes', async () => {
+    const s = await start();
+    const { id, messageId } = await card(s, DUE, {}, BEK);
+    leaveOps(s);
+    s.h.model.script(text('Which task?'));
+
+    answered(await ask(s, 'make it a day later', { clientId: 'client-left', change: id, reply: { messageId } }, BEK));
+
+    const told = JSON.stringify(s.h.model.requests.at(-1)!.messages);
+    expect(/<card>.*<\/card>/.exec(told)![0]).toBe('<card>\\nA card that cannot be shown to this person now\\n</card>');
+  });
+
+  it('is replaced by a corrected one without its words told again', async () => {
+    const s = await start();
+    const old = await card(s, { name: 'create_issue', input: { team: 'OPS', title: 'Rent kites' } }, {}, BEK);
+    leaveOps(s);
+    s.h.model.script(tool('create_issue', { team: 'IT', title: 'Rent kites', new_card: 'corrected_version' }), text('Changed.'));
+
+    answered(await ask(s, 'no, for IT', { clientId: 'client-gone', reply: { messageId: old.messageId } }, BEK));
+
+    expect((await shown(s, {}, BEK)).cards!.map(({ id, state }) => [id === old.id, state])).toEqual([[true, 'changed'], [false, 'waiting']]);
+    const [result] = s.h.model.toolResults(s.h.model.requests.length - 1);
+    expect(JSON.parse(result!.content as string)).toMatchObject({ replaced: ['A card that cannot be shown to this person now'] });
+  });
+});
+
 describe('Do all', () => {
   it('runs the named cards in the order named', async () => {
     const s = await start();

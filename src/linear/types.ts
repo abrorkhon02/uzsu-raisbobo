@@ -405,7 +405,6 @@ export interface LinearClient {
   restoreIssue(issueId: string, authorize?: Authorize): Promise<void>;
   /** One issue by UUID as `getIssue` gives it, one in the trash or the archive included (`trashed`, `archivedAt`); null when Linear holds none. */
   getIssueOrRemoved(issueId: string): Promise<LinearIssue | null>;
-  subIssues(issueId: string): Promise<SubIssues>;
   /** The issues directly below this one, those in the trash or the archive included. */
   listParts(issueId: string): Promise<LinearIssue[]>;
   /** The parts of all these main issues as `listParts` gives them, in one read of each workspace; each names its `parentId`. */

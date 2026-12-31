@@ -90,7 +90,7 @@ function withoutMarkerLines(text: string): { text: string; body?: string } {
 /**
  * The marker a text ends with, and the text before it; null when it ends with none. The form the prompt asks for,
  * `---sources: <list>---`, may close the last sentence, or stand on lines of its own as one paragraph, where its closing
- * dashes may be missing. Any other form (another word, other dashes, no colon) counts only closed, as the last line.
+ * dashes may be missing, after "source" in the singular only before an id or an address. Any other form (another word, other dashes, no colon) counts only closed, as the last line.
  */
 function trailingMarker(text: string): { before: string; used?: string[] } | null {
   const opener = [...text.matchAll(OPENER)].at(-1);
@@ -121,6 +121,9 @@ function trailingMarker(text: string): { before: string; used?: string[] } | nul
   const oneParagraph = !/\n[ \t]*\n/.test(body.trim());
   const listOnly = closed || !body.split('\n').slice(1).some((line) => PROSE_LINE.test(line.replace(/^\s*[-*]\s+/, '')));
   if (!placed || !formed || !oneParagraph || !listOnly) return null;
+  // "--- Source: the annual report" may be an honest last line: left open, the singular needs a name no sentence holds.
+  const first = /^source$/i.test(opener[2]!) && !closed ? namesOf(body)?.[0] : undefined;
+  if (first !== undefined && !PLAIN_NAME.test(first)) return null;
   const used = closed ? namesOf(body) : undefined;
   return { before: before.trimEnd(), ...(used === undefined ? {} : { used }) };
 }

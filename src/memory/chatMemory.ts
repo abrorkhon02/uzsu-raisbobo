@@ -365,11 +365,11 @@ export class ChatMemory {
     return this.inOrder(message.chatId, message.messageId, () => this.insert(message));
   }
 
-  private async insert(message: ChatMessageRecord, shownText: string | null = null): Promise<void> {
+  private async insert(message: ChatMessageRecord, shownText: string | null = null, stored?: () => void): Promise<void> {
     if (message.text.trim() === '') return;
     if (!(await this.policy.storable(message.chatId))) return;
     const { store } = this.options;
-    await store.recordChatMessage(message, shownText);
+    if (await store.recordChatMessage(message, shownText)) stored?.();
     if (message.conversationId !== null) await store.touchConversation(message.chatId, message.conversationId, message.date);
   }
 
@@ -390,6 +390,12 @@ export class ChatMemory {
    * stored. Never throws.
    */
   recordAnswer(row: AnswerRow): Promise<void> {
+    return this.writeAnswer(row).then(() => undefined);
+  }
+
+  /** `recordAnswer`, giving back whether the row was written. */
+  writeAnswer(row: AnswerRow): Promise<boolean> {
+    let written = false;
     return this.inOrder(row.chatId, row.messageId, async () => {
       const chats = await this.policy.readableChats({ id: row.askerId, tier: row.tier }, row.chatId, {
         fresh: false,
@@ -418,8 +424,8 @@ export class ChatMemory {
           ...(row.sourceChatIds === undefined || row.sourceChatIds.length === 0 ? {} : { sourceChatIds: row.sourceChatIds }),
           ...(row.sources === undefined || row.sources.length === 0 ? {} : { sources: row.sources }),
         },
-      }, row.shownText ?? null);
-    });
+      }, row.shownText ?? null, () => (written = true));
+    }).then(() => written);
   }
 
   /**
@@ -453,6 +459,22 @@ export class ChatMemory {
       recent: newestWithin(lines.slice(0, RECENT_MESSAGES), RECENT_MAX_CHARS),
       older: newestWithin(lines.slice(RECENT_MESSAGES, RECENT_MESSAGES + OLDER_MESSAGES), WINDOW_MAX_CHARS),
     };
+  }
+
+  /**
+   * These lines of the window as they stand now: without the messages deleted since they were read, or closed to the asker,
+   * and an edited one in its new words. A failed read gives nothing.
+   */
+  async stillStored(key: WindowKey, lines: readonly ContextLine[]): Promise<ContextLine[] | null> {
+    if (lines.length === 0) return [];
+    const since = new Date(Math.min(...lines.map((line) => line.date.getTime())));
+    const read = await this.rows(key, since, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
+    if (read === null) return null;
+    const now = new Map((await this.toLines(read.rows)).map((line) => [line.messageId, line]));
+    return lines.flatMap((line) => {
+      const found = now.get(line.messageId);
+      return found === undefined || found.text === '' ? [] : [found];
+    });
   }
 
   /**

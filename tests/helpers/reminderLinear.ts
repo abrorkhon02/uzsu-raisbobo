@@ -5,6 +5,7 @@ import {
   type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
+  type LinearAccount,
   type LinearClient,
   type LinearComment,
   type LinearIssue,
@@ -14,7 +15,6 @@ import {
   type LinearUser,
   type NewIssue,
   type ProjectAddResult,
-  type SubIssues,
   type UserTeams,
   type WorkspacePeople,
 } from '../../src/linear/types';
@@ -190,7 +190,7 @@ export class FakeLinear implements LinearClient {
     this.enter('listAssignedOpenIssues', [query.assigneeId]);
     const asked = (i: LinearIssue): boolean => (query.unassigned === true ? i.assigneeId === null : query.assigneeId === undefined || i.assigneeId === query.assigneeId);
     const holds = (i: LinearIssue): boolean => (query.words ?? []).every((word) => `${i.title} ${i.description ?? ''}`.toLowerCase().includes(word.toLowerCase()));
-    return Promise.resolve([...this.issues.values()].filter((i) => asked(i) && holds(i)).map((i) => ({ ...i })));
+    return Promise.resolve([...this.issues.values()].filter((i) => (query.teamId === undefined || i.team.id === query.teamId) && asked(i) && holds(i)).map((i) => ({ ...i })));
   }
 
   listTeams(): Promise<LinearTeam[]> {
@@ -260,9 +260,10 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve('invited');
   }
 
-  /** The accounts and the mutations on them are not used by the reminder features. */
-  account(): Promise<null> {
-    return Promise.resolve(null);
+  /** Every user is active; a test that needs another account gives it. The mutations on accounts are not used by the reminder features. */
+  account(userId: string): Promise<LinearAccount | null> {
+    const user = this.users.find(({ id }) => id === userId);
+    return Promise.resolve(user === undefined ? null : { id: user.id, name: user.name, email: user.email, active: true, invited: false, inviteOpen: false, app: false, memberships: [] });
   }
 
   accountByEmail(): Promise<null> {
@@ -348,10 +349,5 @@ export class FakeLinear implements LinearClient {
   listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]> {
     this.enter('listIssuesOrRemoved', [issueIds]);
     return Promise.resolve([...this.issues.values()].filter((i) => issueIds.includes(i.id)).map((i) => ({ ...i })));
-  }
-
-  /** Not used by the reminder features. */
-  subIssues(): Promise<SubIssues> {
-    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
   }
 }

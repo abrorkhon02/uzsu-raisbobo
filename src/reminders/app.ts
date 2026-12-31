@@ -7,7 +7,7 @@ import type { Clock } from '../clock';
 import { ConfigError, type Env } from '../config';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import type { DetailsService } from '../details/service';
-import type { OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import { Nudges } from '../nudges/service';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
@@ -88,8 +88,8 @@ export interface RemindersDeps extends RemindersOptions {
   execGate?: ExecGate;
   /** Who may remind whom; absent, nobody asks Rais for a reminder of a task. */
   access?: Access;
-  /** The Linear teams of officers, for their asked reminders. */
-  officers?: OfficerScopes;
+  /** Whose tasks somebody reaches: for the reminders they ask for, and for the names of others on a shared task. */
+  teamAccess: TeamAccess;
   /** The stickers Rais sends on his own; a Done press may earn one. */
   stickers?: Stickers;
 }
@@ -142,18 +142,18 @@ export function createReminders(deps: RemindersDeps): Reminders {
   // In owner mode nobody else is served; without an owner that is nobody at all, since no Telegram id is 0.
   const only = mode === 'owner' ? (owner ?? 0) : undefined;
   const sharedTasks = new SharedTasks({
-    store, linear, api, logger, clock, doneStateName, config: departments, people, users, posts, honks, raisUrl, mayUse,
+    store, linear, api, logger, clock, doneStateName, config: departments, people, users, posts, honks, raisUrl, mayUse, teamAccess: deps.teamAccess,
     ...(only === undefined ? {} : { only }),
   });
 
   const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock, passOn: (watched) => sharedTasks.passOnAll(watched) });
-  const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
+  const members = createMemberCommands({ ...shared, users, clock, reminderHour, departments });
 
   const composer = new Composer<BotContext>();
   const served = only === undefined ? composer : composer.filter((ctx) => ctx.from?.id === only);
   served.use(actionsComposer({ ...shared, clock, departments, users, posts, shared: sharedTasks, ...(execGate ? { mayUse } : {}), ...(stickers ? { stickers } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
-  served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
+  served.use(privateComposer({ ...shared, users, clock, reminderHour, departments, details, mayUse, ...gate }));
 
   const service = new ReminderService({
     ...shared, posts, api, clock, reminderHour, departments, mode,
@@ -167,7 +167,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
   const nudges =
     mode === 'all' && deps.access !== undefined
       ? new Nudges({
-          ...shared, users, access: deps.access, officers: deps.officers, api, posts, clock, mayUse,
+          ...shared, users, access: deps.access, teamAccess: deps.teamAccess, api, posts, clock, mayUse,
           exclusive: (work) => service.exclusive(work),
         })
       : null;

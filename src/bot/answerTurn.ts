@@ -41,7 +41,7 @@ import type { LeavingTasks } from '../positions/leavingTasks';
 import type { PersonLeftPayload } from '../tools/positionSchemas';
 import type { LeavingDesk } from '../positions/leavingDesk';
 import type { ConfirmOutcome, PressedCards } from '../services/confirmCards';
-import type { OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import type { MessageHandlerOptions } from './messages';
 
 /** A live status that shows nothing, for a follow-up that may end without a word. */
@@ -87,8 +87,8 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   createRights: ActionService['createRights'];
   /** Told of a task changed in the app, so that a task for several people follows at once. Never rejects. */
   taskChanged?: (issueId: string) => Promise<void>;
-  /** The Linear teams of an officer, which decide what of Linear they may still read. */
-  officers?: Pick<OfficerScopes, 'forTelegram'>;
+  /** Whose boards and tasks somebody reaches, asked for everything of Linear beside their own tasks. */
+  teamAccess: Pick<TeamAccess, 'inTeam' | 'mayChange' | 'partsBelow'>;
   /** `ActionService.createByPerson`. */
   createByPerson: ActionService['createByPerson'];
   /** The Notion pages of the app; absent while Notion is not configured. */
@@ -288,7 +288,7 @@ export type AnswerTurnResult =
       dropped?: number[];
       answer: AnswerTurnAnswer | null;
       /** What the turn did before a summary or a code answer: a row of its own ahead of the answer's, which may hold a neutral line or nothing. */
-      told?: { id: number; at: Date; markdown: string };
+      told?: { id: number; at: Date; markdown: string; unsaved?: true };
       /** Whether the cards the turn read are open to the person now, read fresh: asked before the answer is given again. Absent when none was drawn from other chats. */
       cardsNow?: () => Promise<PageVerdict>;
       /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
@@ -614,7 +614,16 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : path.tier === 'exec'
         ? await askAssistant(deps, {
             tier: 'exec',
-            question: { text: asked, deep: false, onDefaultModel: skill !== undefined || input.scheduled !== undefined, ...(input.scheduled === undefined ? { reactions: true as const } : {}), files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
+            question: {
+              text: asked,
+              deep: false,
+              onDefaultModel: skill !== undefined || input.scheduled !== undefined,
+              ...(input.scheduled === undefined ? { reactions: true as const } : {}),
+              ...(input.voice === true ? { spoken: true as const } : {}),
+              files: attached,
+              ...(replyContext === undefined ? {} : { replyContext }),
+              context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts },
+            },
             live,
           })
         : await askAssistant(deps, {
@@ -622,6 +631,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
             question: {
               text: asked,
               reactions: true,
+              ...(input.voice === true ? { spoken: true as const } : {}),
               files: attached,
               ...(slot === undefined ? {} : { slot }),
               ...(replyContext === undefined ? {} : { replyContext }),
@@ -649,8 +659,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
   const at = clock();
   input.onRow?.(answerId);
-  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, facts.quoted) });
-  return { kind: 'answered', question, ...dropped, answer: { id: answerId, at, markdown, sources: [] }, rank, ...cardsReadOf(deps, input, rank, facts), ...(await placedNotes(deps, userId, answerId, facts)) };
+  const written = await memory.writeAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, facts.quoted) });
+  return { kind: 'answered', question, ...dropped, answer: { id: answerId, at, markdown, sources: [], ...(written ? {} : { unsaved: true as const }) }, rank, ...cardsReadOf(deps, input, rank, facts), ...(await placedNotes(deps, userId, answerId, facts)) };
 }
 
 /**
@@ -773,15 +783,17 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
         ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
         : await modelAnswer(deps, input, reply, facts, { ...keep, ...followUpKeep(input.followUp) });
   const alreadyDone = reply.kind === 'fixed' ? undefined : reply.alreadyDone;
-  const told = alreadyDone === undefined ? {} : { told: { id: toldId, at: clock(), markdown: alreadyDone } };
-  if (told.told !== undefined) {
+  let told: { told?: { id: number; at: Date; markdown: string; unsaved?: true } } = {};
+  if (alreadyDone !== undefined) {
+    const at = clock();
     input.onRow?.(toldId);
-    await (await keepAnswer(deps, { ...keep, page: null })).record(toldId, told.told.markdown, { page: false, sources: false });
+    const stored = await (await keepAnswer(deps, { ...keep, page: null })).record(toldId, alreadyDone, { page: false, sources: false });
+    told = { told: { id: toldId, at, markdown: alreadyDone, ...(stored ? {} : { unsaved: true as const }) } };
   }
   input.onRow?.(answerId);
   const answeredAt = clock();
   const records = reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false);
-  if (records) await kept.record(answerId, shown.markdown, { page: true, sources: true });
+  const written = records && (await kept.record(answerId, shown.markdown, { page: true, sources: true }));
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = (reply.kind === 'summary' || reply.kind === 'summary_line') && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
@@ -790,7 +802,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   // A failed code answer is one all the same: its question goes on from there.
   const unanswered = fixedLine && reply.kind !== 'model';
   const mention = input.drawsMention === true ? await mentionUnder(deps, userId, reply, facts) : {};
-  return { kind: 'answered', question: askedQuestion, ...dropped, ...told, ...mention, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, ...dropped, ...told, ...mention, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(written ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
 }
 
 /** The mention of the questions waiting for the asker, for a model answer that posted no card and no form. */

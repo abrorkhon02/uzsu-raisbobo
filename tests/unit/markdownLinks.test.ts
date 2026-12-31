@@ -55,6 +55,18 @@ describe('the web link rule: allowed links', () => {
     expect(rule(`[a](<${WMO}>) [b]( ${WMO}\n"Berlin") [c](HTTPS://WorldWeather.WMO.int/en/city.html?cityId=57)`)).toBe(`[a](${WMO}) [b](${WMO}) [c](${WMO})`);
   });
 
+  it('keeps a bar inside a bare address, and ends the address at the bar of a table row', () => {
+    const open = (markdown: string): string => filterMarkdownLinks(markdown, { ...policy, open: true });
+    expect(open('See https://fonts.example.org/css?family=A|B now')).toBe('See [fonts.example.org](https://fonts.example.org/css?family=A%7CB) now');
+    expect(open('| Shop |\n|---|\n| https://a.example.org/1|')).toBe('| Shop |\n|---|\n| [a.example.org](https://a.example.org/1)|');
+  });
+
+  it('keeps a label that is the name of a script, and still replaces one that names another site', () => {
+    const open = (markdown: string): string => filterMarkdownLinks(markdown, { ...policy, open: true });
+    expect(open('[Node.js](https://nodejs.org/en) and [Vue.js docs](https://vuejs.org/)')).toBe('[Node.js](https://nodejs.org/en) and [Vue.js docs](https://vuejs.org/)');
+    expect(open('[evil.py](https://example.org/a)')).toBe('[example.org](https://example.org/a)');
+  });
+
   it('percent-encodes parentheses and pipes in an address, so that neither the link nor a table cell ends in it', () => {
     expect(page(`| Where | Link |\n|---|---|\n| x | [w](${WIKI}) [m](${PIPE}) |`).links).toEqual([
       ['w', 'https://en.wikipedia.org/wiki/Berlin_%28city%29'],

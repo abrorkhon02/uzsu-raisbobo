@@ -15,7 +15,7 @@ import { NewTaskColumns, resolveState } from '../tools/newTask';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 import { deletesTask, failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, textVersion, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
-import { taskDeletion, type HeldDeletion } from './taskDelete';
+import { DELETE_PARTS_HIDDEN, taskDeletion, type HeldDeletion } from './taskDelete';
 
 // The changes of one task and a new task. Everything a change names is checked against what Linear says at that moment,
 // never against what the page was shown before.
@@ -106,7 +106,7 @@ const isDue = (value: unknown): value is string | null => value === null || (typ
  * elsewhere (`task_state`).
  */
 export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<EditAction, TaskCall>; stateMoved: (userId: number, issueId: string) => void } {
-  const { access, logger, clock } = answer;
+  const { access, logger, clock, teamAccess } = answer;
   const { linear, doneStateName, people } = answer.tasks;
   const columns = new NewTaskColumns(linear, clock, logger);
   const undos = new Map<string, Undo>();
@@ -114,6 +114,16 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   const deleting = <T>(userId: number, run: () => Promise<T>): Promise<T> => answer.lock.run(`delete:${userId}`, run);
 
   const membersOf = (teamId: string): Promise<Member[]> => teamPeople(linear, people, teamId);
+
+  /** Whether the person is in this team now: an own task elsewhere stays with them, and the people there are not shown. */
+  const inTeam = (userId: number, teamId: string): Promise<boolean> => teamAccess.inTeam(userId, teamId, { fresh: true });
+
+  /** The same for what only shows its people: a membership that cannot be read shows none, and the rest of the task stays. */
+  const showsPeople = (userId: number, teamId: string): Promise<boolean> =>
+    inTeam(userId, teamId).catch((error: unknown) => {
+      logError(logger, error, 'task_members_failed');
+      return false;
+    });
 
   /** Asked before the log comment: the change is made, so only the person's access is left to hold. */
   const stillAdmitted =
@@ -260,7 +270,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     const issue = await linear.getIssue(issueId);
     if (!unchanged(issue)) return REFUSED;
     const admittedNow = stillAdmitted(userId);
-    await linear.updateIssue(issueId, { assigneeId: former }, async () => (await admittedNow()) && unchanged(await linear.getIssue(issueId)));
+    await linear.updateIssue(issueId, { assigneeId: former }, async () => (await admittedNow()) && (await inTeam(userId, teamId)) && unchanged(await linear.getIssue(issueId)));
     await logChange(linear, { kind: 'assign', askerName: owner.entry.name, issueId, identifier: issue.identifier, title: issue.title, assigneeId: former, assigneeName: owner.entry.name }, issue, admittedNow, people);
     await answer.taskChanged?.(issue.parentId ?? issueId);
     return ok();
@@ -296,13 +306,15 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     return { states: choosableStates(states, doneStateName), labels: liveLabels(labels), members };
   };
   /**
-   * How many sub-tasks a delete would take along, and for a task of several people whose parts; nothing when that cannot
-   * be read, which holds up no other choice.
+   * How many sub-tasks a delete would take along, and for a task of several people whose parts; the refusal alone when one
+   * of them is not open to the person, and nothing when that cannot be read, which holds up no other choice.
    */
-  const countedSubTasks = async (issueId: string): Promise<{ subTasks: number; parts?: string[] } | undefined> => {
+  const countedSubTasks = async (userId: number, issueId: string): Promise<{ subTasks: number; parts?: string[] } | { refusal: string } | undefined> => {
     try {
-      const [{ count }, parts] = await Promise.all([linear.subIssues(issueId), deletion.partNames(issueId)]);
-      return { subTasks: count, ...(parts === null ? {} : { parts }) };
+      const below = await deletion.partsBelow(userId, issueId);
+      if (below === null) return { refusal: DELETE_PARTS_HIDDEN };
+      const parts = await deletion.partNames(issueId);
+      return { subTasks: below.count, ...(parts === null ? {} : { parts }) };
     } catch (error) {
       logError(logger, error, 'sub_tasks_failed');
       return undefined;
@@ -387,7 +399,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           }
           const { issue } = found;
           const deletes = await deletesTask(access, userId, rank, issue.id);
-          const [{ states, labels, members }, below] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(issue.id) : undefined]);
+          const [{ states, labels, members: all }, below, open] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(userId, issue.id) : undefined, showsPeople(userId, issue.team.id)]);
+          const members = open ? all : [];
           return ok({
             ...below,
             states,
@@ -427,7 +440,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
             stale = kind === 'text' && !held;
             return held;
           };
-          await linear.updateIssue(issue.id, planned.update, stillOwnTask(answer, userId, issue.id, holds));
+          const stillOwn = stillOwnTask(answer, userId, issue.id, holds);
+          await linear.updateIssue(issue.id, planned.update, async () => (kind !== 'assignee' || (await inTeam(userId, issue.team.id))) && (await stillOwn()));
           logger.info({ event: 'task_changed', change: kind, ...planned.counts }, 'task changed');
           await answer.taskChanged?.(issue.parentId ?? issue.id);
           if (kind === 'state' || kind === 'assignee') forget(userId, issue.id, kind);

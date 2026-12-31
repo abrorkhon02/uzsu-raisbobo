@@ -147,7 +147,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   async function assigneeOf(issue: LinearIssue, linearUsers: LinearUser[]): Promise<Member | null> {
     const email = issue.assigneeEmail?.toLowerCase();
     if (email === undefined) return null;
-    const { recipients } = await reminderDirectory({ store, people, users: linearUsers });
+    const { recipients } = await reminderDirectory({ store, people, users: linearUsers, linear });
     const found = recipients.find((recipient) => recipient.assigneeEmail === email);
     return found ? memberOf(store, found.entry) : null;
   }
@@ -160,7 +160,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   }
 
   async function walkerOf(owner: Member): Promise<Walker | null> {
-    const found = await findRecipient({ store, people, users: await users.read() }, owner.entry.telegramId);
+    const found = await findRecipient({ store, people, users: await users.read(), linear }, owner.entry.telegramId);
     return found ? { ...found, person: owner.person } : null;
   }
 
@@ -283,21 +283,23 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       await ctx.answerCallbackQuery({ text: copy.toast.noDoneState(issue.team.name, doneStateName), show_alert: true });
       return false;
     }
-    // The client asks again whether the person may use the bot right before each send and retry.
+    // The client asks again right before each send and retry: whether the person may use the bot, and has the task still.
     let access: AccessStatus | undefined;
+    let theirs = true;
     const { telegramId } = owner.entry;
-    const authorize = mayUse
-      ? async (): Promise<boolean> => {
-          access = await mayUse(telegramId);
-          return access === 'allowed';
-        }
-      : undefined;
+    const authorize = async (): Promise<boolean> => {
+      access = await mayUse?.(telegramId);
+      if (access !== undefined && access !== 'allowed') return false;
+      const now = await linear.getIssue(issue.id);
+      theirs = now !== null && !isRemoved(now) && issue.assigneeEmail !== null && isAssignedTo(now, issue.assigneeEmail);
+      return theirs;
+    };
     try {
       await linear.updateIssue(issue.id, { stateId: target.id }, authorize);
     } catch (error) {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
         // Someone who lost access is told nothing; a check that could not be made is a failure the presser hears of.
-        await ctx.answerCallbackQuery(access === 'unknown' ? { text: copy.toast.failed } : undefined);
+        await ctx.answerCallbackQuery(access === 'unknown' ? { text: copy.toast.failed } : theirs ? undefined : { text: copy.toast.issueGone });
         return false;
       }
       logError(logger, error, 'done_update_failed');
@@ -340,7 +342,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       return null;
     }
     const holders = partHolders(parts, doneStateName, people);
-    const { recipients } = await reminderDirectory({ store, people, users: linearUsers });
+    const { recipients } = await reminderDirectory({ store, people, users: linearUsers, linear });
     const mine = recipients.find((recipient) => recipient.entry.telegramId === ctx.from?.id);
     const holder = holders.find((each) => each.email === mine?.assigneeEmail);
     if (!mine || !holder) {

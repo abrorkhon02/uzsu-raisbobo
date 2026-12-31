@@ -3,9 +3,12 @@ import { ANSWER_LIFETIME_MS, LIST_LIFETIME_MS } from '../../../src/reminders/gro
 import { NOTICE_LIFETIME_MS } from '../../../src/reminders/pauses';
 import {
   createHarness,
+  DEPARTMENTS_CONFIG,
   GROUP,
   LINEAR_IDS,
   makeIssue,
+  qid,
+  registerOwnWord,
   STATES,
   testPrisma,
   TG,
@@ -188,6 +191,20 @@ describe('/tasks in the group', () => {
     expect(deleted()).toEqual([commandId]);
     await vi.advanceTimersByTimeAsync(1);
     expect(deleted()).toEqual([commandId, list!.messageId]);
+  });
+
+  it('lists the tasks of the linked account, not of whoever has the address of the register now', async () => {
+    const [ops, ...others] = DEPARTMENTS_CONFIG.departments;
+    h = await createHarness({ departments: { ...DEPARTMENTS_CONFIG, departments: [{ ...ops!, members: ['olga@example.org', 'first@example.org'] }, ...others] } });
+    h.linear.addUser({ id: 'lu-outsider', name: 'Olga Outsider', email: 'olga@example.org' });
+    h.linear.addUser({ id: 'lu-next', name: 'Sardor Next', email: 'first@example.org' });
+    await registerOwnWord(h, TG.noUsername, 'Olga Outsider', 'first@example.org', qid('lu-outsider'));
+    h.linear.setIssue(makeIssue({ id: 'o1', identifier: 'OPS-1', title: 'Olga task', assigneeId: 'lu-outsider' }));
+    h.linear.setIssue({ ...makeIssue({ id: 's1', identifier: 'OPS-2', title: 'Sardor task', assigneeId: 'lu-next' }), assigneeName: 'Sardor Next', assigneeEmail: 'first@example.org' });
+
+    await say(TG.noUsername, '/tasks', GROUP.opsTopic);
+
+    expect(sent().map(({ payload }) => plainText(String(payload.text)))).toEqual(['Your open tasks\n• no deadline: OPS-1 Olga task']);
   });
 
   it('says so when there is nothing open', async () => {

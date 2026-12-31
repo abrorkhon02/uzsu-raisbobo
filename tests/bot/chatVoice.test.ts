@@ -4,7 +4,8 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { STT_MODEL, SttIndeterminate, type Transcriber, type Transcript } from '../../src/model/transcribe';
+import { STT_MODEL, SttIndeterminate, SttOtherLanguage, SttUnavailable, type Transcriber, type Transcript } from '../../src/model/transcribe';
+import { SPOKEN_RULE } from '../../src/model/prompt';
 import type { Raw } from '../helpers/answerPageWeb';
 import { post, signed, startChatServer, type ChatServerOptions, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
@@ -264,6 +265,16 @@ describe('sending a recording', () => {
     expect(outcome(await speak(await start(), MEMBER))).toEqual(notHeard('off'));
   });
 
+  it('says that voice is not available when the engine is gone', async () => {
+    const ear = stt(() => Promise.reject(new SttUnavailable('gone')));
+    expect(outcome(await speak(await start(ear.transcribe), MEMBER))).toEqual(notHeard('unavailable'));
+  });
+
+  it('says that another language cannot be heard just now', async () => {
+    const ear = stt(() => Promise.reject(new SttOtherLanguage()));
+    expect(outcome(await speak(await start(ear.transcribe), MEMBER))).toEqual(notHeard('language'));
+  });
+
   it('says that a recording holds no speech', async () => {
     expect(outcome(await speak(await start(stt({ text: ' \n', seconds: 3 }).transcribe), MEMBER))).toEqual(notHeard('empty'));
   });
@@ -333,6 +344,17 @@ describe('the question of a recording', () => {
 
     expect(prompt(started).at(-1)).toBe('where is the ladder?');
     expect(await questions(started, MEMBER)).toEqual(['[voice message] where is the ladder?']);
+  });
+
+  it('tells the model the question was spoken, and not when it was typed', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(text('In the cellar.'), text('In the cellar.'));
+    await speak(started, MEMBER);
+    await send(started, MEMBER);
+    await post(started.port, 'send', { initData: signed(started.h, MEMBER), text: 'where is the ladder?', clientId: 'client-0002' });
+
+    expect(prompt(started, 0)).toContain(SPOKEN_RULE);
+    expect(prompt(started, 1)).not.toContain(SPOKEN_RULE);
   });
 
   it.each([
@@ -882,9 +904,9 @@ describe('what stays of a recording', () => {
     const lines = started.h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter(({ event }) => event === 'voice_read' || event === 'chat_request');
     const facts = lines.map((line) => Object.fromEntries(Object.entries(line).filter(([key]) => !['level', 'time', 'pid', 'hostname', 'msg'].includes(key))));
     expect(facts).toEqual([
-      { event: 'voice_read', seconds: 12, bytes: 17, keyterms: 0 },
+      { event: 'voice_read', seconds: 12, bytes: 17, keyterms: 0, engine: 'elevenlabs' },
       { event: 'chat_request', action: 'voice', userId: '[redacted]', status: 200 },
-      { event: 'voice_read', seconds: 3, bytes: 17, keyterms: 0 },
+      { event: 'voice_read', seconds: 3, bytes: 17, keyterms: 0, engine: 'elevenlabs' },
       { event: 'chat_request', action: 'voice', userId: '[redacted]', state: 'voice_refused', reason: 'empty', bytes: 17, status: 422 },
     ]);
     const all = started.h.logs.join('');

@@ -186,7 +186,7 @@ describe('a write tool', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: 'Cancelled.', buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: 'OPS-12: Cancelled.', buttons: [] });
     expect(h.tg.toasts).toEqual([undefined, toast.handled]);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['cancelled']);
   });

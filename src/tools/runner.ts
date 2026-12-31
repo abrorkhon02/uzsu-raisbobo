@@ -11,9 +11,10 @@ import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from 
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearProject, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { commentBody, shownName } from '../linear/comments';
-import { addressName } from '../reminders/issues';
-import { decodeIdentifier, idWorkspacePrefix, storedLabel, teamHoldsIdentifier, withShownLabels, withStoredLabels } from '../linear/identifier';
+import { addressName, isAssignedTo } from '../reminders/issues';
+import { decodeIdentifier, idWorkspacePrefix, storedLabel, withShownLabels, withStoredLabels } from '../linear/identifier';
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
+import type { SeenLinear, TeamAccess } from '../linear/teamAccess';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
 import type { RightsRegister } from '../accessRegister';
@@ -54,8 +55,8 @@ import type { MeantCard } from '../services/corrections';
 import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard, HalfMade } from '../services/actions';
 import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { EMAIL_WRITER_UNKNOWN, rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
-import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
+import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
+import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_REPORT_READS, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
   statusAskMessages,
@@ -74,9 +75,11 @@ import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings'
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { questionLeftOut, statusRoundCard } from '../copy';
 import { CARD_MARGIN } from '../services/batchPages';
-import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
+import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, partText, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
 import { inviteRight, type Invitee } from '../linear/peopleFacts';
 import { setsOwnCountry } from '../register/ownCountry';
+import { confirmsAddress, isAddressProven } from '../register/ownWord';
+import { personByTelegramId } from '../reminders/directory';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
@@ -98,6 +101,7 @@ import {
   MAX_LISTED_VIEWS,
   LINEAR_INVITE_TOOLS,
   LINEAR_PEOPLE_TOOLS,
+  LINEAR_READ_TOOLS,
   MAX_SCANNED_ISSUES,
   MAX_MAILBOX_LABEL_CHARS,
   MAX_MAIL_BODY_CHARS,
@@ -744,6 +748,9 @@ class ToolInputError extends Error {
 /** A name that fits several things: the model gives the full one and calls again. */
 class NotUniqueError extends ToolInputError {}
 
+/** A task, team or project that is not there for this person, whether or not it exists. */
+class NotFoundError extends ToolInputError {}
+
 /** A person an exec named who cannot be given a task. */
 class AssigneeError extends ToolInputError {
   constructor(
@@ -873,6 +880,8 @@ export interface ToolRunnerOptions {
   membership?: (userId: number, chatId: number) => Promise<AccessStatus>;
   /** The Linear teams of officers; absent, no officer reaches Linear. */
   officers?: OfficerScopes;
+  /** Whose boards and tasks somebody reaches: every tool about tasks sees Linear through it. */
+  teamAccess: TeamAccess;
   /** The Linear teams (keys or names) a group chat may see in the team, project and view reads; null or absent, those reads answer only in a private chat. */
   groupLinearTeams?: (chatId: number) => readonly string[] | null;
   /** The branch of a group chat in the access register; null or absent, a name is matched without a branch preference there. */
@@ -915,8 +924,30 @@ const alreadyMember = (message: string): ToolOutcome => ok({ status: 'already_me
 export class ToolRunner {
   private readonly columns: NewTaskColumns;
 
-  constructor(private readonly options: ToolRunnerOptions) {
-    this.columns = new NewTaskColumns(options.linear, options.clock, options.logger);
+  /** `seen` is given by `seenBy` alone: `options.linear` is then what one person sees in one chat, and its `note` says so to the model. */
+  constructor(
+    private readonly options: ToolRunnerOptions,
+    private readonly seen: (Pick<SeenLinear, 'teamIds' | 'note'> & { columns: NewTaskColumns }) | null = null,
+  ) {
+    this.columns = seen?.columns ?? new NewTaskColumns(options.linear, options.clock, options.logger);
+  }
+
+  /** The same runner with Linear as this person may see it in this chat now (`TeamAccess`); before a change it is read past the cache. */
+  private async seenBy(userId: number, chatId: number, fresh: boolean): Promise<ToolRunner> {
+    const { linear, teamIds, note } = await this.options.teamAccess.linearFor(userId, chatId, { fresh });
+    return new ToolRunner({ ...this.options, linear }, { columns: this.columns, teamIds, note });
+  }
+
+  /** The same runner for an invite: beside what this person sees, the teams their rank lets them invite to can be named. */
+  private async invitingAs(context: ExecToolContext): Promise<ToolRunner> {
+    const label = this.options.linear.workspaceLabels?.()[0] ?? null;
+    const { linear, teamIds, note } = await this.options.teamAccess.linearForInvites(context.asker.telegramId, context.chat.id, async (workspace) => (await this.inviteRefusal(context, workspace ?? label, null)) === null);
+    return new ToolRunner({ ...this.options, linear }, { columns: this.columns, teamIds, note });
+  }
+
+  /** What a list of an exec says beside its rows; an officer's lists have a note of their own. */
+  private shownNote(scope: OfficerScope | null): { shown?: string } {
+    return scope !== null || this.seen?.note == null ? {} : { shown: this.seen.note };
   }
 
   async run(name: string, called: unknown, context: ToolContext): Promise<ToolOutcome> {
@@ -1078,11 +1109,14 @@ export class ToolRunner {
     if (MEMORY_TOOL_NAMES.has(name)) return this.memoryTool(name, parsed.data, context);
     if (name === 'remember') return this.noteTool({ name, input: parsed.data as ToolInput<'remember'> }, context);
     if (name === 'forget_notes') return this.noteTool({ name, input: parsed.data as ToolInput<'forget_notes'> }, context);
+    let note: string | null = null;
     try {
+      const bound = TEAM_TOOLS.has(name) ? await this.seenBy(askerOf(context), context.chat.id, LINEAR_WRITE_TOOLS.has(name)) : this;
+      note = bound.seen?.note ?? null;
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (ROUTINE_TOOL_NAMES.has(name)) return await this.routineTool({ name, input: parsed.data } as RoutineCall, context);
       if (name === 'ask_people') return await this.askPeople(parsed.data as ToolInput<'ask_people'>, context);
-      if (name === 'remind_about_task') return await this.remindAboutTask(parsed.data as ToolInput<'remind_about_task'>, context);
+      if (name === 'remind_about_task') return await bound.remindAboutTask(parsed.data as ToolInput<'remind_about_task'>, context);
       if (name === 'list_positions') return await this.listPositions(parsed.data as ToolInput<'list_positions'>, context);
       if (name === 'delete_task') return await this.deleteTask(parsed.data as ToolInput<'delete_task'>, context);
       if (name === 'invite_person') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'invite_person'> }, context, fileTurn);
@@ -1101,23 +1135,23 @@ export class ToolRunner {
       if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
       // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
       if (context.tier === 'member') {
-        if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await this.officerLinear(name, parsed.data, context);
+        if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await bound.officerLinear(name, parsed.data, context);
         return await this.readKnowledge(name, parsed.data, 'public', context);
       }
       if (name === 'list_missing_details') return await this.missingDetails(parsed.data as ToolInput<'list_missing_details'>, context);
-      if (STATUS_TOOL_NAMES.has(name)) return await this.statusTool(name, parsed.data, context, null);
+      if (STATUS_TOOL_NAMES.has(name)) return await bound.statusTool(name, parsed.data, context, null);
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
       if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
-      if (LINEAR_INVITE_TOOLS.has(name)) return await this.proposeInvite(parsed.data as ToolInput<'linear_invite'>, context, fileTurn);
+      if (LINEAR_INVITE_TOOLS.has(name)) return await (await this.invitingAs(context)).proposeInvite(parsed.data as ToolInput<'linear_invite'>, context, fileTurn);
       if (LINEAR_PEOPLE_TOOLS.has(name)) return await this.proposePeople(peopleCall(name, parsed.data), context, fileTurn);
       if (name === 'update_person') return await this.proposePerson(parsed.data as ToolInput<'update_person'>, context);
       if (NOTION_WRITE_TOOLS.has(name)) return await this.proposeNotion(name, parsed.data, context);
       if (POLL_WRITE_TOOLS.has(name)) return await this.proposePoll(name, parsed.data, context);
-      if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
-      return await this.read(name, parsed.data, context);
+      if (WRITE_TOOLS.has(name)) return await bound.propose(name, parsed.data, context);
+      return await bound.read(name, parsed.data, context);
     } catch (error) {
-      if (error instanceof ToolInputError) return { ...fail(error.message), ...(error instanceof NotUniqueError ? { badCall: true } : {}) };
+      if (error instanceof ToolInputError) return { ...fail(error instanceof NotFoundError && note !== null ? `${error.message}. ${note}` : error.message), ...(error instanceof NotUniqueError ? { badCall: true } : {}) };
       if (error instanceof MailError) {
         this.options.logger.error(
           { event: 'mail_tool_failed', label: error.label, err: { name: error.errorClass } },
@@ -1186,7 +1220,8 @@ export class ToolRunner {
    * checked against those teams now and again on the press.
    */
   private async officerLinear(name: ToolName, input: unknown, context: MemberToolContext): Promise<ToolOutcome> {
-    const scope = (await this.options.officers?.forTelegram(context.askerId, { fresh: LINEAR_WRITE_TOOLS.has(name) })) ?? null;
+    const own = (await this.options.officers?.forTelegram(context.askerId, { fresh: LINEAR_WRITE_TOOLS.has(name) })) ?? null;
+    const scope = own === null ? null : inChat(own, context.chat.id);
     if (scope === null) {
       this.options.logger.info({ event: 'officer_linear_unlinked', tool: name }, 'officer has no linked Linear account');
       return fail(this.officerUnlinked());
@@ -1202,9 +1237,9 @@ export class ToolRunner {
   }
 
   /**
-   * The Linear read tools, shared by execs and officers. An exec (`scope`
-   * null) sees every team and `me` is their people.json entry; an officer
-   * sees only their own teams and `me` is their Linear email.
+   * The Linear read tools, shared by execs and officers, over what the asker
+   * sees of Linear (`seenBy`). `scope` is the officer's, null for an exec;
+   * `me` is the account whose tasks are the asker's own.
    */
   private async readLinear(name: ToolName, input: unknown, askerId: number, scope: OfficerScope | null, context: ToolContext): Promise<ToolOutcome> {
     // The team, project and view lists show a group no more than the narrowest reader of that group may see.
@@ -1214,9 +1249,9 @@ export class ToolRunner {
       case 'list_issues': {
         // Titles are words of whoever wrote the tasks.
         markListed(context);
-        const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
+        const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope, context.chat.id);
         // Each issue's own url, from Linear; never a link inside a title or description.
-        return ok(listed, listed.issues.map((issue) => issue.url));
+        return ok({ ...listed, ...this.shownNote(scope) }, listed.issues.map((issue) => issue.url));
       }
       case 'get_issue': {
         // Its title and description are words of whoever wrote the task.
@@ -1224,7 +1259,9 @@ export class ToolRunner {
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
         const fields = this.issueFields(issue, await this.mainTasks([issue]));
         const people = await this.peopleOn(issue);
-        return ok({ ...fields, ...(people === null ? {} : { people }), description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS) }, [fields.url]);
+        const { asked_by, text } = await this.partOf(issue, askerId, context.chat.id);
+        const description = text || issue.description;
+        return ok({ ...fields, ...(asked_by === undefined ? {} : { asked_by }), ...(people === null ? {} : { people }), description: description === null ? null : truncate(description, MAX_DESCRIPTION_CHARS) }, [fields.url]);
       }
       case 'list_teams':
         return ok({
@@ -1234,6 +1271,7 @@ export class ToolRunner {
               const workspace = workspaceOf(t.id);
               return { key: t.key, name: t.name, ...(workspace === null ? {} : { workspace }) };
             }),
+          ...this.shownNote(scope),
         });
       case 'list_people':
         if (scope === null) return ok({ people: this.options.people.all.map((p) => p.name), note: MORE_PEOPLE });
@@ -1250,7 +1288,7 @@ export class ToolRunner {
         const value = input as ToolInput<'list_projects'>;
         const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
         const projects = await this.visibleProjects({ ...(team === undefined ? {} : { teamId: team.id }), ...(value.query === undefined ? {} : { query: value.query }), ...(value.state === undefined ? {} : { state: value.state }), limit: MAX_LISTED_PROJECTS }, reach);
-        return ok({ projects: projects.map((project) => this.projectFields(project)), ...(scope === null ? {} : { note: officerListNote(reach?.chat) }) }, projects.map((project) => project.url));
+        return ok({ projects: projects.map((project) => this.projectFields(project)), ...this.shownNote(scope), ...(scope === null ? {} : { note: officerListNote(reach?.chat) }) }, projects.map((project) => project.url));
       }
       case 'get_project': {
         // Its description and milestones are words of whoever wrote them.
@@ -1305,6 +1343,7 @@ export class ToolRunner {
                 url: view.url,
               };
             }),
+            ...this.shownNote(scope),
             ...(scope === null ? {} : { note: officerListNote(reach?.chat) }),
           },
           views.map((view) => view.url),
@@ -1316,8 +1355,8 @@ export class ToolRunner {
   }
 
   /**
-   * The teams the team, project and view lists may show. A private chat keeps the reader's own reach (all teams for an
-   * exec). A group shows only the Linear teams the access register lists for it, and an officer only those of them that
+   * The teams the team, project and view lists may show. A private chat keeps the reader's own reach (the teams they
+   * are a member of, every team for the owner). A group shows only the Linear teams the access register lists for it, and an officer only those of them that
    * are also theirs; an entry that names no team is skipped. A group without any answers with LINEAR_LISTS_PRIVATE.
    */
   private async audienceScope(context: ToolContext, own: OfficerScope | null): Promise<TeamScope | null> {
@@ -1329,7 +1368,8 @@ export class ToolRunner {
         if (own === null || own.teamIds.has(team.id)) teamIds.add(team.id);
       } catch (error) {
         if (!(error instanceof ToolInputError)) throw error;
-        this.options.logger.warn({ event: 'group_linear_team_unknown', chatId: context.chat.id }, 'a Linear team listed for a group was not found');
+        // A team of the group that the asker is not in is missing here too, which is no fault of the register.
+        if (this.seen?.note == null) this.options.logger.warn({ event: 'group_linear_team_unknown', chatId: context.chat.id }, 'a Linear team listed for a group was not found');
       }
     }
     return { teamIds, chat: true };
@@ -1352,7 +1392,7 @@ export class ToolRunner {
 
   private projectNotFound(name: string, scope: TeamScope | null, officer: boolean): ToolInputError {
     const project = `project "${truncate(name, 64)}"`;
-    return new ToolInputError(officer ? notSeen(project, scope?.chat) : `no ${project}`, 'call list_projects for the names');
+    return officer ? new ToolInputError(notSeen(project, scope?.chat), 'call list_projects for the names') : new NotFoundError(`no ${project}`, 'call list_projects for the names');
   }
 
   /** The projects a query matches; a scoped reader sees only those of the reachable teams, whatever Linear answered. */
@@ -1406,7 +1446,9 @@ export class ToolRunner {
     const stillExec = (): Promise<boolean> => this.options.actions.execNow(telegramId, context.placement.chatId);
     const notExec = 'You can no longer change who is in Linear from this chat. Nothing was proposed.';
     if (!(await stillExec())) return refuse('not_exec', notExec);
-    const drafted = await draftPeopleCard({ linear, access: register, people, store, team: async (team) => (await this.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '', context.turn.keepsPerson);
+    // A team outside their reach is answered as one that does not exist, as for an invite.
+    const reach = await this.invitingAs(context);
+    const drafted = await draftPeopleCard({ linear, access: register, people, store, teamAccess: this.options.teamAccess, team: async (team) => (await reach.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '', context.turn.keepsPerson);
     if ('refused' in drafted) return refuse(drafted.reason, drafted.refused);
     if ('nothing' in drafted) return ok({ status: 'already_so', message: drafted.nothing });
     if (!(await stillExec())) return refuse('not_exec', notExec);
@@ -1675,7 +1717,14 @@ export class ToolRunner {
     }
   }
 
-  private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null) {
+  /** The account "me" stands for in this chat (`TeamAccess`). */
+  private async ownAccount(askerId: number, chatId: number): Promise<string> {
+    const account = await this.options.teamAccess.accountOf(askerId, chatId);
+    if (account === null) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
+    return account.id;
+  }
+
+  private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null, chatId: number) {
     /** More than one account to list, for somebody who left. */
     let accounts: string[] | null = null;
     const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
@@ -1686,11 +1735,7 @@ export class ToolRunner {
       else if (wanted !== 'me' && (accounts = await this.leftAccounts(askerId, input.assignee)) !== null) {
         // Listed account by account below.
       } else {
-        const own = wanted === 'me' ? this.options.people.byTelegramId(askerId) : undefined;
-        // Whoever is not in people.json is known by the Linear account their register entry is linked to.
-        const linked = wanted === 'me' && !own ? ((await this.options.officers?.forTelegram(askerId)) ?? null) : null;
-        if (wanted === 'me' && !own && linked === null) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
-        query.assigneeId = linked !== null ? await this.officerAssigneeFilter('me', linked) : (await this.execAssignee(own?.name ?? input.assignee, null, this.newReads())).id;
+        query.assigneeId = wanted === 'me' ? await this.ownAccount(askerId, chatId) : (await this.execAssignee(input.assignee, null, this.newReads())).id;
       }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;
@@ -1701,14 +1746,14 @@ export class ToolRunner {
     const fetched =
       accounts !== null
         ? await Promise.all(accounts.map((assigneeId) => this.options.linear.listIssues({ ...query, assigneeId })))
-        : scope === null || query.teamId !== undefined
+        : scope === null || query.teamId !== undefined || (scope.ownTasks === true && input.assignee?.toLowerCase() === 'me')
           ? [await this.options.linear.listIssues(query)]
         : await Promise.all([...scope.teamIds].map((teamId) => this.options.linear.listIssues({ ...query, teamId })));
     const scanCapped = fetched.some((list) => list.length >= MAX_SCANNED_ISSUES);
     // Two accounts of one person may be one and the same, found two ways.
     let issues = accounts === null ? fetched.flat() : [...new Map(fetched.flat().map((issue) => [issue.id, issue])).values()];
-    // An officer sees only issues of their own teams, whatever Linear answered.
-    if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
+    // An officer sees only issues of their own teams and their own, whatever Linear answered.
+    if (scope !== null) issues = issues.filter((issue) => officerSees(scope, issue));
     issues = await withoutMainTasks({ store: this.options.store, linear: this.options.linear, doneStateName: this.options.doneStateName, searched: input.query === undefined ? undefined : input.state }, issues);
     const mains = await this.mainTasks(issues);
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
@@ -1788,7 +1833,19 @@ export class ToolRunner {
     const rows = await store.findSharedTasks([id, ...(parentId == null ? [] : [parentId])]);
     const main = rows.find((row) => row.issueId === id) ?? rows[0];
     if (main === undefined) return null;
-    return partHolders(await linear.listParts(main.issueId), doneStateName, people).map(({ firstName, done }) => ({ name: firstName, done }));
+    // Of a task outside the asker's teams only the own part is there.
+    const parts = await linear.listParts(main.issueId);
+    return parts.length === 0 ? null : partHolders(parts, doneStateName, people).map(({ firstName, done }) => ({ name: firstName, done }));
+  }
+
+  /** What a part of a task for several people has from its main task: who asked and the text, as its page in the app shows them; nothing for any other task. */
+  private async partOf(issue: LinearIssue, askerId: number, chatId: number): Promise<{ asked_by?: string; text?: string }> {
+    const { store, people, teamAccess } = this.options;
+    const row = issue.parentId == null ? null : await store.getSharedTask(issue.parentId);
+    const main = row === null ? null : await teamAccess.mainOf(askerId, chatId, issue);
+    if (row === null || main === null) return {};
+    const asker = row.askerId === askerId ? 'you' : (await personByTelegramId({ store, people }, row.askerId))?.name.trim().split(/\s+/)[0];
+    return { ...(asker ? { asked_by: asker } : {}), text: partText(issue.description, main.description) };
   }
 
   /** Says on a change of the main task of a task for several people that its parts get it too, for a change that is passed on. */
@@ -1802,7 +1859,7 @@ export class ToolRunner {
     const identifiers = new Map(rows.map((row) => [row.issueId, row.identifier]));
     return new Map(issues.flatMap((issue) => {
       const identifier = identifiers.get(issue.parentId ?? '');
-      return identifier === undefined ? [] : [[issue.id, identifier] as const];
+      return identifier === undefined || this.seen?.teamIds?.has(issue.team.id) === false ? [] : [[issue.id, identifier] as const];
     }));
   }
 
@@ -2129,8 +2186,8 @@ export class ToolRunner {
       if (value === undefined) continue;
       const after = normalizeField(field, value);
       const before = current === null ? null : current[field];
-      // An address nobody knows the writer of can be written again: from then on it counts as written by the asker.
-      if (current !== null && before === after && !(field === 'email' && current.emailBy === EMAIL_WRITER_UNKNOWN)) continue;
+      // Such an address counts as written by the asker from then on.
+      if (current !== null && before === after && !(field === 'email' && confirmsAddress(current, context.asker.telegramId))) continue;
       changes.push({ field, before, after });
     }
     if (changes.length === 0) return fail('Nothing would change: the entry already holds those values.');
@@ -2629,7 +2686,13 @@ export class ToolRunner {
   /** The reminders of tasks this person asked for that still wait; only in their own private chat. */
   private async askedReminders(context: ToolContext): Promise<Nudge[]> {
     if (!inOwnPrivateChat(context)) return [];
-    return (await this.options.nudges?.()?.listWaiting(askerOf(context))) ?? [];
+    const askerId = askerOf(context);
+    const waiting = (await this.options.nudges?.()?.listWaiting(askerId)) ?? [];
+    if (waiting.length === 0) return [];
+    // One about a task that is not open to them now is not named, and goes to nobody when its time comes.
+    const { linear } = await this.options.teamAccess.linearFor(askerId, context.chat.id);
+    const open = new Set((await linear.listIssuesOrRemoved([...new Set(waiting.map(({ issueId }) => issueId))])).map(({ id }) => id));
+    return waiting.filter(({ issueId }) => open.has(issueId));
   }
 
   /** remind_about_task: the card of a reminder of a task (`Nudges.draft`). Everything is asked again at the press. */
@@ -2643,8 +2706,9 @@ export class ToolRunner {
     // An officer finds a task only among the own teams, as in every other call.
     let scope: OfficerScope | null = null;
     if (context.tier === 'member') {
-      scope = (await officers?.forTelegram(askerId, { fresh: true })) ?? null;
-      if (scope === null) return fail(this.officerUnlinked());
+      const own = (await officers?.forTelegram(askerId, { fresh: true })) ?? null;
+      if (own === null) return fail(this.officerUnlinked());
+      scope = inChat(own, context.chat.id);
     }
     const issue = await this.findIssue(input.task, scope);
 
@@ -3280,13 +3344,15 @@ export class ToolRunner {
   }
 
   /**
-   * The press on a status round card: the issues on it are read again, within the officer's teams as they are now.
+   * The press on a status round card: the issues on it are read again, within the teams of the asker as they are now.
    * Returns how many messages were sent.
    */
   async statusRoundPressed(askerId: number, chatId: number, { issues, threadId, truncated = 0 }: { issues: readonly { identifier: string }[]; threadId: number; truncated?: number | undefined }, officer: boolean): Promise<{ asked: number; notAsked: string[] }> {
-    const scope = officer ? ((await this.options.officers?.forTelegram(askerId, { fresh: true })) ?? null) : null;
-    if (officer && scope === null) return { asked: 0, notAsked: [] };
-    const sent = await this.statusRound({ issues: issues.map(({ identifier }) => identifier) }, { placement: { chatId, threadId } }, scope, chatId, askerId);
+    const own = officer ? ((await this.options.officers?.forTelegram(askerId, { fresh: true })) ?? null) : null;
+    const bound = await this.seenBy(askerId, chatId, true);
+    if ((officer && own === null) || (bound.seen?.teamIds != null && !(await this.options.teamAccess.hasAccount(askerId)))) return { asked: 0, notAsked: [statusRoundCard.unlinked] };
+    const scope = own === null ? null : inChat(own, chatId);
+    const sent = await bound.statusRound({ issues: issues.map(({ identifier }) => identifier) }, { placement: { chatId, threadId } }, scope, chatId, askerId);
     const { asked, skipped } = JSON.parse(sent.content) as { asked: unknown[]; skipped: { identifier: string; assignee: string | null; reason: string }[] };
     const missed = skipped.map(({ identifier, assignee, reason }) => ({ identifier: displayIdentifier(identifier), assignee: assignee === null ? null : linearName(assignee), reason }));
     return {
@@ -3314,9 +3380,18 @@ export class ToolRunner {
     const askedThread = normalizeThreadId(context.placement.threadId);
     let issues: LinearIssue[];
     let truncated = 0;
+    const skipped: { identifier: string; assignee: string | null; reason: string }[] = [];
     if (input.issues !== undefined) {
       issues = [];
-      for (const identifier of [...new Set(input.issues)]) issues.push(await this.findIssue(identifier, scope));
+      for (const identifier of [...new Set(input.issues)]) {
+        try {
+          issues.push(await this.findIssue(identifier, scope));
+        } catch (error) {
+          // At the press one that is not there for the asker any more is left out, and the others are asked about.
+          if (card !== undefined || !(error instanceof ToolInputError)) throw error;
+          skipped.push({ identifier, assignee: null, reason: 'not found' });
+        }
+      }
     } else {
       const filter = input.filter;
       if (filter === undefined) throw new ToolInputError('give either issues or filter');
@@ -3358,7 +3433,6 @@ export class ToolRunner {
     const roles = await store.listStructureRoles();
     const topics = await store.listForumTopics(chatId);
     const fallbackTopicName = topics.find((topic) => topic.threadId === askedThread)?.name ?? (askedThread === GENERAL_TOPIC_ID ? GENERAL_TOPIC_NAME : `topic ${askedThread}`);
-    const skipped: { identifier: string; assignee: string | null; reason: string }[] = [];
     const groups = new Map<number, { person: RegisterPerson; telegramId: number; issues: LinearIssue[] }>();
     for (const issue of issues) {
       if (issue.assigneeId === null) {
@@ -3439,37 +3513,21 @@ export class ToolRunner {
   private async statusRoundReport(chatId: number, scope: OfficerScope | null): Promise<ToolOutcome> {
     const { store } = this.options;
     let asks = await store.listStatusAsksSince(chatId, statusReportSince(this.options.clock));
-    if (scope !== null) {
-      // A WORKSPACE:IDENT stays when a team of the officer's scope has that workspace and key; only a bare legacy
+    if (scope !== null || this.seen?.note != null) {
+      // A WORKSPACE:IDENT stays when a team of the asker has that workspace and key; only a bare legacy
       // identifier is read from Linear. A Linear read failure fails the report instead of dropping issues.
       const { linear } = this.options;
       const labels = linear.workspaceLabels?.() ?? [];
-      let teamsRead: Promise<LinearTeam[]> | null = null;
-      const ownTeams = (): Promise<LinearTeam[]> => {
-        teamsRead ??= linear.listTeams().then((teams) => teams.filter((team) => scope.teamIds.has(team.id)));
-        return teamsRead;
+      const visible = new Set<string>();
+      const read = async (stored: string): Promise<void> => {
+        // The key names the team the task was in when it was asked about; the one it is in now counts.
+        const { workspace, identifier } = decodeIdentifier(stored, labels);
+        const issue = await linear.getIssue(workspace === null ? identifier : `${workspace}:${identifier}`);
+        if (issue !== null && (scope === null || scope.teamIds.has(issue.team.id))) visible.add(stored);
       };
-      const inScope = new Map<string, Promise<boolean>>();
-      const visible = (stored: string): Promise<boolean> => {
-        let known = inScope.get(stored);
-        if (known === undefined) {
-          const { workspace, identifier } = decodeIdentifier(stored, labels);
-          if (workspace === null) {
-            known = linear.getIssue(identifier).then((issue) => issue !== null && scope.teamIds.has(issue.team.id));
-          } else {
-            known = ownTeams().then((teams) => teams.some((team) => teamHoldsIdentifier(team, workspace, identifier)));
-          }
-          inScope.set(stored, known);
-        }
-        return known;
-      };
-      const cut: typeof asks = [];
-      for (const ask of asks) {
-        const kept: string[] = [];
-        for (const identifier of ask.issueIdentifiers) if (await visible(identifier)) kept.push(identifier);
-        if (kept.length > 0) cut.push({ ...ask, issueIdentifiers: kept });
-      }
-      asks = cut;
+      const asked = [...new Set(asks.flatMap(({ issueIdentifiers }) => issueIdentifiers))];
+      for (let at = 0; at < asked.length; at += STATUS_REPORT_READS) await Promise.all(asked.slice(at, at + STATUS_REPORT_READS).map(read));
+      asks = asks.map((ask) => ({ ...ask, issueIdentifiers: ask.issueIdentifiers.filter((identifier) => visible.has(identifier)) })).filter(({ issueIdentifiers }) => issueIdentifiers.length > 0);
     }
     const topics = await store.listForumTopics(chatId);
     const names = await store.registerNamesByTelegramId(asks.map((ask) => ask.personTelegramId));
@@ -3490,14 +3548,16 @@ export class ToolRunner {
 
   /** The register entry of an issue's assignee, by Linear id first and email second; null when the register has none. */
   private async registerForAssignee(issue: LinearIssue): Promise<RegisterPerson | null> {
-    const { store } = this.options;
+    const { people, store, linear } = this.options;
     if (issue.assigneeId !== null) {
       const byLinear = await store.findRegisterPersonByContact({ linearId: issue.assigneeId });
       if (byLinear !== null) return byLinear;
     }
     if (issue.assigneeEmail !== null) {
       const byEmail = await store.findRegisterPersonByContact({ email: issue.assigneeEmail });
-      if (byEmail !== null) return byEmail;
+      // Whoever only claims the address is not asked about the tasks of its account.
+      const listed = byEmail?.telegramId == null ? undefined : people.byTelegramId(byEmail.telegramId);
+      if (byEmail !== null && (listed?.linearEmail.toLowerCase() === issue.assigneeEmail.toLowerCase() || (await isAddressProven(byEmail, linear)))) return byEmail;
     }
     return null;
   }
@@ -3678,16 +3738,21 @@ export class ToolRunner {
   }
 
   /**
-   * The payload of a Linear write, with every id resolved now. An exec
-   * (`scope` null) reaches every team and assigns anyone Rais knows; an
-   * officer reaches only their own teams and assigns only members of the
-   * target team.
+   * The payload of a Linear write, with every id resolved now, over what the
+   * asker sees of Linear (`seenBy`). An exec (`scope` null) assigns anyone
+   * Rais knows; an officer assigns only members of the target team.
    */
   /** The assignee of a change: an officer's team member, or for an exec anyone Rais knows in the target workspace. */
   private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null, reads: BuildReads): Promise<{ id: string; name: string }> {
     const { id, name } = await (scope === null ? this.execAssignee(person, team, reads) : this.officerMember(person, team, scope));
     // Linear gives somebody without a display name as their address, which no card shows.
     return { id, name: shownName(name) ?? addressName(name) };
+  }
+
+  /** Who has a task is changed in its team alone, as at the press: an own task elsewhere stays with its person. */
+  private mustBeInTeamOf({ identifier, team }: LinearIssue): void {
+    const teamIds = this.seen?.teamIds ?? null;
+    if (teamIds !== null && !teamIds.has(team.id)) throw new ToolInputError(`${identifier} stays with whoever has it: this person is not a member of its team. They can still change its status, deadline and the rest`);
   }
 
   /** The Linear user an exec names; the resolved user is the one the action stores, so the write looks nobody up again. */
@@ -3746,6 +3811,7 @@ export class ToolRunner {
       if (issue.priority !== undefined) change.priorityBefore = issue.priority;
     }
     if (person !== undefined) {
+      this.mustBeInTeamOf(issue);
       Object.assign(change, this.assigneeBefore(issue));
       if (person.toLowerCase() === 'nobody') {
         change.assigneeId = null;
@@ -3779,6 +3845,7 @@ export class ToolRunner {
       case 'assign': {
         const { identifier, person } = input as ToolInput<'assign'>;
         const issue = await this.findIssue(identifier, scope);
+        this.mustBeInTeamOf(issue);
         if (person.toLowerCase() === 'nobody') {
           return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null, ...this.assigneeBefore(issue) };
         }
@@ -4020,7 +4087,7 @@ export class ToolRunner {
    */
   private async findIssue(identifier: string, scope: OfficerScope | null = null): Promise<LinearIssue> {
     const issue = scope === null ? await this.options.linear.getIssue(identifier) : await this.officerIssue(identifier, scope);
-    if (!issue || (scope !== null && !scope.teamIds.has(issue.team.id))) throw new ToolInputError(scope === null ? `no issue ${identifier} in Linear` : notSeen(`issue ${identifier}`));
+    if (!issue || (scope !== null && !officerSees(scope, issue))) throw scope === null ? new NotFoundError(`no issue ${identifier} in Linear`) : new ToolInputError(notSeen(`issue ${identifier}`));
     return issue;
   }
 
@@ -4032,11 +4099,13 @@ export class ToolRunner {
     if (!parsed) return linear.getIssue(identifier);
     const key = parsed[1]!.toUpperCase();
     const own = (await linear.listTeams()).filter((team) => scope.teamIds.has(team.id) && team.key.toUpperCase() === key);
-    if (own.length === 0) return null;
+    if (own.length === 0 && scope.ownTasks !== true) return null;
     if (own.length > 1) {
       const choices = own.map((team) => `${workspaceOf(team.id) ?? '?'}:${identifier}`);
       throw new NotUniqueError(`${truncate(identifier, 64)} is in more than one of your teams; use ${choices.join(' or ')}`);
     }
+    // Where the own tasks count, one of another workspace may have the key.
+    if (scope.ownTasks === true) return linear.getIssue(identifier);
     const label = workspaceOf(own[0]!.id);
     return linear.getIssue(label === null ? identifier : `${label}:${identifier}`);
   }
@@ -4061,7 +4130,7 @@ export class ToolRunner {
       nameShared: all.some((other) => workspaceOf(other.id) !== workspaceOf(team.id) && other.name.trim().toLowerCase() === team.name.trim().toLowerCase()),
     });
     const notFound = (): ToolInputError => {
-      if (scope === null) return new ToolInputError(`no team "${truncate(keyOrName, 64)}"`, 'call list_teams for the keys');
+      if (scope === null) return new NotFoundError(`no team "${truncate(keyOrName, 64)}"`, 'call list_teams for the keys');
       const yours = teams.map((team) => (workspaces.size > 1 ? `${workspaceOf(team.id) ?? '?'}:${team.key}` : team.key));
       if (scope.chat === true) return new ToolInputError(`"${truncate(keyOrName, 64)}" is not one of this chat's Linear teams; this chat's: ${yours.join(', ')}`);
       return new ToolInputError(
@@ -4103,6 +4172,16 @@ export class ToolRunner {
     return { labels: new Map(), assignees: new AssigneeFinder(this.options) };
   }
 }
+
+/** The scope as it counts in this chat: the tasks assigned to somebody are theirs whatever the team in the private chat alone. */
+const inChat = (scope: OfficerScope, chatId: number): OfficerScope => ({ ...scope, ownTasks: chatId > 0 });
+
+/** Whether a task an officer asked for is theirs to see: of a team of theirs, or assigned to them where that counts. */
+const officerSees = (scope: OfficerScope, issue: LinearIssue): boolean =>
+  scope.teamIds.has(issue.team.id) || (scope.ownTasks === true && isAssignedTo(issue, scope.email));
+
+/** The tools that see or change boards and tasks. Those about people in Linear have a rule of their own (`peopleRight`). */
+const TEAM_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS, ...STATUS_TOOL_NAMES, 'remind_about_task']);
 
 /** The Linear lists a group sees only for the teams the access register names for it. */
 const AUDIENCE_READS: ReadonlySet<ToolName> = new Set<ToolName>(['list_team_members', 'list_projects', 'get_project', 'list_views']);

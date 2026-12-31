@@ -707,6 +707,15 @@ describe('the My tasks page', () => {
     });
   });
 
+  it('says in the words of the server that a task is not deleted here, with nothing to press but Close', async () => {
+    const refusal = 'This task has parts you cannot see, so it cannot be deleted here.';
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => ok({ ...CHOICES, refusal }) }));
+
+    await askDelete(page, 'Call the venue');
+
+    expect(asked(page)).toEqual({ title: 'Delete “Call the venue”?', line: 'This task has parts you cannot see, so it cannot be deleted here.', buttons: ['Close'] });
+  });
+
   it('names whose parts go with a task for several people', async () => {
     const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 2, parts: ['Malika', 'Rustam'] }) }));
 
@@ -841,6 +850,7 @@ describe('the My tasks page', () => {
 
   it.each([
     ['is refused', { status: 403, body: { state: 'not_available' } }, 'Couldn’t delete the task'],
+    ['is refused for a part they cannot see', ok({ state: 'hidden', line: 'This task has parts you cannot see, so it cannot be deleted here.' }), 'This task has parts you cannot see, so it cannot be deleted here.'],
     ['would be the eleventh of the day', ok({ state: 'limit' }), 'That was the 10th today. More tomorrow.'],
     ['could not be confirmed', ok({ state: 'unsure' }), 'Couldn’t confirm the delete'],
   ])('brings the row back and says why when a delete %s', async (_name, reply, words) => {

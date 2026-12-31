@@ -32,7 +32,7 @@ export interface PeoplePlaceResult {
   name: string;
   outcome: 'done' | 'already' | 'failed' | 'unconfirmed';
   reason?: PlaceReason;
-  /** The open tasks still with the person after it; absent when they could not be counted. */
+  /** The open tasks still with the person after it, of those the asker may see; absent when they could not be counted. */
   tasksLeft?: number;
 }
 
@@ -51,9 +51,10 @@ const countShown = (count: number): string => (count > MAX_COUNTED_TASKS ? `${MA
 const TITLES_SHOWN = 2;
 
 /** `said` holds the title lists already on the card: a list stands once, and a later place that has it says the count alone. */
-function tasksLine({ count, titles }: OpenTasks, said: Set<string>): string {
-  if (count === 0) return 'No open tasks.';
-  const stays = `${countShown(count)} ${count === 1 ? 'stays' : 'stay'} with them`;
+function tasksLine({ count, titles, all }: OpenTasks, said: Set<string>): string {
+  // The same whether or not there are tasks outside the teams of the asker.
+  if (count === 0) return all === true ? 'No open tasks.' : 'No open tasks in your teams.';
+  const stays = `${countShown(count)}${all === true ? '' : ' in your teams'} ${count === 1 ? 'stays' : 'stay'} with them`;
   const listed = titles.slice(0, TITLES_SHOWN);
   const names = listed.map((title) => `"${shown(title, 60)}"`).join(', ');
   if (said.has(names)) return `${stays}.`;
@@ -75,7 +76,8 @@ function placeText(person: string | null, place: PeoplePlaceStep, said: Set<stri
       return `${last === undefined ? '' : `Nobody can leave their last team (${last}), so this suspends. `}${about(person, 'loses access to the whole workspace')} ${tasksLine(place.tasks, said)}`;
     }
     case 'reactivate':
-      return about(person, `gets access back${place.teamNames.length === 0 ? '' : `, in ${place.teamNames.map((team) => shown(team)).join(', ')}`}`);
+      // The same whether or not they are in teams outside those of the asker.
+      return `${about(person, `gets access back${place.teamNames.length === 0 ? '' : `, in ${place.teamNames.map((team) => shown(team)).join(', ')}`}`)}${place.all === true ? '' : ' Only your teams are named, others may stay.'}`;
     case 'cancel_invite':
       return 'The open invite stops working.';
   }
@@ -109,7 +111,9 @@ export function reasonShown(reason: PlaceReason, person: string | null, workspac
 }
 
 function doneText(person: string | null, place: PeoplePlaceStep, tasksLeft: number | undefined): string {
-  const left = tasksLeft === undefined || tasksLeft === 0 ? '' : ` ${countShown(tasksLeft)} ${tasksLeft === 1 ? 'is' : 'are'} still with them.`;
+  const all = 'tasks' in place && place.tasks.all === true;
+  const none = all ? '' : ' No open tasks in your teams.';
+  const left = tasksLeft === undefined ? '' : tasksLeft === 0 ? none : ` ${countShown(tasksLeft)}${all ? '' : ' in your teams'} ${tasksLeft === 1 ? 'is' : 'are'} still with them.`;
   switch (place.do) {
     case 'remove':
       return `${sentence(person === null ? `Out of team ${shown(place.teamName)}` : `${person} is out of team ${shown(place.teamName)}`)}${left}`;

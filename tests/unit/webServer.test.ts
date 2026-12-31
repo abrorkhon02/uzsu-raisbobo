@@ -39,6 +39,7 @@ describe('web server', () => {
     expect(privacy.body).toContain('access setting of the Google Meet calls it creates');
     expect(privacy.body).not.toMatch(/free and busy|each connected member/i);
     expect(privacy.body).toContain('Germany');
+    expect(privacy.body).toContain('one it fails to read or is too busy to read, is sent to ElevenLabs');
     expect(privacy.body).not.toMatch(/<script|src="http|<link /i);
   });
 

@@ -401,6 +401,8 @@ describe('the history of a private conversation', () => {
 
       expect(h.model.requests).toHaveLength(3);
       expect(h.tg.textsTo(TG.amina.id)).not.toContain('Too late.');
+      // The history was not the cause, or none is known: it is not logged as one.
+      expect(events(h)).toEqual([]);
     });
 
     it.each([403, 413, 500])('is not left out after the status %i', async (status) => {

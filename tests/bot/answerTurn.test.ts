@@ -112,6 +112,20 @@ describe('a web chat turn', () => {
     expect(await h.rawStore.allocateChatMessageId(TG.stranger.id)).toBe(QUESTION_ID);
   });
 
+  it.each([
+    ['could not be written', () => Promise.reject(new Error('database down'))],
+    ['the store did not write', () => Promise.resolve(false)],
+  ])('marks an answer whose row %s as not saved', async (_, refused) => {
+    const h = await harness();
+    const record = h.rawStore.recordChatMessage.bind(h.rawStore);
+    h.rawStore.recordChatMessage = (message, shownText) => (message.answer === undefined ? record(message, shownText) : refused());
+    h.model.script(text('The agenda is short.'));
+
+    const result = await ask(h, TG.amina, 'what is on the agenda?');
+
+    expect(result).toMatchObject({ kind: 'answered', answer: { id: ANSWER_ID, unsaved: true } });
+  });
+
   it('refuses and drops the stored question when access is lost while the model works', async () => {
     const h = await harness();
     h.model.script(() => {

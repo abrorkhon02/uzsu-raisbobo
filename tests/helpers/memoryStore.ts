@@ -15,6 +15,7 @@ import { profileName, profileUsername } from '../../src/membership/profile';
 import { normalizeName } from '../../src/people';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
 import { planRegisterLink } from '../../src/positions/link';
+import { confirmsAddress } from '../../src/register/ownWord';
 import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sync';
 import { tokenize } from '../../src/knowledge/index';
 import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
@@ -22,7 +23,7 @@ import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
 import type { EndedRow } from '../../src/services/cardEnd';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
-import { AT_MOST_ONCE_PREFIXES, EMAIL_WRITER_UNKNOWN, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
+import { AT_MOST_ONCE_PREFIXES, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import { isBefore } from '../../src/memory/history';
 import type {
   CalendarAccount,
@@ -1584,7 +1585,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (row.email !== null && email !== null && email !== row.email && !keyStays) this.moveReminderState(row.email, email);
     if (after.name !== undefined) row.name = after.name;
     if (after.telegramUsername !== undefined) row.telegramUsername = after.telegramUsername === null ? null : normalizeUsername(after.telegramUsername);
-    if (after.email !== undefined && (email !== row.email || row.emailBy === EMAIL_WRITER_UNKNOWN)) row.emailBy = change.updatedBy;
+    if (after.email !== undefined && (email !== row.email || confirmsAddress(row, change.updatedBy))) row.emailBy = change.updatedBy;
     if (after.email !== undefined) row.email = after.email === null ? null : normalizeEmail(after.email);
     if (after.country !== undefined) row.country = after.country;
     if (after.team !== undefined) row.team = after.team;
