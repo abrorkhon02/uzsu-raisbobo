@@ -13,6 +13,9 @@ import { deletesTasks, REFUSED, type TaskCallDeps } from './taskCalls';
 const DELETES_PER_DAY = 10;
 
 const said = (state: string, body: Record<string, unknown> = {}): ChatOutcome => ({ kind: 'ok', body: { state, ...body } });
+/** The same whatever the parts are and however many. */
+export const DELETE_PARTS_HIDDEN = 'This task has parts you cannot see, so it cannot be deleted here.';
+const HIDDEN = said('hidden', { line: DELETE_PARTS_HIDDEN });
 const GONE = said('gone');
 const UNSURE = said('unsure');
 
@@ -47,11 +50,11 @@ interface Holds {
  * Deletes an own task into Linear's trash and takes it back. A line in Linear and an audit row stand before the delete,
  * so that no deletion is without its name and none is missing from the count of the day after a restart. The caller runs
  * the calls of one person one after another. The main task of a task for several people goes with its parts; it is
- * nobody's, so whoever asked for it deletes it, with the same right as an own task, while `mayChange` says that its team
- * is still open to them.
+ * nobody's, so whoever asked for it deletes it, with the same right as an own task, while its team is
+ * still open to them. A task goes, and comes back, only with parts that are all open to the person.
  */
-export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'store' | 'tasks' | 'clock' | 'logger' | 'taskChanged'> & { mayChange: (userId: number, issueId: string) => Promise<boolean> }, holds: Holds) {
-  const { access, store, clock, logger } = answer;
+export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'store' | 'tasks' | 'clock' | 'logger' | 'taskChanged' | 'teamAccess'>, holds: Holds) {
+  const { access, store, clock, logger, teamAccess } = answer;
   const { linear, people } = answer.tasks;
 
   /** The right to delete this task as it is now, past every cache. */
@@ -70,13 +73,17 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     if (owner === null) return null;
     const issue = await linear.getIssueOrRemoved(id);
     if (issue === null) return null;
-    const askedFor = async (): Promise<boolean> => issue.assigneeId === null && (await store.getSharedTask(issue.id))?.askerId === userId && (await answer.mayChange(userId, issue.id));
+    const askedFor = async (): Promise<boolean> => issue.assigneeId === null && (await store.getSharedTask(issue.id))?.askerId === userId && (await teamAccess.mayChange(userId, userId, { issueId: issue.id }));
     const theirs = isAssignedTo(issue, owner.assigneeEmail) || (await askedFor());
     return theirs ? { issue, name: owner.entry.name } : null;
   };
 
-  /** Whether what goes with this task may be written now: the task is still theirs, and so is the right. */
-  const stillMayDelete = async (userId: number, issueId: string, partId = issueId): Promise<boolean> => (await ownOrRemoved(userId, issueId)) !== null && (await mayDeleteNow(userId, partId));
+  /** Whether everything below this task is open to the person now. */
+  const reachesParts = (userId: number, issueId: string): Promise<boolean> => teamAccess.reachesParts(userId, userId, issueId);
+
+  /** Whether what goes with this task may be written now: the task is still theirs, its parts are open to them, and so is the right. */
+  const stillMayDelete = async (userId: number, issueId: string, partId = issueId): Promise<boolean> =>
+    (await ownOrRemoved(userId, issueId)) !== null && (await reachesParts(userId, issueId)) && (await mayDeleteNow(userId, partId));
 
   /** The parts of the main task of a task for several people, those in the trash included; none for any other task. */
   const partsOf = async (issueId: string): Promise<LinearIssue[]> => ((await isShared(issueId)) ? linear.listParts(issueId) : []);
@@ -114,11 +121,12 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
   /** The answer of a delete, naming the parts that did not go. */
   const withParts = (failed: readonly string[], undo: { undo?: string; left?: number }): ChatOutcome => (failed.length === 0 ? said('ok', undo) : said('parts', { failed, ...undo }));
 
-  /** What the question before a delete says of a main task that is not the person's own; null for every other task. */
-  const question = async (userId: number, id: string): Promise<{ subTasks: number; parts: string[] } | null> => {
+  /** What the question before a delete says of a main task that is not the person's own, the refusal alone while a part of it is not open to them; null for every other task. */
+  const question = async (userId: number, id: string): Promise<{ subTasks: number; parts: string[] } | { refusal: string } | null> => {
     const found = await ownOrRemoved(userId, id);
     // In the trash it is asked about only while a part did not go with it.
     if (found === null || (isRemoved(found.issue) && found.issue.trashed !== true)) return null;
+    if ((await isShared(found.issue.id)) && !(await reachesParts(userId, found.issue.id))) return { refusal: DELETE_PARTS_HIDDEN };
     const parts = await partNames(found.issue.id);
     if (parts === null || (found.issue.trashed === true && parts.length === 0)) return null;
     return { subTasks: (await linear.subIssues(found.issue.id)).count, parts };
@@ -161,6 +169,7 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     }
     if (found === null) return REFUSED;
     const { issue, name } = found;
+    if (!(await reachesParts(userId, issue.id))) return HIDDEN;
     const now = clock();
     const before = holds.find(userId, issue.id);
     if (issue.trashed === true) {
@@ -197,6 +206,10 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
       const fresh = await ownOrRemoved(userId, issue.id);
       if (fresh?.issue.trashed === true) instead = GONE;
       if (fresh === null || isRemoved(fresh.issue)) return false;
+      if (!(await reachesParts(userId, issue.id))) {
+        instead = HIDDEN;
+        return false;
+      }
       below = await linear.subIssues(issue.id);
       if (below.count !== subTasks) {
         instead = said('subtasks', { count: below.count });
@@ -257,7 +270,7 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
   const restore = async (userId: number, deleted: HeldDeletion): Promise<ChatOutcome> => {
     const { issueId, writeId } = deleted;
     const found = await ownOrRemoved(userId, issueId);
-    if (found === null || !(await mayDeleteNow(userId, issueId))) return REFUSED;
+    if (found === null || !(await reachesParts(userId, issueId)) || !(await mayDeleteNow(userId, issueId))) return REFUSED;
     if (found.issue.trashed === true) {
       try {
         await linear.restoreIssue(issueId, () => stillMayDelete(userId, issueId));
@@ -286,6 +299,6 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     return said('ok');
   };
 
-  // `ownOrRemoved` and `mayDeleteNow` are what the card of a delete asked for in the chat judges by too.
-  return { remove, restore, question, partNames, ownOrRemoved, mayDeleteNow };
+  // `ownOrRemoved`, `reachesParts` and `mayDeleteNow` are what the card of a delete asked for in the chat judges by too.
+  return { remove, restore, question, partNames, ownOrRemoved, reachesParts, mayDeleteNow };
 }

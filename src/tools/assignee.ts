@@ -1,7 +1,9 @@
 import { INVITEE_REGISTER_SCAN, nameable } from '../calendar/invitees';
 import { tellApart } from '../details/people';
+import { shownName } from '../linear/comments';
 import type { LinearClient, LinearTeam, LinearUser } from '../linear/types';
 import type { People, Person } from '../people';
+import { isOwnWord } from '../register/ownWord';
 import type { RegisterPerson, Store } from '../store/types';
 import { nameWords, truncate } from '../text';
 
@@ -30,6 +32,8 @@ interface Known {
   emails: string[];
   /** On config/people.json, so a first name alone means them before somebody who could not be given the task. */
   listed: boolean;
+  /** Only their own word says that the address is theirs: the card names the account that gets the task, not them. */
+  claimed?: boolean;
 }
 
 type Account = (email: string) => Promise<LinearUser | null>;
@@ -109,7 +113,7 @@ export class AssigneeFinder {
     if (known !== null) return { user: known, name: person.shown };
     const everyone = await this.withLinear();
     const joined = await accountOf(everyone.find(isThem)!, account);
-    if (joined !== null) return { user: joined, name: person.shown };
+    if (joined !== null) return { user: joined, name: givenName(person, joined) };
     // Linear may hold them under an address nobody told Rais. Only their full name proves that, when nobody else Rais knows carries it.
     const full = person.names.filter((name) => fullWords(name).length > 1);
     const named = everyone.filter((other) => !isThem(other) && full.some((name) => isCalled(other, name)));
@@ -141,7 +145,7 @@ export class AssigneeFinder {
       if (entries.length >= INVITEE_REGISTER_SCAN) return people.all.map(ofPerson);
       const listed = new Set<Person>();
       const known = entries.map((entry) => {
-        const person = (entry.telegramId === null ? undefined : people.byTelegramId(entry.telegramId)) ?? (entry.email === null ? undefined : people.byEmail(entry.email));
+        const person = (entry.telegramId === null ? undefined : people.byTelegramId(entry.telegramId)) ?? (entry.email === null || isOwnWord(entry, { linkGone: true }) ? undefined : people.byEmail(entry.email));
         if (person !== undefined) listed.add(person);
         return ofEntry(entry, person);
       });
@@ -185,8 +189,10 @@ async function settle(written: string, fitting: readonly Known[], account: Accou
   const others = first.person.listed ? [] : fitting.filter((person) => person !== first.person && !samePerson(person, first.person));
   // Somebody Rais knows by exactly this name is meant, or asking for them could never succeed.
   const exact = first.person.id !== null && isCalled(first.person, written) && !others.some((person) => isCalled(person, written));
-  return others.length > 0 && !exact ? several(written, [first.person, ...others]) : { user: first.user, name: first.person.shown };
+  return others.length > 0 && !exact ? several(written, [first.person, ...others]) : { user: first.user, name: givenName(first.person, first.user) };
 }
+
+const givenName = ({ claimed, shown }: Known, account: LinearUser): string => (claimed === true ? (shownName(account.name) ?? shown) : shown);
 
 /** Those with an active account, each account once: one person may be held twice. */
 async function withAccounts(people: readonly Known[], account: Account): Promise<{ person: Known; user: LinearUser }[]> {
@@ -215,6 +221,7 @@ function ofEntry(entry: RegisterPerson, person: Person | undefined): Known {
     linearId: entry.linearId,
     emails: [...new Set([person?.linearEmail, entry.email].flatMap((email) => email?.toLowerCase() ?? []))],
     listed: person !== undefined,
+    claimed: person === undefined && isOwnWord(entry),
   };
 }
 

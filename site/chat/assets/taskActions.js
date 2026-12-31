@@ -2,7 +2,7 @@
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
 import { openLink } from './links.js?v=32f0c3e17614';
-import { taskChanges } from './taskChanges.js?v=464574f6068e';
+import { taskChanges } from './taskChanges.js?v=adfbcd7b959d';
 import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
@@ -59,7 +59,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
       if (!askAgain(id, value)) toast.tell(DELETE_LINES.failed);
       return;
     }
-    toast.tell(DELETE_LINES[outcome] ?? DELETE_LINES.failed);
+    toast.tell(body?.line ?? DELETE_LINES[outcome] ?? DELETE_LINES.failed);
     if (outcome === 'gone') deleted(id);
     if (outcome === 'gone' || outcome === 'unsure') reread(id);
   }
@@ -166,10 +166,11 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
     });
   }
 
-  /** How many sub-tasks go with a delete: null while that is read, `{ limited }` when it could not be, `{ gone }` for no task. */
+  /** How many sub-tasks go with a delete: null while that is read, `{ limited }` when it could not be, `{ gone }` for no task, `{ refusal }` with the sentence of the server when it is not deleted here. */
   const subTasks = (id) => {
     const entry = read.get(id);
     if (entry?.data?.gone) return { gone: true };
+    if (typeof entry?.data?.refusal === 'string') return { refusal: entry.data.refusal };
     // The other choices may have come without it.
     if (typeof entry?.data?.subTasks === 'number') return entry.data.subTasks;
     return entry === undefined || (entry.reading && !entry.data?.failed) ? null : { limited: entry.limited };

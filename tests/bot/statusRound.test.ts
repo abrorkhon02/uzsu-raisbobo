@@ -899,21 +899,14 @@ describe('status_round_report officer scope reads', () => {
 });
 
 describe('status_round_report officer scope with workspaces', () => {
-  const OFFICER_ID = 'lu-olim';
-  const TEAMS_BY_ID: LinearTeam[] = [
-    { id: 'DE:ops', key: 'OPS', name: 'DE Operations' },
-    { id: 'UK:ops', key: 'OPS', name: 'UK Operations' },
-    { id: 'DE:it', key: 'IT', name: 'DE IT' },
-  ];
-
-  async function workspaceOfficer(): Promise<{ target: Harness; linear: FakeLinear }> {
-    const linear = Object.assign(
-      new FakeLinear({ teams: TEAMS_BY_ID, users: [...USERS, OFFICER_USER], members: { 'DE:ops': [OFFICER_ID], 'UK:ops': [], 'DE:it': [] } }),
-      { workspaceLabels: (): readonly string[] => ['DE', 'UK'] },
-    );
-    const target = await createHarness({ register: officerRegister(), linearClient: linear });
-    await target.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, linearId: OFFICER_ID, source: 'card', now: target.now.value });
-    return { target, linear };
+  /** Two workspaces with an Operations team each; the officer is in the German one alone. */
+  async function workspaceOfficer(): Promise<{ target: Harness; de: FakeLinear }> {
+    const de = new FakeLinear({ users: [...USERS, OFFICER_USER], members: { 'team-ops': [OFFICER_USER.id], 'team-it': [] } });
+    const uk = new FakeLinear({ users: [...USERS] });
+    const linearClient = new WorkspaceLinearClient([{ label: 'DE', client: de }, { label: 'UK', client: uk }]);
+    const target = await createHarness({ register: officerRegister(), linearClient });
+    await target.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, linearId: `DE:${OFFICER_USER.id}`, source: 'card', now: target.now.value });
+    return { target, de };
   }
 
   async function report(target: Harness): Promise<{ asks: { issues: string[] }[] }> {
@@ -922,15 +915,19 @@ describe('status_round_report officer scope with workspaces', () => {
     return JSON.parse(String(lastToolResult(target).content)) as { asks: { issues: string[] }[] };
   }
 
-  it('keeps only the issues of the officer own workspace and team, reading teams once', async () => {
-    const { target, linear } = await workspaceOfficer();
+  it('keeps only the issues whose team now, in the officer own workspace, is theirs, whatever team they were asked about in', async () => {
+    const { target, de } = await workspaceOfficer();
     await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['DE:OPS-12', 'UK:OPS-12', 'DE:IT-7'] });
     await seedAsk(target, { messageId: 501, personTelegramId: TG.bek.id, issueIdentifiers: ['UK:OPS-12', 'de:OPS-13'] });
-    const teams = vi.spyOn(linear, 'listTeams');
-    const result = await report(target);
 
-    expect(result.asks.map((entry) => entry.issues)).toEqual([['OPS-12'], ['OPS-13']]);
-    expect(teams).toHaveBeenCalledTimes(1);
+    expect((await report(target)).asks.map((entry) => entry.issues)).toEqual([['OPS-12'], ['OPS-13']]);
+
+    // Linear still finds a task by the key of the team it was in.
+    const [operations, it] = [de.teams.find(({ key }) => key === 'OPS')!, de.teams.find(({ key }) => key === 'IT')!];
+    de.issues.find(({ identifier }) => identifier === 'OPS-12')!.team = it;
+    de.issues.find(({ identifier }) => identifier === 'IT-7')!.team = operations;
+
+    expect((await report(target)).asks.map((entry) => entry.issues)).toEqual([['IT-7'], ['OPS-13']]);
   });
 
   it('does not read the teams for a report of bare identifiers only', async () => {

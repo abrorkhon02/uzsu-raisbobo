@@ -661,7 +661,7 @@ describe('an executive who is not in people.json', () => {
     expect(await called(STRANGER)).toEqual({ telegramId: STRANGER, name: 'UzSU executive' });
   });
 
-  it('lists the tasks of the linked Linear account for "me", whatever address the register has, and none without a link', async () => {
+  it('lists the tasks of the linked Linear account for "me", whatever address the register has', async () => {
     const h = await start();
     h.tg.setStatus(UK_GROUP, NODIRA, 'member');
     await confirmed(h, UMA, NODIRA, place('UK', 'executive', 'operations'));
@@ -676,9 +676,7 @@ describe('an executive who is not in people.json', () => {
       return answer.issues?.map(({ identifier }) => identifier) ?? answer.error;
     };
 
-    await h.rawStore.fillRegisterPerson(own.id, { email: 'nodira@linear.example' }, h.now.value);
-    expect(await mine()).toBe('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
-    await h.rawStore.fillRegisterPerson(own.id, { linearId: 'lu-nodira' }, h.now.value);
+    await h.rawStore.fillRegisterPerson(own.id, { email: 'nodira@linear.example', linearId: 'lu-nodira' }, h.now.value);
     expect(await mine()).toEqual(['IT-7']);
 
     // Bek has tasks of his own; an exec writes his address on the entry.

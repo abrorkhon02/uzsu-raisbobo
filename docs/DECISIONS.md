@@ -1670,6 +1670,6 @@ Decided by: owner on 2026-12-30 ("you see your own teams dashboard", "Global ppl
 - Cards about a person speak of the reader's teams alone and say so. The owner is told the number of tasks left after a departure or a hand-over.
 - An address in the people register that nobody but the person wrote stands for no Linear account until leadership writes it again.
 - What a person was already answered stays in their own history.
-- Leaders and executives still add people, themselves too, to teams of their country (D-205; confirmed by the owner on 2026-12-31).
+- Leaders still add people, themselves too, to teams of their country (D-205; confirmed by the owner on 2026-12-31).
 Overrules: executives read and change every team. Settles the open question of D-201.
 Status: built, goes live with the next release. Status of the decision: active.

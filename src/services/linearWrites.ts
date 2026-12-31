@@ -117,13 +117,18 @@ function targetsOf(change: ActionPayload): readonly ChangeTarget[] {
   }
 }
 
+/** The teams a card about a person names, itself or by its tasks. The right to its change is another one (`peopleRight`). */
+const teamsNamed = (change: ActionPayload): string[] =>
+  isPeopleAction(change) ? change.places.flatMap((place) => ('tasks' in place ? (place.tasks.teamIds ?? []) : 'teamNames' in place ? (place.teamIds ?? []) : [])) : [];
+
 /** Whether every task and team this card is about is still open to whoever asked for it, so that what it says may be shown to them again. A task Linear does not hold shuts nothing. */
 export async function cardInTeams({ linear, teamAccess }: Pick<WriteGateDeps, 'linear' | 'teamAccess'>, row: Pick<WriteRow, 'telegramUserId' | 'chatId'>, change: ActionPayload, options: { fresh?: boolean } = {}): Promise<boolean> {
   const targets = targetsOf(change);
-  if (targets.length === 0) return true;
+  const named = teamsNamed(change);
+  if (targets.length === 0 && named.length === 0) return true;
   const teamIds = await teamAccess.teamsOf(row.telegramUserId, options);
   if (teamIds === null) return true;
-  if (targets.some((target) => 'teamId' in target && !teamIds.has(target.teamId))) return false;
+  if (named.some((id) => !teamIds.has(id)) || targets.some((target) => 'teamId' in target && !teamIds.has(target.teamId))) return false;
   const ids = [...new Set(targets.flatMap((target) => ('teamId' in target ? (target.parentId ?? []) : 'issueId' in target ? target.issueId : [])))];
   const byKey = await Promise.all(targets.flatMap((target) => ('key' in target ? [linear.getIssue(target.key)] : [])));
   const issues = [...(ids.length === 0 ? [] : await linear.listIssuesOrRemoved(ids)), ...byKey.filter((issue) => issue !== null)];

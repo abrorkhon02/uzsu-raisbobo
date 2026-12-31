@@ -195,7 +195,7 @@ export class LeavingTasks {
   async hand(actor: number, departure: Departure, picks: readonly { task: string; to: string }[]): Promise<HandedTask[] | null> {
     return this.runs.run(departure.id, async () => {
       if (!handable(departure) || !(await this.may(actor, departure))) return null;
-      const { issues, outside } = await this.open(actor, departure, { fresh: true });
+      const { issues } = await this.open(actor, departure, { fresh: true });
       const open = new Map(issues.map((issue) => [issue.id, issue]));
       const left = await this.accountsOf(actor, departure.userId, departure.country);
       const rights = await this.deps.actions.createRights(actor);
@@ -203,9 +203,19 @@ export class LeavingTasks {
       for (const { task, to } of picks) results.push(await this.handOne(actor, departure, rights?.askerName ?? '', left, open.get(task), task, to));
       this.forget(departure.id);
       this.deps.logger.info({ event: 'departure_tasks_handed', tasks: results.length, done: results.filter(({ state }) => state === 'done').length }, 'tasks of a departure handed over');
-      if (outside !== null && results.some(({ state }) => state === 'done')) await this.deps.tellOwner(departure, outside);
+      if (results.some(({ state }) => state === 'done')) await this.tellOutside(actor, departure);
       return results;
     });
+  }
+
+  /** Tells the owner what lies outside the teams of `actor`, counted once the work is done. Never rejects: what was handed over stands. */
+  private async tellOutside(actor: number, departure: Departure): Promise<void> {
+    try {
+      const { outside } = await this.open(actor, departure, { fresh: true });
+      if (outside !== null) await this.deps.tellOwner(departure, outside);
+    } catch (error) {
+      logError(this.deps.logger, error, 'departure_owner_failed');
+    }
   }
 
   private async handOne(actor: number, departure: Departure, askerName: string, left: readonly LeftAccount[], listed: LinearIssue | undefined, task: string, to: string): Promise<HandedTask> {
@@ -226,7 +236,8 @@ export class LeavingTasks {
         { kind: 'assign', askerName, issueId: issue.id, identifier: issue.identifier, title: issue.title, assigneeId: target.id, assigneeName: target.name },
         async () => {
           const fresh = await linear.getIssue(issue.id);
-          const account = fresh !== null && stillOpen(fresh) ? holding(fresh) : undefined;
+          // The gate judged the team the task was in when it was listed.
+          const account = fresh !== null && fresh.team.id === issue.team.id && stillOpen(fresh) ? holding(fresh) : undefined;
           return account !== undefined && (await this.may(actor, departure)) && (await accounts.theirs(actor, departure.userId, account));
         },
       );

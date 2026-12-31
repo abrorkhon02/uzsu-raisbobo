@@ -74,13 +74,15 @@ describe('the tasks of the My tasks page', () => {
   });
 
   it.each([
-    ['are none of an address that the person alone wrote', MEMBER, [200, { state: 'none' }], REFUSED],
-    ['are those of an address that somebody else wrote', AMINA, [200, expect.objectContaining({ state: 'ok', first: 'DE:issue-1' })], [200, expect.objectContaining({ state: 'ok' })]],
-  ])('%s', async (_what, writer, listed, shown) => {
+    ['are none of an address that the person alone wrote', MEMBER, null, [200, { state: 'none' }], REFUSED],
+    ['are those of an address that somebody else wrote', AMINA, null, [200, expect.objectContaining({ state: 'ok', first: 'DE:issue-1' })], [200, expect.objectContaining({ state: 'ok' })]],
+    ['are none of an address that the person alone wrote, beside a link whose Linear user is gone', MEMBER, 'DE:nobody', [200, { state: 'none' }], REFUSED],
+    ['are those of an address that somebody else wrote, beside such a link', AMINA, 'DE:nobody', [200, expect.objectContaining({ state: 'ok', first: 'DE:issue-1' })], [200, expect.objectContaining({ state: 'ok' })]],
+  ])('%s', async (_what, writer, linearId, listed, shown) => {
     const { linearClient } = workspaces([task(1, 'Pack the boxes', lola, '2026-11-08')]);
     const server = await start({ linearClient });
     const { rawStore, now } = server.h;
-    const entry = (await rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, source: 'card', now: now.value }))!;
+    const entry = (await rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, linearId, source: 'card', now: now.value }))!;
     if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { emailBy: BigInt(writer) } });
     else (rawStore as MemoryStore).register.set(entry.id, { ...entry, emailBy: writer });
 
@@ -1577,6 +1579,77 @@ describe('deleting a task', () => {
   });
 });
 
+describe('deleting a task with a part that is not open to its person', () => {
+  const HIDDEN = 'This task has parts you cannot see, so it cannot be deleted here.';
+
+  it('is refused in the app without a number, before the question, at the press and right before the delete, and so is Undo', async () => {
+    const { de, linearClient } = family();
+    de.members['team-it'] = ['bek'];
+    const server = await start({ linearClient, register: LED });
+    const ID = 'DE_OPS:issue-1';
+    // Two levels below, and of Bek.
+    const lies = (team: typeof IT): void => void Object.assign(de.issues[3]!, { team });
+    const refused = [200, { state: 'hidden', line: HIDDEN }];
+
+    lies(IT);
+    const [, chosen] = (await choices(server, { id: ID })) as [number, Record<string, unknown>];
+    expect([chosen.refusal, 'subTasks' in chosen]).toEqual([HIDDEN, false]);
+    // Asked with another number than there are, which would else be told.
+    expect(await remove(server, ID, 0)).toEqual(refused);
+    expect(de.mutations).toEqual([]);
+
+    lies(OPERATIONS);
+    afterLine(de, () => lies(IT));
+    expect(await remove(server, ID, 3)).toEqual(refused);
+    expect(trashedIn(de)).toEqual([]);
+
+    lies(OPERATIONS);
+    const undo = undoOf(await remove(server, ID, 3));
+    const gone = trashedIn(de);
+    lies(IT);
+    expect(await takeBack(server, undo)).toEqual(REFUSED);
+    expect([gone.includes('issue-1'), trashedIn(de)]).toEqual([true, gone]);
+  });
+
+  it('is refused for the main task of several people too', async () => {
+    const { server, de } = await several();
+    de.members['team-it'] = ['bek'];
+    de.issues[2]!.team = IT;
+
+    expect(await choices(server, { id: MAIN })).toEqual([200, { state: 'ok', refusal: HIDDEN }]);
+    expect(await remove(server, MAIN, 2)).toEqual([200, { state: 'hidden', line: HIDDEN }]);
+    expect(de.mutations).toEqual([]);
+  });
+
+  it('gets no card in the chat, and the card made before is refused at the press and its Undo brings nothing back', async () => {
+    const { linearClient, de } = german([numbered(1, 'Order the banners', amina), numbered(3, 'Paint', bek)]);
+    de.parents['issue-3'] = 'issue-1';
+    de.members['team-it'] = ['bek'];
+    const server = await start({ linearClient, register: LED });
+    const lies = (team: typeof IT): void => void Object.assign(de.issues[1]!, { team });
+
+    lies(IT);
+    await refusedToDelete(server, 'OPS-1');
+    expect([repliesTo(server, AMINA), cardsOf(server)]).toEqual([[HIDDEN], []]);
+
+    lies(OPERATIONS);
+    await askToDelete(server, ['OPS-1'], 'delete OPS-1');
+    lies(IT);
+    await server.h.press(TG.amina, cardsOf(server).at(-1)!, 'Delete');
+    expect(de.mutations).toEqual([]);
+    expect(shownNow(server, cardsOf(server).at(-1)!).text).toContain('This task has parts you cannot see, so it cannot be deleted here');
+
+    lies(OPERATIONS);
+    await askToDelete(server, ['OPS-1'], 'delete OPS-1');
+    const card = cardsOf(server).at(-1)!;
+    await server.h.press(TG.amina, card, 'Delete');
+    const gone = trashedIn(de);
+    lies(IT);
+    await server.h.press(TG.amina, shownNow(server, card), 'Undo');
+    expect([gone.includes('issue-1'), trashedIn(de)]).toEqual([true, gone]);
+  });
+});
+
 describe('deleting a task for several people', () => {
   const both = { telegramId: BEK, country: 'DE' as const };
 
@@ -1724,6 +1797,12 @@ describe('a task for several people on the page', () => {
     expect(shown).not.toHaveProperty('people');
     expect(groups.flatMap((group) => group.tasks)).toMatchObject([{ id: 'DE_OPS:issue-2' }]);
     expect(groups[0]!.tasks[0]).not.toHaveProperty('shared');
+
+    // Rais reads it as the page shows it.
+    server.h.model.script(tool('get_issue', { identifier: `DE_OPS:${de.issues[1]!.identifier}` }), text('Done.'));
+    await server.h.send(privateText(TG.bek, 'what is my task about?'));
+    expect(JSON.parse(toldModel(server))).toMatchObject({ title: 'Hall', asked_by: 'Amina', description: 'Chairs and sound.' });
+    expect(toldModel(server)).not.toContain('Lola');
   });
 
   it('gives an asker who is a leader the main task to read, to open by its link and to delete or bring back only while its team is theirs', async () => {

@@ -152,8 +152,10 @@ export class Nudges {
     const tasks = await this.tasksOf(issue);
     const recipients = await this.recipients();
     const found = tasks.map((task) => ({ task, recipient: task.assigneeEmail === null ? undefined : recipients.get(task.assigneeEmail.toLowerCase()) }));
-    const own = found.some(({ recipient }) => recipient?.entry.telegramId === askerId);
     const reaches = await this.reaches(askerId, asker, issue);
+    // Whoever has one part reaches that part, and the main task only when they asked for it.
+    const whole = reaches || (await this.deps.store.getSharedTask(issue.id))?.askerId === askerId;
+    const own = found.some(({ task, recipient }) => recipient?.entry.telegramId === askerId && (whole || task.id === issue.id));
     // Somebody who has no say on the task learns nothing of it.
     if (!reaches && !own) return { refused: asker.rank === 'officer' || !(await this.deps.teamAccess.inTeam(askerId, issue.team.id, { fresh: true })) ? await noTask() : nudgeCopy.otherCountry };
     const { identifier, title, url } = snapshotOf(issue);

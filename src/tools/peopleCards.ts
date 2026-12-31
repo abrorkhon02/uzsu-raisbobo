@@ -76,7 +76,8 @@ function placeText(person: string | null, place: PeoplePlaceStep, said: Set<stri
       return `${last === undefined ? '' : `Nobody can leave their last team (${last}), so this suspends. `}${about(person, 'loses access to the whole workspace')} ${tasksLine(place.tasks, said)}`;
     }
     case 'reactivate':
-      return about(person, `gets access back${place.teamNames.length === 0 ? '' : `, in ${place.teamNames.map((team) => shown(team)).join(', ')}`}`);
+      // The same whether or not they are in teams outside those of the asker.
+      return `${about(person, `gets access back${place.teamNames.length === 0 ? '' : `, in ${place.teamNames.map((team) => shown(team)).join(', ')}`}`)}${place.all === true ? '' : ' Only your teams are named, others may stay.'}`;
     case 'cancel_invite':
       return 'The open invite stops working.';
   }
@@ -110,7 +111,9 @@ export function reasonShown(reason: PlaceReason, person: string | null, workspac
 }
 
 function doneText(person: string | null, place: PeoplePlaceStep, tasksLeft: number | undefined): string {
-  const left = tasksLeft === undefined || tasksLeft === 0 ? '' : ` ${countShown(tasksLeft)} ${tasksLeft === 1 ? 'is' : 'are'} still with them.`;
+  const all = 'tasks' in place && place.tasks.all === true;
+  const none = all ? '' : ' No open tasks in your teams.';
+  const left = tasksLeft === undefined ? '' : tasksLeft === 0 ? none : ` ${countShown(tasksLeft)}${all ? '' : ' in your teams'} ${tasksLeft === 1 ? 'is' : 'are'} still with them.`;
   switch (place.do) {
     case 'remove':
       return `${sentence(person === null ? `Out of team ${shown(place.teamName)}` : `${person} is out of team ${shown(place.teamName)}`)}${left}`;

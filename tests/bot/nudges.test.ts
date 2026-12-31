@@ -254,6 +254,17 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
       expect(h.tg.cardsIn(TG.dilnoza.id)).toEqual([]);
     });
 
+    it('is not named to them any more while it waits', async () => {
+      await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+      leave();
+      h.now.value = instantAt('2026-10-29', 9 * 60, 'Europe/Berlin');
+
+      const listed = await ask(TG.dilnoza, {}, 'what reminders have I set', 'list_reminders');
+
+      expect(await h.store.nudges.listWaiting(TG.dilnoza.id)).toHaveLength(1);
+      expect(listed).not.toMatch(/OPS-12|Poster|Bekzod/);
+    });
+
     it('is not set by the press on a card made before they left', async () => {
       await ask(TG.dilnoza);
       leave();
@@ -554,6 +565,34 @@ describe('a reminder of a task for several people', { timeout: 20_000 }, () => {
 
     expect(reminded(h, TG.bek)).toHaveLength(1);
     expect(reminded(h, TG.dilnoza)).toEqual([]);
+  });
+
+  it('reaches for somebody with one part, outside the team, that part alone', async () => {
+    const teamsOf = de.userTeams.bind(de);
+    de.userTeams = async (userId) => {
+      const found = await teamsOf(userId);
+      return found === null || userId !== 'lu-bek' ? found : { ...found, teamIds: [TEAMS.design.id] };
+    };
+
+    const main = await ask(TG.bek);
+    const missing = await ask(TG.bek, { task: 'DE_OPS:OPS-999' });
+    expect(main).toContain('error');
+    expect(main.replace(':p1 ', ':# ')).toBe(missing.replace(':OPS-999 ', ':# '));
+    expect(h.tg.cardsIn(TG.bek.id)).toEqual([]);
+
+    const reminding = (id: string, n: number) => app().handle('task_remind', TG.bek.id, { id, when: 'now', key: `00000000-0000-4000-8000-00000000010${n}` });
+    expect(await reminding(POSTER, 1)).toEqual(await reminding('DE_OPS:p404', 2));
+    expect([...reminded(h, TG.bek), ...reminded(h, TG.dilnoza)]).toEqual([]);
+
+    await ask(TG.bek, { task: 'DE_OPS:a' });
+    expect(cardOf(TG.bek).text).toBe('Reminder\n\nRemind Bekzod of Poster for the gala, now');
+    await press(TG.bek, cardOf(TG.bek).messageId, '✅ Do it');
+    expect(reminded(h, TG.bek)).toEqual([expect.stringContaining('OPS-13')]);
+    expect(reminded(h, TG.dilnoza)).toEqual([]);
+
+    const takenBack = (id: string) => app().handle('task_unremind', TG.bek.id, { id });
+    expect(await takenBack(POSTER)).toEqual({ kind: 'ok', body: { state: 'ok', line: 'Nothing left to take back.' } });
+    expect(await takenBack('DE_OPS:p404')).toEqual({ kind: 'ok', body: { state: 'ok', line: 'Nothing left to take back.' } });
   });
 
   const app = () => createChatApi({ answer: h.full.answerDeps, delivery: h.full.delivery, botToken: '123:token', now: () => h.now.value });

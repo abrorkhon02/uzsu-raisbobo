@@ -15,6 +15,7 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
   const access = {
     teamsOf: (id: number) => (id === 6 ? Promise.reject(new Error('offline')) : Promise.resolve(id === 1 ? null : new Set(teams[id] ?? []))),
     hasAccount: (id: number) => Promise.resolve(id in teams),
+    accountGone: (id: number) => Promise.resolve(id === 15 || id === 16),
   };
   const place = { state: 'confirmed', country: 'DE' } as const;
 
@@ -44,6 +45,8 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
         entry(12, { emailBy: 12 }),
         entry(13, { emailBy: 13, linearId: 'lu-thirteen' }),
         entry(14, { emailBy: 11 }),
+        entry(15, { emailBy: 15, linearId: 'lu-gone' }),
+        entry(16, { emailBy: 11, linearId: 'lu-gone-too' }),
       ],
       people: parsePeople(JSON.stringify([{ name: 'Listed Person', telegramId: 12, linearEmail: 'listed@example.org' }])),
       linkOf,
@@ -60,6 +63,7 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
     'officer: every team 0, member of teams 0, member of none 0, no linked account 0, not read 1',
     'register entries with a Telegram id and an address but no usable link, members included: 5',
     'register entries whose address nothing but their own word proves, members included: 1',
-    'linked register entries whose address the person wrote, without a confirmed position: 1',
+    'linked register entries whose address the person wrote, without a confirmed position: 2',
+    'linked register entries whose Linear user is not active any more and whose address only the person wrote: 1',
   ]);
 });

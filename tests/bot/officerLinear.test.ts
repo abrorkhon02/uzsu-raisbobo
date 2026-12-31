@@ -467,6 +467,13 @@ async function unlink(h: Harness, telegramId: number): Promise<void> {
   else (h.rawStore as MemoryStore).register.set(entry.id, { ...entry, linearId: null });
 }
 
+/** Makes the address of the register entry one that the person wrote. */
+async function wroteOwnAddress(h: Harness, telegramId: number): Promise<void> {
+  const entry = (await h.rawStore.findRegisterPersonByContact({ telegramId }))!;
+  if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { emailBy: BigInt(telegramId) } });
+  else (h.rawStore as MemoryStore).register.set(entry.id, { ...entry, emailBy: telegramId });
+}
+
 /** What a tool answers Bek, in the private chat unless a group is named. */
 async function answerTo(h: Harness, name: string, input: unknown, chatId: number = TG.bek.id): Promise<string> {
   h.model.script(tool(name, input), text('Done.'));
@@ -485,6 +492,8 @@ async function reach({ h, linear }: { h: Harness; linear: FakeLinear }, identifi
   if (card !== undefined) await h.press(TG.bek, card, '✅ Do it');
   return { sees, changes: linear.mutations.some(({ method }) => method === 'updateIssue') };
 }
+
+const NO_ACCOUNT = 'No person for you in the people register; give a person name, "unassigned", or leave assignee out.';
 
 describe('whose boards and tasks somebody reaches', () => {
   // OPS-12 is of Amina, OPS-13 of Bek.
@@ -525,17 +534,35 @@ describe('whose boards and tasks somebody reaches', () => {
     );
   });
 
-  it('refuses "me" to an executive without a linked account, and lists the tasks of their register address by name', async () => {
+  it.each<[string, boolean, string[] | string]>([
+    ['the tasks of their register address', false, ['OPS-13']],
+    ['none of an address that only they themselves wrote', true, NO_ACCOUNT],
+  ])('lists for "me" of an executive without a linked account, in the private chat alone, %s', async (_whose, own, expected) => {
     const linear = new FakeLinear({ users: [...USERS, OFFICER_USER], members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': [] } });
     Object.assign(linear.issues.find(({ identifier }) => identifier === 'OPS-13')!, { assigneeId: OFFICER_USER.id, assigneeName: OFFICER_USER.name, assigneeEmail: OFFICER_USER.email });
     const h = await createHarness({ linearClient: new WorkspaceLinearClient([{ label: 'DE', client: linear }]), register: { ...register(), exec: [TG.amina.id, OFFICER.id] } });
     await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, email: OFFICER_USER.email, source: 'card', now: h.now.value });
-    h.model.script(tool('list_issues', { assignee: 'me' }), tool('list_issues', { assignee: 'Olim' }), text('Done.'));
+    if (own) await wroteOwnAddress(h, OFFICER.id);
+    const mine = async (message: Parameters<Harness['send']>[0]): Promise<unknown> => {
+      h.model.script(tool('list_issues', { assignee: 'me' }), text('Done.'));
+      await h.send(message);
+      const answer = JSON.parse(h.model.toolResults(h.model.requests.length - 1).at(-1)!.content as string) as { issues?: { identifier: string }[]; error?: string };
+      return answer.issues?.map(({ identifier }) => identifier) ?? answer.error;
+    };
 
-    await h.send(privateText(OFFICER, 'my tasks'));
+    expect(await mine(privateText(OFFICER, 'my tasks'))).toEqual(expected);
+    expect(await mine(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} my tasks`))).toBe(NO_ACCOUNT);
+  });
 
-    expect(result(h, 1)).toEqual({ error: 'No person for you in the people register; give a person name, "unassigned", or leave assignee out.' });
-    expect((JSON.parse(h.model.toolResults(2).at(-1)!.content as string) as { issues: { identifier: string }[] }).issues.map(({ identifier }) => identifier)).toEqual(['OPS-13']);
+  it('names the account on the card of a task for somebody whose address only their own word proves', async () => {
+    const h = await createHarness();
+    await h.rawStore.insertRegisterPerson({ name: 'Zafar Testov', telegramId: 88002, email: 'bek@uzsu.example', source: 'card', now: h.now.value });
+    await wroteOwnAddress(h, 88002);
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Zafar' }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'give OPS-12 to Zafar'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Assign to Bek N. (was Amina)\n\nBook the hall for the winter meetup OPS-12']);
   });
 
   it.each(['executive', 'officer'] as const)('refuses an %s whose membership cannot be read, to see and at the press', async (rank) => {

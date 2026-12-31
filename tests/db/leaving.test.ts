@@ -271,9 +271,10 @@ describe('leaving', () => {
     expect([w.de.inactive, w.uk.inactive, await stateOf(w.h, id)]).toEqual([['lu-farida'], [], { state: 'left', stopped: null }]);
   });
 
-  it.each([['without an address', false], ['whose address they wrote themselves', true]])('touches no Linear account that nobody has proven to be theirs, of a person %s', async (_name, own) => {
+  it.each([['without an address', false, null], ['whose address they wrote themselves', true, null], ['whose address they wrote themselves, beside a link whose Linear user is gone', true, 'DE_IT:lu-old']])('touches no Linear account that nobody has proven to be theirs, of a person %s', async (_name, own, linearId) => {
     const { h, de } = await world();
     if (own) await addressed(h, MALIKA, 'malika@uzsu.example', MALIKA);
+    if (linearId !== null) await testPrisma().registerPerson.updateMany({ where: { telegramId: BigInt(MALIKA.id) }, data: { linearId } });
     // Linear lets the owner suspend any account, so only the missing proof holds this one.
     const id = await gone(h, OWNER, MALIKA);
     expect((await h.rawStore.departures.find(id))!.steps.linear).toMatchObject({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand' }] });
@@ -1365,6 +1366,33 @@ describe('the card of somebody who left, asked for in words', () => {
         const writes = () => w.de.mutations.filter(({ method }) => method === 'updateIssue').length;
         const [, results] = await hand([['issue-1', 'Malika Weber']]);
         expect([results, held()[0], writes()]).toEqual([['Changed meanwhile'], 'lu-farida', 1]);
+      });
+
+      it('leaves alone a task that is in another team by the time it is written', async () => {
+        const { w, hand, held } = await gone();
+        const read = w.de.getIssue.bind(w.de);
+        const spy = vi.spyOn(w.de, 'getIssue').mockImplementation((issue) => {
+          spy.mockRestore();
+          w.de.issues.find(({ id }) => id === 'issue-1')!.team = TEAMS.find((team) => team.id === 'team-it')!;
+          return read(issue);
+        });
+        const [, results] = await hand([['issue-1', 'Malika Weber']]);
+        expect([results, held()[0]]).toEqual([['Changed meanwhile'], 'lu-farida']);
+      });
+
+      it('tells the owner how many tasks lie outside once the work is done', async () => {
+        const { w, hand } = await gone();
+        const it = TEAMS.find((team) => team.id === 'team-it')!;
+        w.de.issues.push({ ...task(9, 'Order the banner', 'farida'), team: it });
+        w.de.members['team-it']!.splice(w.de.members['team-it']!.indexOf('lu-lena'), 1);
+        w.h.now.value = new Date(w.h.now.value.getTime() + 60 * 60 * 1000);
+        const write = w.de.updateIssue.bind(w.de);
+        vi.spyOn(w.de, 'updateIssue').mockImplementationOnce(async (...args) => {
+          await write(...args);
+          w.de.issues.push({ ...task(10, 'Print the banner', 'farida'), team: it });
+        });
+        await hand([['issue-1', 'Malika Weber']]);
+        expect(toOwner(w)).toEqual(['Farida Weber left Germany. 2 open tasks wait for you to hand over.']);
       });
 
       it('leaves alone the task of another account that got the address meanwhile, and lists none of an account that lost it', async () => {

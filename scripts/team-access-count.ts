@@ -5,10 +5,11 @@
  *
  * Reads the config files, the database and Linear, and writes nothing. Prints counts only, no names, addresses or ids.
  * Everybody is counted once, at the highest rank they hold; somebody whose every position has ended is not counted.
- * Members are left out: their rank opens no board. The last three lines are about the register instead, members included: whose
+ * Members are left out: their rank opens no board. The lines after them are about the register instead, members included: whose
  * entry has a Telegram id and an address, but no Linear link that counts for them; and who of those stands for no Linear
  * account at all, because nothing but their own word says that the address is theirs;
- * and whose link may come from such an address.
+ * and whose link may come from such an address. A last line counts the linked entries whose Linear user is not active any
+ * more and whose address only the person wrote: leadership writes these again before the release.
  */
 import type { PrismaClient as Prisma } from '@prisma/client';
 import type { AccessRegister } from '../src/accessRegister';
@@ -66,8 +67,8 @@ function ranksOf({ register, positions, memberships }: Pick<Sources, 'register' 
   return highest;
 }
 
-/** The lines to print: one for each rank somebody holds, and three for the register. Asked one by one, so that Linear is not flooded. */
-export async function teamAccessCounts(sources: Sources, access: Pick<Access, 'teamsOf' | 'hasAccount'>): Promise<string> {
+/** The lines to print: one for each rank somebody holds, and four for the register. Asked one by one, so that Linear is not flooded. */
+export async function teamAccessCounts(sources: Sources, access: Pick<Access, 'teamsOf' | 'hasAccount' | 'accountGone'>): Promise<string> {
   const rows = new Map<Rank, { every: number; some: number; none: number; unlinked: number; unread: number }>();
   for (const [userId, rank] of ranksOf(sources)) {
     const row = rows.get(rank) ?? { every: 0, some: 0, none: 0, unlinked: 0, unread: 0 };
@@ -88,13 +89,17 @@ export async function teamAccessCounts(sources: Sources, access: Pick<Access, 't
   // Linked by an earlier sync from the person's own word, or by a position that has ended: to be looked at by hand.
   const placed = new Set(sources.positions.filter(({ state }) => state === 'confirmed').map(({ userId }) => userId));
   const unsureLinks = entries.filter(({ telegramId, emailBy, linearId }) => telegramId !== null && linearId !== null && emailBy === telegramId && !placed.has(telegramId) && people.byTelegramId(telegramId) === undefined).length;
+  let goneLinks = 0;
+  for (const entry of entries) {
+    if (isOwnWord(entry, { linkGone: true }) && !isOwnWord(entry) && people.byTelegramId(entry.telegramId!) === undefined && (await access.accountGone(entry.telegramId!))) goneLinks += 1;
+  }
   const ranks = RANKS.flatMap((rank) => {
     const row = rows.get(rank);
     if (row === undefined) return [];
     const { every, some, none, unlinked, unread } = row;
     return [`${rank}: every team ${every}, member of teams ${some}, member of none ${none}, no linked account ${unlinked}, not read ${unread}`];
   });
-  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`, `linked register entries whose address the person wrote, without a confirmed position: ${unsureLinks}`].join('\n');
+  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`, `linked register entries whose address the person wrote, without a confirmed position: ${unsureLinks}`, `linked register entries whose Linear user is not active any more and whose address only the person wrote: ${goneLinks}`].join('\n');
 }
 
 /** A module of the build: node reads this file as it is, but not the sources, whose imports name no file ending. */

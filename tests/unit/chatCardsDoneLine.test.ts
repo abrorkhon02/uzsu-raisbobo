@@ -250,8 +250,8 @@ describe('a card about the Linear access of a person', () => {
     expect(told).toEqual([
       'Suspended',
       [
-        ['DE_EXEC_IT', 'Suspended. 1 open task is still with them.'],
-        ['DE_OPS_INFOCOM', 'Suspended. 3 open tasks are still with them.'],
+        ['DE_EXEC_IT', 'Suspended. 1 open task in your teams is still with them.'],
+        ['DE_OPS_INFOCOM', 'Suspended. 3 open tasks in your teams are still with them.'],
         ['Note', 'Letting them back in undoes the suspension.'],
       ],
     ]);
@@ -292,7 +292,7 @@ describe('a card about the Linear access of a person', () => {
     expect(told).toEqual([
       ['DE_EXEC_IT', 'Out of team Design.'],
       ['DE_EXEC_IT', 'Linear refused this. Nothing changed.'],
-      ['DE_OPS_INFOCOM', 'Suspended. 2 open tasks are still with them.'],
+      ['DE_OPS_INFOCOM', 'Suspended. 2 open tasks in your teams are still with them.'],
       ['Note', 'Letting them back in undoes the suspension.'],
     ]);
   });

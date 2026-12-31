@@ -28,7 +28,8 @@ export interface Directory {
  * config/people.json whom the register does not hold is added, so nobody
  * the Deadline Goose served is lost. A Linear user belongs to one person: a
  * match by Linear id beats one by email, and two matches of the same strength
- * are left out, because a task must never reach the wrong person. `users`
+ * are left out, because a task must never reach the wrong person. A link whose
+ * Linear user is gone counts as none. `users`
  * are the active Linear users of every workspace.
  */
 export async function reminderDirectory(deps: { store: Pick<Store, 'findRegisterPeople'>; people: People; users: readonly LinearUser[] }): Promise<Directory> {
@@ -55,7 +56,7 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
     }
     const email = linked ?? entry.linearEmail.toLowerCase();
     if (!active.has(email)) continue;
-    if (isUnproven(person, people)) {
+    if (isUnproven(person, people, { linkGone: linked === undefined })) {
       unproven += 1;
       continue;
     }
@@ -116,8 +117,8 @@ export async function stateNames(deps: { store: Pick<Store, 'findRegisterPeople'
 }
 
 /** Only a username ties the Telegram id to the entry, or only the person's own word the address, and config/people.json does not confirm it. */
-function isUnproven(person: RegisterPerson, people: People): boolean {
-  return person.telegramId !== null && (person.telegramIdByUsername || isOwnWord(person)) && people.byTelegramId(person.telegramId) === undefined;
+function isUnproven(person: RegisterPerson, people: People, link: { linkGone?: boolean } = {}): boolean {
+  return person.telegramId !== null && (person.telegramIdByUsername || isOwnWord(person, link)) && people.byTelegramId(person.telegramId) === undefined;
 }
 
 /** The register entry as a person; config/people.json keeps the state key of those it lists. Null without a Telegram id or an email. */

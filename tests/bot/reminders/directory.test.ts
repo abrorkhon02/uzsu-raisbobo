@@ -58,6 +58,19 @@ describe('who the daily run may write to', () => {
     expect((await personByTelegramId({ store, people }, fields.telegramId)) !== null).toBe(expected !== null);
   });
 
+  it.each<[string, number, string | null]>([
+    ['leaves out an address that the person wrote', 8001, null],
+    ['keeps an address that somebody else wrote', 9001, 'oybek@example.org'],
+  ])('%s beside a link whose Linear user is gone', async (_what, emailBy, expected) => {
+    const store = new MemoryStore();
+    const entry = (await store.insertRegisterPerson({ name: 'Someone', telegramId: 8001, email: 'oybek@example.org', linearId: 'UK:gone', source: 'card', now: NOW }))!;
+    store.register.set(entry.id, { ...entry, emailBy });
+
+    const { recipients } = await reminderDirectory({ store, people, users });
+
+    expect(recipients.find((recipient) => recipient.entry.telegramId === 8001)?.assigneeEmail ?? null).toBe(expected);
+  });
+
   it('keeps a people.json person the register does not hold', async () => {
     expect((await recipientsOf()).got).toEqual([[7001, 'amina@example.org']]);
   });

@@ -1502,8 +1502,8 @@ describe('the right to change access is read again before every change', () => {
 
   it.each<[string, Presser, string[], string, string]>([
     ['the owner, a member of none of them', TG.amina, [], '2 open tasks stay with them: "Book the hall", "Order tea".', 'Suspended. 2 open tasks are still with them.'],
-    ['a leader in one of the two teams', TG.bek, ['team-ev'], '1 open task in your teams stays with them: "Book the hall".', 'Suspended. 1 open task is still with them.'],
-    ['a leader in neither team', TG.bek, [], 'No open tasks in your teams.', 'Suspended.'],
+    ['a leader in one of the two teams', TG.bek, ['team-ev'], '1 open task in your teams stays with them: "Book the hall".', 'Suspended. 1 open task in your teams is still with them.'],
+    ['a leader in neither team', TG.bek, [], 'No open tasks in your teams.', 'Suspended. No open tasks in your teams.'],
   ])('names and counts the open tasks of the teams of whoever asks alone, for %s', async (_who, asker, teams, tasks, result) => {
     const { h, deOps } = await workspaces({ leader: 'DE' });
     for (const [team, members] of Object.entries(deOps.members)) if (!teams.includes(team)) members.splice(0, members.length, ...members.filter((id) => id !== 'lu-bek' && id !== 'lu-amina'));
@@ -1520,7 +1520,7 @@ describe('the right to change access is read again before every change', () => {
     const [card] = await wish(h, TG.bek, 'take Rustam out of Linear', SUSPEND);
     afterFirstSuspension(deIt, () => void (access.leaders = []));
 
-    expect(await pressed(h, TG.bek, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended. 1 open task is still with them.\nDE_OPS_INFOCOM: Not done, only the top leadership of Germany can do this.\nLetting them back in undoes the suspension.');
+    expect(await pressed(h, TG.bek, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended. 1 open task in your teams is still with them.\nDE_OPS_INFOCOM: Not done, only the top leadership of Germany can do this.\nLetting them back in undoes the suspension.');
     expect(sent()).toEqual(['DE_IT suspendAccount lu-rustam']);
   });
 
@@ -1706,6 +1706,19 @@ describe('linear_reactivate and linear_cancel_invite', () => {
     expect(cards.map((card) => card.text)).toEqual(['Let back into Linear\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Gets access back, in Events, Operations.\nUK_EXEC: Gets access back, in UK Leads.\nAlready has access to DE_EXEC_IT.\nAlready has access to UK_OPS.']);
     expect(await pressed(h, TG.amina, cards[0]!)).toBe('Rustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Has access again.\nUK_EXEC: Has access again.\nSuspending undoes this.');
     expect(sent()).toEqual(['DE_OPS reactivateAccount lu-rustam', 'UK_EXEC reactivateAccount lu-rustam']);
+  });
+
+  it.each([
+    ['one of the teams the person comes back to', ['team-ev'], ', in Events'],
+    ['none of them', [], ''],
+  ])('names the teams of the leader who asks alone, a member of %s, and says that others may stay', async (_which, teams, named) => {
+    const { h, deOps } = await workspaces({ leader: 'DE' });
+    deOps.inactive.push('lu-rustam');
+    for (const [team, members] of Object.entries(deOps.members)) if (!teams.includes(team)) members.splice(0, members.length, ...members.filter((id) => id !== 'lu-bek'));
+
+    const [card] = await wish(h, TG.bek, 'let Rustam back into DE Ops', { name: 'linear_reactivate', input: { person: 'Rustam Testov', workspaces: ['DE_OPS'] } });
+
+    expect(card!.text).toBe(`Let back into Linear\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Gets access back${named}. Only your teams are named, others may stay.`);
   });
 
   it('says of a person who has not accepted the invite that there is nothing to let back in', async () => {
@@ -1984,6 +1997,21 @@ describe('words typed in the field of a waiting card about a person', () => {
     expect(w.sent()).toEqual([]);
     await w.h.press(TG.amina, card, '✅ Do it');
     expect(w.sent()).toEqual([sent]);
+  });
+
+  it.each<[string, boolean, string, ModelCall]>([
+    ['tasks', false, 'suspend Rustam in DE Ops', { name: 'linear_suspend', input: { person: 'Rustam Testov', workspaces: ['DE_OPS'] } }],
+    ['teams', true, 'let Rustam back into DE Ops', { name: 'linear_reactivate', input: { person: 'Rustam Testov', workspaces: ['DE_OPS'] } }],
+  ])('do not show a waiting card again that names %s of a team the asker has left', async (_what, out, words, wanted) => {
+    const w = await workspaces({ app: true, leader: 'DE' });
+    if (out) w.deOps.inactive.push('lu-rustam');
+    await typed(w, TG.bek, words, wanted);
+    const states = async (): Promise<string[]> => (await listed(w, TG.bek)).map(({ state }) => state);
+
+    expect(await states()).toEqual(['waiting']);
+    for (const members of Object.values(w.deOps.members)) members.splice(0, members.length, ...members.filter((id) => id !== 'lu-bek'));
+    w.h.now.value = new Date(w.h.now.value.getTime() + 2 * 60 * 1000);
+    expect(await states()).toEqual([]);
   });
 
   it.each<[string, string, string, ModelCall, string, ModelCall, 'changed' | 'waiting']>([

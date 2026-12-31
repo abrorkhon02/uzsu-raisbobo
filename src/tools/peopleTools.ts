@@ -342,7 +342,11 @@ async function suspensionAt(deps: PeopleToolDeps, found: Found, askerId: number,
 async function returnAt(deps: PeopleToolDeps, found: Found, askerId: number, workspace: string, account: LinearAccount): Promise<void> {
   const person = linearName(account);
   const right = await rightTo(deps, askerId, { kind: 'reactivate' }, account);
-  if (right.allowed) found.places.push({ do: 'reactivate', workspace, accountId: account.id, person, teamNames: account.memberships.map(({ team }) => team.name) });
+  if (right.allowed) {
+    const { teamIds } = await deps.teamAccess.linearFor(askerId, askerId);
+    const teams = account.memberships.map(({ team }) => team).filter(({ id }) => teamIds === null || teamIds.has(id));
+    found.places.push({ do: 'reactivate', workspace, accountId: account.id, person, teamIds: teams.map(({ id }) => id), teamNames: teams.map(({ name }) => name), ...(teamIds === null ? { all: true as const } : {}) });
+  }
   else if (account.active) found.already.push({ person, say: (who) => `${who === null ? 'Already has' : `${who} already has`} access to ${workspaceShown(workspace)}.` });
   else found.left.push(notIncluded(right, person, workspace));
 }
@@ -370,5 +374,6 @@ const severalAddresses = (person: string, emails: readonly string[]): string => 
 async function openTasks({ teamAccess }: PeopleToolDeps, askerId: number, accountId: string, teamId?: string): Promise<OpenTasks> {
   const { linear, teamIds } = await teamAccess.linearFor(askerId, askerId);
   const issues = await linear.listIssues({ assigneeId: accountId, openOnly: true, limit: MAX_COUNTED_TASKS + 1, ...(teamId === undefined ? {} : { teamId }) });
-  return { count: issues.length, titles: issues.slice(0, MAX_TASK_TITLES).map(({ title }) => redactEmails(singleLine(title))), ...(teamIds === null ? { all: true as const } : {}) };
+  const named = issues.slice(0, MAX_TASK_TITLES);
+  return { count: issues.length, titles: named.map(({ title }) => redactEmails(singleLine(title))), teamIds: [...new Set(named.map(({ team }) => team.id))], ...(teamIds === null ? { all: true as const } : {}) };
 }

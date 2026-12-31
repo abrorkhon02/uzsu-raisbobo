@@ -865,13 +865,18 @@ export class SharedTasks {
     return true;
   }
 
-  /** The one private line to whoever asked, never between 22:00 and 08:00. */
+  /** The one private line to whoever asked, while the team of the task is theirs, never between 22:00 and 08:00. */
   private async tellAsker(row: SharedTaskRecord, main: LinearIssue, count: number): Promise<void> {
-    const { store, api, clock, logger, only, mayUse, people } = this.options;
+    const { store, api, clock, logger, only, mayUse, people, teamAccess } = this.options;
     if (row.askerToldAt !== null || isQuietHour(clock())) return;
     const access = only !== undefined && row.askerId !== only ? 'denied' : ((await mayUse?.(row.askerId)) ?? 'allowed');
     if (access === 'unknown') return;
     if (access === 'denied') {
+      await store.claimSharedTold(row.issueId, clock());
+      return;
+    }
+    const teamIds = await teamAccess.teamsOf(row.askerId, { fresh: true });
+    if (teamIds !== null && !teamIds.has(main.team.id)) {
       await store.claimSharedTold(row.issueId, clock());
       return;
     }

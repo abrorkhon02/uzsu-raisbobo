@@ -1,8 +1,9 @@
 import type { People } from '../people';
+import { isOwnWord } from '../register/ownWord';
 import { findRecipient } from '../reminders/directory';
 import type { LinearUsers } from '../reminders/dueReads';
 import { isAssignedTo } from '../reminders/issues';
-import type { Store } from '../store/types';
+import type { RegisterPerson, Store } from '../store/types';
 import type { OfficerScope, OfficerScopes } from './officerScope';
 import { LinearError, type LinearClient, type LinearIssue, type LinearProject } from './types';
 import { idWorkspacePrefix } from './identifier';
@@ -78,10 +79,24 @@ export class TeamAccess {
     return { linear: withinTeams(linear, reach), teamIds: reach.teamIds, note: reachNote(reach) };
   }
 
-  /** The Linear account linked to this person, the owner's too, under the id their own tasks are listed by; null without one, whatever address the register has. */
-  async accountOf(userId: number): Promise<{ id: string; email: string } | null> {
+  /** The account of this person, the owner's too, under the id their own tasks are listed by: the linked one, and in the private chat the one the app lists them by; null without one. */
+  async accountOf(userId: number, chatId: number): Promise<{ id: string; email: string } | null> {
     const scope = await this.scopeOf(userId, {});
-    return scope === null ? null : { id: scope.userId, email: scope.email };
+    if (scope !== null) return { id: scope.userId, email: scope.email };
+    return chatId > 0 ? this.assigneeAccount(userId) : null;
+  }
+
+  /** Whether nothing but their own word says that the address of this register entry is theirs; a link whose Linear user is gone proves nothing. */
+  async onlyOwnWord(entry: RegisterPerson): Promise<boolean> {
+    return isOwnWord(entry) || (isOwnWord(entry, { linkGone: true }) && (await this.accountGone(entry.telegramId!)));
+  }
+
+  /** The main task of this part, which holds its text: for whoever has the part, in the private chat, and for whoever reaches the main task itself. */
+  async mainOf(userId: number, chatId: number, part: LinearIssue): Promise<LinearIssue | null> {
+    const main = part.parentId == null ? null : await this.deps.linear.getIssue(part.parentId);
+    if (main === null) return null;
+    const reach = await this.reach(userId, chatId);
+    return reach === null || holds(reach, main) || isOwn(reach, part) ? main : null;
   }
 
   /** Whether the register links this person to a Linear account that is gone now. */
@@ -130,6 +145,24 @@ export class TeamAccess {
     return 'issueId' in target && target.reassigns === true ? reach.teamIds.has(issue.team.id) : holds(reach, issue);
   }
 
+  /**
+   * Whether every part of this task on all levels, those in the trash included, is open to this person in this chat: what
+   * a delete takes along and an undo brings back. Read past the cache.
+   */
+  async reachesParts(userId: number, chatId: number, issueId: string): Promise<boolean> {
+    const reach = await this.reach(userId, chatId, { fresh: true });
+    if (reach === null) return true;
+    const seen = new Set([issueId]);
+    let level = [issueId];
+    while (level.length > 0) {
+      const parts = (await this.deps.linear.listPartsOf(level)).filter(({ id }) => !seen.has(id));
+      if (!parts.every((part) => holds(reach, part))) return false;
+      level = parts.map(({ id }) => id);
+      for (const id of level) seen.add(id);
+    }
+    return true;
+  }
+
   /** Whether this person may see this task, asked in this chat. */
   async maySee(userId: number, chatId: number, issue: Pick<LinearIssue, 'team' | 'assigneeEmail'>): Promise<boolean> {
     const reach = await this.reach(userId, chatId);
@@ -159,8 +192,9 @@ export class TeamAccess {
   }
 }
 
-const holds = (reach: Reach, issue: Pick<LinearIssue, 'team' | 'assigneeEmail'>): boolean =>
-  reach.teamIds.has(issue.team.id) || (reach.ownTasks && reach.account !== null && isAssignedTo(issue, reach.account.email));
+const isOwn = (reach: Reach, issue: Pick<LinearIssue, 'assigneeEmail'>): boolean => reach.ownTasks && reach.account !== null && isAssignedTo(issue, reach.account.email);
+
+const holds = (reach: Reach, issue: Pick<LinearIssue, 'team' | 'assigneeEmail'>): boolean => reach.teamIds.has(issue.team.id) || isOwn(reach, issue);
 
 /** The same words whether or not something lies outside. */
 function reachNote({ teamIds, linked, ownTasks }: Reach): string {

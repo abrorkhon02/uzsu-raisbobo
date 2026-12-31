@@ -15,7 +15,7 @@ import { NewTaskColumns, resolveState } from '../tools/newTask';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 import { deletesTask, failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, textVersion, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
-import { taskDeletion, type HeldDeletion } from './taskDelete';
+import { DELETE_PARTS_HIDDEN, taskDeletion, type HeldDeletion } from './taskDelete';
 
 // The changes of one task and a new task. Everything a change names is checked against what Linear says at that moment,
 // never against what the page was shown before.
@@ -148,7 +148,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     return id;
   };
 
-  const deletion = taskDeletion({ ...answer, mayChange: (userId, issueId) => teamAccess.mayChange(userId, userId, { issueId }) }, {
+  const deletion = taskDeletion(answer, {
     find: (userId, issueId) => {
       for (const [undo, held] of undos) if (held.kind === 'deleted' && held.userId === userId && held.issueId === issueId) return { undo, held, over: clock().getTime() - held.at > UNDO_MS };
       return null;
@@ -306,11 +306,12 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     return { states: choosableStates(states, doneStateName), labels: liveLabels(labels), members };
   };
   /**
-   * How many sub-tasks a delete would take along, and for a task of several people whose parts; nothing when that cannot
-   * be read, which holds up no other choice.
+   * How many sub-tasks a delete would take along, and for a task of several people whose parts; the refusal alone when one
+   * of them is not open to the person, and nothing when that cannot be read, which holds up no other choice.
    */
-  const countedSubTasks = async (issueId: string): Promise<{ subTasks: number; parts?: string[] } | undefined> => {
+  const countedSubTasks = async (userId: number, issueId: string): Promise<{ subTasks: number; parts?: string[] } | { refusal: string } | undefined> => {
     try {
+      if (!(await deletion.reachesParts(userId, issueId))) return { refusal: DELETE_PARTS_HIDDEN };
       const [{ count }, parts] = await Promise.all([linear.subIssues(issueId), deletion.partNames(issueId)]);
       return { subTasks: count, ...(parts === null ? {} : { parts }) };
     } catch (error) {
@@ -397,7 +398,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           }
           const { issue } = found;
           const deletes = await deletesTask(access, userId, rank, issue.id);
-          const [{ states, labels, members: all }, below, open] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(issue.id) : undefined, showsPeople(userId, issue.team.id)]);
+          const [{ states, labels, members: all }, below, open] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(userId, issue.id) : undefined, showsPeople(userId, issue.team.id)]);
           const members = open ? all : [];
           return ok({
             ...below,

@@ -16,7 +16,7 @@ import { askedTask, ownTask, stillOwnTask, taskOwner } from '../reminders/ownTas
 import { partHolders, shownPeople, withoutMainTasks } from '../reminders/sharedTasks';
 import type { AnswerRank } from '../store/types';
 import { truncate } from '../text';
-import { isRequestLineOnly } from '../tools/actions';
+import { partText } from '../tools/actions';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 
@@ -242,9 +242,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
     if (row === null) return {};
     const inTeam = await answer.teamAccess.inTeam(userId, team.id);
     const [parts, main] = await Promise.all([inTeam ? linear.listParts(row.issueId) : null, linear.getIssue(row.issueId)]);
-    // A part carries no text of its own, at most the line on who asked: the text of the task is on the main one, to read.
-    const own = (description ?? '').trim();
-    const text = own === '' || isRequestLineOnly(own) ? (main?.description ?? '') : '';
+    const text = partText(description, main?.description ?? null);
     return {
       ...(await askedBy(userId, row.askerId)),
       ...(parts === null ? {} : { people: shownPeople(partHolders(parts, doneStateName, people), doneStateName, { email: email.toLowerCase(), partId: id }) }),
@@ -438,8 +436,8 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
         if (nudges === null) return REFUSED;
         try {
           const issue = await linear.getIssue(id);
-          if (issue === null) return REFUSED;
-          const { waiting } = await nudges.offer(userId, issue);
+          // The same words for a task that is not there and for one that is not open to them.
+          const { waiting } = issue === null ? { waiting: [] } : await nudges.offer(userId, issue);
           let taken = 0;
           for (const row of waiting) taken += (await nudges.takeBack(userId, { id: row.id })).length;
           return { kind: 'ok', body: { state: 'ok', line: taken === 0 ? nudgeCopy.nothingToTakeBack : nudgeCopy.takenBack } };

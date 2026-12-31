@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createHarness,
   GROUP,
@@ -282,6 +282,22 @@ describe('Done', () => {
     expect(h.tg.answers[0]!.text).toBe('Only Bekzod can do this.');
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
     expect(h.linear.issues.get('i1')!.state.name).toBe('In Progress');
+  });
+
+  it('moves nothing when the task goes to someone else between the press and the change', async () => {
+    const message = await remindedAmina();
+    h.tg.reset();
+    const write = h.linear.updateIssue.bind(h.linear);
+    vi.spyOn(h.linear, 'updateIssue').mockImplementationOnce((...args) => {
+      assign({ id: 'i1', identifier: 'OPS-1', dueDate: TODAY }, LINEAR_IDS.bek);
+      return write(...args);
+    });
+
+    await press(h, TG.amina, message, `d:${qid('i1')}`);
+
+    expect(h.linear.writes).toEqual([]);
+    expect(h.linear.issues.get('i1')!.state.name).toBe('In Progress');
+    expect(h.tg.answers.map((a) => a.text)).toEqual(['This task could not be found in Linear. Nothing was changed.']);
   });
 
   it('refuses a stranger and an unassigned task\'s presser alike', async () => {

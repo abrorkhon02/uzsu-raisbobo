@@ -1033,6 +1033,22 @@ describe('a task for several people', () => {
     expect(mainMoves()).toBe(1);
   });
 
+  it('tells an asker who is not in its team any more nothing when it is finished', async () => {
+    await shared();
+    await h.app.poll();
+    const teams = h.linear.userTeams.bind(h.linear);
+    h.linear.userTeams = async (id) => {
+      const found = await teams(id);
+      return found === null || id !== LINEAR_IDS.dilnoza ? found : { ...found, teamIds: [TEAMS.design.id] };
+    };
+    part(0, LINEAR_IDS.amina, { state: STATES.done });
+    part(1, LINEAR_IDS.bek, { state: STATES.done });
+
+    await h.app.poll();
+
+    expect([mainState(), askerGot()]).toEqual(['In Review', []]);
+  });
+
   it('counts the people who are still waited for when it tells the asker', async () => {
     await shared([LINEAR_IDS.amina, LINEAR_IDS.bek, LINEAR_IDS.dilnoza]);
     part(0, LINEAR_IDS.amina, { state: STATES.done });

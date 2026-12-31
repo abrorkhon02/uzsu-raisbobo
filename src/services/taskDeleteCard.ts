@@ -13,7 +13,7 @@ import type { Store } from '../store/types';
 import { singleLine, truncate } from '../text';
 import type { DeleteTarget, DeletionOutcome } from '../tools/actions';
 import type { ChatOutcome } from '../web/chat';
-import { taskDeletion, type HeldDeletion } from '../web/taskDelete';
+import { DELETE_PARTS_HIDDEN, taskDeletion, type HeldDeletion } from '../web/taskDelete';
 
 // Deleting a task asked for by writing to Rais: which tasks the words mean, what the card holds, the press and the Undo.
 // The deleting itself, with its right, daily limit, line in Linear and taking back, is the app's (`web/taskDelete`).
@@ -85,7 +85,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
   const cards = new Map<string, KeptCard>();
   let kept = 0;
 
-  const service = taskDeletion({ ...deps, mayChange: (userId, issueId) => deps.teamAccess.mayChange(userId, userId, { issueId }) }, {
+  const service = taskDeletion(deps, {
     find: (userId, issueId) => {
       for (const [undo, held] of holds) if (held.userId === userId && held.issueId === issueId) return { undo, held, over: clock().getTime() - held.at > UNDO_MS };
       return null;
@@ -170,6 +170,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
     const targets: DeleteTarget[] = [];
     for (const issue of found.values()) {
       if (!(await service.mayDeleteNow(userId, issue.id))) return { reason: 'not_allowed', refused: DELETE_NOT_ALLOWED, line: true };
+      if (!(await service.reachesParts(userId, issue.id))) return { reason: 'parts_hidden', refused: DELETE_PARTS_HIDDEN, line: true };
       const [{ count }, parts] = await Promise.all([linear.subIssues(issue.id), service.partNames(issue.id)]);
       targets.push({ issueId: issue.id, identifier: issue.identifier, title: truncate(singleLine(issue.title), TITLE_MAX), url: issue.url, subTasks: count, ...(parts === null ? {} : { parts }) });
     }
@@ -182,6 +183,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
       const found = await service.ownOrRemoved(userId, issueId);
       if (found === null) return { state: (await linear.getIssueOrRemoved(issueId)) === null ? 'gone' : 'changed' };
       if (!(await service.mayDeleteNow(userId, issueId))) return { state: 'refused' };
+      if (!(await service.reachesParts(userId, issueId))) return { state: 'hidden' };
       // Somebody else's task is never taken along unnamed. In the trash already, the service says so.
       if (parts !== undefined && found.issue.trashed !== true) {
         const now = await service.partNames(issueId);
@@ -194,7 +196,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
     }
   };
 
-  const STATES: Readonly<Record<string, DeletionOutcome['state']>> = { ok: 'done', parts: 'parts', gone: 'gone', subtasks: 'changed', changed: 'changed', limit: 'limit', down: 'failed', failed: 'failed', unsure: 'unsure', refused: 'refused' };
+  const STATES: Readonly<Record<string, DeletionOutcome['state']>> = { ok: 'done', parts: 'parts', gone: 'gone', subtasks: 'changed', changed: 'changed', limit: 'limit', down: 'failed', failed: 'failed', unsure: 'unsure', refused: 'refused', hidden: 'hidden' };
 
   /** The press on a card: its tasks one after another, each counted alone. Returns what became of each, in order. */
   const run = (card: Omit<DeletedCard, 'outcomes'>): Promise<DeletionOutcome[]> =>
