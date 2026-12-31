@@ -13,6 +13,7 @@ import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type Li
 import { commentBody, shownName } from '../linear/comments';
 import { addressName, isAssignedTo } from '../reminders/issues';
 import { decodeIdentifier, idWorkspacePrefix, storedLabel, withShownLabels, withStoredLabels } from '../linear/identifier';
+import { teamsCalled, type GroupTeams } from '../linear/groupTeams';
 import type { OfficerScope, OfficerScopes } from '../linear/officerScope';
 import type { SeenLinear, TeamAccess } from '../linear/teamAccess';
 import { logError, type Logger } from '../logger';
@@ -886,8 +887,8 @@ export interface ToolRunnerOptions {
   officers?: OfficerScopes;
   /** Whose boards and tasks somebody reaches: every tool about tasks sees Linear through it. */
   teamAccess: TeamAccess;
-  /** The Linear teams (keys or names) a group chat may see in the team, project and view reads; null or absent, those reads answer only in a private chat. */
-  groupLinearTeams?: (chatId: number) => readonly string[] | null;
+  /** The Linear teams a group chat may see in the team, project and view reads; without any, those reads answer only in a private chat. */
+  groupTeams: Pick<GroupTeams, 'of'>;
   /** The branch of a group chat in the access register; null or absent, a name is matched without a branch preference there. */
   groupCountry?: (chatId: number) => 'DE' | 'UK' | null;
   /** Who somebody is for a question, asked now; null when it could not be asked. Absent, nobody asks. */
@@ -1260,7 +1261,7 @@ export class ToolRunner {
       case 'list_issues': {
         // Titles are words of whoever wrote the tasks.
         markListed(context);
-        const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope, context.chat.id);
+        const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope, context);
         // Each issue's own url, from Linear; never a link inside a title or description.
         return ok({ ...listed, ...this.shownNote(scope) }, listed.issues.map((issue) => issue.url));
       }
@@ -1268,7 +1269,7 @@ export class ToolRunner {
         // Its title and description are words of whoever wrote the task.
         markRead(context);
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
-        const fields = this.issueFields(issue, await this.mainTasks([issue]));
+        const fields = this.issueFields(issue, await this.mainTasks([issue], scope, context));
         const people = await this.peopleOn(issue, scope);
         const { asked_by, text } = await this.partOf(issue, askerId, context.chat.id, scope);
         const description = text || issue.description;
@@ -1372,17 +1373,8 @@ export class ToolRunner {
    */
   private async audienceScope(context: ToolContext, own: OfficerScope | null): Promise<TeamScope | null> {
     if (context.chat.type === 'private') return own;
-    const teamIds = new Set<string>();
-    for (const entry of this.options.groupLinearTeams?.(context.chat.id) ?? []) {
-      try {
-        const { team } = await this.findTeam(entry, null);
-        if (own === null || own.teamIds.has(team.id)) teamIds.add(team.id);
-      } catch (error) {
-        if (!(error instanceof ToolInputError)) throw error;
-        // A team of the group that the asker is not in is missing here too, which is no fault of the register.
-        if (this.seen?.note == null) this.options.logger.warn({ event: 'group_linear_team_unknown', chatId: context.chat.id }, 'a Linear team listed for a group was not found');
-      }
-    }
+    const reached = [own?.teamIds, this.seen?.teamIds].filter((ids) => ids != null);
+    const teamIds = new Set([...(await this.options.groupTeams.of(context.chat.id))].filter((id) => reached.every((ids) => ids.has(id))));
     return { teamIds, chat: true };
   }
 
@@ -1735,7 +1727,7 @@ export class ToolRunner {
     return account.id;
   }
 
-  private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null, chatId: number) {
+  private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null, context: ToolContext) {
     /** More than one account to list, for somebody who left. */
     let accounts: string[] | null = null;
     const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
@@ -1746,7 +1738,7 @@ export class ToolRunner {
       else if (wanted !== 'me' && (accounts = await this.leftAccounts(askerId, input.assignee)) !== null) {
         // Listed account by account below.
       } else {
-        query.assigneeId = wanted === 'me' ? await this.ownAccount(askerId, chatId) : (await this.execAssignee(input.assignee, null, this.newReads())).id;
+        query.assigneeId = wanted === 'me' ? await this.ownAccount(askerId, context.chat.id) : (await this.execAssignee(input.assignee, null, this.newReads())).id;
       }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;
@@ -1766,7 +1758,7 @@ export class ToolRunner {
     // An officer sees only issues of their own teams and their own, whatever Linear answered.
     if (scope !== null) issues = issues.filter((issue) => officerSees(scope, issue));
     issues = await withoutMainTasks({ store: this.options.store, linear: this.options.linear, doneStateName: this.options.doneStateName, searched: input.query === undefined ? undefined : input.state }, issues);
-    const mains = await this.mainTasks(issues);
+    const mains = await this.mainTasks(issues, scope, context);
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
     const listed = issues.slice(0, MAX_LISTED_ISSUES);
     // Several officer teams are scanned one by one, so the merged list can pass the cap; the rows stop at it.
@@ -1864,13 +1856,20 @@ export class ToolRunner {
     return passedOn && (await this.options.store.getSharedTask(id)) !== null ? { toParts: true } : {};
   }
 
-  /** Of these issues the parts of tasks for several people, each with the identifier of its main task. Read from the store, not from Linear. */
-  private async mainTasks(issues: readonly LinearIssue[]): Promise<Map<string, string>> {
+  /**
+   * Of these issues the parts of tasks for several people, each with the identifier of its main task, where the team the
+   * main task lies in now is one the reader reaches, in a group one that the group may be shown besides.
+   */
+  private async mainTasks(issues: readonly LinearIssue[], scope: OfficerScope | null, context: ToolContext): Promise<Map<string, string>> {
     const rows = await this.options.store.findSharedTasks([...new Set(issues.flatMap((issue) => issue.parentId ?? []))]);
-    const identifiers = new Map(rows.map((row) => [row.issueId, row.identifier]));
+    if (rows.length === 0) return new Map();
+    const [shown, mains] = await Promise.all([this.audienceScope(context, scope), this.options.linear.listIssuesOrRemoved(rows.map((row) => row.issueId))]);
+    const isShown = ({ team }: LinearIssue): boolean => [shown?.teamIds, this.seen?.teamIds].every((ids) => ids == null || ids.has(team.id));
+    const open = new Set(mains.filter(isShown).map(({ id }) => id));
+    const identifiers = new Map(rows.flatMap((row) => (open.has(row.issueId) ? [[row.issueId, row.identifier] as const] : [])));
     return new Map(issues.flatMap((issue) => {
       const identifier = identifiers.get(issue.parentId ?? '');
-      return identifier === undefined || this.seen?.teamIds?.has(issue.team.id) === false ? [] : [[issue.id, identifier] as const];
+      return identifier === undefined ? [] : [[issue.id, identifier] as const];
     }));
   }
 
@@ -4122,15 +4121,12 @@ export class ToolRunner {
   }
 
   /**
-   * One team by KEY, name, or WORKSPACE:KEY. Only a configured workspace
-   * label followed by a key-shaped rest qualifies, even for a workspace that
-   * lists no teams; any other string is the whole key or name. An exact key match wins over name matches, and ambiguity is judged
+   * One team by KEY, name, or WORKSPACE:KEY (`teamsCalled`); ambiguity is judged
    * among the matches that remain. An officer (`scope` set) picks only among
    * their own teams, and a team that is not theirs gets the same answer as
    * one that does not exist.
    */
   private async findTeam(keyOrName: string, scope: TeamScope | null = null): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number; nameShared: boolean }> {
-    const wanted = keyOrName.trim().toLowerCase();
     const all = await this.options.linear.listTeams();
     const workspaces = new Set(all.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
     const teams = scope === null ? all : all.filter((team) => scope.teamIds.has(team.id));
@@ -4150,27 +4146,7 @@ export class ToolRunner {
           : `"${truncate(keyOrName, 64)}" is not one of your teams; yours: ${yours.join(', ')}`,
       );
     };
-    // A prefix qualifies only when it is a configured workspace label and the
-    // rest is shaped like a team key, so a workspace that shows no teams still
-    // scopes the lookup, and a team name with a colon still resolves by name.
-    const configured = new Set(
-      (this.options.linear.workspaceLabels?.() ?? [...workspaces]).map((label) => label.toLowerCase()),
-    );
-    const colon = wanted.indexOf(':');
-    const prefix =
-      colon > 0 && configured.has(wanted.slice(0, colon)) && /^[a-z][a-z0-9]{0,9}$/.test(wanted.slice(colon + 1))
-        ? wanted.slice(0, colon)
-        : null;
-    if (prefix !== null) {
-      const key = wanted.slice(colon + 1);
-      const matches = teams.filter(
-        (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === key,
-      );
-      if (matches.length === 0) throw notFound();
-      return found(matches[0]!);
-    }
-    const byKey = teams.filter((team) => team.key.toLowerCase() === wanted);
-    const matches = byKey.length > 0 ? byKey : teams.filter((team) => team.name.toLowerCase() === wanted);
+    const matches = teamsCalled(teams, keyOrName, this.options.linear.workspaceLabels?.() ?? [...workspaces]);
     if (matches.length === 0) throw notFound();
     if (matches.length > 1) {
       const choices = matches.map((team) => (workspaceOf(team.id) ?? '?') + ':' + team.key);

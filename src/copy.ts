@@ -329,6 +329,7 @@ export const linearStatus = {
   },
   rejected: {
     team: '⚠️ Not changed: that issue or team is not one of your Linear teams now.',
+    group: '⚠️ Not changed: that issue or team is not one of your Linear teams that this chat may see now.',
     assignee: "⚠️ Not changed: the new assignee is not a member of the issue's team.",
     unlinked: `⚠️ Not changed: ${NO_LINEAR_ACCOUNT}`,
     account_gone: '⚠️ Not changed: your account is no longer linked to Linear.',

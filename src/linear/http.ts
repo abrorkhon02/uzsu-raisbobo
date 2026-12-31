@@ -117,10 +117,10 @@ const ISSUE_FIELDS = `
   canceledAt
 `;
 
-/**
- * What a card needs. Linear counts a list by its `first`, whatever it holds, and takes 10,000 points a request: a card
- * costs about 65, so 100 of them fit.
- */
+/** Linear has no count of comments or sub-tasks, so a card asks for this many and says a number only below it. */
+const CARD_COMMENTS = 10;
+const CARD_PARTS = 6;
+/** What a card needs. */
 const CARD_FIELDS = `
   id
   identifier
@@ -128,12 +128,22 @@ const CARD_FIELDS = `
   dueDate
   priority
   updatedAt
+  completedAt
   state { id }
   assignee { id name email }
-  labels(first: 10) { nodes { id name color } }
-  comments(first: 20) { nodes { id } pageInfo { hasNextPage } }
-  children(first: 10) { nodes { state { type } } pageInfo { hasNextPage } }
+  labels(first: 5) { nodes { id name color } }
+  comments(first: ${CARD_COMMENTS}) { nodes { id } }
+  children(first: ${CARD_PARTS}) { nodes { state { type } } }
 `;
+/**
+ * The points of one card by Linear's rule: 0.1 for a field, 1 for an object, and a list counts its `first` times, whatever
+ * it holds. The page a list says it is on is counted as often, since the rule leaves that open. A request may have 10,000 points and an API key 3,000,000 an hour.
+ */
+const CARD_POINTS = 35.4;
+/** The points of the first request of a board without its cards: the team, its columns and the rest. */
+const BOARD_POINTS = 143;
+/** The open tasks the first request of a board brings; those after them come in pages of PAGE_SIZE. */
+const FIRST_OPEN = 50;
 
 const PROJECT_FIELDS = `
   id
@@ -283,50 +293,50 @@ export class HttpLinearClient implements LinearClient {
     return issues;
   }
 
-  async teamBoard(teamId: string, query: BoardQuery): Promise<TeamBoard> {
-    const [overview, open] = await Promise.allSettled([this.boardOverview(teamId, query), this.openCards(teamId, query.openLimit)]);
-    // An unknown team is told by the first one.
-    if (overview.status === 'rejected') throw overview.reason;
-    if (open.status === 'rejected') throw open.reason;
-    return { ...overview.value, ...open.value };
-  }
-
-  /** The team, its columns and what it completed lately. */
-  private async boardOverview(teamId: string, { doneSince, doneLimit }: BoardQuery): Promise<Omit<TeamBoard, 'open' | 'cut'>> {
-    const completed = { team: { id: { eq: teamId } }, state: { type: { eq: 'completed' } } };
-    const data = await this.request<{ team?: unknown; done?: unknown; older?: unknown }>(
-      `query TeamBoard($id: String!, $first: Int!, $done: IssueFilter, $older: IssueFilter) {
+  async teamBoard(teamId: string, { doneSince, doneLimit, openLimit }: BoardQuery): Promise<TeamBoard> {
+    const inTeam = { team: { id: { eq: teamId } } };
+    const completed = { ...inTeam, state: { type: { eq: 'completed' } } };
+    const filter = { ...inTeam, state: { type: { nin: [...new Set([...CLOSED_STATE_TYPES, ...CALLED_OFF_STATE_TYPES])] } } };
+    let first = Math.min(FIRST_OPEN, openLimit);
+    let points = BOARD_POINTS + (doneLimit + first) * CARD_POINTS;
+    const data = await this.request<{ team?: unknown; done?: unknown; older?: unknown; issues?: unknown }>(
+      `query TeamBoard($id: String!, $doneFirst: Int!, $done: IssueFilter, $older: IssueFilter, $first: Int!, $filter: IssueFilter) {
          team(id: $id) { id key name states(first: 100) { nodes { id name type position } } }
-         done: issues(first: $first, filter: $done, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
+         done: issues(first: $doneFirst, filter: $done, sort: [{ completedAt: { order: Descending } }]) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
          older: issues(first: 1, filter: $older) { nodes { id } }
+         issues(first: $first, filter: $filter, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
        }`,
-      { id: teamId, first: doneLimit, done: { ...completed, completedAt: { gte: doneSince } }, older: { ...completed, completedAt: { lt: doneSince } } },
+      { id: teamId, doneFirst: doneLimit, done: { ...completed, completedAt: { gte: doneSince } }, older: { ...completed, completedAt: { lt: doneSince } }, first, filter },
     );
     const team = parseTeam(data.team);
     const states = asObject(asObject(data.team)?.states)?.nodes;
     const older = asObject(data.older)?.nodes;
     if (team === null || !Array.isArray(states) || !Array.isArray(older)) throw unreadable('board');
-    const { cards, next } = parseCards(data.done);
-    return { team, states: states.flatMap((node) => parseState(node) ?? []), done: cards, moreDone: next !== null || older.length > 0 };
-  }
-
-  private async openCards(teamId: string, limit: number): Promise<Pick<TeamBoard, 'open' | 'cut'>> {
-    const filter = { team: { id: { eq: teamId } }, state: { type: { nin: [...new Set([...CLOSED_STATE_TYPES, ...CALLED_OFF_STATE_TYPES])] } } };
+    const done = parseCards(data.done);
+    let page = parseCards(data.issues);
     // By id, since a task that changes between two pages may stand on both.
-    const open = new Map<string, BoardCard>();
-    let after: string | null = null;
-    do {
-      const data: { issues?: unknown } = await this.request(
+    const open = new Map(page.cards.map((card) => [card.id, card]));
+    while (page.next !== null && open.size < openLimit) {
+      first = Math.min(PAGE_SIZE, openLimit - open.size);
+      points += first * CARD_POINTS;
+      const more: { issues?: unknown } = await this.request(
         `query BoardTasks($first: Int!, $after: String, $filter: IssueFilter) {
            issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
          }`,
-        { first: Math.min(PAGE_SIZE, limit - open.size), after, filter },
+        { first, after: page.next, filter },
       );
-      const { cards, next } = parseCards(data.issues);
-      for (const card of cards) open.set(card.id, card);
-      after = next;
-    } while (after !== null && open.size < limit);
-    return { open: [...open.values()], cut: after !== null };
+      page = parseCards(more.issues);
+      for (const card of page.cards) open.set(card.id, card);
+    }
+    return {
+      team,
+      states: states.flatMap((node) => parseState(node) ?? []),
+      open: [...open.values()],
+      cut: page.next !== null,
+      done: done.cards,
+      moreDone: done.next !== null || older.length > 0,
+      points: Math.ceil(points),
+    };
   }
 
   listParts(issueId: string): Promise<LinearIssue[]> {
@@ -1393,8 +1403,8 @@ function parseCard(value: unknown): BoardCard {
     const nodes = asObject(list)?.nodes;
     return Array.isArray(nodes) ? nodes : [];
   };
-  const isWhole = (list: unknown): boolean => asObject(asObject(list)?.pageInfo)?.hasNextPage === false;
-  const parts = nodesOf(node.children)
+  const [comments, children] = [nodesOf(node.comments), nodesOf(node.children)];
+  const parts = children
     .map((part) => str(asObject(asObject(part)?.state)?.type) ?? '')
     .filter((type) => !CALLED_OFF_STATE_TYPES.includes(type));
   return {
@@ -1410,9 +1420,10 @@ function parseCard(value: unknown): BoardCard {
       const parsed = parseLabel(label);
       return parsed === null ? [] : [{ id: parsed.id, name: parsed.name, ...(color === null ? {} : { color }) }];
     }),
-    ...(isWhole(node.comments) ? { comments: nodesOf(node.comments).length } : {}),
-    ...(isWhole(node.children) ? { parts: { done: parts.filter((type) => type === 'completed').length, total: parts.length } } : {}),
+    ...(comments.length < CARD_COMMENTS ? { comments: comments.length } : {}),
+    ...(children.length < CARD_PARTS ? { parts: { done: parts.filter((type) => type === 'completed').length, total: parts.length } } : {}),
     updatedAt: str(node.updatedAt) ?? '',
+    completedAt: str(node.completedAt),
   };
 }
 

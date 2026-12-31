@@ -3,6 +3,7 @@ import { findRecipient } from '../reminders/directory';
 import type { LinearUsers } from '../reminders/dueReads';
 import { isAssignedTo } from '../reminders/issues';
 import type { Store } from '../store/types';
+import type { GroupTeams } from './groupTeams';
 import type { OfficerScope, OfficerScopes } from './officerScope';
 import { LinearError, type LinearClient, type LinearIssue, type LinearProject, type SubIssues } from './types';
 import { idWorkspacePrefix } from './identifier';
@@ -16,6 +17,8 @@ export interface TeamAccessDeps {
   people: People;
   linear: LinearClient;
   users: Pick<LinearUsers, 'read'>;
+  /** The teams a group chat may be shown; absent, none in any. */
+  groupTeams?: Pick<GroupTeams, 'of'>;
 }
 
 /**
@@ -68,6 +71,15 @@ export class TeamAccess {
   /** Whether a Linear account is linked to this person; without one no team is theirs. `fresh` for the check right before a write. */
   async hasAccount(userId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
     return (await this.scopeOf(userId, options)) !== null;
+  }
+
+  /** Whether the register links this person to an account with a team, in a group one that the group may be shown. By what is kept of the teams; Linear is asked only when they were not read in the last ten minutes. */
+  async hasBoards(userId: number, chatId: number): Promise<boolean> {
+    const { officers } = this.deps;
+    const shown = chatId < 0 ? await this.shownIn(chatId) : null;
+    if (shown?.size === 0) return false;
+    const teamIds = (await officers.forTelegram(userId))?.teamIds ?? new Set<string>();
+    return shown === null ? teamIds.size > 0 : [...teamIds].some((id) => shown.has(id));
   }
 
   /** The name of this person beside their linked account; null without one. */
@@ -128,11 +140,13 @@ export class TeamAccess {
   /**
    * Whether this person may make this change now, asked in this chat. Read past the cache, for the check right before a
    * write; a task in the trash counts as the one it was. Who has a task is changed in its team alone: an own task
-   * elsewhere stays with its person.
+   * elsewhere stays with its person. `asShown`, in a group: only in the teams that the group may be shown besides.
    */
-  async mayChange(userId: number, chatId: number, target: ChangeTarget): Promise<boolean> {
-    const reach = await this.reach(userId, chatId, { fresh: true });
-    if (reach === null) return true;
+  async mayChange(userId: number, chatId: number, target: ChangeTarget, { asShown = false }: { asShown?: boolean } = {}): Promise<boolean> {
+    const shown = asShown && chatId < 0 ? await this.shownIn(chatId) : null;
+    const own = await this.reach(userId, chatId, { fresh: true });
+    if (own === null && shown === null) return true;
+    const reach: Reach = own === null ? { teamIds: shown!, linked: true, account: null, ownTasks: false } : shown === null ? own : { ...own, teamIds: new Set([...own.teamIds].filter((id) => shown.has(id))) };
     if ('teamId' in target) {
       if (!reach.teamIds.has(target.teamId)) return false;
       if (target.parentId === undefined) return true;
@@ -181,6 +195,10 @@ export class TeamAccess {
   async maySee(userId: number, chatId: number, issue: Pick<LinearIssue, 'team' | 'assigneeEmail'>): Promise<boolean> {
     const reach = await this.reach(userId, chatId);
     return reach === null || holds(reach, issue);
+  }
+
+  private async shownIn(chatId: number): Promise<ReadonlySet<string>> {
+    return (await this.deps.groupTeams?.of(chatId)) ?? new Set<string>();
   }
 
   private async reach(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<Reach | null> {

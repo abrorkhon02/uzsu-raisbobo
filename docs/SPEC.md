@@ -184,7 +184,8 @@ person gets no tier.
   Whether they are offered is read from the register link and the teams kept for 10 minutes; Linear is asked only for a
   linked person whose teams are not kept, and a failed read offers nothing (`memberHasBoards`). Without a link or a team
   the request is that of any member. In a group every Linear tool, the tasks included, reaches only those of their teams that the
-  group's `linearTeams` name, and in a group without any none is offered. An answer drawn from the boards in the private chat
+  group's `linearTeams` name (`GroupTeams`), at the press by the team the task lies in then, before every send, and in a group
+  that names none, or none of theirs, none is offered. An answer drawn from the boards in the private chat
   is its asker's alone and is never posted into a group from the app. Asking people, reminders of tasks, deleting, inviting
   and removing people stay with those who had them, and so does handing over the tasks of somebody who left (`assignByPerson`).
   In the app a member makes and assigns tasks in their teams without a card ("The calls of one task").
@@ -262,7 +263,8 @@ person gets no tier.
   before its write does not stop the others. A write that was sent and whose answer
   was lost (network, timeout, server error, an answer without a success flag) is shown
   as not confirmed ("<title>: not confirmed, it may already be in Linear") and stops
-  the run, as does access lost mid-run; the remaining steps are not run, are listed as
+  the run, as do access lost mid-run and an audit row of a step that could not be stored,
+  since a recovery knows by these rows what was sent; the remaining steps are not run, are listed as
   not changed, and each gets an `interrupted` audit row. A create reported as not
   confirmed is never sent again by that card. Its audit row is `unconfirmed`. Every new
   issue and comment is sent under an id made when the card is proposed (`id` of
@@ -2230,26 +2232,29 @@ tasks; the owner of the register reaches every team (`TeamAccess`). The calls ar
 | `board` | `teamId`, `fresh?: true` | `{ state: "ok", team: { id, name }, at, me, columns: [{ id, name, type }], tasks: [{ id, ref, title, stateId, assignee: { id, name } or null, mine?, due, late?, priority, labels: [{ id, name, color? }], comments?, parts?: { done, total }, updatedAt }], done: { more }, open, late, nobody, cut? }` or `{ state: "down" }`. |
 
 `columns` are the team's own by Linear's type and then position, without canceled and duplicate. `tasks` are the open ones,
-soonest deadline first, then those completed in the last 14 days, newest first, at most 50; `done.more` says that the team has
+soonest deadline first, then those completed in the last 14 days, the one finished last first, at most 50; `done.more` says that the team has
 other completed ones. Of more than 500 open tasks the 500 changed last are read, `cut` is true and the log has `board_cut`
 with the number. `open`, `late` and `nobody` (no assignee) count the open tasks listed. `me` is the reader's account in that
-workspace, null without one, and `mine` marks its tasks. `comments` and `parts` are left out at none, and past the 20
-comments or 10 parts one request asks for; of the labels the first ten are given. No e-mail address is sent. A team that is
+workspace, null without one, and `mine` marks its tasks. Linear has no count of comments or sub-tasks: `comments` and `parts`
+are left out at none, and past 9 comments or 5 sub-tasks; of the labels the first five are given. No e-mail address is sent. A team that is
 not the person's gets the refusal of one that does not exist.
 
-One read of a board serves everybody for 30 seconds (`Boards`, in memory, without any reader's marks), and two who ask at once
-make one read. `fresh` looks past that copy at most once in five seconds a team. A change made by the calls below ends the
-copy, and a read it overtook is never kept, so the next `board` shows it. Whose board it is, is asked of `TeamAccess` for
-every call, with its teams of the last ten minutes. A read is two requests to Linear for up to 100 open tasks and one more for each further
-100 (`LinearClient.teamBoard`).
+One read of a board serves everybody for 30 seconds, or 12 milliseconds for each point it cost when that is longer (`Boards`,
+in memory, without any reader's marks), and two who ask at once make one read. `fresh` looks past that copy at most once in
+five seconds a team. A change made by the calls below ends the copy, and a read it overtook is never kept, so the next
+`board` shows it. Within an hour all boards together take at most about 1,000,000 points, a third of what Linear gives an API key: a board is read
+again for its age up to 700,000, and past that only when it was changed here or has no copy; one board takes at most
+500,000, and `fresh` looks past its copy up to 150,000. Once that is spent the last copy is given, up to an hour old, with
+its age in `at`, also after a change; without a copy the answer is `down`. Whose board it is, is asked of `TeamAccess` for
+every call, with its teams of the last ten minutes. A read is one request to Linear for up to 50 open tasks and one more for each further
+100 (`LinearClient.teamBoard`), by Linear's rule 3,683 points and 3,540 for each further one. A look at a copy asks Linear nothing more, once the reader's teams and account were read in the last ten minutes.
 
 **The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
 the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through
 `openTask` (`src/web/openTask.ts`): the person's own, wherever it lies, or one of a team `TeamAccess` gives them, read past the
 cache. Every write takes `stillOpenTask` as its `authorize`, which reads both again. A task that is neither, a malformed id and
 `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`); teams that cannot be read answer `down`, for an id that does
-not exist too. A key without its workspace that two workspaces have is refused like an unknown one. `task` and `board` may be made 60 times a minute, `board_teams` 60 times in ten minutes; `task_state` and `task_comment` 60 times
-a minute and, each counted apart, 600 times an hour, which only guards against a loop.
+not exist too. A key without its workspace that two workspaces have is refused like an unknown one. Each call may be made 60 times a minute and, counted apart, `board`, `task_state` and `task_comment` 600 times an hour, `board_teams` 120 times, and `task` and `task_choices` together 240 times, which only guards against a loop, since Linear's allowance of an hour is shared by everybody.
 
 | Call | Body | Answer |
 | --- | --- | --- |
@@ -2314,7 +2319,7 @@ a member never); a link to any other task of a team is not opened in the app.
 - **Log.** A new assignee or deadline leaves the log comment a card leaves (`logChange`), with the person's name; the other
   changes leave none. A comment that fails leaves the change standing. In every log comment, those of cards included, a
   person Linear knows by their address only is named from `config/people.json`, else by `addressName`, never by the address.
-- **Undo.** `undo` comes with every change that wrote something, `task_state` included; a comment and a new task have none, since
+- **Undo.** `undo` comes with every change that changed something, `task_state` included, and holds what the task had at the last read before the write, so that what somebody else changed meanwhile comes back too; a comment and a new task have none, since
   that would be a deletion. `task_undo` gives the task its old value back up to 60 seconds later, once, for the same signed-in
   person, only while the task is open to them, still has what that change gave it and is still in its team; an assignee only in a
   team of theirs. A text or title somebody wrote since is left alone. A newer change of the same kind that went

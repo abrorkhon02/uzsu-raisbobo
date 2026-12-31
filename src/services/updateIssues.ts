@@ -384,16 +384,18 @@ export async function dropCancelled(deps: CancelDeps, row: PendingAction, identi
   return end;
 }
 
-/** The audit row of step `step` (counted from 1; none for a single card), with the issue it changed or made (null when a create step made none); a row the store refuses is logged. */
+/** The audit row of step `step` (counted from 1; none for a single card), with the issue it changed or made (null when a create step made none); false when the store refused it. */
 export async function logStep(
   deps: Pick<UpdateIssuesDeps, 'store' | 'clock' | 'logger'>,
   row: PendingAction,
   entry: Pick<ActionLogEntry, 'linearIdentifier' | 'outcome' | 'step'> & WriteIds,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await deps.store.logAction({ at: deps.clock(), telegramUserId: row.telegramUserId, kind: row.kind, actionId: row.id, ...entry });
+    return true;
   } catch (error) {
     logError(deps.logger, error, 'action_log_failed');
+    return false;
   }
 }
 
@@ -436,7 +438,8 @@ type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped'
  * steps get an Open button. Each step's audit row is written right after it
  * is applied or fails. The asker's role must equal the one the run started
  * with. When it does not before any step is sent the
- * card ends silently as cancelled. When it does not later, or a write fails with an unknown outcome (any other
+ * card ends silently as cancelled. When it does not later, the audit row of a step cannot be stored (by those
+ * rows a recovery knows what was sent), or a write fails with an unknown outcome (any other
  * error: it may have reached Linear; one that was sent and unanswered is
  * recorded as unconfirmed and never sent again by this card), the remaining steps are not
  * run, each gets an interrupted audit row, and the card ends as interrupted
@@ -598,13 +601,14 @@ async function applyStepsInOrder(
       main = { id: issueId, identifier: result.identifier, url: result.url ?? '' };
       await storeMain(main);
     }
-    await logStep(deps, row, {
+    const logged = await logStep(deps, row, {
       step: 0,
       linearIdentifier: result.identifier ?? null,
       outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
       ...ids,
     });
-    if (main === undefined) again = retryable(result);
+    if (!logged) stopped = true;
+    else if (main === undefined) again = retryable(result);
   }
   for (let index = 0; index < payload.steps.length; index += 1) {
     if (isLeftOut(payload, index)) {
@@ -639,12 +643,18 @@ async function applyStepsInOrder(
       // Should it not be stored, a run cut off sends this part again under its id, which makes nothing twice.
       await hold({ ...held, steps }).catch((error: unknown) => logError(logger, error, 'shared_part_store_failed'));
     }
-    await logStep(deps, row, {
+    const logged = await logStep(deps, row, {
       step: index + 1,
       linearIdentifier: step.action === 'create' ? (result.identifier ?? null) : step.identifier,
       outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
       ...ids,
     });
+    if (!logged) {
+      // With every step made there is nothing left to stop, and the card says so.
+      stopped = finished < toRun || result.state !== 'done';
+      again = false;
+      break;
+    }
     // A change Linear did not take ends the run of a list; a definite failure of one part leaves the others to be made.
     if (result.state === 'unknown' || (!withParts && result.state === 'failed' && result.note === undefined)) {
       stopped = true;

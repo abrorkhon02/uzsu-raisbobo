@@ -227,8 +227,8 @@ export interface TaskCallDeps {
   answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'teamAccess' | 'nudges' | 'lock'>;
   /** Counts one call of this kind by this person; false over the limit. */
   mayCall: (action: TaskAction, userId: number) => boolean;
-  /** Told of a status that was moved here, with the task as it was before: no older undo brings back what stood before, and a new one is given. */
-  stateMoved?: (userId: number, issue: LinearIssue, stateId: string) => string;
+  /** Told of a status that was moved here, with the task as the last read before the write found it: no older undo brings back what stood before, and a new one is given. */
+  stateMoved?: (userId: number, issue: LinearIssue, stateId: string) => string | undefined;
   /** The boards held in memory, which a change here ends. */
   boards?: Pick<Boards, 'changed'>;
 }
@@ -397,8 +397,13 @@ export function taskCalls({ answer, mayCall, stateMoved, boards }: TaskCallDeps)
           if (issue.state.id === stateId) return { kind: 'ok', body: { state: 'ok' } };
           try {
             // The state is one of this team, so a task that moved to another is left alone.
-            await linear.updateIssue(issue.id, { stateId }, stillOpenTask(answer, userId, found, (fresh) => fresh.issue.team.id === issue.team.id));
-            const undo = stateMoved?.(userId, issue, stateId);
+            let before = issue;
+            const sameTeam = (fresh: OpenTask): boolean => {
+              before = fresh.issue;
+              return before.team.id === issue.team.id;
+            };
+            await linear.updateIssue(issue.id, { stateId }, stillOpenTask(answer, userId, found, sameTeam));
+            const undo = stateMoved?.(userId, before, stateId);
             await answer.taskChanged?.(issue.parentId ?? issue.id);
             logger.info({ event: 'task_state_set' }, 'task state set');
             return { kind: 'ok', body: { state: 'ok', ...(undo === undefined ? {} : { undo }) } };

@@ -54,6 +54,7 @@ import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { KnowledgeSource } from './notion/sync';
 import { NotionView } from './notion/view';
+import { GroupTeams } from './linear/groupTeams';
 import { OfficerScopes } from './linear/officerScope';
 import { TeamAccess } from './linear/teamAccess';
 import type { LinearClient } from './linear/types';
@@ -361,8 +362,8 @@ export function createApp(options: AppOptions): App {
   });
   const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep, appButton });
   const officers = new OfficerScopes({ store: options.store, linear: options.linear, clock });
-  const groupLinearTeams = (chatId: number): readonly string[] | null => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null;
-  const teamAccess = new TeamAccess({ owner: register.owner, officers, store: options.store, people: options.people, linear: options.linear, users: linearUsers });
+  const groupTeams = new GroupTeams({ listed: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null, linear: options.linear, clock, logger });
+  const teamAccess = new TeamAccess({ owner: register.owner, officers, store: options.store, people: options.people, linear: options.linear, users: linearUsers, groupTeams });
   const calendarOptions = options.calendar;
   const google = calendarOptions
     ? new GoogleClient({
@@ -499,7 +500,7 @@ export function createApp(options: AppOptions): App {
       const country = register.groups.find((group) => group.chatId === chatId)?.country;
       return country === undefined || person.telegramId === null || person.telegramIdByUsername ? named : places.teamIn(person.telegramId, country, named);
     },
-    groupLinearTeams,
+    groupTeams,
     groupCountry: (chatId) => register.groups.find((group) => group.chatId === chatId)?.country ?? null,
     teamChats: register.groups.filter((group) => group.kind === 'exec').map((group) => group.chatId),
     ...(meetings ? { meetings } : {}),
@@ -580,8 +581,7 @@ export function createApp(options: AppOptions): App {
     get memberLinearTools() {
       return offered().memberLinearTools;
     },
-    // Linear is asked only for a linked person whose teams were not read in the last ten minutes.
-    memberHasBoards: async (telegramId, chatId) => (chatId > 0 || (groupLinearTeams(chatId) ?? []).length > 0) && ((await officers.forTelegram(telegramId))?.teamIds.size ?? 0) > 0,
+    memberHasBoards: (telegramId, chatId) => teamAccess.hasBoards(telegramId, chatId),
     get officerSystem() {
       return offered().officerSystem;
     },

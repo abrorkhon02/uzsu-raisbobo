@@ -46,7 +46,8 @@ export interface WriteGateDeps {
  *
  * - the change's current team is one of the asker's, or the task is assigned to them (`TeamAccess`), and an officer or
  *   a member is still linked and gives a task only to a member of its team; who has a task is changed by
- *   somebody in its team alone (`TeamAccess.mayChange`); otherwise it throws
+ *   somebody in its team alone, and a member's change asked for in a group touches only teams that the group may be
+ *   shown, by the team the task lies in then (`TeamAccess.mayChange`); otherwise it throws
  *   LinearRejection with the reason, also when a check cannot be made;
  * - an invite, a grant or another change of somebody's access is written only for an exec, from a private chat;
  * - the asker still holds the role the run started with. This is read last and wins over such a refusal: false,
@@ -146,8 +147,10 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
       if (!linked) return await noAccount(deps, row);
     }
     for (const target of targets) {
-      if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target)) continue;
-      return (await teamAccess.hasAccount(row.telegramUserId)) ? 'team' : await noAccount(deps, row);
+      // What a member's tools show and propose in a group is held to its teams, so their press is too.
+      if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target, { asShown: role === 'member' })) continue;
+      if (!(await teamAccess.hasAccount(row.telegramUserId))) return await noAccount(deps, row);
+      return role === 'member' && row.chatId < 0 ? 'group' : 'team';
     }
     return role === 'exec' ? null : await assigneeRefusal(deps, change);
   } catch (error) {

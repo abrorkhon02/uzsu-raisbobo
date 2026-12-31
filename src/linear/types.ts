@@ -86,13 +86,14 @@ export interface BoardCard {
   assignee: LinearUser | null;
   dueDate: IsoDate | null;
   priority: number;
-  /** The first ten. */
+  /** The first five. */
   labels: { id: string; name: string; color?: string }[];
   /** How many; absent when there are more than one request tells. */
   comments?: number;
   /** The issues directly below it, canceled ones left out; absent when there are more than one request tells. */
   parts?: { done: number; total: number };
   updatedAt: string;
+  completedAt: string | null;
 }
 
 export interface BoardQuery {
@@ -111,9 +112,12 @@ export interface TeamBoard {
   open: BoardCard[];
   /** There are more open tasks than `openLimit`. */
   cut: boolean;
+  /** Those finished last, the newest first. */
   done: BoardCard[];
   /** The team has completed tasks that are not in `done`, older ones included. */
   moreDone: boolean;
+  /** What the read cost of the points Linear gives an API key each hour. */
+  points: number;
 }
 
 /** Filters of an issue list. Every field left out means "any". */
@@ -357,7 +361,7 @@ export interface LinearClient {
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null>;
   /** The newest `limit` comments of an issue, returned oldest first. */
   listComments(issueId: string, limit: number): Promise<LinearComment[]>;
-  /** The whole board of one team, in one request and one more for every 100 open tasks; a board that cannot be read whole rejects, and an unknown team is NOT_FOUND. */
+  /** The whole board of one team, in one request for the first 50 open tasks and one more for every 100 after them; a board that cannot be read whole rejects, and an unknown team is NOT_FOUND. */
   teamBoard(teamId: string, query: BoardQuery): Promise<TeamBoard>;
   /** Issues matching the query, without descriptions, in Linear's order (most recently updated first). */
   listIssues(query: IssueQuery): Promise<LinearIssue[]>;

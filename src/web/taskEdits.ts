@@ -68,7 +68,8 @@ interface Planned {
   log?: ChangePayload;
   /** The lower-case address of whoever a change of the person gives the task to. */
   gives?: string | null;
-  back: Back;
+  /** From the task as the last read before the write found it, so that what somebody else changed since the first one is kept; null when the write changed nothing any more. */
+  back: (before: LinearIssue) => Back | null;
   counts?: { added: number; removed: number };
 }
 type Plan = Planned | 'same' | { outcome: ChatOutcome };
@@ -168,13 +169,13 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
     return id;
   };
 
-  /** Holds a change that went through, in the place of the person's older one of that kind. */
-  const keepChange = (userId: number, issue: LinearIssue, kind: ChangeKind, back: Back): string => {
+  /** Holds a change that went through, in the place of the person's older one of that kind; nothing for one that changed nothing. */
+  const keepChange = (userId: number, issue: LinearIssue, kind: ChangeKind, back: Back | null): string | undefined => {
     forget(userId, issue.id, kind);
-    return keep({ ...back, kind, userId, issueId: issue.id, teamId: issue.team.id, at: clock().getTime() });
+    return back === null ? undefined : keep({ ...back, kind, userId, issueId: issue.id, teamId: issue.team.id, at: clock().getTime() });
   };
 
-  const stateBack = (issue: LinearIssue, stateId: string): Back => ({ update: { stateId: issue.state.id }, unchanged: ({ state }) => state.id === stateId });
+  const stateBack = (issue: LinearIssue, stateId: string): Back | null => (issue.state.id === stateId ? null : { update: { stateId: issue.state.id }, unchanged: ({ state }) => state.id === stateId });
 
   const deletion = taskDeletion(answer, {
     find: (userId, issueId) => {
@@ -194,7 +195,7 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
     const states = await linear.listTeamStates(issue.team.id);
     const allowed: { id: string }[] = [...choosableStates(states, doneStateName), ...((await inTeamNow(found, logger)) ? boardColumns(states) : [])];
     if (!allowed.some((state) => state.id === stateId)) return { outcome: REFUSED };
-    return issue.state.id === stateId ? 'same' : { update: { stateId }, back: stateBack(issue, stateId) };
+    return issue.state.id === stateId ? 'same' : { update: { stateId }, back: (before) => stateBack(before, stateId) };
   };
 
   /** `null` takes the person off the task. */
@@ -204,19 +205,23 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
     if (target === undefined) return { outcome: REFUSED };
     const given = (fresh: LinearIssue): boolean => (target === null ? fresh.assigneeId === null : isAssignedTo(fresh, target.email));
     if (given(issue)) return 'same';
-    const { id: issueId, identifier, title, assigneeName, assigneeEmail } = issue;
-    // The very account, since an address may stand for another one by then.
-    const former = issue.assigneeAccountId ?? issue.assigneeId;
-    const formerName = former === null ? null : personName(people, { name: assigneeName ?? '', email: assigneeEmail ?? '' });
+    const { id: issueId, identifier, title } = issue;
     return {
       update: { assigneeId: target?.id ?? null },
       log: { kind: 'assign', askerName: name, issueId, identifier, title, assigneeId: target?.id ?? null, assigneeName: target?.name ?? null },
       gives: target?.email ?? null,
-      back: {
-        update: { assigneeId: former },
-        unchanged: given,
-        gives: assigneeEmail?.toLowerCase() ?? null,
-        log: (askerName) => ({ kind: 'assign', askerName, issueId, identifier, title, assigneeId: former, assigneeName: formerName }),
+      back: (before) => {
+        if (given(before)) return null;
+        const { assigneeName, assigneeEmail } = before;
+        // The very account, since an address may stand for another one by then.
+        const former = before.assigneeAccountId ?? before.assigneeId;
+        const formerName = former === null ? null : personName(people, { name: assigneeName ?? '', email: assigneeEmail ?? '' });
+        return {
+          update: { assigneeId: former },
+          unchanged: given,
+          gives: assigneeEmail?.toLowerCase() ?? null,
+          log: (askerName) => ({ kind: 'assign', askerName, issueId, identifier, title, assigneeId: former, assigneeName: formerName }),
+        };
       },
     };
   };
@@ -246,9 +251,13 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
         const now = delta(labelIds);
         return fits(labelIds, now.adding, now.removing);
       },
-      back: {
-        update: updateOf(removing, adding),
-        unchanged: ({ labelIds = [] }) => adding.every((id) => labelIds.includes(id)) && !removing.some((id) => labelIds.includes(id)) && fits(labelIds, removing, adding),
+      back: ({ labelIds: before = [] }) => {
+        const { adding, removing } = delta(before);
+        if (adding.length === 0 && removing.length === 0) return null;
+        return {
+          update: updateOf(removing, adding),
+          unchanged: ({ labelIds = [] }) => adding.every((id) => labelIds.includes(id)) && !removing.some((id) => labelIds.includes(id)) && fits(labelIds, removing, adding),
+        };
       },
       counts: { added: adding.length, removed: removing.length },
     };
@@ -271,10 +280,11 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
     return {
       update: { ...(newTitle ? { title: named } : {}), ...(newText ? { description: written } : {}) },
       holds: (fresh) => textVersion(fresh) === version,
-      back: {
+      // `holds`: the title and text of the last read are the ones of this one.
+      back: () => ({
         update: { ...(newTitle ? { title: issue.title } : {}), ...(newText ? { description: before } : {}) },
         unchanged: (fresh) => (!newTitle || sameText(fresh.title, named)) && (!newText || sameText(fresh.description, written)),
-      },
+      }),
     };
   };
 
@@ -292,16 +302,17 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
       case 'priority': {
         const { priority } = body;
         if (!isPriority(priority)) return { outcome: BAD };
-        const former = issue.priority ?? 0;
-        return former === priority ? 'same' : { update: { priority }, back: { update: { priority: former }, unchanged: (fresh) => (fresh.priority ?? 0) === priority } };
+        const has = (fresh: LinearIssue): boolean => (fresh.priority ?? 0) === priority;
+        return has(issue) ? 'same' : { update: { priority }, back: (before) => (has(before) ? null : { update: { priority: before.priority ?? 0 }, unchanged: has }) };
       }
       case 'due': {
         const { due } = body;
         if (!isDue(due)) return { outcome: BAD };
-        if (issue.dueDate === due) return 'same';
-        const { id: issueId, identifier, title, dueDate: former } = issue;
+        const has = (fresh: LinearIssue): boolean => fresh.dueDate === due;
+        if (has(issue)) return 'same';
+        const { id: issueId, identifier, title } = issue;
         const log = (name: string, dueDate: string | null): ChangePayload => ({ kind: 'set_due_date', askerName: name, issueId, identifier, title, dueDate });
-        return { update: { dueDate: due }, log: log(askerName, due), back: { update: { dueDate: former }, unchanged: (fresh) => fresh.dueDate === due, log: (name) => log(name, former) } };
+        return { update: { dueDate: due }, log: log(askerName, due), back: ({ dueDate: former }) => (former === due ? null : { update: { dueDate: former }, unchanged: has, log: (name) => log(name, former) }) };
       }
     }
   };
@@ -484,7 +495,9 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
           if (planned === 'same') return ok();
           if ('outcome' in planned) return planned.outcome;
           const { issue } = found;
+          let before = issue;
           const holds = async (fresh: OpenTask): Promise<boolean> => {
+            before = fresh.issue;
             const held = fresh.issue.team.id === issue.team.id && (planned.holds?.(fresh.issue) ?? true);
             stale = kind === 'text' && !held;
             return held && (await mayAssign(kind, fresh));
@@ -494,9 +507,9 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
             if (planned.gives != null && planned.gives === found.email) await tookThemself(userId, issue.id);
             logger.info({ event: 'task_changed', change: kind, ...planned.counts }, 'task changed');
             await answer.taskChanged?.(issue.parentId ?? issue.id);
-            const undo = keepChange(userId, issue, kind, planned.back);
-            if (planned.log !== undefined) await logChange(linear, planned.log, issue, stillAdmitted(userId), people);
-            return ok({ undo });
+            const undo = keepChange(userId, before, kind, planned.back(before));
+            if (planned.log !== undefined && undo !== undefined) await logChange(linear, planned.log, before, stillAdmitted(userId), people);
+            return ok(undo === undefined ? {} : { undo });
           } finally {
             boards?.changed(issue.team.id);
           }

@@ -179,6 +179,10 @@ export class FakeLinear implements LinearClient {
   /** While set, the answer to the next create or comment is lost; one that is new lands. */
   loseNextAnswer = false;
   private nextNumber = 100;
+  /** When an issue was finished; one that is not here, when it was changed last. */
+  readonly completedAt: Record<string, string> = {};
+  /** What the read of a board costs. */
+  boardPoints = 2_000;
   /** Child issue id to its parent's. */
   readonly parents: Record<string, string> = {};
 
@@ -337,6 +341,7 @@ export class FakeLinear implements LinearClient {
     this.check();
     const team = this.teams.find(({ id }) => id === teamId);
     if (team === undefined) return Promise.reject(new LinearError('Entity not found: Team', 'NOT_FOUND'));
+    const finishedAt = (issue: LinearIssue): string => this.completedAt[issue.id] ?? issue.updatedAt;
     const cardOf = (issue: LinearIssue): BoardCard => {
       const parts = this.issues.filter((part) => this.parents[part.id] === issue.id && !part.trashed && part.state.type !== 'canceled');
       return {
@@ -351,13 +356,14 @@ export class FakeLinear implements LinearClient {
         comments: (this.comments[issue.id] ?? []).length,
         parts: { done: parts.filter(({ state }) => state.type === 'completed').length, total: parts.length },
         updatedAt: issue.updatedAt,
+        completedAt: issue.state.type === 'completed' ? finishedAt(issue) : null,
       };
     };
     const held = this.issues.filter((issue) => issue.team.id === teamId && issue.trashed !== true && !issue.archivedAt);
     const open = held.filter(({ state }) => !['completed', 'canceled', 'duplicate'].includes(state.type));
     const completed = held.filter(({ state }) => state.type === 'completed');
-    const done = completed.filter(({ updatedAt }) => updatedAt >= doneSince).slice(0, doneLimit);
-    return Promise.resolve({ team, states: [...(this.states[teamId] ?? [])], open: open.slice(0, openLimit).map(cardOf), cut: open.length > openLimit, done: done.map(cardOf), moreDone: completed.length > done.length });
+    const done = completed.filter((issue) => finishedAt(issue) >= doneSince).slice(0, doneLimit);
+    return Promise.resolve({ team, states: [...(this.states[teamId] ?? [])], open: open.slice(0, openLimit).map(cardOf), cut: open.length > openLimit, done: done.map(cardOf), moreDone: completed.length > done.length, points: this.boardPoints });
   }
 
   listTeamStates(teamId: string): Promise<LinearState[]> {

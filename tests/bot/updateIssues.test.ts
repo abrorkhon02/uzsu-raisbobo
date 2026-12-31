@@ -621,17 +621,17 @@ describe('linear_batch for an officer', () => {
     ]);
   });
 
-  it('logs step 1 as unconfirmed when it was sent but neither its audit row nor the end of the card could be stored, and step 2 as it ended', async () => {
+  it('logs step 1 as unconfirmed when it was sent but neither its audit row nor the end of the card could be stored, and sends no step after it', async () => {
     const { h: target, linear } = await officerHarness();
     await askOfficer(target, TWO_STEPS);
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
     const id = cardId(card);
-    target.failStore('logAction', 1);
+    target.failStore('logAction', 2);
     target.failStore('finishWithResult', 1);
-    target.failStore('finishPending', 1);
+    target.failStore('interruptPending', 1);
     target.failStore('clearPayload', 1);
     await target.press(OFFICER, card, confirmLabel(card));
-    expect(linear.mutations.filter((m) => m.method === 'updateIssue')).toHaveLength(2);
+    expect(linear.mutations.filter((m) => m.method === 'updateIssue')).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
     expect(await target.store.getPending(id)).toMatchObject({ state: 'running' });
 
     await target.advance(5 * MINUTE);
@@ -639,7 +639,7 @@ describe('linear_batch for an officer', () => {
     const audit = (await target.auditIds()).filter((entry) => entry.actionId === id);
     expect(audit.map(({ step, outcome }) => ({ step, outcome })).sort((a, b) => a.step! - b.step!)).toEqual([
       { step: 1, outcome: 'unconfirmed' },
-      { step: 2, outcome: 'done' },
+      { step: 2, outcome: 'interrupted' },
     ]);
   });
 

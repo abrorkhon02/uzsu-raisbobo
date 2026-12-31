@@ -1,6 +1,7 @@
 import type { Clock } from '../clock';
 import type { PendingKind, RegisterPerson, Store } from '../store/types';
 import type { LinearClient, UserTeams } from './types';
+import { emailId } from './workspaces';
 
 /** How long the teams of one Linear user are trusted without asking Linear again. */
 export const OFFICER_TEAMS_TTL_MS = 10 * 60 * 1000;
@@ -66,8 +67,9 @@ export class OfficerScopes {
 
   /** The same for a person known by the address of their Linear account alone. */
   async forEmail(name: string, email: string, options: { fresh?: boolean } = {}): Promise<OfficerScope | null> {
-    const user = await this.options.linear.findUserByEmail(email);
-    return user === null ? null : this.scopeOf(name, user.id, options);
+    // Over several workspaces an account goes by its address, so the teams kept under it need no lookup first.
+    const known = options.fresh !== true && this.kept(emailId(email)) !== undefined ? emailId(email) : (await this.options.linear.findUserByEmail(email))?.id;
+    return known === undefined ? null : this.scopeOf(name, known, options);
   }
 
   private async scopeOf(name: string, linearId: string, options: { fresh?: boolean }): Promise<OfficerScope | null> {
@@ -75,10 +77,15 @@ export class OfficerScopes {
     return teams === null ? null : { name, userId: teams.user.id, email: teams.user.email, teamIds: new Set(teams.teamIds) };
   }
 
+  private kept(linearId: string): UserTeams | undefined {
+    const cached = this.cache.get(linearId);
+    return cached !== undefined && this.options.clock().getTime() - cached.at < OFFICER_TEAMS_TTL_MS ? cached.teams : undefined;
+  }
+
   private async teamsOf(linearId: string, fresh: boolean): Promise<UserTeams | null> {
     const now = this.options.clock().getTime();
-    const cached = this.cache.get(linearId);
-    if (!fresh && cached && now - cached.at < OFFICER_TEAMS_TTL_MS) return cached.teams;
+    const kept = fresh ? undefined : this.kept(linearId);
+    if (kept !== undefined) return kept;
     const teams = await this.options.linear.userTeams(linearId);
     // Only a found user is cached: a user Linear does not know now is asked again next time.
     if (teams === null) this.cache.delete(linearId);

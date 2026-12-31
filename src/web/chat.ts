@@ -127,8 +127,12 @@ export const PAGE_LIMIT = 30;
 const PAGE_WINDOW_MS = 60_000;
 /** Guards against a loop, far above what a person does on a board: reads of a board or a task, and changes of each kind, within TASK_WRITE_WINDOW_MS. */
 export const BOARD_LIMIT = 60;
-/** The changes of each kind within an hour. */
+/** The changes of each kind within an hour, and as many looks at boards, which are answered from a copy. */
 const BOARD_HOUR_LIMIT = 600;
+/** Tasks opened and choices of a task, counted together, within an hour: each asks Linear five times or more. */
+const TASK_READ_HOUR_LIMIT = 240;
+/** Lists of the own teams within an hour. */
+const BOARD_TEAMS_HOUR_LIMIT = 120;
 /** Deletions, reminders and tasks handed over that one person may make within TASK_WRITE_WINDOW_MS. */
 export const TASK_WRITE_LIMIT = 20;
 const TASK_WRITE_WINDOW_MS = 60_000;
@@ -287,7 +291,7 @@ function perPerson(limit: number, windowMs = LIMIT_WINDOW_MS): (userId: number, 
   };
 }
 
-/** Counts the changes of one kind to tasks, by the minute and by the hour. */
+/** Counts the calls of one kind about tasks, by the minute and by the hour. */
 function taskWrites(minute = TASK_WRITE_LIMIT, hour = TASK_WRITE_HOUR_LIMIT): (userId: number, at: number) => boolean {
   const thisMinute = perPerson(minute, TASK_WRITE_WINDOW_MS);
   const thisHour = perPerson(hour, HOUR_MS);
@@ -321,12 +325,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const maySkill = perPerson(SKILL_LIMIT);
   const maySettings = perPerson(SETTINGS_LIMIT);
   const boardWrites = () => taskWrites(BOARD_LIMIT, BOARD_HOUR_LIMIT);
+  const taskReads = taskWrites(BOARD_LIMIT, TASK_READ_HOUR_LIMIT);
   const mayTask = {
     tasks: perPerson(SETTINGS_LIMIT),
-    task: perPerson(BOARD_LIMIT, TASK_WRITE_WINDOW_MS),
+    task: taskReads,
     task_state: boardWrites(),
     task_comment: boardWrites(),
-    task_choices: perPerson(BOARD_LIMIT, TASK_WRITE_WINDOW_MS),
+    task_choices: taskReads,
     task_change: boardWrites(),
     task_undo: boardWrites(),
     task_delete: taskWrites(),
@@ -334,8 +339,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     task_create: boardWrites(),
     task_remind: taskWrites(),
     task_unremind: taskWrites(),
-    board_teams: perPerson(SETTINGS_LIMIT),
-    board: perPerson(BOARD_LIMIT, TASK_WRITE_WINDOW_MS),
+    board_teams: taskWrites(BOARD_LIMIT, BOARD_TEAMS_HOUR_LIMIT),
+    board: boardWrites(),
   };
   const mayPage = {
     pages: perPerson(PAGE_LIMIT, PAGE_WINDOW_MS),

@@ -769,7 +769,7 @@ describe('a member with a linked account and a team', () => {
     expect(h.tg.message(OFFICER.id, card.messageId).text).toContain('⚠️ Not changed: no Linear account is linked to you now.');
   });
 
-  it('is shown in a group only the teams that the group may be shown, tasks included', async () => {
+  it('is shown and changes in a group only the teams that the group may be shown, tasks, main tasks and cards included', async () => {
     const closed = await rankHarness('member', true);
     const refused = await answerTo(closed.h, 'list_issues', {}, MEMBERS_CHAT);
     expect(toolNames(closed.h, 0)).not.toContain('list_issues');
@@ -789,5 +789,55 @@ describe('a member with a linked account and a team', () => {
     await h.rawStore.addSharedTask({ issueId: 'issue-IT-7', askerId: TG.amina.id, identifier: 'IT-7', title: 'Renew the domain', url: 'https://linear.app/example/issue/IT-7', passed: { title: 'Renew the domain', dueDate: null, labelIds: [] }, createdAt: h.now.value });
     expect(JSON.parse(await answerTo(h, 'get_issue', { identifier: 'IT-7' }))).toMatchObject({ people: [{ name: 'Amina', done: false }] });
     expect(JSON.parse(await answerTo(h, 'get_issue', { identifier: 'IT-7' }, MEMBERS_CHAT))).not.toHaveProperty('people');
+
+    // The main task of a part is named only where its own team is open too.
+    {
+      const { h, linear } = await rankHarness('member', true, [...USERS], ['IT']);
+      // OPS-13 is of Bek, a part of IT-7; IT-7 is a part of OPS-12.
+      for (const [id, identifier] of [['issue-IT-7', 'IT-7'], ['issue-OPS-12', 'OPS-12']] as const) {
+        await h.rawStore.addSharedTask({ issueId: id, askerId: TG.amina.id, identifier, title: 'Secret', url: `https://linear.app/example/issue/${identifier}`, passed: { title: 'Secret', dueDate: null, labelIds: [] }, createdAt: h.now.value });
+      }
+      const parentOf = (id: string, parentId: string): void => void (linear.issues.find((issue) => issue.id === id)!.parentId = parentId);
+      parentOf('issue-OPS-13', 'issue-IT-7');
+      parentOf('issue-IT-7', 'issue-OPS-12');
+      const mainOf = async (identifier: string, chatId?: number): Promise<unknown> => (JSON.parse(await answerTo(h, 'get_issue', { identifier }, chatId)) as { main_task?: string }).main_task;
+
+      expect([await mainOf('OPS-13'), await mainOf('IT-7')]).toEqual(['IT-7', 'OPS-12']);
+      expect(await mainOf('IT-7', MEMBERS_CHAT)).toBeUndefined();
+      expect(await answerTo(h, 'list_issues', {}, MEMBERS_CHAT)).not.toContain('OPS-12');
+      // Bek leaves IT, where the main task of his own part lies.
+      linear.members['team-it'] = [];
+      h.now.value = new Date(h.now.value.getTime() + 11 * 60_000);
+      expect(await mainOf('OPS-13')).toBeUndefined();
+    }
+
+    // A card of the group writes nothing once the task lies in a team that the group may not be shown.
+    {
+      for (const moves of ['before the press', 'before the send'] as const) {
+        const { h, linear } = await rankHarness('member', true, [...USERS], ['IT']);
+        await answerTo(h, 'set_due_date', { identifier: 'IT-7', due_date: '2026-11-30' }, MEMBERS_CHAT);
+        const card = h.tg.cardsIn(MEMBERS_CHAT).at(-1)!;
+        const move = (): void => void (linear.issues.find(({ id }) => id === 'issue-IT-7')!.team = linear.teams[0]!);
+        const update = linear.updateIssue.bind(linear);
+        if (moves === 'before the press') move();
+        else linear.updateIssue = (...args) => (move(), update(...args));
+
+        await h.press(TG.bek, card, '✅ Do it');
+
+        expect(linear.mutations).toEqual([]);
+        expect(h.tg.message(MEMBERS_CHAT, card.messageId).text).toContain('is not one of your Linear teams that this chat may see now');
+      }
+    }
+
+    // In a group whose teams they do not share they get no Linear tool, with nothing asked of Linear once the teams are known.
+    {
+      const { h, linear } = await rankHarness('member', false, [...USERS], ['OPS']);
+      await answerTo(h, 'list_issues', {}, MEMBERS_CHAT);
+      expect(toolNames(h, 0)).not.toContain('list_issues');
+      const asked = linear.reads.length;
+      await answerTo(h, 'list_issues', {}, MEMBERS_CHAT);
+      expect(toolNames(h, 2)).not.toContain('list_issues');
+      expect(linear.reads.slice(asked).filter((name) => name === 'listTeams' || name === 'userTeams')).toEqual([]);
+    }
   });
 });

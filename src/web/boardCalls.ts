@@ -1,7 +1,6 @@
 import { berlinDate } from '../clock';
 import { LinearError, type BoardCard } from '../linear/types';
 import { orderTasks } from '../reminders/issues';
-import { taskOwner } from '../reminders/ownTask';
 import type { ChatOutcome } from './chat';
 import { boardColumns, type Boards } from './boards';
 import { admitted } from './noteCalls';
@@ -39,8 +38,9 @@ export function boardCalls({ answer, mayCall, boards }: Pick<TaskCallDeps, 'answ
         if (!isTaskId(teamId)) return REFUSED;
         try {
           if (!(await teamAccess.inTeam(userId, teamId))) return REFUSED;
-          const owner = await taskOwner(answer, userId);
-          const [{ at, board }, account] = await Promise.all([boards.read(teamId, fresh === true), owner === null ? null : linear.findUserInWorkspace(owner.assigneeEmail, teamId)]);
+          // By what is kept of them, so that a look at a copy asks Linear nothing.
+          const own = await teamAccess.accountOf(userId, userId);
+          const [{ at, board }, account] = await Promise.all([boards.read(teamId, fresh === true), own === null ? null : linear.findUserInWorkspace(own.email, teamId)]);
           const today = berlinDate(clock());
           const columns = boardColumns(board.states);
           const shown = new Set(columns.map(({ id }) => id));
@@ -61,7 +61,7 @@ export function boardCalls({ answer, mayCall, boards }: Pick<TaskCallDeps, 'answ
             updatedAt: card.updatedAt,
           });
           const open = orderTasks(board.open.filter(({ stateId }) => shown.has(stateId)));
-          const done = board.done.filter(({ stateId }) => shown.has(stateId)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          const done = board.done.filter(({ stateId }) => shown.has(stateId)).sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
           if (board.cut) logger.warn({ event: 'board_cut', open: open.length }, 'board cut');
           return {
             ...ok({
