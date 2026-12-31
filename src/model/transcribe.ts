@@ -110,6 +110,10 @@ export interface Transcript {
   seconds?: number;
   withKeyterms?: boolean;
   keytermCount?: number;
+  /** For the log: who read it, in which language and how long the work took. */
+  engine?: string;
+  language?: string;
+  workMs?: number;
 }
 
 /**
@@ -120,6 +124,10 @@ export interface Transcript {
 export type Transcriber = ((audio: Audio) => Promise<Transcript>) & {
   /** The number of keyterms the next request carries; used for the reservation before a call only, never for booking after it. */
   readonly keytermCount?: number;
+  /** Costs nothing: no reservation is taken, nothing is booked and a spent budget does not stop it. */
+  readonly free?: true;
+  /** True when it is known before a call that nothing can be heard. */
+  readonly down?: () => boolean;
 };
 
 /** The `fetch` the transcriber calls; tests inject a fake so none reaches the network. */
@@ -135,6 +143,40 @@ export class SttIndeterminate extends Error {
   constructor(message: string, readonly keytermsSent = false) {
     super(message);
   }
+}
+
+/** The engine cannot hear at all just now: sending the recording again would not help. */
+export class SttUnavailable extends Error {}
+
+/** Whether a failure means voice is not available: the engine is gone, or the API refuses the key or its credits. */
+export function isSttOutage(error: unknown): boolean {
+  return error instanceof SttUnavailable || (error instanceof SttError && (error.status === 401 || error.status === 402 || error.status === 429));
+}
+
+/**
+ * Calls `tell` at every failure that means voice is not available. The one who is told keeps count of how often to say
+ * so.
+ */
+export function reportingOutages(inner: Transcriber, tell: () => void): Transcriber {
+  const transcribe = async (audio: Audio): Promise<Transcript> => {
+    try {
+      return await inner(audio);
+    } catch (error) {
+      if (isSttOutage(error)) tell();
+      throw error;
+    }
+  };
+  return Object.defineProperties(transcribe, {
+    keytermCount: { get: () => inner.keytermCount },
+    free: { get: () => inner.free },
+    down: {
+      get: () => () => {
+        const down = inner.down?.() === true;
+        if (down) tell();
+        return down;
+      },
+    },
+  });
 }
 
 /** A definite 4xx rejection by the speech-to-text API: nothing was billed. */

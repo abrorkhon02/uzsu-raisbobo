@@ -1660,3 +1660,10 @@ Decided by: owner on 2026-12-30 ("ok I like the stickerpack", "Own Mosh pack", "
 - `scripts/sticker-pack.ts` refuses a sticker with fewer pictures a second.
 - Rais sends only from his own pack, by the rules in SPEC "Stickers".
 Status: both packs are public; the three stickers of Mosh were replaced on 2026-12-30 by ones with 30 pictures a second and a repaired chin. Status of the decision: active.
+
+### D-224 2026-12-30 Voice messages can be read by TinyASR on our own server
+
+Decision: `SPEECH_ENGINE=tinyasr` reads voice and video messages with TinyASR (Apache-2.0, pinned commit, WebAssembly in a child process) in Uzbek, Russian, German and English, the language found by `tinylid`. The default stays `elevenlabs`, the way back. The PyPI package `tinyasr` is not used (unknown publisher, GPL).
+Why: the recording then leaves our server for nobody and costs nothing.
+Overrules: D-022 where the engine is set to `tinyasr`.
+Status: built; switched on by the server's `.env`.

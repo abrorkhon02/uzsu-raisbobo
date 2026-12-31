@@ -7,12 +7,12 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { taskPage } from './task.js?v=bca03c6a0833';
+import { taskPage } from './task.js?v=fe18738e21e7';
 import { taskActions } from './taskActions.js?v=7fefefbbdb90';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bd0106d1c02b';
-import { taskForms } from './taskForms.js?v=7eef9cda427f';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=27dba46288fb';
+import { taskForms } from './taskForms.js?v=8d3355c97f16';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=bab9aefc51b3';
+import { taskSurface } from './taskSurface.js?v=469b3e5de7d4';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

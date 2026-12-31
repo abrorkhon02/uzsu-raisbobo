@@ -503,14 +503,14 @@ describe('the lab as it starts', () => {
         const before = lab.telegram.messages.length;
         lab.telegram.say(id, id, '', { file: { kind: 'voice', name: 'voice.ogg', type: 'audio/ogg', bytes: new Uint8Array(4000) } });
         let reply;
-        while (!(reply = lab.telegram.messages.slice(before).find((m) => m.from.bot && /leadership call|could not listen/.test(m.text)))) await new Promise((next) => setImmediate(next));
+        while (!(reply = lab.telegram.messages.slice(before).find((m) => m.from.bot && /leadership call|could not listen|not available right now/.test(m.text)))) await new Promise((next) => setImmediate(next));
         replies.push(reply.text);
       }
       await lab.stop();
       return replies;`);
     expect(said).toEqual([
       expect.stringContaining('The next leadership call is tomorrow at 19:00.'),
-      '⚠️ I could not listen to that voice message. Send it again, or type it.',
+      '🎙 Voice is not available right now. Type it for me, please.',
     ]);
   });
 

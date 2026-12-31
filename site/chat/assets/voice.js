@@ -590,10 +590,11 @@ const REFUSAL_LINES = new Map([
   ['capped', 'Up to 10 voice messages a day'],
   ['budget', 'Can’t listen right now'],
   ['empty', 'No speech in it'],
+  ['unavailable', 'Voice is off right now. Type it'],
   ['failed', 'Couldn’t listen to it'],
 ]);
 /** The refusals another try of the same recording cannot get past. */
-export const FINAL_REFUSALS = new Set(['off', 'too_big', 'too_long', 'capped', 'budget', 'empty']);
+export const FINAL_REFUSALS = new Set(['off', 'too_big', 'too_long', 'capped', 'budget', 'empty', 'unavailable']);
 
 export const voiceRefusalLine = (reason) => REFUSAL_LINES.get(reason) ?? REFUSAL_LINES.get('failed');
 

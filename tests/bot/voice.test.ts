@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
-import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, reportingOutages, SttError, SttIndeterminate, SttUnavailable, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
 import { turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -668,6 +668,44 @@ describe('voice messages', () => {
     expect(sttCostMicroUsd(3600)).toBe(200_000);
     // The model call that answered it is recorded too, beside the transcription.
     expect((await usage(h)).filter((entry) => entry.model !== STT_MODEL)).toHaveLength(2);
+  });
+
+  it('says voice is not available, asking for typing only, when the engine or its credits are gone', async () => {
+    let failure: Error = new SttUnavailable('gone');
+    let told = 0;
+    const h = await harness(reportingOutages(() => Promise.reject(failure), () => void (told += 1)));
+    h.tg.addFile('x', OGG);
+    for (failure of [new SttUnavailable('gone'), new SttError(401), new SttError(402), new SttError(429)]) {
+      await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'x', duration: 4 }));
+      expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 Voice is not available right now. Type it for me, please.');
+    }
+    expect(told).toBe(4);
+    failure = new SttError(400);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'x', duration: 4 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not listen to that voice message. Send it again, or type it.');
+    expect(told).toBe(4);
+  });
+
+  it('downloads nothing and counts nothing when the engine is known to be down', async () => {
+    const down = Object.assign(() => Promise.reject(new SttUnavailable('no files')), { down: () => true });
+    const h = await harness(down);
+    h.tg.addFile('x', OGG);
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'x', duration: 4 }));
+    expect(h.tg.lastTextTo(TG.member.id)).toBe('🎙 Voice is not available right now. Type it for me, please.');
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.logs.join('')).not.toContain('voice_transcribe_failed');
+  });
+
+  it('charges nothing for an engine that is free, and a spent budget does not stop it', async () => {
+    const free = Object.assign(() => Promise.resolve({ text: SAID, seconds: 90, engine: 'tinyasr', language: 'uz', workMs: 12 }), { free: true as const });
+    const h = await createHarness({ register, transcribe: free, memberMonthlyBudgetUsd: 0.00001 });
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+    h.tg.addFile('x', OGG);
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'x', duration: 90 }));
+    expect(await sttUsage(h)).toEqual([]);
+    const logs = h.logs.join('');
+    expect(logs).toContain('"engine":"tinyasr","language":"uz","workMs":12');
+    expect(logs).not.toContain(SAID);
   });
 
   it('refuses a recording when the pool cannot hold its cost, before it is transcribed', async () => {

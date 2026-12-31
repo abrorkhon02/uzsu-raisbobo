@@ -4,7 +4,7 @@
 import { icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
 import { CALM_MS, spendTap, wayOut } from './motion.js?v=ffc0f527e727';
 import { sheetPull } from './sheet.js?v=7ae64fc6e1f9';
-import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=8c3e358715f5';
+import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=914b3cd74c32';
 
 /** What a sentence of a skill or a routine holds at most, in characters. */
 export const TEXT_MAX = 1000;

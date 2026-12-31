@@ -3,7 +3,7 @@
 // small files drawn here, so that nothing else of the chosen file is sent.
 
 import { keepsVertical } from './common.js?v=4c34d4c7f64a';
-import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
+import { glyph, make, sheetFrame } from './formSheet.js?v=cef9bc44d685';
 import { spendTap } from './motion.js?v=ffc0f527e727';
 
 /** Written by site/stamp.mjs from the avatar files, so that a repainted one is read anew. */

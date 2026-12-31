@@ -212,6 +212,9 @@ export const lines = {
   voiceCapped: [
     "🎙 That's your 10 voice messages for today. Type it, or send more tomorrow.",
   ],
+  voiceUnavailable: [
+    '🎙 Voice is not available right now. Type it for me, please.',
+  ],
   voiceFailed: [
     '⚠️ I could not listen to that voice message. Send it again, or type it.',
   ],

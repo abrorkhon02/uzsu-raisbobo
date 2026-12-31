@@ -4,7 +4,7 @@ import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
 import { berlinDate, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
-import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
+import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, isSttOutage, sttCostMicroUsd, voiceReservationSeconds, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
@@ -119,9 +119,9 @@ export interface VoiceDeps extends HearDeps {
 
 /**
  * Why a recording was not heard: no transcriber, over the size or the length, the member's daily voice cap, the budget
- * held by calls in flight or spent, no speech in it, or a failure.
+ * held by calls in flight or spent, no speech in it, the engine or its credits gone, or a failure.
  */
-export type VoiceRefusal = 'off' | 'size' | 'duration' | 'cap' | 'held' | 'spent' | 'empty' | 'failed';
+export type VoiceRefusal = 'off' | 'size' | 'duration' | 'cap' | 'held' | 'spent' | 'empty' | 'unavailable' | 'failed';
 
 /** The transcript of a recording, or the fixed line to send instead; no model call follows a line. */
 export type Heard = { transcript: string } | { line: string } | { overCap: true };
@@ -145,6 +145,7 @@ function refuse(logger: Logger, reason: 'duration' | 'size' | 'cap', extra: Reco
 export async function precheckVoice(recording: { bytes: number | undefined; maxBytes: number; seconds: number }, gate: VoiceGate | undefined, deps: HearDeps): Promise<VoiceRefusal | null> {
   const { bytes, maxBytes, seconds } = recording;
   if (deps.transcribe === undefined) return 'off';
+  if (deps.transcribe.down?.() === true) return 'unavailable';
   if (bytes !== undefined && bytes > maxBytes) return refuse(deps.logger, 'size', { bytes });
   if (seconds > MAX_VOICE_SECONDS) return refuse(deps.logger, 'duration', { seconds });
   if (gate !== undefined && (await peekCapped(gate, deps.logger))) return refuse(deps.logger, 'cap', { seconds });
@@ -182,43 +183,52 @@ export async function hearAudio(audio: Audio, seconds: number, who: VoiceAsker, 
     if (!taken) return { refused: refuse(logger, 'cap', { seconds }) };
   }
 
-  const withKeyterms = (transcribe.keytermCount ?? 0) > 0;
-  const maxCost = sttCostMicroUsd(seconds, withKeyterms);
-  if (!(await spend.flush(who.pool))) return { refused: 'failed' };
-  const reservation = await spend.reserve(who.pool, maxCost);
-  if (reservation === 'held' || reservation === 'spent') return { refused: reservation };
-  const book = (costMicroUsd: number): Promise<boolean> =>
-    spend.record({
-      at: reservation.at,
-      pool: who.pool,
-      telegramUserId: who.userId,
-      model: STT_MODEL,
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheWriteTokens: 0,
-      cacheReadTokens: 0,
-      costMicroUsd,
-    });
+  const paid = transcribe.free === true ? null : await reserveVoice(seconds, (transcribe.keytermCount ?? 0) > 0, who, spend);
+  if (paid !== null && 'refused' in paid) return paid;
   const size = audio.bytes.byteLength;
   let heard: Transcript;
   try {
     heard = await transcribe(audio);
   } catch (error) {
     // The call may have been billed without an answer: book the whole reservation rather than nothing.
-    if (error instanceof SttIndeterminate) await book(sttCostMicroUsd(seconds, error.keytermsSent));
-    reservation.release();
+    if (error instanceof SttIndeterminate) await paid?.book(sttCostMicroUsd(seconds, error.keytermsSent));
+    paid?.release();
     logError(logger, error, 'voice_transcribe_failed');
-    return { refused: 'failed' };
+    return { refused: isSttOutage(error) ? 'unavailable' : 'failed' };
   }
   // The audio is billed once it was read, whatever the text turned out to be: by the length the API reports, else by the bound.
   // The price is the one of the request that was read, as that call reports it.
-  await book(sttCostMicroUsd(heard.seconds ?? seconds, heard.withKeyterms === true));
-  reservation.release();
-  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: size, keyterms: heard.keytermCount ?? 0 }, 'voice read');
+  await paid?.book(sttCostMicroUsd(heard.seconds ?? seconds, heard.withKeyterms === true));
+  paid?.release();
+  const { engine, language, workMs } = heard;
+  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: size, keyterms: heard.keytermCount ?? 0, engine: engine ?? 'elevenlabs', language, workMs }, 'voice read');
   if (options.strictLength === true && heard.seconds !== undefined && heard.seconds > MAX_VOICE_SECONDS) return { refused: refuse(logger, 'duration', { seconds: heard.seconds }) };
   const transcript = heard.text.trim();
   if (transcript === '') return { refused: 'empty' };
   return { transcript: truncate(transcript, MAX_MESSAGE_CHARS) };
+}
+
+/** Holds the price of a paid transcription in the asker's pool; `book` stores what it cost. */
+async function reserveVoice(seconds: number, withKeyterms: boolean, who: VoiceAsker, spend: SpendLedger): Promise<{ refused: 'failed' | 'held' | 'spent' } | { book: (costMicroUsd: number) => Promise<boolean>; release: () => void }> {
+  const maxCost = sttCostMicroUsd(seconds, withKeyterms);
+  if (!(await spend.flush(who.pool))) return { refused: 'failed' };
+  const reservation = await spend.reserve(who.pool, maxCost);
+  if (reservation === 'held' || reservation === 'spent') return { refused: reservation };
+  return {
+    book: (costMicroUsd) =>
+      spend.record({
+        at: reservation.at,
+        pool: who.pool,
+        telegramUserId: who.userId,
+        model: STT_MODEL,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReadTokens: 0,
+        costMicroUsd,
+      }),
+    release: () => reservation.release(),
+  };
 }
 
 /** The fixed line the private chat and the groups send for a recording that was not heard. */
@@ -238,6 +248,8 @@ function refusalLine(refusal: VoiceRefusal, kind: VoiceCandidate['kind'], pool: 
       return line(pool === 'member' ? 'memberBudgetReached' : 'budgetReached', pick);
     case 'empty':
       return line('voiceEmpty', pick);
+    case 'unavailable':
+      return line('voiceUnavailable', pick);
     case 'failed':
       return line('voiceFailed', pick);
   }

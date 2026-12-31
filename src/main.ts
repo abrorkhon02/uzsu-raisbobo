@@ -12,7 +12,10 @@ import { loadCalendarConfig } from './calendar/config';
 import type { Meetings } from './calendar/meetings';
 import { ConfigError, parseEnv } from './config';
 import { startWebServer, type WebServer } from './web/server';
-import { buildKeyterms, elevenLabsTranscriber } from './model/transcribe';
+import { buildKeyterms, elevenLabsTranscriber, reportingOutages, type Transcriber } from './model/transcribe';
+import { voiceOutageAlert } from './speech/alert';
+import { speechDir } from './speech/files';
+import { tinyAsrTranscriber } from './speech/tinyasr';
 import { HttpCodeSource } from './github/code';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
@@ -136,6 +139,11 @@ async function main(): Promise<void> {
   const feedbackConfig = loadFeedback();
   // A missing stickers file sends none; a malformed one stops the start.
   const stickers = loadStickers();
+  // Set once the bot exists; nothing is heard before.
+  let voiceOutage = (): Promise<void> => Promise.resolve();
+  const tinyAsr = env.SPEECH_ENGINE === 'tinyasr' ? tinyAsrTranscriber({ dir: speechDir(process.env), logger }) : null;
+  const heardBy: Transcriber | undefined =
+    tinyAsr ?? (env.ELEVENLABS_API_KEY === undefined ? undefined : elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }));
   const app = createApp({
     stickers,
     departments,
@@ -164,7 +172,7 @@ async function main(): Promise<void> {
     webSearchDailyPerUser: env.WEB_SEARCH_DAILY_PER_USER,
     brief,
     register: files,
-    ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }) }),
+    ...(heardBy === undefined ? {} : { transcribe: reportingOutages(heardBy, () => void voiceOutage()) }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(reminders === null ? {} : { reminders }),
     ...(calendarConfig.on ? { calendar: { settings: calendarConfig.settings } } : {}),
@@ -319,6 +327,9 @@ async function main(): Promise<void> {
   if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
     logger.warn({ event: 'alert_recipient_invalid' }, 'ALERT_TELEGRAM_ID is not a positive Telegram user id: patch notes are not sent');
   }
+  if (ownerChat !== null) {
+    voiceOutage = voiceOutageAlert({ store, clock: systemClock, logger, send: (html) => sendHtmlText(app.bot.api, logger, ownerChat, undefined, html) });
+  }
   const announced = announcePatchNotes({
     store,
     logger,
@@ -443,6 +454,7 @@ async function main(): Promise<void> {
     stopping = true;
     logger.info({ signal }, 'shutting down');
     stopHeartbeat();
+    tinyAsr?.stop();
     stopSweep();
     stopMemoryPurge();
     stopPeopleLinear();

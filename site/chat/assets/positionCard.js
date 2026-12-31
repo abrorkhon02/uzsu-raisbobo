@@ -6,7 +6,7 @@
 import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=f2955527f1bd';
+import { glyph, make } from './formSheet.js?v=cef9bc44d685';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 import { mount } from './markdown.js?v=2406815bce6b';
 

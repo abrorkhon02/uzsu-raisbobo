@@ -1,0 +1,129 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import pino from 'pino';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SttUnavailable, type Audio } from '../../src/model/transcribe';
+import { faststart } from '../../src/speech/faststart';
+import { speechFilesReady } from '../../src/speech/files';
+import { betterReading, languagesToRead } from '../../src/speech/language';
+import { uzbekLetters } from '../../src/speech/text';
+import { MAX_WAITING, tinyAsrTranscriber, type TinyAsr, type TinyAsrOptions } from '../../src/speech/tinyasr';
+
+const CHILD = join(__dirname, '../helpers/fakeSpeechChild.mjs');
+const made: { dir: string; engine: TinyAsr }[] = [];
+afterEach(() => {
+  for (const { dir, engine } of made.splice(0)) {
+    engine.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A real child process with a fake engine; the "recording" is one sample that says what the child does with it. */
+function start(options: Partial<TinyAsrOptions> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'speech-'));
+  const lines: string[] = [];
+  const logger = pino({ level: 'info' }, { write: (line: string) => void lines.push(line) });
+  const engine = tinyAsrTranscriber({ dir, logger, child: CHILD, ready: () => true, decode: (bytes) => Promise.resolve(Float32Array.of(bytes[0]!)), ...options });
+  made.push({ dir, engine });
+  const log = (): string[] => {
+    try {
+      return readFileSync(join(dir, 'log'), 'utf8').trim().split('\n');
+    } catch {
+      return [];
+    }
+  };
+  const pid = (): number => Number(log().filter((line) => line.startsWith('pid ')).at(-1)!.slice(4));
+  return { dir, engine, lines, log, pid };
+}
+const recording = (what: number): Audio => ({ bytes: Uint8Array.of(what), filename: 'voice.ogg', mimeType: 'audio/ogg' });
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe('the speech engine in its child process', () => {
+  it('reads one recording at a time and refuses one more than the queue holds', async () => {
+    const { dir, engine, log } = start();
+    const first = engine(recording(4));
+    const second = engine(recording(1));
+    const rest = Array.from({ length: MAX_WAITING - 1 }, () => engine(recording(1)));
+    await expect(engine(recording(1))).rejects.toThrow('waiting');
+    await vi.waitFor(() => expect(log()).toContain('got 4'));
+    writeFileSync(join(dir, 'go'), '');
+    expect((await first).text).toBe('heard 4');
+    expect((await second).text).toBe('heard 1');
+    await Promise.all(rest);
+    expect(log().slice(1, 5)).toEqual(['got 4', 'answered 4', 'got 1', 'answered 1']);
+  });
+
+  it('kills the child of a recording over its time, and reads the next in a new one', async () => {
+    const { engine, pid } = start({ workMs: 2000 });
+    const slow = engine(recording(2));
+    await expect(slow).rejects.toThrow('timed out');
+    const killed = pid();
+    await vi.waitFor(() => expect(alive(killed)).toBe(false));
+    expect((await engine(recording(1))).text).toBe('heard 1');
+    expect(pid()).not.toBe(killed);
+  });
+
+  it('says that voice is not available when the child crashes, and starts a new one for the next', async () => {
+    const { engine } = start();
+    await expect(engine(recording(3))).rejects.toBeInstanceOf(SttUnavailable);
+    expect((await engine(recording(1))).text).toBe('heard 1');
+  });
+
+  it('ends the child after its idle time', async () => {
+    const { engine, pid } = start({ idleMs: 20 });
+    await engine(recording(1));
+    await vi.waitFor(() => expect(alive(pid())).toBe(false));
+  });
+
+  it('starts without the files, logs it once, and says that voice is not available', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 'speech-none-'));
+    expect(speechFilesReady(empty)).toBe(false);
+    const { engine, lines, log } = start({ ready: () => speechFilesReady(empty) });
+    expect(engine.down!()).toBe(true);
+    await expect(engine(recording(1))).rejects.toBeInstanceOf(SttUnavailable);
+    await expect(engine(recording(1))).rejects.toBeInstanceOf(SttUnavailable);
+    expect(lines.filter((line) => line.includes('speech_files_missing'))).toHaveLength(1);
+    expect(log()).toEqual([]);
+    rmSync(empty, { recursive: true });
+  });
+
+  it('says that voice is not available without ffmpeg', async () => {
+    const { engine } = start({ decode: undefined, ffmpeg: '/nonexistent/ffmpeg' });
+    await expect(engine(recording(1))).rejects.toBeInstanceOf(SttUnavailable);
+  });
+});
+
+describe('what the engine hears', () => {
+  it('writes the new Uzbek letters as people do', () => {
+    expect(uzbekLetters('Öğil şahar, çoy! Şimol ÇOY IŞ, 5 ta.')).toBe('Oʻgʻil shahar, choy! Shimol CHOY ISH, 5 ta.');
+  });
+
+  it('reads in the language tinylid is sure of, else in two, and keeps the fuller reading', () => {
+    expect(languagesToRead({ uz: 0.9, ru: 0.05, de: 0, en: 0 }).map((g) => g.language)).toEqual(['uz']);
+    expect(languagesToRead({ uz: 0.3, ru: 0.5, de: 0, en: 0.1 }).map((g) => g.language)).toEqual(['ru', 'uz']);
+    expect(betterReading({ text: '' }, { text: 'salom' }).text).toBe('salom');
+    expect(betterReading({ text: 'salom hamma' }, { text: 'salem hammer now' }).text).toBe('salom hamma');
+  });
+
+  const ffmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+  it.skipIf(!ffmpeg)('reads an mp4 with its index at the end through a pipe', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'speech-mp4-'));
+    const file = join(dir, 'tail.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=20', '-c:a', 'aac', file]);
+    const read = (bytes: Uint8Array) => spawnSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-f', 's16le', '-ac', '1', '-ar', '16000', 'pipe:1'], { input: bytes, maxBuffer: 1e8 }).stdout.length;
+    const bytes = readFileSync(file);
+    expect(read(bytes)).toBe(0);
+    expect(read(faststart(bytes))).toBeGreaterThan(19 * 32_000);
+    expect(faststart(Buffer.from('OggS not an mp4'))).toEqual(Buffer.from('OggS not an mp4'));
+    rmSync(dir, { recursive: true });
+  });
+});
