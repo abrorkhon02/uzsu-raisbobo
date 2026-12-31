@@ -229,19 +229,23 @@ describe('the My tasks row of the side menu', () => {
     return [status, body.tasks];
   };
 
-  it('is told with the conversations to a person Linear knows only, without a question to Linear the second time', async () => {
+  it('is told with the conversations to a person Linear knows and to one with no linked account, never to somebody without access', async () => {
     const { linearClient, de, uk } = workspaces([task(1, 'Order the tea', amina, null)]);
     const server = await start({ linearClient });
 
     const known = await listed(server, AMINA);
     const asked = [...de.reads, ...uk.reads];
     const again = await listed(server, AMINA);
-    const nobody = await listed(server, MEMBER);
+    // No account is linked to them: the row is where they ask to be linked.
+    const unlinked = await listed(server, MEMBER);
+    server.h.tg.setStatus(MEMBERS, 700_700, 'left');
+    const outsider = await listed(server, 700_700);
 
-    expect({ known, again, nobody, asked, after: [...de.reads, ...uk.reads] }).toEqual({
+    expect({ known, again, unlinked, outsider, asked, after: [...de.reads, ...uk.reads] }).toEqual({
       known: [200, true],
       again: [200, true],
-      nobody: [200, undefined],
+      unlinked: [200, true],
+      outsider: [403, undefined],
       asked: ['listUsers', 'listUsers'],
       after: ['listUsers', 'listUsers'],
     });
