@@ -162,7 +162,7 @@ export class Citations {
       text = opens ? kept.trimEnd() : kept;
       for (const url of urls) if (marks.length < MAX_MARKS) marks.push({ at: text.length, url });
       // The space parts the words around the mark, and the links, also one in brackets or in emphasis.
-      if (/^(?:[\p{L}\p{N}]|(?:\(|\*{1,3}|_{1,3}|~~)*\[(?!\[))/u.test(rest)) text = written;
+      if (/^(?:[\p{L}\p{N}]|[(*_~]*\[(?!\[))/u.test(rest)) text = written;
     }
     return { text: text + answer.slice(last), marks };
   }
