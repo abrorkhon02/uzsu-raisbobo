@@ -3,10 +3,10 @@
 
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { dueWords, firstName } from './boardData.js?v=136fa391562b';
-import { face, free, hidden, label, mark, press } from './boardView.js?v=3feb207e376f';
+import { dueWords, firstName } from './boardData.js?v=766f97c310f1';
+import { face, free, hidden, label, mark, press } from './boardView.js?v=31936d53aaaa';
 import { linkOf, openLink } from './links.js?v=32f0c3e17614';
-import { textTrees } from './task.js?v=1a4df6f4390a';
+import { textTrees } from './task.js?v=a7c8e9bd3340';
 import { PRIORITY_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** A space held longer than this looks only while it is held. */
@@ -65,7 +65,8 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
   /** The card a key is for: the one under the pointer, or after the keyboard moved the focus the one that has it. */
   const cursor = () => {
     const id = byPointer ? hover || drawer() : focused() || drawer() || hover;
-    return id && taskOf(id) !== undefined ? id : null;
+    // Never one the search or a fold has taken out of sight under a resting pointer; the open task is in its drawer.
+    return id && taskOf(id) !== undefined && (id === drawer() || cardNode(id) !== null) ? id : null;
   };
   const targets = () => {
     const at = cursor();

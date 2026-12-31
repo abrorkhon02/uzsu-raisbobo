@@ -154,12 +154,15 @@ export function taskChanges({ api, changed, told }) {
     /**
      * Takes back a task given away, canceled or deleted; the row is back at once. `shown` is false when the value it had
      * before is not known here, so only a new read can show it. `held` says that the server still holds the undo, so
-     * that it can be asked again. Where a later change of this kind stands by now, it stays and nothing is asked.
+     * that it can be asked again. Where a later change of this kind stands by now, or waits or is on its way, it stays
+     * and nothing is asked.
      */
     async undo(id, token, kind) {
       const record = recordOf(id);
       const done = record.done.get(kind);
-      if (done?.undo !== undefined && done.undo !== token) return { outcome: 'ok', held: false, shown: true };
+      // Title and text go as one change, `text`.
+      const newer = record.want.has(kind === 'title' ? 'text' : kind);
+      if (newer || (done?.undo !== undefined && done.undo !== token)) return { outcome: 'ok', held: false, shown: true };
       record.done.delete(kind);
       record.back = { at: Number.POSITIVE_INFINITY };
       changed();

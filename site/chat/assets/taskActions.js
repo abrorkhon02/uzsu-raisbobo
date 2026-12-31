@@ -3,7 +3,7 @@
 
 import { dayOf } from './feedbackShared.js?v=301175e102a2';
 import { openLink } from './links.js?v=32f0c3e17614';
-import { taskChanges } from './taskChanges.js?v=197c9111e6f1';
+import { taskChanges } from './taskChanges.js?v=81e4f63a4a30';
 import { GONE_LINE, isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
@@ -307,8 +307,8 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, gone = () 
         const isMe = (who) => who === (mine ?? known.present.assigneeId);
         const next =
           kind === 'state'
-            ? // The page of a task knows its states before the choices are read.
-              (known?.states ?? data().states).find((one) => one.id === picked)
+            ? // The page of a task knows its states before the choices are read. Several tasks are given the status itself.
+              (typeof picked === 'object' ? picked : (known?.states ?? data().states).find((one) => one.id === picked))
             : kind === 'assignee'
               ? { ...known.members.find((one) => one.id === picked), ...(isMe(picked) ? { me: true, name: me() } : { me: false }), ...(mine === undefined ? {} : { mine }) }
               : picked;

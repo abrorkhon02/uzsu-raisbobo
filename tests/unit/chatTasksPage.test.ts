@@ -1778,6 +1778,15 @@ describe('a team’s board in Tasks', () => {
     await flush();
 
     expect({ once, moved, back: column(), said: page.find('#toastw').textContent }).toEqual({ once: [['DE:7', 'DE:s2']], moved: 'In Progress', back: 'Done', said: 'Couldn’t move the task' });
+
+    // Undo while a newer change of the status is on its way asks nothing, and the newer one stays.
+    await choose('In Progress');
+    answers.at(-1)!(ok({ state: 'ok', undo: 'u1' }));
+    await flush();
+    await choose('Done');
+    await page.click(page.find('.undo', page.find('#toastw')));
+
+    expect({ undone: asked(page, 'task_undo'), stands: column() }).toEqual({ undone: [], stands: 'Done' });
   });
 
   /** A window with room for the columns side by side. */
@@ -1824,6 +1833,49 @@ describe('a team’s board in Tasks', () => {
       first: 'Given to Aziz, 2 tasks, 1 refused',
       second: 'Assigned to you, 2 tasks',
       ofSecond: ['b7', 'b8'],
+    });
+
+    // A status that is no column, and a label of a group that takes one: both are known from the first task's choices.
+    const sized = (id: string, name: string) => ({ id, name, group: { id: 'g-size', name: 'Size', single: true } });
+    const choices = { ...PEOPLE, states: [{ id: 'DE:s1', name: 'In Progress', key: 'progress' }, { id: 'DE:s9', name: 'Canceled', key: 'canceled' }], labels: [sized('l-small', 'Small'), sized('l-big', 'Big')] };
+    const labelled = { ...THREE, tasks: THREE.tasks.map((each) => (each.id === 'DE:8' ? { ...each, labels: [{ id: 'l-small', name: 'Small' }] } : each)) };
+    const several = await toBoard(await chat(serve({ '/api/chat/board': () => ok(labelled), '/api/chat/task_choices': () => ok(choices), '/api/chat/task_change': () => ok({ state: 'ok', undo: 'u' }) })));
+    const chosen = () => several.doc.body.querySelectorAll('.bd-selbar .c').map((node) => node.textContent);
+    const choose = (ids: string[]) => ids.forEach((id) => fire(nodeOf(several, id), 'click', { ctrlKey: true } as never));
+    const bulk = async (kind: string, value: string) => {
+      await several.click(several.find(`[data-do="bulk"][data-kind="${kind}"]`));
+      await several.click(several.doc.body.querySelectorAll('.ta-item').filter((node) => node.getAttribute('data-value') === value).at(-1)!);
+    };
+    const changes = () => asked(several, 'task_change') as Array<{ id: string; stateId?: string; labels?: unknown }>;
+    choose(['DE:7', 'DE:8']);
+    await bulk('labels', 'l-big');
+    const relabelled = changes().map(({ id, labels }) => [id, labels]);
+    await several.back();
+
+    // What the search or a folded column takes out of sight is chosen no more.
+    await several.type(several.find('.bd-search input'), 'Print');
+    const searched = chosen();
+    await several.type(several.find('.bd-search input'), '');
+    await several.click(several.find('[data-do="foldcol"][data-col="DE:s1"]'));
+    const folded = chosen();
+    await several.click(several.find('[data-do="unfold"][data-col="DE:s1"]'));
+
+    choose(['DE:7', 'DE:9']);
+    await bulk('state', 'DE:s9');
+    await flush();
+
+    expect({ relabelled, searched, folded, canceled: changes().slice(2).map(({ id, stateId }) => [id, stateId]), said: several.find('#toastw').textContent }).toEqual({
+      relabelled: [
+        ['DE:7', { added: ['l-big'], removed: [] }],
+        ['DE:8', { added: ['l-big'], removed: ['l-small'] }],
+      ],
+      searched: ['1 selected'],
+      folded: [],
+      canceled: [
+        ['DE:7', 'DE:s9'],
+        ['DE:9', 'DE:s9'],
+      ],
+      said: 'Task canceled, 2 tasks',
     });
   });
 
@@ -2068,6 +2120,33 @@ describe('a team’s board in Tasks', () => {
     const line = page.find('.bd-status', page.find('.bdpage'));
 
     expect({ readAgain, after: column(), line: /^Copy from 30 Dec, \d\d:\d\dTry again$/.test(line.textContent), red: line.classList.contains('down') }).toEqual({ readAgain: 'Done', after: 'Done', line: true, red: false });
+
+    // Reads answer in any order: one older than the last asked for its team changes nothing, also after another team,
+    // and what is asked while one is out is read once more after it, past the server's copy.
+    wide();
+    const out: Array<{ teamId: unknown; fresh: unknown; answer: (reply: Reply) => void }> = [];
+    const slow = await toBoard(await chat(serve({ '/api/chat/board': ({ teamId, fresh }) => new Promise<Reply>((answer) => out.push({ teamId, fresh, answer })), '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:it', name: 'Germany IT', workspace: 'Germany' }] }), '/api/chat/task_create': () => ok({ state: 'ok', id: 'DE:new' }) })));
+    const to = async (name: string) => {
+      await slow.click(slow.find('.bd-titlebtn', slow.find('.bdpage')));
+      await slow.click(slow.doc.body.querySelectorAll('.ta-item').filter((node) => node.textContent === name).at(-1)!);
+    };
+    const read = async (at: number, minute: number, title: string) => {
+      out[at]!.answer(ok({ ...BOARD, at: `2026-12-30T12:0${minute}:00.000Z`, tasks: [card('DE:7', title, 'DE:s1')] }));
+      await flush();
+    };
+    await to('Germany PR');
+    await to('Germany IT');
+    await read(2, 2, 'The newer read');
+    await read(0, 1, 'The older read');
+    const inOrder = cards(slow);
+    await slow.telegram('activated');
+    await slow.click(slow.find('[data-do="add"]'));
+    await slow.type(slow.find('.bd-new textarea'), 'Hang the flags');
+    await slow.click(slow.find('.bd-new .pri'));
+    const before = out.length;
+    await read(3, 3, 'Read before the task');
+
+    expect({ inOrder, before, then: out.slice(before).map(({ teamId, fresh }) => [teamId, fresh]) }).toEqual({ inOrder: ['The newer read'], before: 4, then: [['DE:it', true]] });
   });
 
   it('closes on Back one layer at a time: the menu, the task, then Tasks', async () => {

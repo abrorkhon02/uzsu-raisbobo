@@ -22,6 +22,8 @@ const IN_GROUP = 8;
 const SHOWN_MORE = 20;
 /** A window this wide shows the columns side by side. */
 const DESK_PX = 600;
+/** A card carries so many labels at most. */
+const LABELS_ON_A_CARD = 5;
 const NOT_LINKED = 'Tasks come from Linear, and your account is not linked to it yet.';
 const LINK_ASK = 'Please link my Telegram to my Linear account.';
 const DOWN = 'Linear did not answer';
@@ -130,8 +132,10 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   let down = false;
   /** The server answered with a copy it read long before. */
   let old = false;
+  /** The read under way, the last one asked for, and by team the number of the last one. */
   let pending = null;
-  let stale = false;
+  let turns = 0;
+  const asked = new Map();
   const choice = { query: '', mine: false };
   const limits = new Map();
   /** The groups that held a task since the board was opened, which stay so that a change never reshuffles it. */
@@ -289,8 +293,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         priority: known.priority,
         urgent: known.priority === 1,
         labels: known.labels,
-        // A card carries five labels at most; the choices know all of them.
-        labelsCut: known.labels.length >= 5,
+        // The choices know all of them.
+        labelsCut: known.labels.length >= LABELS_ON_A_CARD,
         assignee: known.assignee?.name ?? null,
         assigneeId: known.assignee?.id ?? null,
         mine: known.assignee !== null && known.assignee?.id === reader,
@@ -341,19 +345,29 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       extras: () => [],
       pick: (kind, picked, keyboard) => {
         if (kind === 'assignee') return give(ids, subjects[0].choices().members.find((one) => one.id === picked));
+        // Only the first task's choices are read: the status is taken from them for every task.
+        const sent = kind === 'state' ? subjects[0].choices()?.states?.find((one) => one.id === picked) : picked;
+        if (sent === undefined) return void toast.tell(GONE_LINE);
         // One that is not there any more is left out, and the others still change.
         const here = present(ids);
         if (here.length === 0) return undefined;
         const batch = actions.batchOf(here, ids.some(left));
         const still = subjects.filter((subject) => here.includes(subject.id));
-        if (kind !== 'labels') return still.forEach((subject) => subject.pick(kind, picked, keyboard, batch));
+        if (kind !== 'labels') return still.forEach((subject) => subject.pick(kind, sent, keyboard, batch));
         // The list picked is what all of them share; each task gets what was added to it and loses what was taken off.
         const before = value('labels').map((label) => label.id);
         const added_ = picked.filter((label) => !before.includes(label.id));
         const removed = before.filter((id) => !picked.some((label) => label.id === id));
+        // Of a group that takes one label, each task loses its own for the one added.
+        const known = subjects[0].choices()?.labels ?? [];
+        const onlyOne = ({ id }) => {
+          const group = known.find((label) => label.id === id)?.group;
+          return group?.single === true ? group.id : undefined;
+        };
+        const filled = new Set(added_.map(onlyOne).filter((group) => group !== undefined));
         for (const subject of still) {
           const now = subject.value('labels') ?? [];
-          subject.pick('labels', [...now.filter((label) => !removed.includes(label.id) && !added_.some((one) => one.id === label.id)), ...added_], keyboard, batch);
+          subject.pick('labels', [...now.filter((label) => !removed.includes(label.id) && !filled.has(onlyOne(label)) && !added_.some((one) => one.id === label.id)), ...added_], keyboard, batch);
         }
         return undefined;
       },
@@ -413,12 +427,21 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     return (button ?? titleButton())?.focus({ preventScroll: true });
   };
 
+  /**
+   * Reads the choices of the task the list is made of. Of several, also those of a card that carries as many labels as
+   * it can, so that one of a group is not missed beyond them.
+   */
+  const load = ({ id, ids }) => {
+    actions.load(id);
+    for (const each of ids ?? []) if (each !== id && rawOf(each).labels.length >= LABELS_ON_A_CARD) actions.load(each);
+  };
+
   const openMenu = (given, point, keyboard = false, at = given[0]) => {
     const ids = present(given);
     if (ids.length === 0) return;
     const id = ids.includes(at) ? at : ids[0];
     const subject = ids.length > 1 ? together(ids) : subjectOf(id);
-    actions.load(id);
+    load(subject);
     if (ids.length === 1) void readFull(id);
     surface.open({ subject, point, under: page, keyboard, back: () => toCard(id) });
     moved();
@@ -429,7 +452,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const ids = present(given);
     if (ids.length === 0) return;
     const subject = ids.length > 1 ? together(ids) : subjectOf(ids[0]);
-    actions.load(ids[0]);
+    load(subject);
     surface.open({ subject, kind, anchor, keyboard, under: page, back: () => toCard(ids[0]) });
     moved();
   };
@@ -725,6 +748,16 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     } else status.replaceChildren(...(usable ? [make('div', { class: 'bd-parts' }, ...statusParts(all, choice, data.cut === true).map((part, at, parts) => make('span', {}, at < parts.length - 1 ? `${part}, ` : part))), ...(old ? [make('span', { class: 'bd-age' }, glyph('clock', 16), copyFrom(seenAt))] : [])] : []));
   };
 
+  /**
+   * A chosen task stays chosen while it is in sight: what the search, Mine, another grouping or a folded column takes
+   * away leaves the choice, and a phone, which shows none, keeps none. A card behind "Show more" stays.
+   */
+  const keepInSight = (shown) => {
+    if (selected.size === 0) return;
+    const sight = new Set(desk() ? shown.filter((group) => place.view === 'list' || !folded(group)).flatMap((group) => group.tasks.map((task) => task.id)) : []);
+    for (const id of [...selected]) if (!sight.has(id)) selected.delete(id);
+  };
+
   const view = () => (data === null ? (failed ? 'failed' : 'loading') : bare() && !making.isOpen() ? 'empty' : 'board');
 
   const render = () => {
@@ -734,7 +767,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     arrange();
     const what = view();
     const all = tasks();
-    for (const id of [...selected]) if (!all.some((task) => task.id === id)) selected.delete(id);
+    const shown = what === 'board' ? shownGroups() : [];
+    keepInSight(shown);
     drawHead(all, what);
     const listing = what === 'board' && place.view === 'list';
     const held = focusMark();
@@ -751,8 +785,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       nodes = [make('div', { class: 'mcenter', role: 'alert' }, make('p', {}, failed), again)];
     }
     else if (what === 'empty') nodes = [empty(`No tasks in ${team.name} yet`, ...(mayCreate() ? [primary('New task', 'new')] : []))];
-    else if (listing) nodes = listView(shownGroups());
-    else nodes = desk() ? deskBoard(shownGroups()) : phoneBoard(shownGroups());
+    else if (listing) nodes = listView(shown);
+    else nodes = desk() ? deskBoard(shown) : phoneBoard(shown);
     body.replaceChildren(...nodes, ...selectionBar());
     const pager = body.querySelector('.bd-pager');
     if (pager !== null && data !== null) {
@@ -786,10 +820,15 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const at = team;
     if (pending?.team === at.id) return pending.done;
     const since = engine.mark();
+    const turn = (turns += 1);
+    asked.set(at.id, turn);
+    const own = { team: at.id, turn };
     // The open task is read with its card, so that both show what somebody else changed.
     if (drawer.isOpen()) detail.reread(detail.current());
-    const done = api.routine('board', { teamId: at.id, ...(fresh ? { fresh: true } : {}) }).then((reply) => new Promise((settle) => drag.free(() => settle(reply)))).then((reply) => {
-      if (pending?.team === at.id) pending = null;
+    const answered = (reply) => {
+      // Only its own answer ends the wait, and one older than the last read of the team changes nothing.
+      if (pending === own) pending = null;
+      if (asked.get(at.id) !== turn) return;
       // Refused says the team is not theirs, and nothing of it is kept.
       if (reply.status === 403) {
         copy.drop(at.id);
@@ -822,19 +861,29 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       }
       surface.redraw();
       moved();
-      if (stale) {
-        stale = false;
-        void read();
-      }
-    });
-    pending = { team: at.id, done };
-    return done;
+    };
+    own.done = api
+      .routine('board', { teamId: at.id, ...(fresh ? { fresh: true } : {}) })
+      .then((reply) => new Promise((settle) => drag.free(() => settle(reply))))
+      .then((reply) => {
+        answered(reply);
+        const { next } = own;
+        // Asked for again meanwhile: once more, unless another team is on screen by now.
+        if (next !== undefined) void Promise.resolve(team?.id === at.id ? reread({ fresh: next.fresh }) : undefined).then(next.settle);
+      });
+    pending = own;
+    return own.done;
   };
   const reread = (options) => {
     if (team === null || !open) return undefined;
-    if (pending === null) return read(options);
-    stale = true;
-    return pending.done;
+    if (pending?.team !== team.id) return read(options);
+    if (pending.next === undefined) {
+      const next = { fresh: false };
+      next.done = new Promise((settle) => (next.settle = settle));
+      pending.next = next;
+    }
+    pending.next.fresh ||= options?.fresh === true;
+    return pending.next.done;
   };
 
   const retry = (button) => {
