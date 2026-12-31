@@ -8,11 +8,11 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=5013af0ea924';
+import { boardPage, linkStep } from './board.js?v=df08ef4be784';
 import { boardCopy } from './boardData.js?v=85daa563800d';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
-import { taskPage } from './task.js?v=e3b2499ec59d';
-import { taskActions } from './taskActions.js?v=c344c787cd90';
+import { taskPage } from './task.js?v=020e76313303';
+import { taskActions } from './taskActions.js?v=bd84ba58d5ea';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
 import { taskForms } from './taskForms.js?v=f1f6a8dab775';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
@@ -268,7 +268,8 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     reread: (id) => {
       const list = reread();
       board.reread();
-      if (id !== undefined) detail.reread(id);
+      // A board reads the open task with itself.
+      if (id !== undefined && !board.isOpen()) detail.reread(id);
       return list;
     },
     returned: (id) => {

@@ -3,7 +3,7 @@
 // let go without one, it opens the card's menu. A row of the list is only held, which opens its menu.
 
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { face, free, groupMark } from './boardView.js?v=64232e4b056c';
+import { face, free, groupMark } from './boardView.js?v=95247fe80436';
 
 /** A finger held this long lifts a card. */
 const HOLD_MS = 380;
@@ -137,7 +137,9 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
       held.ghost.style.transform = `translate(${Math.max(8, Math.min(x - frame.left - wide / 2, frame.width - wide - 8))}px,${Math.max(8, top)}px)`;
       if (far < 24) return;
     } else held.ghost.style.transform = `translate(${x - frame.left - held.dx}px,${y - frame.top - held.dy}px)`;
-    const over = document.elementFromPoint?.(x, y)?.closest('[data-drop]') ?? null;
+    const under = document.elementFromPoint?.(x, y)?.closest('[data-drop]') ?? null;
+    // A group that takes no card, as Triage, is no landing place.
+    const over = groups().find((each) => each.id === under?.dataset.drop)?.drop === true ? under : null;
     if (over === held.over) return;
     leave();
     held.over = over;
@@ -183,7 +185,7 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     swallow = false;
     if (!enabled() || held !== null || (event.button ?? 0) !== 0) return;
     const node = event.target.closest('[data-card]');
-    if (node === null || event.target.closest('.bd-st, .bd-take, .bd-takefree') !== null) return;
+    if (node === null || event.target.closest('.bd-st, .bd-take, .bd-takefree, .bd-unsent') !== null || task(node.dataset.card)?.local !== undefined) return;
     const touch = event.pointerType === 'touch';
     press = { node, id: node.dataset.card, x: event.clientX, y: event.clientY, touch, board: node.classList.contains('bd-card') };
     if (touch || !desk())

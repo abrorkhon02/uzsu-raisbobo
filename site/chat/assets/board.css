@@ -82,6 +82,10 @@ html[data-scheme="dark"] .ui .bd-views button[aria-pressed="true"]{background:#3
 .bd-lab{max-width:100%;overflow:hidden;height:24px;padding:0 9px;border-radius:8px;background:color-mix(in srgb,var(--lab,var(--muted)) 18%,transparent);color:color-mix(in srgb,var(--lab,var(--muted)) 45%,var(--text));line-height:24px;text-overflow:ellipsis;white-space:nowrap}
 .bd-stuck{display:flex;align-items:center;gap:5px;height:24px;padding:0 9px 0 7px;border-radius:8px;background:color-mix(in srgb,var(--stuck) 14%,transparent);color:var(--stuck);font-weight:500;white-space:nowrap}
 .bd-labs .bd-fact{height:24px;margin-left:4px}
+.bd-unsent{position:relative;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.bd-row .bd-unsent{margin:6px 0 10px}
+.bd-notsent{display:flex;align-items:center;flex:1 0 100%;gap:5px;color:var(--danger);font:500 13px/18px var(--sans)}
+.ui .bd-unsent .bd-btn{min-height:32px;padding:0 12px;border-radius:16px;font-size:14px}
 .bd-seg{display:flex;align-items:center;gap:3px;margin-top:12px;color:var(--muted);font:500 13px/16px var(--sans);font-variant-numeric:tabular-nums}
 .bd-seg i{flex:1;height:4px;border-radius:2px;background:var(--box)}
 .bd-seg i.on{background:var(--tk-review)}
@@ -212,7 +216,7 @@ html[data-scheme="dark"] .bd-pill{background:#2a2a2c}
 .ui .bd-new textarea{display:block;width:100%;height:44px;padding:0;border:0;outline:0;background:none;color:var(--text);font:500 15px/21px var(--sans);resize:none}
 .bd-new div{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 .ui .bd-new .bd-btn{min-height:32px;padding:0 14px;border-radius:16px;font-size:14px}
-@media (pointer:coarse){.ui .bd-new .bd-btn{min-height:44px;border-radius:22px}}
+@media (pointer:coarse){.ui :is(.bd-new,.bd-unsent) .bd-btn{min-height:44px;border-radius:22px}}
 .bd-selbar{position:absolute;z-index:10;left:50%;bottom:20px;translate:-50% 0;display:flex;align-items:center;gap:4px;max-width:calc(100% - 16px);height:52px;overflow-x:auto;padding:0 6px 0 20px;border-radius:26px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 12px 32px -8px rgba(0,0,0,.4);font:500 14px/20px var(--sans);white-space:nowrap;scrollbar-width:none}
 .bd-selbar .c{margin-right:10px;font-weight:600;font-variant-numeric:tabular-nums}
 .ui .bd-selbar button:not(.bd-ib){flex:none;height:44px;padding:0 12px;border:0;border-radius:22px;background:none;color:var(--text);cursor:pointer}

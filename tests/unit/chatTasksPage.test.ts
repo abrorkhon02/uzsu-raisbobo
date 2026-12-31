@@ -1827,6 +1827,107 @@ describe('a team’s board in Tasks', () => {
     });
   });
 
+  /** From the title of the board to another team. */
+  const toTeam = async (page: Page, name: string) => {
+    await page.click(page.find('.bd-titlebtn', page.find('.bdpage')));
+    await page.click(page.doc.body.querySelectorAll('.ta-item').filter((node) => node.textContent === name).at(-1)!);
+  };
+  const standing = (page: Page, selector: string) => page.doc.body.querySelectorAll(selector).some((node) => !node.classList.contains('leaving') && !node.hidden);
+  const OTHER = { ...BOARD, team: { id: 'DE:pr', name: 'Germany PR' }, tasks: [] };
+
+  it('takes the open task and its menu away with the team, also a team that is lost, and says so of a task that left the board', async () => {
+    device();
+    wide();
+    let answer: Reply = ok(BOARD);
+    const page = await toBoard(await chat(serve({ '/api/chat/board': ({ teamId }) => (teamId === 'DE:pr' ? ok(OTHER) : answer), '/api/chat/task': () => ok({ ...taskRead(null), task: { ...taskRead(null).task, id: 'DE:7', mine: false, assignee: null } }) })));
+    const over = () => [standing(page, '.bd-drawer'), standing(page, '.ta-sheet')];
+    const openIt = () => page.click(nodeOf(page, 'DE:7'));
+    await openIt();
+    await toTeam(page, 'Germany PR');
+    const changed = over();
+    await toTeam(page, 'Germany IT');
+    await openIt();
+    await page.click(page.find('.tdmore'));
+    const before = over();
+    answer = { status: 403, body: null };
+    await page.telegram('activated');
+    const lost = [...over(), isOpen(page, '.tkpage')];
+    answer = ok(BOARD);
+    const again = await toBoard(await chat(serve({ '/api/chat/board': () => answer, '/api/chat/task': () => ok({ ...taskRead(null), task: { ...taskRead(null).task, id: 'DE:7', mine: false, assignee: null } }) })));
+    await again.click(nodeOf(again, 'DE:7'));
+    answer = ok({ ...BOARD, at: '2026-12-30T10:01:00.000Z', tasks: [card('DE:8', 'Print the badges', 'DE:s1')] });
+    await again.telegram('activated');
+    await again.click(again.find('.take'));
+
+    expect({ changed, before, lost, said: again.find('#toastw').textContent, sent: asked(again, 'task_change') }).toEqual({ changed: [false, false], before: [true, true], lost: [false, false, true], said: 'This task is not there any more.', sent: [] });
+  });
+
+  it('acts by key on the card in focus, and only without one on the card under the pointer', async () => {
+    device();
+    wide();
+    const page = await toBoard(await chat(serve({ '/api/chat/board': () => ok(THREE), '/api/chat/task_change': () => ok({ state: 'ok' }) })));
+    const sent = () => (asked(page, 'task_change') as Array<{ id: string }>).map(({ id }) => id);
+    fire(nodeOf(page, 'DE:7'), 'pointerover', { pointerType: 'mouse' } as never);
+    fire(nodeOf(page, 'DE:7'), 'pointermove', { pointerType: 'mouse', movementX: 1 } as never);
+    nodeOf(page, 'DE:8').focus();
+    fire(page.doc.activeElement, 'keydown', { key: 'm' });
+    await flush();
+    const focused = sent();
+    page.doc.activeElement.blur();
+    fire(page.doc.body, 'keydown', { key: 'm' });
+    await flush();
+
+    expect({ focused, then: sent() }).toEqual({ focused: ['DE:8'], then: ['DE:8', 'DE:7'] });
+  });
+
+  it('keeps a new task that was refused in its column as not sent, also while another team is open, and sends it again under one id', async () => {
+    device();
+    wide();
+    const replies: Reply[] = [{ status: 403, body: null }, { status: 0, body: null }, ok({ state: 'ok', id: 'DE:made' })];
+    const page = await toBoard(await chat(serve({ '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:it', name: 'Germany IT', workspace: 'Germany' }] }), '/api/chat/board': ({ teamId }) => ok(teamId === 'DE:pr' ? OTHER : BOARD), '/api/chat/task_create': () => replies.shift()! })));
+    const write = async (words: string) => {
+      await page.click(page.find('[data-do="add"]'));
+      await page.type(page.find('.bd-new textarea'), words);
+      await page.click(page.find('.bd-new .pri'));
+    };
+    const local = () => page.find('.bdpage').querySelectorAll('.bd-card').filter((node) => node.querySelector('.bd-unsent') !== null).map((node) => [node.closest('.bd-col')?.getAttribute('aria-label'), page.find('.bd-name', node).textContent, page.find('.bd-notsent', node).textContent]);
+    await write('Ask about chairs');
+    await write('Ask about tables');
+    await toTeam(page, 'Germany PR');
+    const elsewhere = local();
+    await toTeam(page, 'Germany IT');
+    const back = local();
+    await page.click(page.find('[data-do="again"]'));
+    const sentAgain = local();
+    await page.click(page.find('[data-do="discard"]'));
+    const ids = (asked(page, 'task_create') as Array<{ id: string; title: string }>).map(({ id, title }) => `${title} ${id}`);
+
+    expect({ elsewhere, back, sentAgain, left: local(), names: cards(page).sort(), sameId: ids[0] === ids[2], other: ids[1] === ids[0] }).toEqual({
+      elsewhere: [],
+      back: [['In Progress', 'Ask about chairs', 'Not sent'], ['In Progress', 'Ask about tables', 'Not sent']],
+      sentAgain: [['In Progress', 'Ask about tables', 'Not sent']],
+      left: [],
+      names: ['Ask about chairs', 'Scan the hall keys'],
+      sameId: true,
+      other: false,
+    });
+  });
+
+  it('names Triage in the menu and the open task, and offers no new task in it', async () => {
+    device();
+    wide();
+    const triage = { ...BOARD, columns: [{ id: 'DE:s0', name: 'Triage', type: 'triage' }, ...BOARD.columns], tasks: [card('DE:7', 'Scan the hall keys', 'DE:s0'), card('DE:8', 'Print the badges', 'DE:s1')] };
+    const read = taskRead(null);
+    const page = await toBoard(await chat(serve({ '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:it', name: 'Germany IT', workspace: 'Germany' }] }), '/api/chat/board': () => ok(triage), '/api/chat/task': () => ok({ ...read, task: { ...read.task, id: 'DE:7', status: 'backlog', stateId: 'DE:s0', mine: false, assignee: null } }) })));
+    fire(nodeOf(page, 'DE:7'), 'contextmenu', { clientX: 5, clientY: 5 } as never);
+    await flush();
+    const menu = page.find('.ta-item[data-kind="state"] .ta-val').textContent;
+    await page.back();
+    await page.click(nodeOf(page, 'DE:7'));
+
+    expect({ menu, chip: page.find('.tdstate').textContent, offered: page.doc.body.querySelectorAll('[data-do="add"]').map((node) => node.getAttribute('aria-label')) }).toEqual({ menu: 'Triage', chip: 'Triage', offered: ['New task in In Progress'] });
+  });
+
   it('assigns a free task from the open task in one press, and from its card out of a list with the reader first', async () => {
     device();
     const read = taskRead(null);

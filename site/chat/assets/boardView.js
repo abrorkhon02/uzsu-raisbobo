@@ -50,15 +50,23 @@ const openButton = (task) => press('bd-open', 'open', { 'data-id': task.id }, ma
 /** On a task nobody has: opens the list of people. */
 const assignButton = (task, cls, ...children) => press(cls, 'assign', { 'data-id': task.id, 'aria-label': `Assign ${task.title}`, 'aria-haspopup': 'menu', title: 'Assign' }, ...children);
 
+/** A task made here that did not go through: it says so, with the two ways on. */
+const unsent = (task) =>
+  task.local === 'unsent'
+    ? [make('div', { class: 'bd-unsent' }, make('span', { class: 'bd-notsent' }, glyph('alert', 16), 'Not sent'), press('bd-btn', 'again', { 'data-id': task.id }, 'Send again'), press('bd-btn', 'discard', { 'data-id': task.id }, 'Discard'))]
+    : [];
+
 const tick = (selected) => (selected ? [make('span', { class: 'bd-tick' }, glyph('tick', 14), hidden('Selected'))] : []);
 
 const classes = (base, task, { selected, current }) => [base, task.mine ? 'mine' : '', selected ? 'picked' : '', current ? 'current' : ''].filter(Boolean).join(' ');
 
 /** `flags` say whether it is `selected` or the task in the drawer (`current`); `marked` puts its status mark on it. */
 export function card(task, { me, now, canTake, marked, flags }) {
+  // Nothing of a task made here is changed before Linear has it.
+  const local = task.local !== undefined;
   const who =
     task.assignee === null
-      ? canTake
+      ? canTake && !local
         ? [assignButton(task, 'bd-take', free(28), make('span', {}, 'Assign'))]
         : [make('span', { class: 'bd-nm' }, 'Nobody')]
       : [face(task.assignee.name, 28, task.mine), make('span', { class: 'bd-nm' }, firstName(task.assignee, me))];
@@ -68,27 +76,29 @@ export function card(task, { me, now, canTake, marked, flags }) {
     'div',
     { class: classes('bd-card', task, flags), 'data-card': task.id },
     ...tick(flags.selected),
-    make('div', { class: 'bd-byl' }, ...who, make('span', { class: 'bd-end' }, ...due(task, now), ...priority(task), ...(marked ? [statusButton(task)] : []))),
+    make('div', { class: 'bd-byl' }, ...who, make('span', { class: 'bd-end' }, ...due(task, now), ...priority(task), ...(marked && !local ? [statusButton(task)] : []))),
     openButton(task),
     ...(labs.length === 0 ? [] : [make('div', { class: 'bd-labs' }, ...labs)]),
     ...parts,
+    ...unsent(task),
   );
 }
 
 export function row(task, { me, now, canTake, flags }) {
+  const local = task.local !== undefined;
   const open = openButton(task);
   open.setAttribute('title', task.title);
   const who = flags.selected
     ? tick(true)
     : task.assignee !== null
       ? [face(task.assignee.name, 28, task.mine)]
-      : canTake
+      : canTake && !local
         ? [assignButton(task, 'bd-takefree', free(28))]
         : [];
   return make(
     'div',
     { class: classes('bd-row', task, flags), 'data-card': task.id },
-    statusButton(task),
+    local ? make('span', { class: 'bd-st' }, mark(task.mark)) : statusButton(task),
     make(
       'div',
       { class: 'bd-rowtext' },
@@ -102,6 +112,7 @@ export function row(task, { me, now, canTake, flags }) {
         ...(task.parts === undefined ? [] : [make('span', { class: 'bd-fact' }, hidden('Sub-tasks '), `${task.parts.done}/${task.parts.total}`)]),
         ...talk(task),
       ),
+      ...unsent(task),
     ),
     make('span', { class: 'bd-whos' }, ...who),
   );

@@ -276,7 +276,8 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
         return { id: task.assigneeId ?? known?.present.assigneeId ?? null, name: task.assignee ?? own?.name ?? me(), me: true };
       }
       const stateId = task.stateId ?? known?.present.stateId;
-      const state = (known?.states ?? task.states)?.find((one) => one.id === stateId);
+      // A board names every column, also one a task is not moved to, such as Triage.
+      const state = [...(known?.states ?? task.states ?? []), ...(task.columns ?? [])].find((one) => one.id === stateId);
       // A list read after the choices may know a newer status.
       return state !== undefined && (task.stateId !== undefined || state.key === task.status) ? state : { key: task.status, name: STATUS_NAMES[task.status] };
     };

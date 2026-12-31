@@ -4,8 +4,8 @@
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { dueWords, firstName } from './boardData.js?v=85daa563800d';
-import { face, free, hidden, mark, press } from './boardView.js?v=64232e4b056c';
-import { textTrees } from './task.js?v=e3b2499ec59d';
+import { face, free, hidden, mark, press } from './boardView.js?v=95247fe80436';
+import { textTrees } from './task.js?v=020e76313303';
 import { PRIORITY_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** A space held longer than this looks only while it is held. */
@@ -25,6 +25,9 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
   let look = null;
   let held = null;
   let sheet = null;
+  /** Counts what is pressed, so that a press that waits for an answer knows whether another came after it. */
+  let turn = 0;
+  const pressed = () => (turn += 1);
 
   const shut = () => {
     if (look === null) return;
@@ -54,8 +57,10 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
   };
 
   const focused = () => document.activeElement?.closest?.('[data-card]')?.dataset.card ?? null;
+  /** The card with the ring of the keyboard focus; one a click left in focus shows none and gives way to the pointer. */
+  const ringed = () => (document.activeElement?.matches?.(':focus-visible') === true ? focused() : null);
   const cursor = () => {
-    const id = (byPointer && hover) || focused() || drawer() || hover;
+    const id = ringed() || (byPointer && hover) || focused() || drawer() || hover;
     return id && taskOf(id) !== undefined ? id : null;
   };
   const targets = () => {
@@ -145,6 +150,7 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
     return all[x][y] === undefined ? undefined : goTo(all[x][y]);
   };
 
+  for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, pressed, true);
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || sheet !== null || !enabled()) return;
     if (event.target?.matches?.('input, textarea, select')) {
@@ -156,6 +162,9 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
       }
       return;
     }
+    // A button beside the title of a card keeps its own Enter and Space.
+    const button = document.activeElement?.closest?.('button');
+    if ((event.key === 'Enter' || event.key === ' ') && focused() !== null && button && button.dataset.do !== 'open') return;
     const letter = letterOf(event);
     if ((event.metaKey || event.ctrlKey) && letter === 'z') {
       if (undo()) event.preventDefault();
@@ -199,7 +208,7 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
       act('new', [cursor()]);
     } else {
       const ids = targets();
-      if (ids.length === 0) return;
+      if (ids.length === 0 || event.repeat) return;
       const at = cursor();
       if (letter === 'x' && at !== null) {
         event.preventDefault();
@@ -210,6 +219,8 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
       if (name === null) return;
       event.preventDefault();
       shut();
+      // The focus a click left on another card would show its ring there after this key.
+      if (focused() !== null && focused() !== at) document.activeElement.blur?.();
       act(name, ids);
     }
   });
@@ -234,6 +245,7 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
 
   return {
     shut,
+    turn: () => turn,
     looking: () => look !== null,
     sheetOpen: () => sheet !== null,
     closeSheet,

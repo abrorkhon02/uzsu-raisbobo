@@ -184,7 +184,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   /** The task as last read; a menu asked about one that was left keeps what it was. */
   const subjectOf = (at) => {
     // Whose task it is was said by the board it was opened from.
-    const full = () => ({ ...task, mark, ...(row.board ? { meId: row.meId } : {}) });
+    const full = () => ({ ...task, mark, ...(row.board ? { meId: row.meId, columns: row.columns } : {}) });
     let known = full();
     const subject = actions.subject(at, () => (at === id && task !== null ? (known = full()) : known));
     return row.board ? { ...subject, meId: row.meId } : subject;

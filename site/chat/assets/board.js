@@ -7,12 +7,13 @@ import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardDrag } from './boardDrag.js?v=7ca9021c7897';
+import { boardDrag } from './boardDrag.js?v=8b38f5d39341';
 import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusWords } from './boardData.js?v=85daa563800d';
-import { boardKeys } from './boardKeys.js?v=6040f93532e1';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=64232e4b056c';
+import { boardNew } from './boardNew.js?v=b936faffe805';
+import { boardKeys } from './boardKeys.js?v=2d06f1d206b4';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=95247fe80436';
 import { taskDrawer } from './taskDrawer.js?v=65872c7cc58b';
-import { LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
+import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
 import { MIXED } from './taskSurface.js?v=42851bc95d2c';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
@@ -136,10 +137,6 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   let showEmpty = false;
   const selected = new Set();
   let lastSelected = null;
-  /** Tasks just made that no read has yet. */
-  let added = [];
-  /** The column a new task is being written in, and what is written. */
-  let composing = null;
   /** The address and the right to delete of a task, read as its menu opens. */
   const full = new Map();
   /** The card the last drawer or menu was opened from. */
@@ -147,22 +144,33 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   let drawn = '';
 
   const key = (group) => `${team.id}|${group.id}`;
-  const rawOf = (id) => data?.tasks.find((task) => task.id === id) ?? added.find((task) => task.id === id);
-  const tasks = () => (data === null ? [] : boardTasks(data, { overrides: engine.overrides, mark: dataMark, now: today(), extra: added }));
+  const rawOf = (id) => data?.tasks.find((task) => task.id === id) ?? making.cards().find((task) => task.id === id);
+  const tasks = () => (data === null ? [] : boardTasks(data, { overrides: engine.overrides, mark: dataMark, now: today(), extra: making.cards() }));
   const taskOf = (id) => tasks().find((task) => task.id === id);
+  /** Of these tasks the ones that can be changed. One made here waits until Linear has it; where none is left, it is said. */
+  const present = (ids) => {
+    const all = tasks().filter((task) => ids.includes(task.id));
+    if (all.length === 0) toast.tell(GONE_LINE);
+    return ids.filter((id) => all.some((task) => task.id === id && task.local === undefined));
+  };
   const groups = (all = tasks()) => {
     if (data === null) return [];
     const by_ = desk() ? place.by : 'status';
-    return groupsOf(data, all, by_).map((group) => ({ ...group, drop: group.person === undefined || group.person !== null }));
+    return groupsOf(data, all, by_).map((group) => ({ ...group, drop: group.person === undefined ? group.type !== 'triage' : group.person !== null }));
   };
   const shownGroups = () => {
     const all = groups();
     for (const group of all) if (group.tasks.length > 0) met.add(key(group));
-    return all.map((group) => ({ ...group, all: group.tasks, tasks: group.tasks.filter(matching(choice)) }));
+    return all.map((group) => ({ ...group, all: group.tasks, tasks: shownIn(group) }));
+  };
+  /** What the search and Mine leave of a group; a task made here stands first, and one not sent stays whatever is searched. */
+  const shownIn = ({ tasks: own }) => {
+    const left = own.filter((task) => task.local === 'unsent' || matching(choice)(task));
+    return [...left.filter((task) => task.local !== undefined), ...left.filter((task) => task.local === undefined)];
   };
   const folded = (group) => place.fold[key(group)] ?? !met.has(key(group));
   const listed = () => !desk() || place.view === 'list';
-  const bare = () => data === null || (tasks().length === 0 && added.length === 0);
+  const bare = () => data === null || tasks().length === 0;
   const mayCreate = () => teams().some((each) => each.id === team?.id);
   const shownOf = (group, start) => limits.get(`${place.view}|${key(group)}`) ?? start;
 
@@ -199,9 +207,10 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
 
   const openTask = (id, byKey = false) => {
     const one = taskOf(id);
-    if (one === undefined || one.sending === true) return;
+    if (one === undefined) return void toast.tell(GONE_LINE);
+    if (one.local !== undefined) return;
     from = id;
-    detail.open({ id, title: one.title, team: data.team.name, ref: one.ref, board: true, meId: data.me, mine: one.mine, stuck: one.stuck }, 'Board', drawer);
+    detail.open({ id, title: one.title, team: data.team.name, ref: one.ref, board: true, meId: data.me, mine: one.mine, stuck: one.stuck, columns: stateList() }, 'Board', drawer);
     // Under the phone's drawer the board takes no tap; beside the wide one it stays in use.
     page.inert = !desk();
     labelDrawer();
@@ -211,6 +220,17 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       if (!byKey) cardButton(id)?.focus({ preventScroll: true });
     }
     moved();
+  };
+
+  /** Takes off all that stands over the board: a held card, the look, the keys, a menu, a form and the open task. */
+  const clearOver = ({ still = true } = {}) => {
+    keys.shut();
+    keys.closeSheet();
+    drag.cancel();
+    surface.close({ back: false });
+    forms.close({ refocus: false });
+    if (drawer.isOpen()) detail.close({ still });
+    page.inert = false;
   };
 
   const closeTask = () => {
@@ -225,13 +245,20 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   };
 
   /* ---- changes ---- */
-  const stateList = () => data.columns.map((column) => ({ id: column.id, name: column.name, key: markOf(column) }));
+  const stateList = (columns = data.columns) => columns.map((column) => ({ id: column.id, name: column.name, key: markOf(column) }));
   /** A task as the app's menu and chips take it: the card as read, with what the menu has read about it. */
   const subjectOf = (id) => {
+    // One that left the board since, or a board that is gone, leaves what was known of it.
     let known = rawOf(id);
+    let from_ = { columns: data.columns, me: data.me, mark: dataMark };
     const read = () => {
-      known = rawOf(id) ?? known;
-      const column = data.columns.find((each) => each.id === known.stateId) ?? data.columns[0];
+      const now = rawOf(id);
+      if (now !== undefined) {
+        known = now;
+        from_ = { columns: data.columns, me: data.me, mark: dataMark };
+      }
+      const { columns, me: reader, mark: mark_ } = from_;
+      const column = columns.find((each) => each.id === known.stateId) ?? columns[0];
       return {
         id,
         title: known.title,
@@ -245,10 +272,11 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         labelsCut: known.labels.length >= 5,
         assignee: known.assignee?.name ?? null,
         assigneeId: known.assignee?.id ?? null,
-        mine: known.assignee !== null && known.assignee?.id === data.me,
-        meId: data.me,
-        states: stateList(),
-        mark: dataMark,
+        mine: known.assignee !== null && known.assignee?.id === reader,
+        meId: reader,
+        states: stateList(columns),
+        columns: stateList(columns),
+        mark: mark_,
         ...full.get(id),
       };
     };
@@ -305,7 +333,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   };
 
   /** Gives tasks to a person of the team: the reader for Assign to me, the column's for a card let go there, or one picked for several. */
-  const give = (ids, to) => {
+  const give = (given, to) => {
+    const ids = present(given);
     // One who has it already is left out, so that the note counts what changed.
     const moving = ids.filter((id) => taskOf(id)?.assignee?.id !== to.id);
     const batch = moving.length > 1 ? actions.batchOf(moving) : undefined;
@@ -316,17 +345,16 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   };
   const take = (ids) => data.me !== null && give(ids, { id: data.me, name: me() });
 
-  const moveTo = (ids, groupId) => {
+  const moveTo = (given, groupId) => {
     const group = groups().find((each) => each.id === groupId);
-    if (group === undefined) return;
+    if (group === undefined) return render();
     selected.clear();
     place.fold[key(group)] = false;
     if (group.person !== undefined) {
-      if (group.person !== null) give(ids, { id: group.person.id, name: group.person.name });
-      else render();
-      return;
+      if (group.person !== null) give(given, { id: group.person.id, name: group.person.name });
+      return render();
     }
-    const moving = ids.filter((id) => taskOf(id)?.stateId !== groupId);
+    const moving = present(given).filter((id) => taskOf(id)?.stateId !== groupId);
     if (moving.length === 0) return render();
     const batch = moving.length > 1 ? actions.batchOf(moving) : undefined;
     for (const id of moving) subjectOf(id).pick('state', groupId, false, batch);
@@ -335,8 +363,9 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
 
   /** Reads what a card does not carry, for the menu: where the task is in Linear and whether it may be deleted. */
   const readFull = async (id) => {
+    const at = team.id;
     const reply = await api.routine('task', { id });
-    if (reply.status !== 200 || reply.body?.state !== 'ok') return;
+    if (reply.status !== 200 || reply.body?.state !== 'ok' || team.id !== at) return;
     const { url, mayDelete } = reply.body.task;
     full.set(id, { url, ...(mayDelete === true ? { mayDelete } : {}) });
     surface.redraw();
@@ -347,7 +376,10 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const cardButton = (id) => cardNode(id)?.querySelector('.bd-open') ?? null;
   const back_ = (id) => () => (cardButton(id) ?? (drawer.isOpen() ? detail.node.querySelector('.tdtitle') : title.querySelector('button')))?.focus({ preventScroll: true });
 
-  const openMenu = (ids, point, keyboard = false, id = ids[0]) => {
+  const openMenu = (given, point, keyboard = false, at = given[0]) => {
+    const ids = present(given);
+    if (ids.length === 0) return;
+    const id = ids.includes(at) ? at : ids[0];
     const subject = ids.length > 1 ? together(ids) : subjectOf(id);
     actions.load(id);
     if (ids.length === 1) void readFull(id);
@@ -356,7 +388,9 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   };
 
   /** One choice of a task, at what was pressed for it. */
-  const openChoice = (ids, kind, anchor, keyboard = false) => {
+  const openChoice = (given, kind, anchor, keyboard = false) => {
+    const ids = present(given);
+    if (ids.length === 0) return;
     const subject = ids.length > 1 ? together(ids) : subjectOf(ids[0]);
     actions.load(ids[0]);
     surface.open({ subject, kind, anchor, keyboard, under: page, back: back_(ids[0]) });
@@ -364,82 +398,43 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   };
 
   /* ---- a new task ---- */
-  const composer = () => {
-    const box = make('textarea', { 'aria-label': 'New task', placeholder: 'What needs to be done?', maxlength: '200', rows: '2' });
-    const create = make('button', { type: 'submit', class: 'bd-btn pri' }, 'Create');
-    const form = make('form', { class: 'bd-new' }, box, make('div', {}, press('bd-btn', 'noadd', {}, 'Cancel'), create));
-    const send = () => void submit();
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      send();
-    });
-    box.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-      event.preventDefault();
-      send();
-    });
-    return { form, box, create };
+  /** What a task made in this group gets. Triage takes none. */
+  const placeOf = (groupId) => {
+    const group = groups().find((each) => each.id === groupId);
+    if (group === undefined || group.type === 'triage') return undefined;
+    if (group.person === undefined) return { column: group };
+    return { person: group.person, column: data.columns.find((each) => each.type === 'unstarted') ?? data.columns.find((each) => each.type !== 'triage') ?? data.columns[0] };
   };
-
-  const submit = async () => {
-    const draft = composing;
-    const words = draft?.node.box.value.trim() ?? '';
-    if (draft === null || words === '') return void draft?.node.box.focus();
-    if (draft.sending) return;
-    draft.sending = true;
-    // The same words go out under the same id, so that a retry makes one task.
-    if (draft.words !== words) Object.assign(draft, { words, id: uuid() });
-    const at = team.id;
-    const group = groups().find((each) => each.id === draft.group);
-    const column = group?.person === undefined ? group : (data.columns.find((each) => each.type === 'unstarted') ?? data.columns[0]);
-    const to = group?.person;
-    const temp = { id: draft.id, ref: '', title: words, stateId: column.id, assignee: to === undefined ? null : to, due: null, priority: 0, labels: [], updatedAt: new Date().toISOString(), sending: true };
-    added = [...added.filter((each) => each.id !== temp.id), temp];
-    draft.node.box.value = '';
-    draft.node.create.disabled = true;
-    render();
-    const reply = await api.routine('task_create', { id: draft.id, team: at, title: words, ...(group?.person === undefined ? { stateId: column.id } : { assignee: to?.id ?? null }) });
-    draft.sending = false;
-    draft.node.create.disabled = false;
-    if (team?.id !== at) return;
-    const answer = reply.status === 200 ? reply.body?.state : null;
-    if (answer === 'ok' || answer === 'exists') {
-      added = added.map((each) => (each.id === temp.id ? { ...temp, id: reply.body.id, sending: false } : each));
-      draft.words = '';
-      say('Task created');
-      toast.tell(answer === 'ok' ? `Created in ${column.name}` : 'Already created', { done: true });
+  const making = boardNew({
+    api,
+    uuid,
+    toast,
+    say,
+    team: () => team,
+    place: placeOf,
+    changed: () => render(),
+    reread: () => void reread({ fresh: true }),
+    closed: (group) => {
       render();
-      return void reread({ fresh: true });
-    }
-    added = added.filter((each) => each.id !== temp.id);
-    if (draft.node.box.value === '') draft.node.box.value = words;
-    toast.tell(reply.status === 403 ? 'Not allowed' : reply.status === 429 ? LIMIT_LINE : reply.body?.state === 'day_limit' ? 'Daily limit reached' : reply.body?.state === 'unsure' || reply.status === 0 ? 'Couldn’t confirm the task' : DOWN);
-    render();
-    return undefined;
-  };
+      [...body.querySelectorAll('[data-do="add"]')].find((node) => node.dataset.col === group)?.focus({ preventScroll: true });
+      moved();
+    },
+  });
 
   const addIn = (groupId) => {
-    composing = { group: groupId, node: composer(), words: '', sending: false };
-    const group = groups().find((each) => each.id === groupId);
-    place.fold[key(group)] = false;
+    if (placeOf(groupId) === undefined) return newSheet();
+    making.open(groupId);
+    place.fold[key(groups().find((each) => each.id === groupId))] = false;
     render();
-    const scroller = composing.node.form.parentNode;
+    const scroller = making.field(groupId)?.parentNode;
     if (scroller) scroller.scrollTop = 0;
-    composing.node.box.focus();
-    moved();
-  };
-  const stopAdding = () => {
-    if (composing === null) return;
-    const { group } = composing;
-    composing = null;
-    render();
-    [...body.querySelectorAll('[data-do="add"]')].find((node) => node.dataset.col === group)?.focus({ preventScroll: true });
-    moved();
+    making.focus();
+    return moved();
   };
 
   const newSheet = () => {
     const current = !listed() && !desk() ? currentGroup(shownGroups()) : undefined;
-    forms.create({ teams: teams(), under: page, preset: { team: team.id, state: current?.person === undefined ? current?.id : undefined }, back: () => (newButton.hidden ? title.querySelector('button') : newButton)?.focus({ preventScroll: true }) });
+    forms.create({ teams: teams(), under: page, preset: { team: team.id, state: current?.person === undefined && current?.type !== 'triage' ? current?.id : undefined }, back: () => (newButton.hidden ? title.querySelector('button') : newButton)?.focus({ preventScroll: true }) });
   };
 
   /* ---- drawing ---- */
@@ -461,12 +456,13 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const shown = shownOf(group, IN_COLUMN);
     const ctx = context();
     const nodes = [];
-    if (composing?.group === group.id) nodes.push(composing.node.form);
+    const writing = making.field(group.id);
+    if (writing !== null) nodes.push(writing);
     if (group.tasks.length > 0) {
       if (group.type === 'completed') nodes.push(make('p', { class: 'bd-since' }, 'Last two weeks'));
       nodes.push(...group.tasks.slice(0, shown).map((task) => card(task, { ...ctx, marked: !desk() || group.person !== undefined, flags: flags(task) })));
       nodes.push(...more(group.id, group.tasks.length, shown));
-    } else if (composing?.group !== group.id) nodes.push(empty(empties(group), ...elsewhere(group, all)));
+    } else if (writing === null) nodes.push(empty(empties(group), ...elsewhere(group, all)));
     return nodes;
   };
 
@@ -505,7 +501,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         groupMark(group),
         make('span', { class: 't' }, group.name),
         make('span', { class: 'n' }, String(group.tasks.length)),
-        ...(mayCreate() ? [press('bd-ib', 'add', { 'data-col': group.id, 'aria-label': `New task in ${group.name}`, title: 'New task here' }, glyph('plus', 18))] : []),
+        ...(mayCreate() && group.type !== 'triage' ? [press('bd-ib', 'add', { 'data-col': group.id, 'aria-label': `New task in ${group.name}`, title: 'New task here' }, glyph('plus', 18))] : []),
         press('bd-ib', 'foldcol', { 'data-col': group.id, 'aria-label': `Fold ${group.name}`, title: 'Fold' }, glyph('fold', 18)),
       ),
       make('div', { class: 'bd-scroll', 'data-scroll': group.id }, ...columnBody(group, all)),
@@ -680,7 +676,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     } else status.replaceChildren(...(usable ? [make('span', {}, statusWords(all, choice, data.cut === true)), ...(old ? [make('span', { class: 'bd-age' }, glyph('clock', 16), copyFrom(seenAt))] : [])] : []));
   };
 
-  const view = () => (data === null ? (failed ? 'failed' : 'loading') : bare() && composing === null ? 'empty' : 'board');
+  const view = () => (data === null ? (failed ? 'failed' : 'loading') : bare() && !making.isOpen() ? 'empty' : 'board');
 
   const render = () => {
     if (!open || team === null) return;
@@ -695,7 +691,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const scrolls = new Map();
     if (key_ === drawn) for (const node of body.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, [node.scrollLeft, node.scrollTop]);
     drawn = key_;
-    const typing = composing !== null && document.activeElement === composing.node.box;
+    const typing = making.typing();
     let nodes;
     if (what === 'loading') nodes = [loading(desk())];
     else if (what === 'failed') {
@@ -724,7 +720,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     if (columns !== null) fade(columns);
     slidePill();
     showTab();
-    if (typing) composing.node.box.focus({ preventScroll: true });
+    if (typing) making.focus();
     else focusBack(held);
     labelDrawer();
   };
@@ -734,12 +730,15 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const at = team;
     if (pending?.team === at.id) return pending.done;
     const since = engine.mark();
+    // The open task is read with its card, so that both show what somebody else changed.
+    if (drawer.isOpen()) detail.reread(detail.current());
     const done = api.routine('board', { teamId: at.id, ...(fresh ? { fresh: true } : {}) }).then((reply) => {
       if (pending?.team === at.id) pending = null;
       // Refused says the team is not theirs, and nothing of it is kept.
       if (reply.status === 403) {
         copy.drop(at.id);
         if (team?.id === at.id) {
+          if (open) clearOver();
           data = null;
           lost(at);
         }
@@ -753,7 +752,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         seenAt = Date.parse(data.at);
         old = Date.now() - seenAt > OLD_MS;
         failed = false;
-        added = added.filter((task) => task.sending === true || !data.tasks.some((each) => each.id === task.id));
+        making.read(at.id, data.tasks);
         copy.save(at.id, data, seenAt);
       } else {
         failed = reply.status === 429 ? LIMIT_LINE : DOWN;
@@ -806,17 +805,21 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     showTask: (id) => openTask(id),
     select: (id, range) => select(id, range),
     act: (name, ids) => {
-      const one = taskOf(ids[0]);
-      if (one === undefined) return;
       if (name === 'take') return take(ids);
       if (name === 'new') return mayCreate() ? (place.view === 'board' ? addIn(cardNode(ids[0])?.closest('.bd-col')?.dataset.drop ?? currentGroup(shownGroups())?.id) : newSheet()) : undefined;
       if (['state', 'assignee', 'priority', 'due', 'labels'].includes(name)) return openChoice(ids, name, cardNode(ids[0]) ?? title, true);
-      if (ids.length > 1) return undefined;
-      const subject = subjectOf(ids[0]);
-      // These need what the menu reads first.
-      return void Promise.all([actions.load(ids[0]), readFull(ids[0])]).then(() => {
-        const extra = subject.extras().find((each) => each.icon === name);
-        if (extra !== undefined) extra.run();
+      const [id] = present(ids);
+      if (ids.length > 1 || id === undefined) return undefined;
+      const subject = subjectOf(id);
+      const run = () => subject.extras().find((each) => each.icon === name)?.run();
+      // The question before a delete says what goes with it.
+      if (name === 'trash') void actions.load(id);
+      if (name === 'edit' || name === 'chat' || full.has(id)) return run();
+      // The address and the right to delete are read first; whatever is pressed meanwhile takes the place of this press.
+      const turn = keys.turn();
+      return void readFull(id).then(() => {
+        if (!open || keys.turn() !== turn || taskOf(id) === undefined) return undefined;
+        return full.has(id) ? run() : toast.tell(DOWN);
       });
     },
     search: () => {
@@ -827,6 +830,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   });
 
   const select = (id, range) => {
+    if (taskOf(id)?.local !== undefined) return;
     const lane = lanes().find((ids) => ids.includes(id)) ?? [];
     if (range && lastSelected !== null && lane.includes(lastSelected)) {
       const [a, b] = [lane.indexOf(lastSelected), lane.indexOf(id)].sort((x, y) => x - y);
@@ -889,7 +893,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       render();
     } else if (action === 'by') {
       place.by = target.dataset.by;
-      composing = null;
+      making.close({ quiet: true });
       place.save();
       render();
     } else if (action === 'mine') {
@@ -926,11 +930,13 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       showEmpty = !showEmpty;
       render();
     } else if (action === 'add') addIn(col);
-    else if (action === 'noadd') stopAdding();
+    else if (action === 'noadd') making.close();
+    else if (action === 'again') making.again(id);
+    else if (action === 'discard') making.discard(id);
     else if (action === 'foldcol' || action === 'unfold') {
       const group = groups().find((each) => each.id === col);
       place.fold[key(group)] = action === 'foldcol';
-      if (composing?.group === col) composing = null;
+      if (making.field(col) !== null) making.close({ quiet: true });
       place.save();
       render();
       [...body.querySelectorAll(`[data-do="${action === 'foldcol' ? 'unfold' : 'foldcol'}"]`)].find((node) => node.dataset.col === col)?.focus({ preventScroll: true });
@@ -983,6 +989,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const show = (next) => {
     const changed = team?.id !== next.id;
     if (changed) {
+      if (open) clearOver();
       team = next;
       const held = copy.of(next.id);
       data = held?.board ?? null;
@@ -990,8 +997,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       seenAt = held?.seen ?? null;
       failed = false;
       old = false;
-      added = [];
-      composing = null;
+      making.close({ quiet: true });
       selected.clear();
       met.clear();
       limits.clear();
@@ -1016,16 +1022,9 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   /** Takes the board away for My tasks (`still`), or slides it out with the whole of Tasks. */
   const hide = ({ still = true } = {}) => {
     if (!open) return;
-    keys.shut();
-    drag.cancel();
-    if (drawer.isOpen()) {
-      surface.close({ back: false });
-      forms.close({ refocus: false });
-      detail.close({ still });
-      page.inert = false;
-    }
+    clearOver({ still });
     open = false;
-    composing = null;
+    making.close({ quiet: true });
     selected.clear();
     if (still) Object.assign(page, { hidden: true, inert: true });
     else slide(page, false);
@@ -1055,7 +1054,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       { open: drag.held, close: drag.cancel },
       { open: keys.looking, close: keys.shut },
       { open: keys.sheetOpen, close: keys.closeSheet },
-      { open: () => open && composing !== null, close: stopAdding },
+      { open: () => open && making.isOpen(), close: () => making.close() },
       { open: (byKey) => byKey === true && open && field.value !== '' && document.activeElement === field, close: () => { choice.query = field.value = ''; render(); } },
       { open: () => open && selected.size > 0, close: () => { selected.clear(); render(); moved(); } },
     ],
