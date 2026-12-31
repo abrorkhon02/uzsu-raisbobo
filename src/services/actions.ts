@@ -673,7 +673,7 @@ export interface ActionServiceOptions {
 /** A new task as a create card holds it. */
 export type NewTaskPayload = Extract<ActionPayload, { kind: 'create_issue' }>;
 
-/** What a create card of a person's private chat would let them make. */
+/** Where a person may make a task in the app. */
 export interface CreateRights {
   /** The name the task and its log comment carry. */
   askerName: string;
@@ -682,10 +682,10 @@ export interface CreateRights {
 }
 
 /**
- * How a task made without a card ended; `unchecked` when an officer's teams could not be read, with nothing written.
+ * How a task made without a card ended; `unchecked` when the person's teams could not be read, with nothing written.
  * `otherwise` is the id of the task an earlier send made under this id with another title or in another team.
  */
-export type CreatedByPerson = 'done' | 'refused' | 'day_limit' | 'unchecked' | { otherwise: string };
+export type CreatedByPerson = 'done' | 'refused' | 'unchecked' | { otherwise: string };
 
 /**
  * Confirmation cards. A write tool proposes an action; the asker's "Do it"
@@ -749,59 +749,61 @@ export class ActionService {
     return (await this.options.access.execIn(telegramUserId, chatId, { fresh: true })) !== null;
   }
 
-  /** The rights of a create card of the person's private chat, read now; null for somebody who gets no such card. */
+  /** Where this person may make a task themselves, read now: in the teams `TeamAccess` gives them, whatever their rank. Null for somebody without access or without a name in Linear. */
   async createRights(telegramUserId: number): Promise<CreateRights | null> {
-    const role = await this.role(telegramUserId, telegramUserId, 'create_issue', true);
-    if (role === 'exec') {
-      const person = await this.options.access.execIn(telegramUserId, telegramUserId);
-      return person === null ? null : { askerName: person.name, teamIds: await this.options.teamAccess.teamsOf(telegramUserId, { fresh: true }) };
-    }
-    if (role !== 'officer') return null;
-    const scope = await this.options.officers?.forTelegram(telegramUserId, { fresh: true });
-    return scope == null ? null : { askerName: scope.name, teamIds: scope.teamIds };
+    const { access, teamAccess } = this.options;
+    const tier = await access.provenTier(telegramUserId, { fresh: true });
+    if (tier === null || tier.kind === 'none') return null;
+    const teamIds = await teamAccess.teamsOf(telegramUserId, { fresh: true });
+    const askerName = tier.kind === 'exec' ? tier.person.name : await teamAccess.nameOf(telegramUserId);
+    return askerName === null ? null : { askerName, teamIds };
   }
 
   /**
-   * A task the person makes in the app themselves. It is written as the press on a create card of their private chat
-   * writes it: the same role, the same gate right before every send, one officer change at a time, and an audit row that
-   * the officer's daily cap counts. A repeat under the same `writeId` makes no second task: `ids` are what the task may
-   * be found under when an earlier send made it, and a task found there is judged by `same`, whether it holds what this
-   * send asks for, before the cap is. Rejects with the LinearError of a write that failed.
+   * A task the person makes in the app themselves, in a team of theirs whatever their rank. It is written as the press
+   * on a create card of their private chat writes it: the same gate right before every send, which reads their access and
+   * their teams again, and an audit row. A repeat under the same `writeId` makes no second task: `ids` are what the task
+   * may be found under when an earlier send made it, and a task found there is judged by `same`, whether it holds what
+   * this send asks for. Rejects with the LinearError of a write that failed.
    */
   async createByPerson(telegramUserId: number, payload: NewTaskPayload & { writeId: string }, ids: readonly string[], same: (earlier: LinearIssue) => boolean): Promise<CreatedByPerson> {
     const lookups: LookupLog = { failed: false };
-    const role = await this.role(telegramUserId, telegramUserId, 'create_issue', true, lookups);
-    if (role === null) return 'refused';
-    const row = { id: payload.writeId, telegramUserId, chatId: telegramUserId, kind: 'create_issue' as const };
-    const authorize = writeGate(this.gateDeps(row, lookups), row, payload, role);
-    const create = async (): Promise<CreatedByPerson> => {
-      for (const id of ids) {
-        const earlier = await this.options.linear.getIssue(id);
-        if (earlier !== null && !isRemoved(earlier)) return same(earlier) ? 'done' : { otherwise: id };
-      }
-      try {
-        const result = await executeAction(this.options.linear, payload, authorize, this.options.people);
-        // Refused under an id Linear holds: an earlier send made the task, and that send has its row.
-        if (result.found !== 'refused') await this.logCreate(telegramUserId, role, 'done', result.identifier);
-        return 'done';
-      } catch (error) {
-        if (error instanceof LinearRejection) return error.note === 'limit' ? 'day_limit' : error.note === 'unchecked' ? 'unchecked' : 'refused';
-        if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') return 'refused';
-        if (error instanceof LinearError && error.mayHaveWritten) await this.logCreate(telegramUserId, role, 'unconfirmed', null);
-        throw error;
-      }
+    /** The rank says nothing here: everybody with access writes as a member does, by the team alone. */
+    const role = async (): Promise<AskerRole | null> => {
+      lookups.failed = false;
+      const tier = await this.options.access.watched(lookups).provenTier(telegramUserId, { fresh: true });
+      return tier === null || tier.kind === 'none' ? null : 'member';
     };
-    return role === 'officer' ? withOfficerLock(telegramUserId, create) : create();
+    if ((await role()) === null) return 'refused';
+    const row = { id: payload.writeId, telegramUserId, chatId: telegramUserId, kind: 'create_issue' as const };
+    const authorize = writeGate({ ...this.gateDeps(row, lookups), role }, row, payload, 'member');
+    for (const id of ids) {
+      const earlier = await this.options.linear.getIssue(id);
+      if (earlier === null || isRemoved(earlier)) continue;
+      // One that is not open to them is not told of.
+      if (!(await this.options.teamAccess.maySee(telegramUserId, telegramUserId, earlier))) return 'refused';
+      return same(earlier) ? 'done' : { otherwise: id };
+    }
+    try {
+      const result = await executeAction(this.options.linear, payload, authorize, this.options.people);
+      // Refused under an id Linear holds: an earlier send made the task, and that send has its row.
+      if (result.found !== 'refused') await this.logCreate(telegramUserId, 'done', result.identifier);
+      return 'done';
+    } catch (error) {
+      if (error instanceof LinearRejection) return error.note === 'unchecked' ? 'unchecked' : 'refused';
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') return 'refused';
+      if (error instanceof LinearError && error.mayHaveWritten) await this.logCreate(telegramUserId, 'unconfirmed', null);
+      throw error;
+    }
   }
 
-  /** The audit row of a task made without a card; a row that cannot be stored still counts against an officer's cap. */
-  private async logCreate(telegramUserId: number, role: AskerRole, outcome: ActionOutcome, identifier: string | null): Promise<void> {
+  /** The audit row of a task made without a card. */
+  private async logCreate(telegramUserId: number, outcome: ActionOutcome, identifier: string | null): Promise<void> {
     const { store, clock, logger } = this.options;
     try {
       await store.logAction({ at: clock(), telegramUserId, kind: 'create_issue', linearIdentifier: identifier, outcome });
     } catch (error) {
       logError(logger, error, 'action_log_failed');
-      if (role === 'officer') recordUnloggedOfficerChange(store, clock, telegramUserId);
     }
   }
 

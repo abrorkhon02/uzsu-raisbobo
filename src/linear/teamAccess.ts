@@ -70,6 +70,11 @@ export class TeamAccess {
     return (await this.scopeOf(userId, {})) !== null;
   }
 
+  /** The name of this person beside their linked account; null without one. */
+  async nameOf(userId: number): Promise<string | null> {
+    return (await this.scopeOf(userId, {}))?.name ?? null;
+  }
+
   /** Linear as this person may see it in this chat: whatever lies outside is not there, so no answer can tell of it. */
   async linearFor(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<SeenLinear> {
     const { linear } = this.deps;
@@ -275,6 +280,7 @@ function withinTeams(all: LinearClient, reach: Reach): LinearClient {
     cancelInvite: notHere,
 
     listTeams: async () => (await all.listTeams()).filter(({ id }) => teamIds.has(id)),
+    teamBoard: (teamId, query) => (teamIds.has(teamId) ? all.teamBoard(teamId, query) : Promise.reject(new LinearError('no such team', 'NOT_FOUND'))),
     listTeamStates: async (teamId) => (hasTeam(teamId) ? all.listTeamStates(teamId) : []),
     teamDefaultStateId: async (teamId) => (hasTeam(teamId) ? all.teamDefaultStateId(teamId) : null),
     listTeamLabels: async (teamId) => (hasTeam(teamId) ? all.listTeamLabels(teamId) : []),

@@ -371,6 +371,29 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('canceledAt');
   });
 
+  it('reads the board of a team with 100 open tasks in two requests, one more for each further 100, and never one it could not read whole', async () => {
+    const page = (nodes: unknown[], next: string | null = null) => ({ nodes, pageInfo: { hasNextPage: next !== null, endCursor: next } });
+    const card = (n: number, extra: object = {}) => ({ id: `i${n}`, identifier: `OPS-${n}`, title: `Task ${n}`, dueDate: null, priority: 2, updatedAt: '2026-11-18T10:00:00.000Z', state: { id: 's1' }, assignee: null, labels: { nodes: [{ id: 'l1', name: 'Event', color: '#EB5757' }] }, comments: page([{ id: 'c1' }]), children: page([{ state: { type: 'completed' } }, { state: { type: 'canceled' } }, { state: { type: 'started' } }]), ...extra });
+    const overview = () => json({ data: { team: { id: 't1', key: 'OPS', name: 'Operations', states: { nodes: [{ id: 's1', name: 'Todo', type: 'unstarted', position: 1 }] } }, done: page([]), older: { nodes: [{ id: 'old' }] } } });
+    const cards = (from: number, count: number, next: string | null) => json({ data: { issues: page(Array.from({ length: count }, (_, n) => card(from + n)), next) } });
+    const query = { doneSince: '2026-11-17T12:00:00.000Z', openLimit: 150, doneLimit: 50 };
+
+    const hundred = client([overview(), cards(1, 100, null)]);
+    const board = await hundred.linear.teamBoard('t1', query);
+    expect(hundred.sent).toHaveLength(2);
+    expect(board).toMatchObject({ team: { id: 't1', name: 'Operations' }, cut: false, done: [], moreDone: true });
+    expect(board.open).toHaveLength(100);
+    expect(board.open[0]).toEqual({ id: 'i1', identifier: 'OPS-1', title: 'Task 1', stateId: 's1', assignee: null, dueDate: null, priority: 2, labels: [{ id: 'l1', name: 'Event', color: '#EB5757' }], comments: 1, parts: { done: 1, total: 2 }, updatedAt: '2026-11-18T10:00:00.000Z' });
+
+    const more = client([overview(), cards(1, 100, 'c1'), cards(101, 50, 'c2')]);
+    expect(await more.linear.teamBoard('t1', query)).toMatchObject({ cut: true, open: { length: 150 } });
+    expect(more.sent.slice(1).map(({ variables }) => [variables.first, variables.after])).toEqual([[100, null], [50, 'c1']]);
+
+    for (const broken of [json({ data: { issues: { nodes: [] } } }), json({ data: { issues: page([card(1, { state: null })]) } })]) {
+      await expect(client([overview(), broken]).linear.teamBoard('t1', query)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    }
+  });
+
   it('rejects an unsuccessful mutation', async () => {
     const { linear } = client([json({ data: { issueUpdate: { success: false } } })]);
 

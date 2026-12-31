@@ -4,9 +4,12 @@ import { logError, type Logger } from '../logger';
 import { realSleep, type Sleep } from '../text';
 import { shownName } from './comments';
 import {
+  CALLED_OFF_STATE_TYPES,
   CLOSED_STATE_TYPES,
   LinearError,
   type Authorize,
+  type BoardCard,
+  type BoardQuery,
   type CreatedIssue,
   type FoundAfter,
   type InviteOutcome,
@@ -27,6 +30,7 @@ import {
   type OpenInvite,
   type ProjectAddResult,
   type ProjectQuery,
+  type TeamBoard,
   type TeamMembership,
   type UserTeams,
   type WorkspaceInvite,
@@ -111,6 +115,24 @@ const ISSUE_FIELDS = `
   trashed
   archivedAt
   canceledAt
+`;
+
+/**
+ * What a card needs. Linear counts a list by its `first`, whatever it holds, and takes 10,000 points a request: a card
+ * costs about 65, so 100 of them fit.
+ */
+const CARD_FIELDS = `
+  id
+  identifier
+  title
+  dueDate
+  priority
+  updatedAt
+  state { id }
+  assignee { id name email }
+  labels(first: 10) { nodes { id name color } }
+  comments(first: 20) { nodes { id } pageInfo { hasNextPage } }
+  children(first: 10) { nodes { state { type } } pageInfo { hasNextPage } }
 `;
 
 const PROJECT_FIELDS = `
@@ -259,6 +281,52 @@ export class HttpLinearClient implements LinearClient {
     }
     this.logger.warn({ event: 'linear_issue_list_capped', limit: query.limit }, 'issue list capped');
     return issues;
+  }
+
+  async teamBoard(teamId: string, query: BoardQuery): Promise<TeamBoard> {
+    const [overview, open] = await Promise.allSettled([this.boardOverview(teamId, query), this.openCards(teamId, query.openLimit)]);
+    // An unknown team is told by the first one.
+    if (overview.status === 'rejected') throw overview.reason;
+    if (open.status === 'rejected') throw open.reason;
+    return { ...overview.value, ...open.value };
+  }
+
+  /** The team, its columns and what it completed lately. */
+  private async boardOverview(teamId: string, { doneSince, doneLimit }: BoardQuery): Promise<Omit<TeamBoard, 'open' | 'cut'>> {
+    const completed = { team: { id: { eq: teamId } }, state: { type: { eq: 'completed' } } };
+    const data = await this.request<{ team?: unknown; done?: unknown; older?: unknown }>(
+      `query TeamBoard($id: String!, $first: Int!, $done: IssueFilter, $older: IssueFilter) {
+         team(id: $id) { id key name states(first: 100) { nodes { id name type position } } }
+         done: issues(first: $first, filter: $done, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
+         older: issues(first: 1, filter: $older) { nodes { id } }
+       }`,
+      { id: teamId, first: doneLimit, done: { ...completed, completedAt: { gte: doneSince } }, older: { ...completed, completedAt: { lt: doneSince } } },
+    );
+    const team = parseTeam(data.team);
+    const states = asObject(asObject(data.team)?.states)?.nodes;
+    const older = asObject(data.older)?.nodes;
+    if (team === null || !Array.isArray(states) || !Array.isArray(older)) throw unreadable('board');
+    const { cards, next } = parseCards(data.done);
+    return { team, states: states.flatMap((node) => parseState(node) ?? []), done: cards, moreDone: next !== null || older.length > 0 };
+  }
+
+  private async openCards(teamId: string, limit: number): Promise<Pick<TeamBoard, 'open' | 'cut'>> {
+    const filter = { team: { id: { eq: teamId } }, state: { type: { nin: [...new Set([...CLOSED_STATE_TYPES, ...CALLED_OFF_STATE_TYPES])] } } };
+    // By id, since a task that changes between two pages may stand on both.
+    const open = new Map<string, BoardCard>();
+    let after: string | null = null;
+    do {
+      const data: { issues?: unknown } = await this.request(
+        `query BoardTasks($first: Int!, $after: String, $filter: IssueFilter) {
+           issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
+         }`,
+        { first: Math.min(PAGE_SIZE, limit - open.size), after, filter },
+      );
+      const { cards, next } = parseCards(data.issues);
+      for (const card of cards) open.set(card.id, card);
+      after = next;
+    } while (after !== null && open.size < limit);
+    return { open: [...open.values()], cut: after !== null };
   }
 
   listParts(issueId: string): Promise<LinearIssue[]> {
@@ -1302,6 +1370,49 @@ function parseIssue(value: unknown): LinearIssue | null {
     ...(node.trashed === true ? { trashed: true } : {}),
     ...(str(node.archivedAt) ? { archivedAt: str(node.archivedAt) } : {}),
     ...(str(node.canceledAt) ? { canceledAt: str(node.canceledAt) } : {}),
+  };
+}
+
+/** One page of cards and the cursor of the next; a page that cannot be read whole is refused, since a board would miss a task without a word. */
+function parseCards(value: unknown): { cards: BoardCard[]; next: string | null } {
+  const page = asObject(value);
+  const info = asObject(page?.pageInfo);
+  const next = info?.hasNextPage === true ? str(info.endCursor) : null;
+  if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== 'boolean' || (info.hasNextPage && next === null)) throw unreadable('board');
+  return { cards: page.nodes.map(parseCard), next };
+}
+
+function parseCard(value: unknown): BoardCard {
+  const node = asObject(value);
+  const id = str(node?.id);
+  const identifier = str(node?.identifier);
+  const stateId = str(asObject(node?.state)?.id);
+  const assignee = parseUser(node?.assignee);
+  if (node === null || id === null || identifier === null || stateId === null || (node.assignee != null && assignee === null)) throw unreadable('board');
+  const nodesOf = (list: unknown): unknown[] => {
+    const nodes = asObject(list)?.nodes;
+    return Array.isArray(nodes) ? nodes : [];
+  };
+  const isWhole = (list: unknown): boolean => asObject(asObject(list)?.pageInfo)?.hasNextPage === false;
+  const parts = nodesOf(node.children)
+    .map((part) => str(asObject(asObject(part)?.state)?.type) ?? '')
+    .filter((type) => !CALLED_OFF_STATE_TYPES.includes(type));
+  return {
+    id,
+    identifier,
+    title: str(node.title) ?? '',
+    stateId,
+    assignee,
+    dueDate: parseDate(node.dueDate),
+    priority: typeof node.priority === 'number' && Number.isInteger(node.priority) && node.priority >= 0 && node.priority <= 4 ? node.priority : 0,
+    labels: nodesOf(node.labels).flatMap((label) => {
+      const color = str(asObject(label)?.color);
+      const parsed = parseLabel(label);
+      return parsed === null ? [] : [{ id: parsed.id, name: parsed.name, ...(color === null ? {} : { color }) }];
+    }),
+    ...(isWhole(node.comments) ? { comments: nodesOf(node.comments).length } : {}),
+    ...(isWhole(node.children) ? { parts: { done: parts.filter((type) => type === 'completed').length, total: parts.length } } : {}),
+    updatedAt: str(node.updatedAt) ?? '',
   };
 }
 

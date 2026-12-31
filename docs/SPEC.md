@@ -2211,27 +2211,54 @@ stands there, adds the task as a `task` pick with its title as a chip and puts t
 there twice; with five picks already, the press says so in a toast and the task stays open. A move or a comment that
 succeeds takes away the toast that said it failed. A file pasted while a page is open is not taken into the chat under it.
 
-**The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
-the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A
-task that is not the person's, a malformed id and `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`). `task`
-may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a minute and, each counted apart, 100 times an hour.
+**The board of a team.** Whoever is a member of a Linear team sees its whole board, whatever their rank, and may change its
+tasks; the owner of the register reaches every team (`TeamAccess`). The calls are in `src/web/boardCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, long?, priority, labels: [{ id, name }], assignee, version, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
-| `task_state` | `id`, `stateId` | `{ state: "ok" }` (also when the task is in that state already, with nothing written), `{ state: "down" }` or `{ state: "unsure" }`. |
+| `board_teams` | none | `{ state: "ok", teams: [{ id, name }] }` by name, `{ state: "nolink" }` for somebody without a linked account, or `{ state: "down" }`. |
+| `board` | `teamId`, `fresh?: true` | `{ state: "ok", team: { id, name }, at, me, columns: [{ id, name, type }], tasks: [{ id, ref, title, stateId, assignee: { id, name } or null, mine?, due, late?, priority, labels: [{ id, name, color? }], comments?, parts?: { done, total }, updatedAt }], done: { more }, open, late, nobody, cut? }` or `{ state: "down" }`. |
+
+`columns` are the team's own by Linear's type and then position, without canceled and duplicate. `tasks` are the open ones,
+soonest deadline first, then those completed in the last 14 days, newest first, at most 50; `done.more` says that the team has
+other completed ones. Of more than 500 open tasks the 500 changed last are read, `cut` is true and the log has `board_cut`
+with the number. `open`, `late` and `nobody` (no assignee) count the open tasks listed. `me` is the reader's account in that
+workspace, null without one, and `mine` marks its tasks. `comments` and `parts` are left out at none, and past the 20
+comments or 10 parts one request asks for; of the labels the first ten are given. No e-mail address is sent. A team that is
+not the person's gets the refusal of one that does not exist.
+
+One read of a board serves everybody for 30 seconds (`Boards`, in memory, without any reader's marks), and two who ask at once
+make one read. `fresh` looks past that copy at most once in five seconds a team. A change made by the calls below ends the
+copy, and a read it overtook is never kept, so the next `board` shows it. Whose board it is, is asked of `TeamAccess` for
+every call, with its teams of the last ten minutes. A read is two requests to Linear for up to 100 open tasks and one more for each further
+100 (`LinearClient.teamBoard`).
+
+**The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
+the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through
+`openTask` (`src/web/openTask.ts`): the person's own, wherever it lies, or one of a team `TeamAccess` gives them, read past the
+cache. Every write takes `stillOpenTask` as its `authorize`, which reads both again. A task that is neither, a malformed id and
+`ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`); teams that cannot be read answer `down`, for an id that does
+not exist too. `task` and `board` may be made 60 times a minute, `board_teams` 60 times in ten minutes; `task_state` and `task_comment` 60 times
+a minute and, each counted apart, 600 times an hour, which only guards against a loop.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, long?, priority, labels: [{ id, name }], mine, assignee, version, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
+| `task_state` | `id`, `stateId` | `{ state: "ok", undo }`, `{ state: "ok" }` when the task is in that state already, with nothing written, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_comment` | `id`, `key` (a UUID), `text` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`; text is trimmed, 1 to 4,000 characters; a malformed key or text is a 400. |
 
 `task` answers the task's description as `text`, cut at 10,000 characters with `long: true` when it was cut, its priority number and its url. `states` are the
 team's states in board order without canceled and triage, each with its group key. `comments` are the newest 50 comments,
 oldest first, each text cut at 10,000 characters; `at` is its `createdAt`, a name shaped like an e-mail address is null. A
 comment written with Rais's own key that starts with the line `commentBody` writes is shown under the name in that line
-without the line; another own comment is shown under `Rais`; any other under its Linear author. `task_state` accepts only a
-state from `states`; anything else is refused. `task_comment` sends the comment as `commentBody(name, text)`, with the name
+without the line; another own comment is shown under `Rais`; any other under its Linear author. `task_state` accepts every
+column of the board for a task of the person's teams, and for an own task elsewhere a state from `states`; anything else is refused. `task_comment` sends the comment as `commentBody(name, text)`, with the name
 of the signed-in person's entry, under the page's `key` as its Linear id, so a repeated key adds nothing twice. Any other
 Linear failure answers `{ state: "down" }`, and when the write may have landed (`mayHaveWritten`) `{ state: "unsure" }`. Logs
 carry `task_state_set`, `task_comment_added`, and `task_failed` with the error code; never a title, text, name or e-mail
-address. `task` answers `assignee` as the person's name and `version` as a hash of the issue's title and description.
+address. `task` answers `mine` (whether the task is assigned to the person), `assignee` as the name of whoever has it, null for
+nobody, and `version` as a hash of the issue's title and description. For a task of somebody else `mayRemind` and `remindWaiting` say
+whether a reminder is offered and whether one of the person's waits.
 
 For a part of a task for several people `task` also answers `askedBy` (the asker's first name, `you` for the asker, left out
 for somebody unknown), `people: [{ name, done, mine?, rest? }]` by first name in the order of the group post, and, while the
@@ -2239,15 +2266,15 @@ part has no text of its own, `sharedText`, the main task's text, to read. The pa
 open row has the button "Done", which picks the team's completed state as the status chip would (the `DONE_STATE_NAME` state
 in a team without one).
 
-The main task is nobody's. For whoever asked for it (`askedTask`), while they could read it by today's rules (an exec by the
-rank held now, an officer while its team is theirs, a member never), `task` answers it with `readOnly: true`, `askedBy: "you"`,
-`people` without `mine`, its current state as the only entry of `states`, no `url`, `version` or `assignee`, and `mayDelete`
-under the rule of an own task. `link_target` leads to it for that person too. The page shows it without the comment field,
-with `Delete` as the whole menu, or no menu without that right. It takes no `task_state`, `task_comment` or `task_change`.
-Anybody else gets the refusal of a task that is not theirs.
+For a part somebody else has, all of this is there only while the team of the main task is the reader's too.
 
-**Changing a task.** Every change is of the person's own task, checked fresh before it and again right before the write
-(`stillOwnTask`), and every value is judged by what Linear says at that moment, never by what the page was shown.
+The main task is nobody's, and a task of its team like any other: `task` gives it with `askedBy` and `people` without `mine`, and
+it can be changed. `mayDelete` is there only for whoever asked for it, under the rule of an own task. `link_target` leads to it for
+that person, while they could read it in the chat (`askedTask`: an exec by the rank held now, an officer while its team is theirs,
+a member never); a link to any other task of a team is not opened in the app.
+
+**Changing a task.** Every change is of a task `openTask` finds, checked fresh before it and again right before the write
+(`stillOpenTask`), and every value is judged by what Linear says at that moment, never by what the page was shown.
 
 | Call | Body | Answer |
 | --- | --- | --- |
@@ -2256,7 +2283,7 @@ Anybody else gets the refusal of a task that is not theirs.
 | `task_undo` | `undo` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_delete` | `id`, `subTasks` (the number the person was asked about) | `{ state: "ok", undo }`, `{ state: "subtasks", count }`, `{ state: "gone" }`, `{ state: "limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_teams` | none | `{ state: "ok", teams: [{ id, name, workspace }] }` or `{ state: "down" }`. |
-| `task_create` | `id` (a UUID, the issue's), `team`, `title`, and any of `stateId`, `priority`, `assignee` (a member id or null), `due`, `labels` (ids), `text` | `{ state: "ok", id }`, `{ state: "exists", id }`, `{ state: "day_limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_create` | `id` (a UUID, the issue's), `team`, `title`, and any of `stateId`, `priority`, `assignee` (a member id or null), `due`, `labels` (ids), `text` | `{ state: "ok", id }`, `{ state: "exists", id }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 
 - **What may be chosen.** `states` are the team's board states, then its canceled state (`resolveState`), `key` as in `task`
   or `canceled`; for a new task without the canceled one. `labels` are the team's and the workspace's, none retired;
@@ -2264,7 +2291,7 @@ Anybody else gets the refusal of a task that is not theirs.
   their name in `config/people.json`, else their Linear name, else the name the reminders make of their address
   (`addressName`: what stands before the first digit, dot or `@`, capitalised). No e-mail address is sent. `present.assigneeId` is null when the person is not among them. For a new task `members` also holds the
   person, when they have an account in that workspace, and `present` holds the column of D-194 and the person.
-- **Refused** are a task that is not the person's, a state, label or assignee that is not among the choices, and a second label
+- **Refused** are a task that is not open to the person, a new assignee for an own task outside their teams, a state, label or assignee that is not among the choices, and a second label
   of a group that takes one (the labels are judged again on the last read before the write). A body with no change, two
   changes or a value of the wrong kind is a 400.
 - **Same value.** A change to what the task already has answers `ok` and writes nothing.
@@ -2274,10 +2301,11 @@ Anybody else gets the refusal of a task that is not theirs.
 - **Log.** A new assignee or deadline leaves the log comment a card leaves (`logChange`), with the person's name; the other
   changes leave none. A comment that fails leaves the change standing. In every log comment, those of cards included, a
   person Linear knows by their address only is named from `config/people.json`, else by `addressName`, never by the address.
-- **Undo.** `undo` comes with a new assignee and with a move to the canceled state. `task_undo` puts back the former assignee
-  or state up to 60 seconds later, once, for the same signed-in person, only while the task still has what that change gave
-  it and is still in its team; a state only while the task is the person's. A newer change of state or assignee that went
-  through, a move by `task_state` included, drops the person's earlier hold of that kind for the task. The holds are in
+- **Undo.** `undo` comes with every change that wrote something, `task_state` included; a comment and a new task have none, since
+  that would be a deletion. `task_undo` gives the task its old value back up to 60 seconds later, once, for the same signed-in
+  person, only while the task is open to them, still has what that change gave it and is still in its team; an assignee only in a
+  team of theirs. A text or title somebody wrote since is left alone. A newer change of the same kind that went
+  through drops the person's earlier hold of that kind for the task. The holds are in
   memory, at most 500, and end with the process. After `down` the same id can be asked again, unless such a newer change
   holds its own undo by then.
 - **Deleting (D-135).** For the register's `owner` and its `leaders`, while they are an exec, on their own tasks only: a
@@ -2303,18 +2331,17 @@ Anybody else gets the refusal of a task that is not theirs.
   the last count, are deleted again; a failure of that is logged (`task_trash_again_failed`) and the answer stays `ok`. After
   `down` or `unsure` the page offers Undo again while the server holds it. On `gone` the row stays away, and a late `subtasks`
   asks again only where the person was asked, over the same list or task.
-- **A new task** has the rights of a create card of the person's private chat (`ActionService.createRights` and
-  `createByPerson`, on the role rule and `writeGate` of the cards): the owner any team, an exec their own teams, a linked officer their own teams with
-  members of the team as assignee and within the 20 Linear changes of the day, anyone else no team (`task_teams` answers an
-  empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
+- **A new task** goes into every team `TeamAccess` gives the person, whatever their rank (`ActionService.createRights` and
+  `createByPerson`, on the `writeGate` of the cards), with members of the team or the person as assignee and without a daily
+  limit; somebody without a linked account gets no team (`task_teams` answers an empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
   the text, the log comment, and an audit row of kind `create_issue`. Without `stateId` it goes to the column of D-194, without
   `assignee` to the person, when they have an account there, with `null` to nobody. A repeated `id` makes no second task:
-  the task it names is looked up before the daily limit, and answers `ok` when it holds what this send asks for (team, title,
+  the task it names is looked up first, and answers `ok` when it holds what this send asks for (team, title,
   description, priority, assignee, deadline, labels, and the state when one was sent), else `exists` with nothing written,
   on which the page reads that task and opens its edit form with the title that was typed.
   Its assignee hears of it through the new-task notices.
-- **Limits.** `task_choices` and `task_teams` 60 times in ten minutes; `task_change`, `task_undo`, `task_delete` and `task_create` 20 times
-  a minute and 100 times an hour, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.
+- **Limits.** `task_choices` 60 times a minute and `task_teams` 60 times in ten; `task_change`, `task_undo` and `task_create` 60 times
+  a minute and 600 times an hour, `task_delete` 20 and 100 times, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.
 - **Logs** carry `task_changed` with the kind (and the number of labels added and removed), `task_change_undone` with the
   kind, `task_deleted` with the number of sub-tasks and `task_created` with the number of labels; never a title, text, name, address, task id or undo id.
 

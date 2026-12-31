@@ -88,7 +88,7 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   /** Told of a task changed in the app, so that a task for several people follows at once. Never rejects. */
   taskChanged?: (issueId: string) => Promise<void>;
   /** Whose boards and tasks somebody reaches, asked for everything of Linear beside their own tasks. */
-  teamAccess: Pick<TeamAccess, 'inTeam' | 'mayChange' | 'partsBelow'>;
+  teamAccess: Pick<TeamAccess, 'teamsOf' | 'hasAccount' | 'inTeam' | 'mayChange' | 'partsBelow'>;
   /** `ActionService.createByPerson`. */
   createByPerson: ActionService['createByPerson'];
   /** The Notion pages of the app; absent while Notion is not configured. */

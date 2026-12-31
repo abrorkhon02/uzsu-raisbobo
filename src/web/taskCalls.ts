@@ -2,29 +2,32 @@ import { createHash } from 'node:crypto';
 import type { ClaimLookups } from '../accessRegister';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
-import { commentBody, shownComments } from '../linear/comments';
+import { commentBody, shownComments, shownName } from '../linear/comments';
 import { workspaceCountry, workspaceName } from '../linear/country';
 import { LinearError, type LinearIssue, type LinearState } from '../linear/types';
 import { emailId } from '../linear/workspaces';
 import { logError, type Logger } from '../logger';
 import { workspaceOf } from '../reminders/departments';
-import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks, snapshotOf } from '../reminders/issues';
+import { addressName, PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks, snapshotOf } from '../reminders/issues';
 import { personByTelegramId } from '../reminders/directory';
 import { parseWhen } from '../nudges/rules';
 import { nudgeCopy, when } from '../nudges/words';
-import { askedTask, ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
+import { taskOwner } from '../reminders/ownTask';
 import { partHolders, shownPeople, withoutMainTasks } from '../reminders/sharedTasks';
+import type { People } from '../people';
 import type { AnswerRank } from '../store/types';
 import { truncate } from '../text';
 import { partText } from '../tools/actions';
+import { boardColumns, type Boards } from './boards';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
+import { inTeamNow, openTask, stillOpenTask, type OpenTask } from './openTask';
 
-export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment', 'task_choices', 'task_change', 'task_undo', 'task_delete', 'task_teams', 'task_create', 'task_remind', 'task_unremind'] as const;
+export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment', 'task_choices', 'task_change', 'task_undo', 'task_delete', 'task_teams', 'task_create', 'task_remind', 'task_unremind', 'board_teams', 'board'] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 export const isTaskAction = (action: string): action is TaskAction => (TASK_ACTIONS as readonly string[]).includes(action);
 export type TaskCall = (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>;
-/** The calls of the list, of one task's page, its state and a comment on it; the others are in `taskEdits.ts`. */
+/** The calls of the list, of one task's page, its state and a comment on it; the others are in `taskEdits.ts` and `boardCalls.ts`. */
 type ReadAction = 'tasks' | 'task' | 'task_state' | 'task_comment' | 'task_remind' | 'task_unremind';
 
 /** Most comments one task shows. */
@@ -70,6 +73,10 @@ export const deletesTasks = async (access: Pick<AnswerTurnDeps['access'], 'leade
 /** `deletesTasks` for one task. */
 export const deletesTask = async (access: Pick<AnswerTurnDeps['access'], 'leadership'>, userId: number, rank: AnswerRank, issueId: string): Promise<boolean> =>
   (await deletesTasks(access, userId, rank))(issueId);
+
+/** Whether this person may delete this task here: their own, or the main task they asked for several people, which is nobody's. */
+export const mayDeleteTask = async ({ access, store }: Pick<AnswerTurnDeps, 'access' | 'store'>, userId: number, rank: AnswerRank, { issue, mine }: Pick<OpenTask, 'issue' | 'mine'>): Promise<boolean> =>
+  (mine || (issue.assigneeId === null && (await store.getSharedTask(issue.id))?.askerId === userId)) && (await deletesTask(access, userId, rank, issue.id));
 
 interface ShownTask {
   id: string;
@@ -198,6 +205,9 @@ export function taskLabels({ labelIds = [], labels = [] }: LinearIssue): { id: s
   return labelIds.flatMap((id, at) => (labels[at] === undefined ? [] : [{ id, name: labels[at] }]));
 }
 
+/** How a Linear account is named: as in config/people.json, else as Linear names it, never by its address. */
+export const personName = (people: Pick<People, 'byEmail'>, { name, email }: { name: string; email: string }): string => people.byEmail(email)?.name ?? (shownName(name) || addressName(email));
+
 export function isTaskId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= ID_MAX;
 }
@@ -217,15 +227,17 @@ export interface TaskCallDeps {
   answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'teamAccess' | 'nudges' | 'lock'>;
   /** Counts one call of this kind by this person; false over the limit. */
   mayCall: (action: TaskAction, userId: number) => boolean;
-  /** Told of a status that was moved here, so that no held undo brings an older one back. */
-  stateMoved?: (userId: number, issueId: string) => void;
+  /** Told of a status that was moved here, with the task as it was before: no older undo brings back what stood before, and a new one is given. */
+  stateMoved?: (userId: number, issue: LinearIssue, stateId: string) => string;
+  /** The boards held in memory, which a change here ends. */
+  boards?: Pick<Boards, 'changed'>;
 }
 
 /**
- * The calls of My tasks and of one task: its page, its state and a comment on it. Every one is about the signed-in person's
- * own tasks only; `task` also reads the main task of a task for several people to whoever asked for it.
+ * The calls of My tasks and of one task: its page, its state and a comment on it. The list holds the signed-in person's
+ * own tasks only; the others take every task `openTask` finds, those of their Linear teams too.
  */
-export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record<ReadAction, TaskCall> {
+export function taskCalls({ answer, mayCall, stateMoved, boards }: TaskCallDeps): Record<ReadAction, TaskCall> {
   const { access, logger, clock } = answer;
   const { linear, doneStateName, people } = answer.tasks;
 
@@ -236,16 +248,21 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
     return name ? { askedBy: name } : {};
   };
 
-  /** What the page of a part shows of its task for several people; nothing for any other task. The other people are shown to a member of its team alone. */
-  const sharedView = async (userId: number, { id, parentId, description, team }: LinearIssue, email: string) => {
-    const row = parentId == null ? null : await answer.store.getSharedTask(parentId);
+  /** What the page of a task for several people shows of it, on a part and on the main task; nothing for any other task. The other people are shown to a member of its team alone. */
+  const sharedView = async (userId: number, { issue: { id, parentId, assigneeId, description }, mine, email, inTeam }: OpenTask) => {
+    const { store } = answer;
+    const main = assigneeId === null ? await store.getSharedTask(id) : null;
+    if (main !== null) return { ...(await askedBy(userId, main.askerId)), people: shownPeople(partHolders(await linear.listParts(id), doneStateName, people), doneStateName) };
+    const row = parentId == null ? null : await store.getSharedTask(parentId);
     if (row === null) return {};
-    const inTeam = await answer.teamAccess.inTeam(userId, team.id);
-    const [parts, main] = await Promise.all([inTeam ? linear.listParts(row.issueId) : null, linear.getIssue(row.issueId)]);
-    const text = partText(description, main?.description ?? null);
+    const [isOpen, whole] = await Promise.all([inTeam(), linear.getIssue(row.issueId)]);
+    // Its text goes to whoever has a part; to a colleague of theirs only while its own team is open to them too.
+    if (!mine && (whole === null || !(await answer.teamAccess.inTeam(userId, whole.team.id, { fresh: true })))) return {};
+    const parts = isOpen ? await linear.listParts(row.issueId) : null;
+    const text = partText(description, whole?.description ?? null);
     return {
       ...(await askedBy(userId, row.askerId)),
-      ...(parts === null ? {} : { people: shownPeople(partHolders(parts, doneStateName, people), doneStateName, { email: email.toLowerCase(), partId: id }) }),
+      ...(parts === null ? {} : { people: shownPeople(partHolders(parts, doneStateName, people), doneStateName, mine && email !== null ? { email, partId: id } : undefined) }),
       ...(text.trim() === '' ? {} : { sharedText: truncate(text, TASK_TEXT_MAX) }),
     };
   };
@@ -257,35 +274,6 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
   const reminding = async (userId: number, issue: LinearIssue): Promise<{ mayRemind?: true; remindWaiting?: true }> => {
     const offer = await answer.nudges?.()?.offer(userId, issue);
     return { ...(offer?.may ? { mayRemind: true as const } : {}), ...(offer !== undefined && offer.waiting.length > 0 ? { remindWaiting: true as const } : {}) };
-  };
-
-  /** The page of the main task for whoever asked for it: to read, and to delete with the right an own task takes. */
-  const askedPage = async (userId: number, rank: AnswerRank, id: string): Promise<ChatOutcome> => {
-    const issue = await askedTask(answer, userId, rank, id);
-    if (issue === null) return REFUSED;
-    const status = statusOfState(issue.state, doneStateName);
-    if (status === null) return REFUSED;
-    const [comments, parts] = await Promise.all([commentsOf(issue.id), linear.listParts(issue.id)]);
-    return {
-      kind: 'ok',
-      body: {
-        state: 'ok',
-        task: {
-          ...shownTask(issue, berlinDate(clock()), status),
-          readOnly: true,
-          askedBy: 'you',
-          people: shownPeople(partHolders(parts, doneStateName, people), doneStateName),
-          text: issue.description === null ? null : truncate(issue.description, TASK_TEXT_MAX),
-          priority: issue.priority ?? 0,
-          labels: taskLabels(issue),
-          states: [{ id: issue.state.id, name: issue.state.name, key: status }],
-          stateId: issue.state.id,
-          ...((await deletesTask(access, userId, rank, issue.id)) ? { mayDelete: true } : {}),
-          comments,
-          ...(await reminding(userId, issue)),
-        },
-      },
-    };
   };
 
   return {
@@ -348,12 +336,13 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
         if (!mayCall('task', userId)) return { kind: 'limited' };
         if (!isTaskId(id)) return REFUSED;
         try {
-          const found = await ownTask(answer, userId, id);
-          if (found === null) return await askedPage(userId, rank, id);
-          const { issue, owner } = found;
-          const [states, comments, shared] = await Promise.all([linear.listTeamStates(issue.team.id), commentsOf(issue.id), sharedView(userId, issue, owner.assigneeEmail)]);
+          const found = await openTask(answer, userId, id);
+          if (found === null) return REFUSED;
+          const { issue, mine } = found;
           const status = statusOfState(issue.state, doneStateName);
           if (status === null) return REFUSED;
+          // The reminders are for whoever has a task of others.
+          const [states, comments, shared, reminders] = await Promise.all([linear.listTeamStates(issue.team.id), commentsOf(issue.id), sharedView(userId, found), mine ? {} : reminding(userId, issue)]);
           const today = berlinDate(clock());
           return {
             kind: 'ok',
@@ -367,13 +356,15 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
                 url: issue.url,
                 priority: issue.priority ?? 0,
                 labels: taskLabels(issue),
-                assignee: found.owner.entry.name,
+                mine,
+                assignee: mine ? found.name : issue.assigneeId === null ? null : personName(people, { name: issue.assigneeName ?? '', email: issue.assigneeEmail ?? '' }),
                 version: textVersion(issue),
                 states: statesForChoice(states, doneStateName),
                 stateId: issue.state.id,
-                ...((await deletesTask(access, userId, rank, issue.id)) ? { mayDelete: true } : {}),
+                ...((await mayDeleteTask(answer, userId, rank, found)) ? { mayDelete: true } : {}),
                 comments,
                 ...shared,
+                ...reminders,
               },
             },
           };
@@ -388,16 +379,23 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
         if (!isTaskId(id)) return REFUSED;
         if (typeof stateId !== 'string' || stateId.length === 0) return REFUSED;
         try {
-          const found = await ownTask(answer, userId, id);
+          const found = await openTask(answer, userId, id);
           if (found === null) return REFUSED;
-          const allowed = statesForChoice(await linear.listTeamStates(found.issue.team.id), doneStateName);
+          const { issue } = found;
+          const states = await linear.listTeamStates(issue.team.id);
+          const allowed: { id: string }[] = (await inTeamNow(found, logger)) ? boardColumns(states) : statesForChoice(states, doneStateName);
           if (!allowed.some((state) => state.id === stateId)) return REFUSED;
-          if (found.issue.state.id === stateId) return { kind: 'ok', body: { state: 'ok' } };
-          await linear.updateIssue(found.issue.id, { stateId }, stillOwnTask(answer, userId, found.issue.id));
-          stateMoved?.(userId, found.issue.id);
-          await answer.taskChanged?.(found.issue.parentId ?? found.issue.id);
-          logger.info({ event: 'task_state_set' }, 'task state set');
-          return { kind: 'ok', body: { state: 'ok' } };
+          if (issue.state.id === stateId) return { kind: 'ok', body: { state: 'ok' } };
+          try {
+            // The state is one of this team, so a task that moved to another is left alone.
+            await linear.updateIssue(issue.id, { stateId }, stillOpenTask(answer, userId, found, (fresh) => fresh.issue.team.id === issue.team.id));
+            const undo = stateMoved?.(userId, issue, stateId);
+            await answer.taskChanged?.(issue.parentId ?? issue.id);
+            logger.info({ event: 'task_state_set' }, 'task state set');
+            return { kind: 'ok', body: { state: 'ok', ...(undo === undefined ? {} : { undo }) } };
+          } finally {
+            boards?.changed(issue.team.id);
+          }
         } catch (error) {
           return failure(logger, error);
         }
@@ -454,9 +452,9 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
         const trimmed = text.trim();
         if (trimmed.length === 0 || trimmed.length > COMMENT_MAX) return { kind: 'bad_request' };
         try {
-          const found = await ownTask(answer, userId, id);
+          const found = await openTask(answer, userId, id);
           if (found === null) return REFUSED;
-          await linear.addComment(found.issue.id, commentBody(found.owner.entry.name, trimmed), stillOwnTask(answer, userId, found.issue.id), key);
+          await linear.addComment(found.issue.id, commentBody(found.name, trimmed), stillOpenTask(answer, userId, found), key).finally(() => boards?.changed(found.issue.team.id));
           logger.info({ event: 'task_comment_added' }, 'task comment added');
           return { kind: 'ok', body: { state: 'ok' } };
         } catch (error) {

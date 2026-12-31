@@ -209,6 +209,11 @@ export class FakeLinear implements LinearClient {
   }
 
   /** Not used by the reminder features. */
+  teamBoard(): Promise<never> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+
+  /** Not used by the reminder features. */
   teamDefaultStateId(): Promise<string | null> {
     return Promise.resolve(null);
   }

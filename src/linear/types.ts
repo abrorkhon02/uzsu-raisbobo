@@ -2,6 +2,8 @@ import type { IsoDate } from '../clock';
 
 /** Workflow state types in Linear that mean the work is over. */
 export const CLOSED_STATE_TYPES: readonly string[] = ['completed', 'canceled'];
+/** Those whose work was called off; Linear has a type of its own for duplicates. */
+export const CALLED_OFF_STATE_TYPES: readonly string[] = ['canceled', 'duplicate'];
 
 export interface LinearUser {
   id: string;
@@ -72,6 +74,46 @@ export interface LinearIssue {
   archivedAt?: string | null;
   /** When the issue was canceled; absent or null means it is not. */
   canceledAt?: string | null;
+}
+
+/** One task as the board of its team shows it. */
+export interface BoardCard {
+  id: string;
+  identifier: string;
+  title: string;
+  stateId: string;
+  /** The account in its workspace; never matched by the name. */
+  assignee: LinearUser | null;
+  dueDate: IsoDate | null;
+  priority: number;
+  /** The first ten. */
+  labels: { id: string; name: string; color?: string }[];
+  /** How many; absent when there are more than one request tells. */
+  comments?: number;
+  /** The issues directly below it, canceled ones left out; absent when there are more than one request tells. */
+  parts?: { done: number; total: number };
+  updatedAt: string;
+}
+
+export interface BoardQuery {
+  /** ISO instant: what was completed before it is not read. */
+  doneSince: string;
+  openLimit: number;
+  /** At most 100. */
+  doneLimit: number;
+}
+
+/** The tasks of one team in its columns, those canceled or marked duplicate left out. */
+export interface TeamBoard {
+  team: LinearTeam;
+  states: LinearState[];
+  /** Most recently updated first. */
+  open: BoardCard[];
+  /** There are more open tasks than `openLimit`. */
+  cut: boolean;
+  done: BoardCard[];
+  /** The team has completed tasks that are not in `done`, older ones included. */
+  moreDone: boolean;
 }
 
 /** Filters of an issue list. Every field left out means "any". */
@@ -315,6 +357,8 @@ export interface LinearClient {
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null>;
   /** The newest `limit` comments of an issue, returned oldest first. */
   listComments(issueId: string, limit: number): Promise<LinearComment[]>;
+  /** The whole board of one team, in one request and one more for every 100 open tasks; a board that cannot be read whole rejects, and an unknown team is NOT_FOUND. */
+  teamBoard(teamId: string, query: BoardQuery): Promise<TeamBoard>;
   /** Issues matching the query, without descriptions, in Linear's order (most recently updated first). */
   listIssues(query: IssueQuery): Promise<LinearIssue[]>;
   listTeams(): Promise<LinearTeam[]>;
