@@ -25,7 +25,7 @@ async function keep(options: { markdown: string; page?: boolean; storeFails?: bo
           return Promise.resolve();
         },
       },
-      memory: { recordAnswer: (row) => Promise.resolve(void rows.push(row)) },
+      memory: { writeAnswer: (row) => Promise.resolve(rows.push(row) > 0) },
       logger,
       clock: () => new Date('2026-12-22T10:00:00Z'),
     },

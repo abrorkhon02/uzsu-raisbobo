@@ -1892,7 +1892,9 @@ export function cardResultText(
 ): string {
   if (state === 'replaced') return cardStatus.replaced;
   if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, results, page);
-  if (state === 'cancelled') return cardStatus.cancelled;
+  // Without the card's title the line, which is all the models read of the card, names nothing. A forget card stays
+  // without it: a result would go on naming the message.
+  if (state === 'cancelled' && payload.kind === 'forget_message') return cardStatus.cancelled;
   // A delete that ran says of each task what became of it.
   if (payload.kind === 'delete_tasks' && payload.outcomes !== undefined) {
     return payload.tasks.map((task, index) => `${escapeHtml(deletionWords(payload.outcomes![index]!))}: ${issueLine(task)}`).join('\n');

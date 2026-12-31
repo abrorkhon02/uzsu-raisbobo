@@ -5,11 +5,14 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { CONVERSATION_SUMMARY_SYSTEM } from '../../src/memory/contextBrief';
 import { BRIEF_BLOCK, EARLIER_GAP, HISTORY_INTRO, SUMMARY_BLOCK } from '../../src/model/prompt';
 import type { ChatAnswerOf } from '../../src/store/types';
+import { noteMeetLinks } from '../../src/tools/runner';
 import { turnContent } from '../helpers/context';
 import { message, text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 import { answered, ask, start } from '../helpers/webConversations';
+
+vi.mock('../../src/tools/runner', { spy: true });
 
 // The running summary of a private conversation in the requests of the turns after the start of its history moved.
 
@@ -195,6 +198,67 @@ describe('the running summary of a private conversation', () => {
     await say(h, 'Sure?');
     expect(summaryCalls(h)).toHaveLength(1);
     expect(texts(answering(h).at(-1)!)[0]).toBe(`${SUMMARY_BLOCK}\n  the late summary\n`);
+  });
+
+  it('that takes 4.5 seconds gets a brief without a message deleted while it waited', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const { step, begun, end } = heldStep();
+    h.model.script(step, text('the brief'), text('One.'));
+    const asked = say(h, 'What did we settle?');
+    await begun;
+    await h.rawStore.deleteChatMessage(TG.amina.id, null, 902);
+    await vi.advanceTimersByTimeAsync(4500);
+    await asked;
+
+    expect(material(h.model.requests[1]!).match(/row \d+/g)).toEqual(['row 0', 'row 2', 'row 3', 'row 4']);
+    end(text('the summary'));
+  });
+
+  it('that takes 4.5 seconds, with every waiting message deleted meanwhile, names no gap and keeps no Meet link of theirs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const gone = 'https://meet.google.com/abc-defg-hij';
+    const h = await quietChat({ 1: { text: `The call is at ${gone}. ${'a'.repeat(2900)}` } });
+    const { step, begun, end } = heldStep();
+    h.model.script(step, text('One.'));
+    const asked = say(h, 'What did we settle?');
+    await begun;
+    for (const id of [901, 902, 903, 904, 905]) await h.rawStore.deleteChatMessage(TG.amina.id, null, id);
+    vi.mocked(noteMeetLinks).mockClear();
+    await vi.advanceTimersByTimeAsync(4500);
+    await vi.advanceTimersByTimeAsync(3500);
+    await asked;
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(texts(answering(h)[0]!)).not.toContain(EARLIER_GAP);
+    expect(vi.mocked(noteMeetLinks).mock.calls.flatMap(([, lines]) => lines).join('\n')).not.toContain(gone);
+    end(text('the summary'));
+  });
+
+  it('that ends in time starts no brief beside it, however long the summary takes to read', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const { step, begun, end } = heldStep();
+    h.model.script(step, text('One.'), text('a brief nobody needs'));
+    const asked = say(h, 'What did we settle?');
+    await begun;
+    let letGo: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const read = h.rawStore.conversationSummary.bind(h.rawStore);
+    let reads = 0;
+    // The step stores its summary; the read of it after the wait hangs.
+    h.rawStore.conversationSummary = async (...args) => {
+      const found = await read(...args);
+      if (found !== null && (reads += 1) === 1) await held;
+      return found;
+    };
+    end(text('the summary'));
+    await vi.waitFor(() => expect(reads).toBe(1));
+    await vi.advanceTimersByTimeAsync(4500);
+    letGo();
+    await asked;
+
+    expect(h.model.requests).toHaveLength(2);
   });
 
   it('that ends before the brief beside it goes out without waiting for the brief, whose call is still counted as spend', async () => {

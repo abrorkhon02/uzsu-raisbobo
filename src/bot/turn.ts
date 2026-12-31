@@ -29,6 +29,8 @@ export interface Turn {
   /** Who asked and in which tier: the key space the answer is stored under. */
   asker: { id: number; tier: 'exec' | 'member'; rank: AnswerRank };
   replyContext: string | null;
+  /** What a page of the answer stores as its question in place of the turn's text, which holds the words of a sent file. */
+  pageQuestion?: string;
   /** The asker only named the bot under somebody else's message or a forward. */
   tagged?: boolean;
   facts: TurnFacts;
@@ -74,8 +76,8 @@ export function keepRow(turn: Turn): KeepRow {
  * Stores a sent answer's row beside the reply, so a slow database never holds the next part; the turn waits for it
  * before it ends. Never throws.
  */
-export function storeRow(turn: Turn, work: Promise<void>): void {
-  turn.stored.push(work.catch((error: unknown) => logError(turn.options.logger, error, 'memory_record_failed')));
+export function storeRow(turn: Turn, work: Promise<unknown>): void {
+  turn.stored.push(work.then(() => undefined).catch((error: unknown) => logError(turn.options.logger, error, 'memory_record_failed')));
 }
 
 /** Who a turn's replies are for: the asker in their private chat, or the group the turn came from, at the rank the turn was admitted under. */

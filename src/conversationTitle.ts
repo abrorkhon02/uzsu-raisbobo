@@ -1,4 +1,4 @@
-import { FILE_MARKER_PATTERN, FORWARD_MARKER } from './memory/constants';
+import { FILE_MARKER_PATTERN, FORWARD_MARKER, RECORDING_FILE_MARKER, VOICE_MARKER } from './memory/constants';
 import { singleLine, splitMessage } from './text';
 
 export const MAX_TITLE_CHARS = 60;
@@ -40,11 +40,18 @@ const LAST_FILE = new RegExp(FILE_MARKER_PATTERN);
 /**
  * The words of a stored question, without what names its files or its recording. Files stand before the words of a
  * question from the Mini App and behind those from Telegram, where a recording stands behind its caption too. A forwarded
- * message has none: its words are somebody else's.
+ * message has none, and the transcript of a sent file is none either: both are somebody else's words.
  */
 export function wordsOfStored(question: string): string {
   if (question.startsWith(FORWARD_MARKER)) return '';
-  return question.replace(FIRST_FILES, '').replace(LAST_FILE, '').replace(/(^|\n)\[voice message\] ?/, '$1').trim();
+  const file = question.indexOf(`${VOICE_MARKER} ${RECORDING_FILE_MARKER}`);
+  const own = file === -1 ? question : question.slice(0, file);
+  return own.replace(FIRST_FILES, '').replace(LAST_FILE, '').replace(/(^|\n)\[voice message\] ?/, '$1').trim();
+}
+
+/** A stored question as the Mini App shows it: without the marker that only the code reads. */
+export function shownStored(question: string): string {
+  return question.replace(`${VOICE_MARKER} ${RECORDING_FILE_MARKER}`, VOICE_MARKER);
 }
 
 /** A title a person typed: 1 to MAX_TITLE_CHARS characters on one line without control characters; null for anything else. */

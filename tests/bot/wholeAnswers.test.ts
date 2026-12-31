@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { answerTurn, openFollowUp } from '../../src/bot/answerTurn';
 import type { AnswerPage } from '../../src/store/types';
-import { privateText } from '../helpers/telegram';
+import { privateChat, privateText, voiceMessage } from '../helpers/telegram';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, TG } from '../helpers/harness';
@@ -471,6 +471,23 @@ describe('a thread under the answer to a forwarded message', () => {
     const { conversation } = answered(await ask(s, 'really?', { new: 'thread', messageId: answer!.id }));
 
     expect(conversation!.title).toBe('Question about a file');
+  });
+});
+
+describe('a thread under the answer to a sent audio file', () => {
+  it('is not named with what is said in it, by its message or by its page', async () => {
+    const s = await start({ pages: true, transcribe: () => Promise.resolve({ text: 'my salary is 900' }) });
+    s.h.tg.addFile('a1', Buffer.from('OggS-audio'));
+    s.h.model.script(text(`The hall is free.\n\n${'It seats 120 people.\n\n'.repeat(250)}`), text('Yes.'));
+    await s.h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'a1', duration: 5 }, undefined, {}, 'audio'));
+    const [answer] = await answers(s);
+    expect((await s.h.rawStore.getAnswerPage(answer!.pageId!))!.question).toBe('What is this?');
+    const shown = (await rows(s)).find(({ role }) => role === 'user')!;
+    expect(shown.markdown).toBe('[voice message] my salary is 900');
+
+    const { conversation } = answered(await ask(s, 'really?', { new: 'thread', messageId: answer!.id }));
+
+    expect(conversation!.title).toBe('What is this?');
   });
 });
 
