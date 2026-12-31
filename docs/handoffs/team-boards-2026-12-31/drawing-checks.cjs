@@ -505,7 +505,7 @@ async function overview() {
 
 (async () => {
   const started = Date.now();
-  browser = await chromium.launch({ executablePath: path.join(os.homedir(), 'Library/Caches/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-mac-arm64/chrome-headless-shell') });
+  browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   const jobs = [['motion', motion], ['handover', handover]];
   for (const theme of ['light', 'dark']) {
     jobs.push([`phone ${theme}`, () => phone(theme)]);
