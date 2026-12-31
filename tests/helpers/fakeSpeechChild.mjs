@@ -20,10 +20,10 @@ process.on('message', ({ id, pcm }) => {
   if (what === 6) return void process.send({ id, text: Object.keys(process.env).sort().join(' ') });
   if (what === 7) return void process.send({ id, failed: true, wrongFiles: true });
   if (what === 8) {
-    // Answers, then breaks: the channel is gone and the process stays.
+    // Breaks with the recording in hand: the channel is gone and the process stays.
     setInterval(() => undefined, 1000);
     process.removeAllListeners('disconnect');
-    return void process.send({ id, text: `heard ${what}` }, () => process.disconnect());
+    return void process.disconnect();
   }
   if (what === 4) {
     // Held until the test lets it go.

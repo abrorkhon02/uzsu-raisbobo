@@ -114,6 +114,7 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
       if (child === started) child = undefined;
     };
     started.on('exit', gone);
+    started.on('disconnect', gone);
     started.on('error', gone);
     return started;
   };
@@ -125,6 +126,7 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
       const done = (settle: () => void): void => {
         running.off('message', answered);
         running.off('exit', crashed);
+        running.off('disconnect', crashed);
         running.off('error', crashed);
         signal.removeEventListener('abort', late);
         settle();
@@ -153,6 +155,7 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
       };
       running.on('message', answered);
       running.on('exit', crashed);
+      running.on('disconnect', crashed);
       running.on('error', crashed);
       signal.addEventListener('abort', late);
       if (signal.aborted) return late();

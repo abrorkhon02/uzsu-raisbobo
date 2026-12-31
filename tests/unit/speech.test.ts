@@ -101,9 +101,8 @@ describe('the speech engine in its child process', () => {
     const { engine } = start();
     await expect(engine(recording(3))).rejects.toBeInstanceOf(SttUnavailable);
     expect((await engine(recording(1))).text).toBe('heard 1');
-    // Broken without ending: it is dropped when that shows, not kept for the recording after.
-    await engine(recording(8));
-    await expect(engine(recording(1))).rejects.toBeInstanceOf(SttUnavailable);
+    // Broken without ending: that is a crash too, not a wait for the time limit.
+    await expect(engine(recording(8))).rejects.toBeInstanceOf(SttUnavailable);
     expect((await engine(recording(1))).text).toBe('heard 1');
   });
 
@@ -117,8 +116,8 @@ describe('the speech engine in its child process', () => {
     vi.stubEnv('ELEVENLABS_API_KEY', 'not-a-real-key');
     try {
       const { engine } = start();
-      // Node adds its own two names for the channel to the parent.
-      expect((await engine(recording(6))).text.split(' ').filter((name) => !['LANG', 'LC_ALL', 'LD_LIBRARY_PATH', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE'].includes(name))).toEqual(['PATH']);
+      // Node adds its own two names for the channel to the parent, macOS one for text.
+      expect((await engine(recording(6))).text.split(' ').filter((name) => !['LANG', 'LC_ALL', 'LD_LIBRARY_PATH', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', '__CF_USER_TEXT_ENCODING'].includes(name))).toEqual(['PATH']);
       const dir = mkdtempSync(join(tmpdir(), 'speech-env-'));
       const ffmpeg = join(dir, 'ffmpeg');
       writeFileSync(ffmpeg, `#!/bin/sh\nenv > '${join(dir, 'env')}'\nexit 1\n`, { mode: 0o755 });
