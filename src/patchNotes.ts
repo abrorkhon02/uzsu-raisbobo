@@ -610,6 +610,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     title: 'Mosh sleeps on My tasks',
     items: ['Mosh sleeps on My tasks when nothing is open. Tap him to pet him, tap again to let him sleep.'],
   },
+  {
+    id: '2026-12-31-1',
+    version: '0.53',
+    date: '2026-12-31',
+    title: 'The boards of your teams',
+    items: ['Rais shows you the boards and tasks of the Linear teams you are in. Tasks assigned to you are always there.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

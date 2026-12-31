@@ -156,7 +156,15 @@ person gets no tier.
   Linear id (`linearId`). An officer with no register entry or no Linear id
   gets the member tools alone and is told to ask leadership to link their
   Linear account.
-- Linear scope: the person's Linear user must exist and be active, and the
+- **Teams (D-225, `src/linear/teamAccess.ts`).** Everybody but the owner of the register sees and changes only boards and tasks
+  of the Linear teams they are a member of, as far as their rank allows; rank alone opens no team, for executives, leadership
+  and global roles too. A task assigned to somebody stays theirs to see and change in the private chat and the app, that task
+  alone, and only the owner gives an own task outside their teams to somebody else. Without a linked Linear account no team
+  is open. A membership that cannot be read refuses, and it is read past the cache right before every send of a write.
+  A group is never shown more than a private chat. Cards about a person count and name tasks of the reader's teams alone and
+  say so, whether or not there are others; the owner gets one message with the number left after a departure or a hand-over.
+  An address in the register that nobody but the person wrote stands for no account until leadership writes it again.
+- Linear scope of an officer: the person's Linear user must exist and be active, and the
   teams are the Linear teams that user is a member of (`OfficerScope`), cached
   per Linear user for 10 minutes. Every Linear read and write is limited to
   those teams; `me` resolves by the person's Linear email. A failed Linear
@@ -2294,7 +2302,7 @@ Anybody else gets the refusal of a task that is not theirs.
   `down` or `unsure` the page offers Undo again while the server holds it. On `gone` the row stays away, and a late `subtasks`
   asks again only where the person was asked, over the same list or task.
 - **A new task** has the rights of a create card of the person's private chat (`ActionService.createRights` and
-  `createByPerson`, on the role rule and `writeGate` of the cards): an exec any team, a linked officer their own teams with
+  `createByPerson`, on the role rule and `writeGate` of the cards): the owner any team, an exec their own teams, a linked officer their own teams with
   members of the team as assignee and within the 20 Linear changes of the day, anyone else no team (`task_teams` answers an
   empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
   the text, the log comment, and an audit row of kind `create_issue`. Without `stateId` it goes to the column of D-194, without
@@ -2894,13 +2902,13 @@ Read tools (run immediately):
   active members (names), milestones (name, target date) and the description cut to 1500 characters.
 - `list_views(team?)`: at most 50 saved custom views the key can see: name, description (cut
   to 300), owner, shared flag, team and url. A view's filter is never run.
-  Scope: execs read every team; an officer reads only their own teams (an out-of-scope team is
+  Scope: the owner reads every team, anybody else only their own teams (an out-of-scope team is
   refused like `list_issues`; a project is visible when any of its teams is theirs, a view only
   when it belongs to one of their teams, so a workspace-wide view is hidden; an out-of-scope project
   answers `no project "<name>"; call list_projects for the names`).
   Group audience: in a group chat these four lists never show more than the narrowest reader of
   that group may see. The access register may give a group `linearTeams` (Linear team keys or
-  names, up to 20); in that group an exec sees only those teams and an officer only those of them
+  names, up to 20); in that group the owner sees only those teams and anybody else only those of them
   that are also theirs. A team outside that set answers `"<team>" is not one of this chat's
   Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. Only an exec in a
   private chat sees unshared views (ones the key's owner keeps to themselves); a group, and an
@@ -2909,8 +2917,8 @@ Read tools (run immediately):
   reads up to 250 views per team before it keeps the first 50 shared ones; that window is a limit,
   and a shared view beyond the first 250 views of a team is not listed. A group without
   `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
-  chat, and reads nothing. A private chat keeps the reader's own scope (all teams for an exec).
-  `list_teams`, `list_people` and the issue tools are not affected. A name Linear gives that is
+  chat, and reads nothing. A private chat keeps the reader's own scope.
+  This rule of `linearTeams` does not reach `list_teams`, `list_people` and the issue tools, which keep to the reader's teams. A name Linear gives that is
   shaped like an address (Linear falls back to the email when the name is empty) is masked to its
   first letter and domain in rosters, project members and leads, and view owners. A member gets none of them
   (`member_tool_refused`).
@@ -4694,7 +4702,7 @@ reconnect it with `/calendar`.
 
 ## Status rounds
 
-Execs and linked officers (for their own teams only) have two tools, `status_round` and
+Execs and linked officers, each for their own teams, have two tools, `status_round` and
 `status_round_report`; members never get them. Both work only in a group chat; asked in
 private chat, the tool returns a refusal and sends nothing. The code is
 `src/statusRound.ts`, `src/statusRoundRules.ts` and the `status_round` and
@@ -4704,8 +4712,8 @@ private chat, the tool returns a refusal and sends nothing. The code is
   (at least one of `team`, `due_within_days` 0 to 60, `states`), not both and not neither.
   A filter reads open issues unless `states` is given, matches states by the Linear
   workflow state of the issue's own team, sorts by due date then identifier, and asks
-  about at most 20 issues in one round; the rest are reported as truncated. An officer's
-  filter and every asked issue are limited to the officer's own teams.
+  about at most 20 issues in one round; the rest are reported as truncated. The
+  filter and every asked issue are limited to the asker's own teams.
 - In a turn that has read a task or mail of others (the list under "Forget"), nothing is
   sent at once: a card lists the issues, and the round goes out at the press, with the
   rights read again.
@@ -4734,15 +4742,15 @@ private chat, the tool returns a refusal and sends nothing. The code is
   same person with the same ask time); a reply to a later Rais message in the topic
   resolves the replier's most recent round before that message within 7 days. The reply
   block carries the asked person, the replier and the current Linear state (state, due
-  date, assignee, link) of the round's issues; a member gets no context block, and an
-  officer sees only issues of their own teams. The block tells the model to put every
+  date, assignee, link) of the round's issues; a member gets no context block, and
+  anybody else sees only issues of their own teams. The block tells the model to put every
   change the reply implies into one `linear_batch` card (`update_issue` when one issue
   changes) for the replier to press, or no card when nothing changes. Only a reply by the
   asked person marks the round's unanswered asks answered, and the mark runs when the turn
   is admitted (after the daily cap and hourly rate checks).
 - `status_round_report` lists the status asks of this chat in the last 7 days, oldest
-  first: who was asked in which topic, whether they answered, and the issues; an officer
-  sees only asks that include an issue of their own teams.
+  first: who was asked in which topic, whether they answered, and the issues; only
+  asks that include an issue of the reader's own teams are listed.
 
 ## Application alerts
 
