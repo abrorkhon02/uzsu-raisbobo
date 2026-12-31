@@ -1688,3 +1688,12 @@ Decided by: owner on 2026-12-31 ("Yeah, sounds good to me. We can use that."), a
 Why: 120 seconds of speech took 38 seconds on the server and 300 seconds ran into the 60-second limit. Mixed Uzbek, Russian and English was read well; one name of four was wrong.
 Overrules: nothing; completes D-224.
 Status: built; the switch follows the release.
+
+### D-227 2026-12-31 A board for each Linear team
+Decision: the app has a page per Linear team, opened from the title of My tasks, with a team selector, a board and a list, by status or by person. Whoever is in the Linear team sees its whole board, in the app and in the chat, and may assign, move and change its tasks, with Undo. There is no limit per day on changes; the 20 a day for officers in the chat falls. Guards per minute stay.
+Look: on the phone one column at a time with the strip of columns below; cards name the person first, then a bold title and coloured labels; a task opens as a drawer, from below on the phone and over the board on the desktop, where it takes no room from it. The desktop has a menu on right click, a look at a task while Space is held, and keys. A task nobody has says "Assign" and opens the list of people, the reader first.
+Decided by: owner on 2026-12-31 ("full team views like in Linear", "available to all team members", "no such limits plz", "I like A", "Card 2", "bottom up drawer", "drawer as overlay", "instead of TAKE use ASsign", "Yep to both" on the third drawing).
+Rulings of the orchestrator: deleting keeps its rule; Done shows two weeks; one read of a team serves everybody for 30 seconds; status rounds stay with officers and executives, because they write to other people; the page neither makes a task in Triage nor moves one there.
+Overrules: in D-225, how far a rank reaches on a board; the daily limit of officers.
+Rules out: the whole board in one scroll on the phone, a task beside the board, "Take".
+Status: built, goes live with the next release. Status of the decision: active.
