@@ -234,29 +234,28 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
     const available = await linear.listTeamLabels(issue.team.id);
     const usable = new Set(liveLabels(available).map((label) => label.id));
     if (!added.every((id) => usable.has(id))) return { outcome: REFUSED };
-    const delta = (current: readonly string[]) => ({
-      adding: added.filter((id) => !current.includes(id)),
-      removing: removed.filter((id) => current.includes(id)),
-    });
     const fits = (current: readonly string[], adding: readonly string[], removing: readonly string[]): boolean =>
       oneOfEachGroup(available, adding, [...current.filter((id) => !removing.includes(id) && !adding.includes(id)), ...adding]);
     const current = issue.labelIds ?? [];
-    const { adding, removing } = delta(current);
+    const adding = added.filter((id) => !current.includes(id));
+    const removing = removed.filter((id) => current.includes(id));
     if (adding.length === 0 && removing.length === 0) return 'same';
+    /** What the change as it is sent does to a task with these labels. */
+    const delta = (before: readonly string[]) => ({ put: adding.filter((id) => !before.includes(id)), taken: removing.filter((id) => before.includes(id)) });
     const updateOf = (added: string[], removed: string[]): IssueUpdate => ({ ...(added.length === 0 ? {} : { addedLabelIds: added }), ...(removed.length === 0 ? {} : { removedLabelIds: removed }) });
     return {
       update: updateOf(adding, removing),
       // One label of a group that takes one, judged by the labels the task has right before the write.
       holds: ({ labelIds = [] }) => {
-        const now = delta(labelIds);
-        return fits(labelIds, now.adding, now.removing);
+        const { put, taken } = delta(labelIds);
+        return fits(labelIds, put, taken);
       },
       back: ({ labelIds: before = [] }) => {
-        const { adding, removing } = delta(before);
-        if (adding.length === 0 && removing.length === 0) return null;
+        const { put, taken } = delta(before);
+        if (put.length === 0 && taken.length === 0) return null;
         return {
-          update: updateOf(removing, adding),
-          unchanged: ({ labelIds = [] }) => adding.every((id) => labelIds.includes(id)) && !removing.some((id) => labelIds.includes(id)) && fits(labelIds, removing, adding),
+          update: updateOf(taken, put),
+          unchanged: ({ labelIds = [] }) => put.every((id) => labelIds.includes(id)) && !taken.some((id) => labelIds.includes(id)) && fits(labelIds, taken, put),
         };
       },
       counts: { added: adding.length, removed: removing.length },

@@ -1858,19 +1858,24 @@ export class ToolRunner {
 
   /**
    * Of these issues the parts of tasks for several people, each with the identifier of its main task, where the team the
-   * main task lies in now is one the reader reaches, in a group one that the group may be shown besides.
+   * main task lies in now is one the reader reaches, in a group one that the group may be shown besides. None when that cannot be read.
    */
   private async mainTasks(issues: readonly LinearIssue[], scope: OfficerScope | null, context: ToolContext): Promise<Map<string, string>> {
-    const rows = await this.options.store.findSharedTasks([...new Set(issues.flatMap((issue) => issue.parentId ?? []))]);
-    if (rows.length === 0) return new Map();
-    const [shown, mains] = await Promise.all([this.audienceScope(context, scope), this.options.linear.listIssuesOrRemoved(rows.map((row) => row.issueId))]);
-    const isShown = ({ team }: LinearIssue): boolean => [shown?.teamIds, this.seen?.teamIds].every((ids) => ids == null || ids.has(team.id));
-    const open = new Set(mains.filter(isShown).map(({ id }) => id));
-    const identifiers = new Map(rows.flatMap((row) => (open.has(row.issueId) ? [[row.issueId, row.identifier] as const] : [])));
-    return new Map(issues.flatMap((issue) => {
-      const identifier = identifiers.get(issue.parentId ?? '');
-      return identifier === undefined ? [] : [[issue.id, identifier] as const];
-    }));
+    try {
+      const rows = await this.options.store.findSharedTasks([...new Set(issues.flatMap((issue) => issue.parentId ?? []))]);
+      if (rows.length === 0) return new Map();
+      const [shown, mains] = await Promise.all([this.audienceScope(context, scope), this.options.linear.listIssuesOrRemoved(rows.map((row) => row.issueId))]);
+      const isShown = ({ team }: LinearIssue): boolean => [shown?.teamIds, this.seen?.teamIds].every((ids) => ids == null || ids.has(team.id));
+      const open = new Set(mains.filter(isShown).map(({ id }) => id));
+      const identifiers = new Map(rows.flatMap((row) => (open.has(row.issueId) ? [[row.issueId, row.identifier] as const] : [])));
+      return new Map(issues.flatMap((issue) => {
+        const identifier = identifiers.get(issue.parentId ?? '');
+        return identifier === undefined ? [] : [[issue.id, identifier] as const];
+      }));
+    } catch (error) {
+      logError(this.options.logger, error, 'main_tasks_failed');
+      return new Map();
+    }
   }
 
   /** An issue as the model reads it; empty or unknown fields are left out. */

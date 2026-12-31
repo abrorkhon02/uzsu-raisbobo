@@ -69,7 +69,9 @@ export class OfficerScopes {
   async forEmail(name: string, email: string, options: { fresh?: boolean } = {}): Promise<OfficerScope | null> {
     // Over several workspaces an account goes by its address, so the teams kept under it need no lookup first.
     const known = options.fresh !== true && this.kept(emailId(email)) !== undefined ? emailId(email) : (await this.options.linear.findUserByEmail(email))?.id;
-    return known === undefined ? null : this.scopeOf(name, known, options);
+    if (known !== undefined) return this.scopeOf(name, known, options);
+    this.drop(email);
+    return null;
   }
 
   private async scopeOf(name: string, linearId: string, options: { fresh?: boolean }): Promise<OfficerScope | null> {
@@ -82,14 +84,21 @@ export class OfficerScopes {
     return cached !== undefined && this.options.clock().getTime() - cached.at < OFFICER_TEAMS_TTL_MS ? cached.teams : undefined;
   }
 
+  /** Forgets what is kept of the account with this address, under whichever id. */
+  private drop(email: string): void {
+    for (const [id, { teams }] of this.cache) if (emailId(teams.user.email) === emailId(email)) this.cache.delete(id);
+  }
+
   private async teamsOf(linearId: string, fresh: boolean): Promise<UserTeams | null> {
     const now = this.options.clock().getTime();
     const kept = fresh ? undefined : this.kept(linearId);
     if (kept !== undefined) return kept;
     const teams = await this.options.linear.userTeams(linearId);
     // Only a found user is cached: a user Linear does not know now is asked again next time.
-    if (teams === null) this.cache.delete(linearId);
-    else this.cache.set(linearId, { at: now, teams });
+    if (teams === null) {
+      const gone = this.cache.get(linearId);
+      if (gone !== undefined) this.drop(gone.teams.user.email);
+    } else this.cache.set(linearId, { at: now, teams });
     return teams;
   }
 }

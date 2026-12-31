@@ -116,7 +116,7 @@ import { judgeCard } from './confirmCards';
 import { chatDeletion, type ChatDeletion, type ChatDeletionDeps, type DeleteAsked, type DeleteDraft, type DeletedCard } from './taskDeleteCard';
 import type { ReplyMeans } from '../tools/definitions';
 import { correctedCards, takesReplied, type MeantCard, type NextCard, type PostedCard } from './corrections';
-import { cardInTeams, failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { cardInTeams, failedIds, foundNote, LinearRejection, toldOfFound, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { batchTitles, dropCancelled, notIncludedNote, runIssues, type CancelDeps } from './updateIssues';
 import { isRemoved } from '../reminders/issues';
 import type { People } from '../people';
@@ -1842,7 +1842,7 @@ export class ActionService {
       let unclear = false;
       try {
         ids = await writeIdsFor(this.options, row, payload);
-        const result = await this.dispatch(row, ids.writeId === undefined ? payload : { ...payload, writeId: ids.writeId } as ActionPayload, role, lookups);
+        const result = await toldOfFound(this.options, row, payload, ids, await this.dispatch(row, ids.writeId === undefined ? payload : { ...payload, writeId: ids.writeId } as ActionPayload, role, lookups));
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;

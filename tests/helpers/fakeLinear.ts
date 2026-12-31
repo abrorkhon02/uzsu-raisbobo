@@ -174,6 +174,8 @@ export class FakeLinear implements LinearClient {
   readonly sentIds: string[] = [];
   /** What Linear holds under an id a caller made: a second create or comment with it adds nothing, as the client promises. */
   private readonly landed = new Map<string, CreatedIssue | null>();
+  /** The issues made here, by id, as `getIssue` gives them; no list has them. */
+  readonly made = new Map<string, LinearIssue>();
   /** Identifiers of created issues somebody deleted in Linear since. */
   readonly deletedIssues = new Set<string>();
   /** While set, the answer to the next create or comment is lost; one that is new lands. */
@@ -254,7 +256,7 @@ export class FakeLinear implements LinearClient {
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
     this.reads.push('getIssue');
     this.check();
-    const found = this.issues.find((i) => i.id === idOrIdentifier || i.identifier === idOrIdentifier.toUpperCase());
+    const found = this.issues.find((i) => i.id === idOrIdentifier || i.identifier === idOrIdentifier.toUpperCase()) ?? this.made.get(idOrIdentifier);
     // Like the HTTP client: Linear answers with a removed issue, and the client gives none.
     return Promise.resolve(found && found.trashed !== true && !found.archivedAt ? { ...found } : null);
   }
@@ -336,11 +338,12 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve(this.users.filter(({ id }) => this.isActive(id)));
   }
 
-  teamBoard(teamId: string, { doneSince, openLimit, doneLimit }: BoardQuery): Promise<TeamBoard> {
+  teamBoard(teamId: string, { doneSince, openLimit, doneLimit, charge }: BoardQuery): Promise<TeamBoard> {
     this.reads.push('teamBoard');
     this.check();
     const team = this.teams.find(({ id }) => id === teamId);
     if (team === undefined) return Promise.reject(new LinearError('Entity not found: Team', 'NOT_FOUND'));
+    charge?.(this.boardPoints);
     const finishedAt = (issue: LinearIssue): string => this.completedAt[issue.id] ?? issue.updatedAt;
     const cardOf = (issue: LinearIssue): BoardCard => {
       const parts = this.issues.filter((part) => this.parents[part.id] === issue.id && !part.trashed && part.state.type !== 'canceled');
@@ -629,6 +632,8 @@ export class FakeLinear implements LinearClient {
     const identifier = `${team.key}-${this.nextNumber}`;
     const created = { id: `issue-${identifier}`, identifier, url: `https://linear.app/example/issue/${identifier}` };
     if (id !== undefined) this.landed.set(id, created);
+    const state = this.states[team.id]?.[0] ?? { id: 'todo', name: 'Todo', type: 'unstarted', position: 0 };
+    this.made.set(created.id, { ...created, title: input.title, description: null, dueDate: null, updatedAt: '2026-11-08T10:00:00.000Z', team, state, assigneeId: null, assigneeName: null, assigneeEmail: null });
     if (input.parentId !== undefined) this.parents[created.id] = input.parentId;
     this.lose();
     return created;

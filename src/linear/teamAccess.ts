@@ -23,9 +23,9 @@ export interface TeamAccessDeps {
 
 /**
  * What a change is about: a task that exists, by its id, `reassigns` when the change names who has it; one known by its
- * key alone; or the team a new one is for, with the task it becomes a part of.
+ * key alone; or the team a new one is for, with the task it becomes a part of. `inTeam`, when there, is the only team the task may lie in.
  */
-export type ChangeTarget = { issueId: string; reassigns?: boolean } | { key: string } | { teamId: string; parentId?: string | undefined };
+export type ChangeTarget = { issueId: string; reassigns?: boolean; inTeam?: string | undefined } | { key: string } | { teamId: string; parentId?: string | undefined };
 
 /** The teams and the account of one person in one chat. */
 interface Reach {
@@ -155,6 +155,7 @@ export class TeamAccess {
     const issue = 'key' in target ? await linear.getIssue(target.key) : await linear.getIssueOrRemoved('teamId' in target ? target.parentId! : target.issueId);
     // A main task that Linear does not hold gives nothing away, and Linear itself refuses a part of it.
     if (issue === null) return 'teamId' in target;
+    if ('inTeam' in target && target.inTeam !== issue.team.id) return false;
     return 'issueId' in target && target.reassigns === true ? reach.teamIds.has(issue.team.id) : holds(reach, issue);
   }
 
@@ -191,8 +192,9 @@ export class TeamAccess {
     return found;
   }
 
-  /** Whether this person may see this task, asked in this chat. */
-  async maySee(userId: number, chatId: number, issue: Pick<LinearIssue, 'team' | 'assigneeEmail'>): Promise<boolean> {
+  /** Whether this person may see this task, asked in this chat. `asShown`, in a group: only in the teams that the group may be shown besides. */
+  async maySee(userId: number, chatId: number, issue: Pick<LinearIssue, 'team' | 'assigneeEmail'>, { asShown = false }: { asShown?: boolean } = {}): Promise<boolean> {
+    if (asShown && chatId < 0 && !(await this.shownIn(chatId)).has(issue.team.id)) return false;
     const reach = await this.reach(userId, chatId);
     return reach === null || holds(reach, issue);
   }

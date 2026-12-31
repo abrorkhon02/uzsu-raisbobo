@@ -805,6 +805,13 @@ describe('a member with a linked account and a team', () => {
       expect([await mainOf('OPS-13'), await mainOf('IT-7')]).toEqual(['IT-7', 'OPS-12']);
       expect(await mainOf('IT-7', MEMBERS_CHAT)).toBeUndefined();
       expect(await answerTo(h, 'list_issues', {}, MEMBERS_CHAT)).not.toContain('OPS-12');
+      // The answer goes on without it when the main tasks cannot be read.
+      const mains = linear.listIssuesOrRemoved.bind(linear);
+      linear.listIssuesOrRemoved = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK'));
+      const answer = JSON.parse(await answerTo(h, 'get_issue', { identifier: 'OPS-13' })) as object;
+      expect(answer).toMatchObject({ identifier: 'OPS-13' });
+      expect(answer).not.toHaveProperty('main_task');
+      linear.listIssuesOrRemoved = mains;
       // Bek leaves IT, where the main task of his own part lies.
       linear.members['team-it'] = [];
       h.now.value = new Date(h.now.value.getTime() + 11 * 60_000);

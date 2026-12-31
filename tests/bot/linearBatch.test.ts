@@ -573,7 +573,7 @@ describe('one task for several people', () => {
     expect(sent().filter(({ assigneeId }) => assigneeId === null)).toEqual([main]);
   });
 
-  it('makes no part when the main task fails, and all of it at Try again', async () => {
+  it('makes no part when the main task fails, and all of it at Try again, which is not offered once its row could not be stored', async () => {
     const card = await asked();
     const create = h.linear.createIssue.bind(h.linear);
     let refuse = true;
@@ -592,9 +592,22 @@ describe('one task for several people', () => {
     await h.press(TG.amina, waiting, 'Try again');
 
     expect(sent().slice(1)).toEqual([main, part(0), part(1)]);
+
+    // Not offered again once the row of the main task could not be stored.
+    h = await createHarness();
+    const unstored = await asked();
+    h.rawStore.addSharedTask = () => Promise.reject(new Error('the store is away'));
+    h.failStore('logAction', 1);
+
+    await h.press(TG.amina, unstored, '✅ Do it');
+
+    const ended = h.tg.message(TG.amina.id, unstored.messageId);
+    expect(ended.text).toContain('OPS-101');
+    expect(ended.buttons.map((button) => button.text)).not.toContain('Try again');
+    expect(sent()).toEqual([main]);
   });
 
-  it('makes the main task once when its answer was lost and the card is pressed again', async () => {
+  it('makes the main task once when its answer was lost and the card is pressed again, with no part while it lies where the asker may not see it', async () => {
     const card = await asked();
     h.linear.loseNextAnswer = true;
 
@@ -604,6 +617,33 @@ describe('one task for several people', () => {
 
     expect(sent()).toEqual([main, part(0), part(1)]);
     expect(new Set(h.linear.sentIds).size).toBe(3);
+
+    const { target, linear, officer } = await officerHarness();
+    const ask = async () => {
+      target.model.script(tool('linear_batch', { steps: ['Olim Linear', 'Amina'].map(step) }), text('Card is waiting.'));
+      await target.send(privateText(officer, 'prepare the hall'));
+      return target.tg.cardsIn(officer.id).at(-1)!;
+    };
+    const shown = (messageId: number) => target.tg.message(officer.id, messageId);
+    const creates = () => linear.mutations.filter(({ method }) => method === 'createIssue').length;
+    const first = await ask();
+    linear.loseNextAnswer = true;
+    await target.press(officer, first, '✅ Do it');
+    const issue = linear.made.get('issue-OPS-101')!;
+    const { team } = issue;
+    issue.team = linear.teams[1]!;
+    await target.press(officer, shown(first.messageId), 'Try again');
+
+    expect(shown(first.messageId).text).toContain('is not one of your Linear teams now');
+    expect(JSON.stringify(shown(first.messageId))).not.toContain('OPS-101');
+    expect(creates()).toBe(1);
+
+    // Back in the team, the same request finds it and makes the parts.
+    issue.team = team;
+    const second = await ask();
+    await target.press(officer, second, '✅ Do it');
+    expect(shown(second.messageId).text).toContain('OPS-101: Prepare the hall.');
+    expect(creates()).toBe(3);
   });
 
   it('names somebody without a Linear account on the card and gives them no part', async () => {

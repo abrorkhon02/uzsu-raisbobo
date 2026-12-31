@@ -19,10 +19,10 @@ const OLIM: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu
 const cardId = (card: ShownMessage): string => parseCallbackData(card.buttons.find((button) => button.text === confirmLabel(card))!.data!)!.id;
 
 /** TG.member is an officer linked to a member of the Operations team. */
-async function officer(): Promise<{ h: Harness; linear: FakeLinear; propose: (name: string, input: unknown) => Promise<ShownMessage> }> {
+async function officer(linearTeams?: string[]): Promise<{ h: Harness; linear: FakeLinear; propose: (name: string, input: unknown) => Promise<ShownMessage> }> {
   const register: AccessRegister = {
     on: true,
-    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec', ...(linearTeams === undefined ? {} : { linearTeams }) }],
     exec: [TG.amina.id, TG.bek.id],
     brief: [],
     mail: new Map(),
@@ -100,7 +100,7 @@ describe("an officer's single card refused right before the send", () => {
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12: ⚠️ Not changed: your account is no longer linked to Linear.');
   });
 
-  it('says the new assignee is not in the team when they left it', async () => {
+  it('says the new assignee is not in the team when they left it, and writes nothing on a task moved while they were looked up', async () => {
     const { h, linear, propose } = await officer();
     const card = await propose('assign', { identifier: 'OPS-13', person: 'Amina K.' });
     beforeSend(linear, () => {
@@ -111,6 +111,25 @@ describe("an officer's single card refused right before the send", () => {
 
     expect(linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe("OPS-13: ⚠️ Not changed: the new assignee is not a member of the issue's team.");
+
+    // To a team that is not the officer's, and to one that is, where the new person was not looked up.
+    for (const inIt of [[], ['lu-olim']]) {
+      const { h, linear, propose } = await officer();
+      const card = await propose('assign', { identifier: 'OPS-13', person: 'Amina K.' });
+      beforeSend(linear, () => {
+        linear.members['team-it'] = inIt;
+        const members = linear.teamMembers.bind(linear);
+        linear.teamMembers = (teamId) => {
+          linear.issues.find(({ identifier }) => identifier === 'OPS-13')!.team = linear.teams[1]!;
+          return members(teamId);
+        };
+      });
+
+      await h.press(OFFICER, card, confirmLabel(card));
+
+      expect(linear.mutations).toEqual([]);
+      expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-13: ${linearStatus.rejected.team}`);
+    }
   });
 });
 
@@ -177,9 +196,10 @@ describe('a new issue or comment asked for again', () => {
     return h.tg.message(TG.amina.id, card.messageId).text;
   }
 
+  const POSTERS = { team: 'OPS', title: 'Print posters' };
   const created = (): number => h.linear.mutations.filter((mutation) => mutation.method === 'createIssue').length;
 
-  it('finds the issue whose answer was lost instead of creating a second one, and creates a new one after that', async () => {
+  it('finds the issue whose answer was lost instead of creating a second one, names it only where its team now is open to the asker and the group, and creates a new one after that', async () => {
     const issue = { team: 'OPS', title: 'Print posters' };
     h.linear.loseNextAnswer = true;
     expect(await run('create_issue', issue)).toBe('Print posters: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.');
@@ -192,6 +212,31 @@ describe('a new issue or comment asked for again', () => {
 
     expect(await run('create_issue', issue)).toBe('Created OPS-102.');
     expect(created()).toBe(2);
+
+    const FOUND = 'Already in Linear from your earlier request.';
+    for (const [listed, moved, said] of [
+      [['OPS'], false, `OPS-101: ${FOUND}`],
+      [['IT'], false, `Print posters: ${FOUND}`],
+      [['OPS', 'IT'], true, `Print posters: ${FOUND}`],
+    ] as const) {
+      for (const batch of [false, true]) {
+        const { h, linear, propose } = await officer([...listed]);
+        const press = async (name: string, input: unknown): Promise<ShownMessage> => {
+          const card = await propose(name, input);
+          await h.press(OFFICER, card, confirmLabel(card));
+          return h.tg.message(GROUP_ID, card.messageId);
+        };
+        linear.loseNextAnswer = true;
+        await press('create_issue', POSTERS);
+        if (moved) linear.made.get('issue-OPS-101')!.team = linear.teams[1]!;
+
+        const again = batch ? await press('linear_batch', { steps: [{ action: 'create', ...POSTERS }, { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }] }) : await press('create_issue', POSTERS);
+
+        expect(again.text.split('\n')[0]).toBe(said);
+        expect(JSON.stringify(again.buttons).includes('OPS-101')).toBe(said.startsWith('OPS-101'));
+        expect(linear.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(1);
+      }
+    }
   });
 
   it('adds a comment whose answer was lost only once', async () => {
@@ -227,7 +272,6 @@ describe('a new issue or comment asked for again', () => {
     expect(created()).toBe(1);
   });
 
-  const POSTERS = { team: 'OPS', title: 'Print posters' };
   const LOST = 'Print posters: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.';
   const comments = (): unknown[] => h.linear.mutations.filter((mutation) => mutation.method === 'addComment').map((mutation) => mutation.args[0]);
 

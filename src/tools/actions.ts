@@ -1926,7 +1926,7 @@ export function cardResultText(
       return lines.length === 0 ? sentence(`Updated ${escapeHtml(shown(payload.identifier, 32))}`) : lines.join('\n');
     }
     case 'create_issue':
-      if (isFoundNote(note) && created !== undefined) return issueFoundLine(created.identifier, note);
+      if (isFoundNote(note)) return created === undefined ? `${resultTarget(payload)}: ${linearStatus.found[note]}` : issueFoundLine(created.identifier, note);
       return created === undefined ? 'Issue created.' : `Created ${escapeHtml(shown(created.identifier, 32))}.`;
     case 'linear_remove':
     case 'linear_suspend':

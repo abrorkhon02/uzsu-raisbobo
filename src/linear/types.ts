@@ -102,6 +102,8 @@ export interface BoardQuery {
   openLimit: number;
   /** At most 100. */
   doneLimit: number;
+  /** Told the points of each request right before it is sent. */
+  charge?: (points: number) => void;
 }
 
 /** The tasks of one team in its columns, those canceled or marked duplicate left out. */
@@ -110,7 +112,7 @@ export interface TeamBoard {
   states: LinearState[];
   /** Most recently updated first. */
   open: BoardCard[];
-  /** There are more open tasks than `openLimit`. */
+  /** There are more open tasks than were read, `openLimit` at most. */
   cut: boolean;
   /** Those finished last, the newest first. */
   done: BoardCard[];

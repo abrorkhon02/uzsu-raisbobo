@@ -1006,6 +1006,13 @@ describe('the board of a team', () => {
     happens = () => void (de.issues[0]!.team = IT);
     expect(await all()).toEqual(Array.from({ length: 9 }, () => REFUSED));
     expect(de.mutations).toEqual([]);
+
+    // What is kept of an account that a fresh look finds no more opens no board either.
+    Object.assign(de.issues[0]!, { team: OPERATIONS, assigneeId: 'lola', assigneeName: lola.name, assigneeEmail: lola.email });
+    expect(await boardOf(server, BEK)).toMatchObject([200, { state: 'ok' }]);
+    de.users.splice(de.users.findIndex(({ id }) => id === 'bek'), 1);
+    expect(await change(server, 'DE:issue-1', { priority: 2 }, BEK)).toEqual(REFUSED);
+    expect(await boardOf(server, BEK)).toEqual(REFUSED);
   });
 
   it('is read from Linear once for everybody within 30 seconds or longer by its cost, past that copy once in 5, within an allowance of the hour, and never from a read that a change overtook', async () => {
@@ -1101,11 +1108,25 @@ describe('the board of a team', () => {
         await change(server, 'DE:issue-2', { priority: 1 + (n % 2) }, BEK);
         await at({ teamId: 'DE:team-it' });
       }
-      expect(read.length * de.boardPoints).toBe(1_000_000);
+      expect(read.length * de.boardPoints).toBe(900_000);
+      // The last tenth is for a board without a copy.
+      de.teams.push({ id: 'team-new', key: 'NEW', name: 'Newcomers' });
+      minute(32);
+      const newcomers = (): Promise<unknown> => boardOf(server, AMINA, { teamId: 'DE:team-new' });
+      expect(await newcomers()).toMatchObject([200, { state: 'ok', at: now.value.toISOString() }]);
 
       // An hour on there is room again.
       minute(100);
       expect(await at()).toBe(now.value.toISOString());
+
+      // What was sent counts, also when a later page failed.
+      const whole = de.teamBoard.bind(de);
+      de.teamBoard = (_teamId, { charge }) => (charge!(300_000), charge!(200_000), Promise.reject(new LinearError('Linear could not be reached', 'NETWORK')));
+      expect(await newcomers()).toEqual([200, { state: 'down' }]);
+      de.teamBoard = whole;
+      expect(await newcomers()).toEqual([200, { state: 'down' }]);
+      minute(161);
+      expect(await newcomers()).toMatchObject([200, { state: 'ok' }]);
     }
   });
 
@@ -1204,6 +1225,15 @@ describe('taking a change back', () => {
         expect(await takeBack(server, undoOf(await send(server)))).toEqual(DONE);
         expect({ ...de.issues[0]!, labelIds: de.issues[0]!.labelIds!.toSorted(), labels: de.issues[0]!.labels!.toSorted() }).toMatchObject({ ...midway, labelIds: ['l-event', 'l-small'], labels: ['Event', 'Small'] });
       }
+
+      // A label the change did not add, since it was there, and that somebody took off meanwhile is none of its own.
+      const { linearClient, de } = edited([task(1, 'Paint the door', amina, null, OPERATIONS, 1, { labelIds: ['l-small', 'l-event'], labels: ['Small', 'Event'] })]);
+      const server = await start({ linearClient });
+      changedAfter(de, 1, (issue) => Object.assign(issue, { labelIds: ['l-small'], labels: ['Small'] }));
+      const undo = undoOf(await change(server, 'DE:issue-1', { labels: { added: ['DE:l-event', 'DE:l-design'], removed: ['DE:l-small'] } }));
+      expect(de.issues[0]!.labelIds).toEqual(['l-design']);
+      expect(await takeBack(server, undo)).toEqual(DONE);
+      expect(de.issues[0]!.labelIds).toEqual(['l-small']);
     }
   });
 

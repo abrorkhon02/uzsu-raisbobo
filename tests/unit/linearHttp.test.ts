@@ -424,6 +424,15 @@ describe('HttpLinearClient', () => {
     expect(board.open[59]).not.toHaveProperty('comments');
     expect(more.sent.map(({ variables }) => [variables.first, variables.after])).toEqual([[50, undefined], [10, 'c1']]);
 
+    // Each request is told before it is sent, that of a page that fails too, and pages that repeat tasks are no more of them.
+    const charged: number[] = [];
+    const charge = (points: number): void => void charged.push(points);
+    await expect(client([first(cards(1, 50, 'c1')), next({ nodes: [] })]).linear.teamBoard('t1', { ...query, charge })).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    expect(charged).toEqual([3683, 3540]);
+    const repeating = client([first(cards(1, 50, 'c')), ...Array.from({ length: 9 }, () => next(cards(1, 100, 'c')))]);
+    expect(await repeating.linear.teamBoard('t1', query)).toMatchObject({ cut: true, open: { length: 100 } });
+    expect(repeating.sent.map(({ variables }) => variables.first)).toEqual([50, 100, 100, 100, 100, 50]);
+
     for (const broken of [{ nodes: [] }, page([card(1, { state: null })])]) {
       await expect(client([first(broken)]).linear.teamBoard('t1', query)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
     }

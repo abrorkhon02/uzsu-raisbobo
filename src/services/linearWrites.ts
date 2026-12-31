@@ -146,13 +146,16 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
       const linked = role === 'officer' ? (await officers.forTelegram(row.telegramUserId, { fresh: true })) !== null : await teamAccess.hasAccount(row.telegramUserId, { fresh: true });
       if (!linked) return await noAccount(deps, row);
     }
-    for (const target of targets) {
+    // Before the team of the task, which is read last: a task moved meanwhile is not written to.
+    const given = role === 'exec' ? null : await newPerson(deps, change);
+    for (const each of targets) {
+      const target = given === null || !('issueId' in each) ? each : { ...each, inTeam: given.teamId };
       // What a member's tools show and propose in a group is held to its teams, so their press is too.
       if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target, { asShown: role === 'member' })) continue;
       if (!(await teamAccess.hasAccount(row.telegramUserId))) return await noAccount(deps, row);
       return role === 'member' && row.chatId < 0 ? 'group' : 'team';
     }
-    return role === 'exec' ? null : await assigneeRefusal(deps, change);
+    return given === null || given.member ? null : 'assignee';
   } catch (error) {
     logError(logger, error, 'linear_check_failed');
     return 'unchecked';
@@ -162,13 +165,12 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
 /** What is said to somebody without a Linear account: whether theirs is gone, or none is linked to them. */
 const noAccount = async ({ teamAccess }: WriteGateDeps, row: WriteRow): Promise<LinearNote> => ((await teamAccess.accountGone(row.telegramUserId)) ? 'account_gone' : 'unlinked');
 
-/** An officer or a member gives a task only to a member of its team. */
-async function assigneeRefusal({ linear }: WriteGateDeps, change: ActionPayload): Promise<LinearNote | null> {
+/** Whom a change gives the task to: the team it lies in, and whether they are a member there, which an officer and a member need; null when it gives it to nobody. */
+async function newPerson({ linear }: WriteGateDeps, change: ActionPayload): Promise<{ teamId: string | undefined; member: boolean } | null> {
   const assigneeId = change.kind === 'create_issue' || change.kind === 'assign' || change.kind === 'update_issue' ? change.assigneeId : undefined;
   if (typeof assigneeId !== 'string') return null;
   const teamId = change.kind === 'create_issue' ? change.teamId : 'issueId' in change ? (await linear.getIssue(change.issueId))?.team.id : undefined;
-  if (teamId === undefined) return 'team';
-  return (await linear.teamMembers(teamId)).some((member) => member.id === assigneeId) ? null : 'assignee';
+  return { teamId, member: teamId !== undefined && (await linear.teamMembers(teamId)).some((member) => member.id === assigneeId) };
 }
 
 /** How long a new issue or comment whose outcome is open keeps its id for the same request made again. */
@@ -228,6 +230,23 @@ export function foundNote(change: ActionPayload, ids: WriteIds, result: Pick<Exe
   if (result.found === undefined || (change.kind !== 'create_issue' && change.kind !== 'add_comment')) return undefined;
   if (change.writeId === undefined || ids.writeId === change.writeId) return undefined;
   return result.found === 'refused' ? 'already' : 'in_linear';
+}
+
+/**
+ * What a card may tell of a new issue that was found in Linear: its key and page only when the team it lies in now is one
+ * the asker may see, in a group one that the group may be shown too, else that it is there and no more. The card's own
+ * issue, still in the team the card names, is told like a new one. A failed read tells no key.
+ */
+export async function toldOfFound({ linear, teamAccess, logger }: Pick<WriteGateDeps, 'linear' | 'teamAccess' | 'logger'>, row: WriteRow, change: ActionPayload, ids: WriteIds, result: ExecutionResult): Promise<ExecutionResult> {
+  if (change.kind !== 'create_issue' || result.found === undefined) return result;
+  try {
+    const issue = result.issueId === undefined ? null : await linear.getIssue(result.issueId);
+    const own = ids.writeId === change.writeId && issue?.team.id === change.teamId;
+    if (issue !== null && (own || (await teamAccess.maySee(row.telegramUserId, row.chatId, issue, { asShown: true })))) return result;
+  } catch (error) {
+    logError(logger, error, 'found_issue_check_failed');
+  }
+  return { identifier: null, found: result.found };
 }
 
 /**

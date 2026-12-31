@@ -17,13 +17,12 @@ const HOUR_MS = 60 * 60 * 1000;
  * theirs costs more than 1,700 points, so they stay under a third of its 2,500 requests too.
  */
 const HOUR_POINTS = 1_000_000;
-/** As far as a board is read again for its age alone; what is left is for boards that were changed here or never read. */
+/** As far as a board is read again for its age alone, and as far as one that was changed here; the rest is for boards without a copy. */
 const AGE_POINTS = 700_000;
+const CHANGED_POINTS = 900_000;
 /** What one board may take of them, and as far as it is read past its copy on request. */
 const TEAM_POINTS = 500_000;
 const FRESH_POINTS = 150_000;
-/** What a read is counted as until it is known. */
-const USUAL_POINTS = 4_000;
 
 /** The order Linear puts the groups of columns in; a state's own position counts within its group. */
 const TYPE_ORDER = ['triage', 'backlog', 'unstarted', 'started', 'completed'];
@@ -52,7 +51,7 @@ interface HeldCopy extends BoardCopy {
 export class Boards {
   private readonly copies = new Map<string, HeldCopy>();
   private readonly running = new Map<string, Promise<BoardCopy>>();
-  /** The reads of the last hour, the oldest first. */
+  /** The requests of the last hour, each noted before it was sent. */
   private spent: { teamId: string; at: number; points: number }[] = [];
 
   constructor(
@@ -67,15 +66,12 @@ export class Boards {
     if (copy !== undefined && !this.isDue(teamId, copy, fresh, now)) return Promise.resolve(copy);
     const running = this.running.get(teamId);
     if (running !== undefined) return running;
-    if (!this.mayPay(teamId, now, copy === undefined || copy.changed === true ? HOUR_POINTS : AGE_POINTS, TEAM_POINTS)) {
+    if (!this.mayPay(teamId, now, copy === undefined ? HOUR_POINTS : copy.changed === true ? CHANGED_POINTS : AGE_POINTS, TEAM_POINTS)) {
       return copy === undefined ? Promise.reject(new LinearError('the boards took their share of the hour', 'RATE_LIMITED')) : Promise.resolve(copy);
     }
     if (copy !== undefined) copy.tried = now;
-    const paid = { teamId, at: now, points: copy?.board.points ?? USUAL_POINTS };
-    this.spent.push(paid);
     const reading: Promise<BoardCopy> = this.load(teamId)
       .then((read) => {
-        paid.points = read.board.points;
         // One that a change overtook answers whoever asked before it, and is no copy.
         if (this.running.get(teamId) === reading) this.keep(teamId, read);
         return read;
@@ -110,7 +106,7 @@ export class Boards {
 
   private async load(teamId: string): Promise<BoardCopy> {
     const at = this.clock();
-    return { at, board: await this.linear.teamBoard(teamId, { doneSince: new Date(at.getTime() - DONE_DAYS * DAY_MS).toISOString(), openLimit: OPEN_MAX, doneLimit: DONE_MAX }) };
+    return { at, board: await this.linear.teamBoard(teamId, { doneSince: new Date(at.getTime() - DONE_DAYS * DAY_MS).toISOString(), openLimit: OPEN_MAX, doneLimit: DONE_MAX, charge: (points) => void this.spent.push({ teamId, at: this.clock().getTime(), points }) }) };
   }
 
   /** Copies of the last hour stay, for the time when the allowance is spent. */

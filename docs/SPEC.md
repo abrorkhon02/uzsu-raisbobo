@@ -278,7 +278,10 @@ person gets no tier.
   write is sent again, so an issue or comment that did land is found instead of made twice,
   and its line reads "OPS-101: Already in Linear from your earlier request." When the answer
   to the repeat is lost too and the lookup finds the item, either request may have made it,
-  so the line reads "OPS-101: In Linear." Other content,
+  so the line reads "OPS-101: In Linear." The key and the link are given only when the asker, and in a
+  group that group, may see the team the issue lies in now, or when it is the card's own issue in the team the card names;
+  otherwise, and when that cannot be read, the line has the title instead of the key, and a main task found so gets no parts
+  while its id stays open. Other content,
   or a write known to be done, gets a new id. So does the request after a refusal whose
   lookup found nothing under the id (an issue deleted in Linear since, for example): that
   refusal closes the id. Any other failure leaves it open. The audit rows of a run, those
@@ -2243,11 +2246,12 @@ One read of a board serves everybody for 30 seconds, or 12 milliseconds for each
 in memory, without any reader's marks), and two who ask at once make one read. `fresh` looks past that copy at most once in
 five seconds a team. A change made by the calls below ends the copy, and a read it overtook is never kept, so the next
 `board` shows it. Within an hour all boards together take at most about 1,000,000 points, a third of what Linear gives an API key: a board is read
-again for its age up to 700,000, and past that only when it was changed here or has no copy; one board takes at most
+again for its age up to 700,000 and after a change made here up to 900,000, and the rest is for boards without a copy. Every request is
+counted before it is sent, so one of a read that fails later counts too; one board takes at most
 500,000, and `fresh` looks past its copy up to 150,000. Once that is spent the last copy is given, up to an hour old, with
 its age in `at`, also after a change; without a copy the answer is `down`. Whose board it is, is asked of `TeamAccess` for
 every call, with its teams of the last ten minutes. A read is one request to Linear for up to 50 open tasks and one more for each further
-100 (`LinearClient.teamBoard`), by Linear's rule 3,683 points and 3,540 for each further one. A look at a copy asks Linear nothing more, once the reader's teams and account were read in the last ten minutes.
+100 (`LinearClient.teamBoard`), 500 asked for in all also when a task stands on two pages, by Linear's rule 3,683 points and 3,540 for each further one. A look at a copy asks Linear nothing more, once the reader's teams and account were read in the last ten minutes.
 
 **The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
 the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through

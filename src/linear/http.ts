@@ -293,12 +293,19 @@ export class HttpLinearClient implements LinearClient {
     return issues;
   }
 
-  async teamBoard(teamId: string, { doneSince, doneLimit, openLimit }: BoardQuery): Promise<TeamBoard> {
+  async teamBoard(teamId: string, { doneSince, doneLimit, openLimit, charge }: BoardQuery): Promise<TeamBoard> {
     const inTeam = { team: { id: { eq: teamId } } };
     const completed = { ...inTeam, state: { type: { eq: 'completed' } } };
     const filter = { ...inTeam, state: { type: { nin: [...new Set([...CLOSED_STATE_TYPES, ...CALLED_OFF_STATE_TYPES])] } } };
     let first = Math.min(FIRST_OPEN, openLimit);
-    let points = BOARD_POINTS + (doneLimit + first) * CARD_POINTS;
+    /** What the pages may bring together, whatever they do bring. */
+    let asked = first;
+    let points = 0;
+    const pay = (cost: number): void => {
+      points += cost;
+      charge?.(Math.ceil(cost));
+    };
+    pay(BOARD_POINTS + (doneLimit + first) * CARD_POINTS);
     const data = await this.request<{ team?: unknown; done?: unknown; older?: unknown; issues?: unknown }>(
       `query TeamBoard($id: String!, $doneFirst: Int!, $done: IssueFilter, $older: IssueFilter, $first: Int!, $filter: IssueFilter) {
          team(id: $id) { id key name states(first: 100) { nodes { id name type position } } }
@@ -316,9 +323,10 @@ export class HttpLinearClient implements LinearClient {
     let page = parseCards(data.issues);
     // By id, since a task that changes between two pages may stand on both.
     const open = new Map(page.cards.map((card) => [card.id, card]));
-    while (page.next !== null && open.size < openLimit) {
-      first = Math.min(PAGE_SIZE, openLimit - open.size);
-      points += first * CARD_POINTS;
+    while (page.next !== null && asked < openLimit) {
+      first = Math.min(PAGE_SIZE, openLimit - asked);
+      asked += first;
+      pay(first * CARD_POINTS);
       const more: { issues?: unknown } = await this.request(
         `query BoardTasks($first: Int!, $after: String, $filter: IssueFilter) {
            issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
