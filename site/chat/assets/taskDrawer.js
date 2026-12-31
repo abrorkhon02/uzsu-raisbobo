@@ -15,7 +15,7 @@ const FLICK = 0.4;
 const SLOP = 8;
 /** The share of the window the drawer stands at first. */
 const MID = 0.66;
-export const NARROWEST = 420;
+const NARROWEST = 420;
 const WIDEST = 720;
 /** How wide a task is until it is pulled, and the window that holds the side menu, a column and the narrowest drawer (board.css). */
 const FIRST = 480;
@@ -318,6 +318,8 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
         run(dim, [{ opacity: 0 }, { opacity: 1 }], timing);
       }
     },
+    /** Ends the closing of a drawer on its way out at once, before its page or another is shown anew. */
+    finish: gone,
     /** `still` takes it away at once. */
     leave({ still = false } = {}) {
       if (open === null) return;

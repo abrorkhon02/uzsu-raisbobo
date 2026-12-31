@@ -3,8 +3,9 @@
 // first move; let go without one, it opens the card's menu. A row of the list is only held, which opens its menu. Only
 // the pointer that began it moves or ends any of this.
 
+import { keepsVertical } from './common.js?v=4c34d4c7f64a';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { face, free, groupMark } from './boardView.js?v=3feb207e376f';
+import { face, free, groupMark } from './boardView.js?v=31936d53aaaa';
 
 /** A finger held this long lifts a card. */
 const HOLD_MS = 380;
@@ -17,7 +18,7 @@ const OPEN_MS = 300;
  * go along with a card, `drop(ids, group)` moves them, `menu(ids, point, id)` opens the menu, `lifted()` follows a lift
  * and `redraw()` puts the board back. `covered()` is the width the drawer takes from the right.
  */
-export function boardDrag({ root, page, reduced, webApp, desk, task, groups, picked, drop, menu, lifted, redraw, covered, unfold, enabled }) {
+export function boardDrag({ root, page, webApp, desk, task, groups, picked, drop, menu, lifted, redraw, covered, unfold, enabled }) {
   let press = null;
   let held = null;
   /** The click a hold or a drag ends with does nothing, wherever it lands; the next press begins anew. */
@@ -54,6 +55,8 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     const box = node.getBoundingClientRect();
     held = { id, touch, pointer, ids: picked(id), node, x, y, x0: x, y0: y, dx: x - box.left, dy: y - box.top, w: box.width, h: box.height, under: null, over: null, moved: false, frame: 0 };
     lifted();
+    // Telegram takes a finger that goes down for its own way out of the app.
+    if (touch) keepsVertical(webApp, true, 'card');
     if (desk()) {
       held.ghost = ghostFor(node);
       held.ghost.style.width = `${box.width}px`;
@@ -194,6 +197,7 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     was.tray?.remove();
     root.classList.remove('bd-dragging');
     was.ghost.remove();
+    if (was.touch) keepsVertical(webApp, false, 'card');
     was.node.classList.remove('pressed');
     const waited = waiting;
     waiting = [];
@@ -226,8 +230,18 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
         return menu([id], { x, y }, id);
       }, HOLD_MS);
   });
+  /** A mouse whose button was let go where the page does not hear it, as outside the window: nothing is moved. */
+  const lost = () => {
+    if (press === null || press.touch) return;
+    window.clearTimeout(press.timer);
+    press = null;
+    if (held !== null) swallow = true;
+    end(null);
+  };
+  globalThis.addEventListener?.('blur', lost);
   document.addEventListener('pointermove', (event) => {
     if (press === null || event.pointerId !== press.pointer) return;
+    if (!press.touch && event.buttons === 0) return lost();
     if (held !== null) return void place(event.clientX, event.clientY);
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < SLOP_PX) return;
     if (!press.touch && press.board) {
@@ -279,6 +293,5 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
       press = null;
       end(null);
     },
-    reduced,
   };
 }

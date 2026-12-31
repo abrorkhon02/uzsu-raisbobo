@@ -12,9 +12,9 @@ import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { linkOf, openLink } from './links.js?v=32f0c3e17614';
 import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=2406815bce6b';
-import { outcomeOf } from './taskChanges.js?v=197c9111e6f1';
+import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
 import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
-import { chipNode, presentOf } from './taskSurface.js?v=8b1c779a0128';
+import { chipNode, presentOf } from './taskSurface.js?v=c13e4b167faf';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -353,6 +353,8 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
    */
   const show = (known, under = 'My tasks', into = null) => {
     if (open && drawer !== into) close({ still: true });
+    // A drawer on its way out would hide the page it is opened on now.
+    if (into === null) drawer?.finish();
     drawer = into;
     backTo.textContent = under;
     row = known;

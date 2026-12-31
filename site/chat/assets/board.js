@@ -7,14 +7,14 @@ import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardDrag } from './boardDrag.js?v=e114014e15e7';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=136fa391562b';
-import { boardNew } from './boardNew.js?v=a0b829c4a944';
-import { boardKeys } from './boardKeys.js?v=12d20088e1af';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=3feb207e376f';
-import { taskDrawer } from './taskDrawer.js?v=f8e9c29a756f';
+import { boardDrag } from './boardDrag.js?v=6e7cee4c3af2';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=766f97c310f1';
+import { boardNew } from './boardNew.js?v=77c0f926b2b9';
+import { boardKeys } from './boardKeys.js?v=b9d1755c5ebb';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=31936d53aaaa';
+import { taskDrawer } from './taskDrawer.js?v=06537cf411f7';
 import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
-import { MIXED } from './taskSurface.js?v=8b1c779a0128';
+import { MIXED } from './taskSurface.js?v=c13e4b167faf';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;
@@ -194,7 +194,6 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     return true;
   };
   const folded = (group) => place.fold[key(group)] ?? !met.has(key(group));
-  const listed = () => !desk() || place.view === 'list';
   const bare = () => data === null || tasks().length === 0;
   const mayCreate = () => teams().some((each) => each.id === team?.id);
   const shownOf = (group, start) => limits.get(`${place.view}|${key(group)}`) ?? start;
@@ -494,7 +493,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   };
 
   const newSheet = () => {
-    const current = !listed() && !desk() ? currentGroup(shownGroups()) : undefined;
+    // A phone's board shows one column, which the new task is for.
+    const current = !desk() && place.view === 'board' ? currentGroup(shownGroups()) : undefined;
     forms.create({ teams: teams(), under: page, preset: { team: team.id, state: current?.person === undefined && current?.type !== 'triage' ? current?.id : undefined }, back: () => (newButton.hidden ? title.querySelector('button') : newButton)?.focus({ preventScroll: true }) });
   };
 
@@ -874,6 +874,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     pending = own;
     return own.done;
   };
+  /** Reads anew. While a read of the team is under way, one more follows it, and the promise is that one's. */
   const reread = (options) => {
     if (team === null || !open) return undefined;
     if (pending?.team !== team.id) return read(options);
@@ -955,7 +956,6 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const drag = boardDrag({
     root,
     page,
-    reduced,
     webApp,
     desk,
     task: taskOf,
@@ -999,11 +999,13 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     else if (action === 'team') segments.press(target);
     else if (action === 'view') {
       place.view = target.dataset.view;
+      // The list has no place for the field: an empty one goes, one with words waits for the columns.
+      if (place.view === 'list' && making.isOpen() && making.words().trim() === '') making.close({ quiet: true });
       place.save();
       render();
     } else if (action === 'by') {
       place.by = target.dataset.by;
-      making.close({ quiet: true });
+      making.close({ quiet: true, keep: true });
       place.save();
       render();
     } else if (action === 'mine') {
@@ -1122,8 +1124,6 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       drawn = '';
     }
     team = next;
-    place.team = next.id;
-    place.save();
     making.visit();
     open = true;
     page.hidden = false;
@@ -1138,6 +1138,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const hide = ({ still = true } = {}) => {
     if (!open) return;
     clearOver({ still });
+    // A drawer already on its way out would hide the page opened next.
+    if (still) drawer.finish();
     open = false;
     making.close({ quiet: true });
     selected.clear();
@@ -1179,7 +1181,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       { open: drag.held, close: drag.cancel },
       { open: keys.looking, close: keys.shut },
       { open: keys.sheetOpen, close: keys.closeSheet },
-      { open: () => open && making.isOpen(), close: () => making.close() },
+      { open: () => open && making.isOpen() && place.view === 'board', close: () => making.close() },
       { open: (byKey) => byKey === true && open && field.value !== '' && document.activeElement === field, close: () => { choice.query = field.value = ''; render(); } },
       { open: () => open && selected.size > 0, close: () => { selected.clear(); render(); moved(); } },
     ],

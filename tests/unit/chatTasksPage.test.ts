@@ -2053,6 +2053,27 @@ describe('a team’s board in Tasks', () => {
     await flush();
 
     expect({ meanwhile, second, then: held() }).toEqual({ meanwhile: [true, ['Scan the hall keys']], second: [true, ['Scan the hall keys']], then: [false, ['Scan every key']] });
+
+    // A mouse button let go outside the window ends the drag, and nothing moves.
+    wide();
+    const heard = new Map<string, () => void>();
+    vi.stubGlobal('addEventListener', (type: string, listener: () => void) => type === 'blur' && heard.set(`blur ${heard.size}`, listener));
+    const mouse = await toBoard(await chat(serve()));
+    const at = (type: string, x: number, buttons: number) => fire(type === 'pointerdown' ? nodeOf(mouse, 'DE:7') : mouse.doc.body, type, { pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons, clientX: x, clientY: 40 } as never);
+    const carried = () => standing(mouse, '.bd-ghost');
+    const drag = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      at('pointerdown', 40, 1);
+      at('pointermove', 90, 1);
+      return carried();
+    };
+    const first = await drag();
+    for (const blur of heard.values()) blur();
+    const blurred = carried();
+    const second_ = await drag();
+    at('pointermove', 120, 0);
+
+    expect({ first, blurred, second: second_, released: carried(), sent: asked(mouse, 'task_change') }).toEqual({ first: true, blurred: false, second: true, released: false, sent: [] });
   });
 
   it('opens a link in the look at a task as in the open task, never in place of the app', async () => {

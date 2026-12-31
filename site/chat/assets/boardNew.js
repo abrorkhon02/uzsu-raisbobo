@@ -4,7 +4,7 @@
 // it is stored or logged.
 
 import { make } from './formSheet.js?v=c06c213cca98';
-import { press } from './boardView.js?v=3feb207e376f';
+import { press } from './boardView.js?v=31936d53aaaa';
 import { LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
 
 const DOWN = 'Linear did not answer';
@@ -27,6 +27,8 @@ const lineOf = ({ status, body }) => {
 export function boardNew({ api, uuid, toast, say, team, place, changed, reread, closed, writing }) {
   /** The field, by the group it stands in. */
   let field = null;
+  /** Words of a field that another grouping took away, for the next one. */
+  let kept = '';
   /** By team, the cards of the tasks made here; `local` is `sending` or `unsent` until the server has it. */
   const made = new Map();
   const cardsOf = (at) => made.get(at) ?? [];
@@ -89,10 +91,17 @@ export function boardNew({ api, uuid, toast, say, team, place, changed, reread, 
         event.preventDefault();
         submit();
       });
+      box.value = kept;
+      kept = '';
       field = { group, form, box };
     },
-    close({ quiet = false } = {}) {
+    /** What stands typed in the field. */
+    words: () => field?.box.value ?? '',
+    /** `keep` holds the words for the next field. */
+    close({ quiet = false, keep = false } = {}) {
+      if (!keep) kept = '';
       if (field === null) return;
+      if (keep) kept = field.box.value;
       const { group } = field;
       field = null;
       if (!quiet) closed(group);

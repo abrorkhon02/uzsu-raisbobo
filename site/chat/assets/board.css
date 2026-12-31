@@ -270,6 +270,7 @@ html[data-scheme="dark"] .bd-pill{background:#2a2a2c}
 /* The task as a drawer: from below on a phone, from the right over the board on a wide window */
 .bd-dim{position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.22)}
 html[data-scheme="dark"] .bd-dim{background:rgba(0,0,0,.5)}
+.ui>.rtpage.tdpage.bd-drawer:not(.desk){padding-bottom:0}
 .ui>.rtpage.tdpage.bd-drawer{z-index:6;left:0;right:0;top:auto;bottom:var(--kb,0px);height:calc(100% - 10px - var(--kb,0px));border-radius:26px 26px 0 0;box-shadow:0 0 0 1px var(--hair),0 -12px 36px -16px rgba(0,0,0,.4)}
 html[data-scheme="dark"] .ui>.rtpage.tdpage.bd-drawer{--ground:#171719;--card:#27272a;background:#171719}
 .ui>.rtpage.tdpage.bd-drawer:not(.desk),.ui>.rtpage.tdpage.bd-drawer:not(.desk) *{touch-action:none}
