@@ -44,7 +44,9 @@ const takesAway = (values) => values.deleted !== undefined || values.state?.key 
 
 /**
  * `api.routine` posts the calls. `changed()` follows every change of what lies over the data; `told(id, kind, value,
- * outcome, body)` follows every answer.
+ * outcome, body, before, batch)` follows every answer. A change of a `batch`, several tasks changed by one press, carries
+ * it from the pick to here, and is told also when it never went out: `same` where there was nothing to send, `failed`
+ * where it was given up.
  */
 export function taskChanges({ api, changed, told }) {
   /** Counts reads and answers, so that data read before a change was confirmed still shows it. */
@@ -56,17 +58,24 @@ export function taskChanges({ api, changed, told }) {
     return record;
   };
 
+  /** Gives up a change that waits; its batch hears of it. */
+  const giveUp = (id, record, change, outcome) => {
+    if (record.want.get(change.kind) === change) record.want.delete(change.kind);
+    if (change.batch !== undefined) told(id, change.kind, change.value, outcome, undefined, undefined, change.batch);
+  };
+
   const pump = async (id, record) => {
     if (record.busy) return;
     record.busy = true;
     while (record.want.size > 0) {
-      const [kind, value] = record.want.entries().next().value;
+      const change = record.want.values().next().value;
+      const { kind, value, batch } = change;
       if (same(kind, value, record.base[kind])) {
-        record.want.delete(kind);
+        giveUp(id, record, change, 'same');
         changed();
         continue;
       }
-      record.flight = kind;
+      record.flight = change;
       const reply = await api.routine(kind === 'deleted' ? 'task_delete' : 'task_change', { id, ...bodyOf(kind, value, record.base[kind]) });
       record.flight = null;
       const outcome = outcomeOf(reply);
@@ -76,17 +85,19 @@ export function taskChanges({ api, changed, told }) {
         const former = record.base[kind];
         record.base[kind] = value;
         clock += 1;
-        record.done.set(kind === 'text' ? 'title' : kind, { value: kind === 'text' ? value.title : value, at: clock, former });
-        if (record.want.get(kind) === value) record.want.delete(kind);
+        record.done.set(kind === 'text' ? 'title' : kind, { value: kind === 'text' ? value.title : value, at: clock, former, undo: reply.body?.undo });
+        if (record.want.get(kind) === change) record.want.delete(kind);
       } else {
         // It may have happened, so nothing is taken for what the task has.
         if (outcome === 'unsure') record.base[kind] = undefined;
         // A newer choice still goes out. Not one of labels after `unsure`: they go as what was added and removed, which
         // nothing can be counted from now.
-        if (record.want.get(kind) === value || (outcome === 'unsure' && kind === 'labels')) record.want.delete(kind);
+        const waits = record.want.get(kind);
+        if (waits === change) record.want.delete(kind);
+        else if (waits !== undefined && outcome === 'unsure' && kind === 'labels') giveUp(id, record, waits, 'failed');
       }
       changed();
-      told(id, kind, value, outcome, reply.body, before);
+      told(id, kind, value, outcome, reply.body, before, batch);
       if (kind === 'text') value.settle(outcome);
     }
     record.busy = false;
@@ -98,7 +109,7 @@ export function taskChanges({ api, changed, told }) {
     const values = {};
     if (record === undefined) return values;
     for (const [kind, done] of record.done) if (done.at > since) values[kind] = done.value;
-    for (const [kind, value] of record.want) if (kind !== 'text') values[kind] = value;
+    for (const [kind, { value }] of record.want) if (kind !== 'text') values[kind] = value;
     return values;
   };
 
@@ -112,13 +123,16 @@ export function taskChanges({ api, changed, told }) {
     hidden: (id, since) => takesAway(overrides(id, since)),
     /** Whether the row is held in the list although the data read at `since` may lack it. */
     kept: (id, since) => (records.get(id)?.back?.at ?? 0) > since,
-    /** A choice for a task that shows `from` now. */
-    pick(id, kind, value, from) {
+    /** A choice for a task that shows `from` now, alone or as one of a `batch`. */
+    pick(id, kind, value, from, batch) {
       const record = recordOf(id);
-      if (!record.want.has(kind)) record.base[kind] = from;
-      record.want.set(kind, value);
+      const waits = record.want.get(kind);
+      if (waits === undefined) record.base[kind] = from;
+      else if (waits !== record.flight) giveUp(id, record, waits, 'same');
+      const change = { kind, value, batch };
+      record.want.set(kind, change);
       // Chosen back before anything was sent.
-      if (record.flight !== kind && same(kind, value, record.base[kind])) record.want.delete(kind);
+      if (record.flight?.kind !== kind && same(kind, value, record.base[kind])) giveUp(id, record, change, 'same');
       changed();
       void pump(id, record);
     },
@@ -127,7 +141,7 @@ export function taskChanges({ api, changed, told }) {
       const record = recordOf(id);
       return new Promise((settle) => {
         record.base.text = undefined;
-        record.want.set('text', { ...value, settle });
+        record.want.set('text', { kind: 'text', value: { ...value, settle } });
         void pump(id, record);
       });
     },
@@ -140,11 +154,12 @@ export function taskChanges({ api, changed, told }) {
     /**
      * Takes back a task given away, canceled or deleted; the row is back at once. `shown` is false when the value it had
      * before is not known here, so only a new read can show it. `held` says that the server still holds the undo, so
-     * that it can be asked again.
+     * that it can be asked again. Where a later change of this kind stands by now, it stays and nothing is asked.
      */
     async undo(id, token, kind) {
       const record = recordOf(id);
       const done = record.done.get(kind);
+      if (done?.undo !== undefined && done.undo !== token) return { outcome: 'ok', held: false, shown: true };
       record.done.delete(kind);
       record.back = { at: Number.POSITIVE_INFINITY };
       changed();

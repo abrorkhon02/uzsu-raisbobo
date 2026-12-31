@@ -8,13 +8,13 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=8d9683fb0a68';
+import { boardPage, linkStep } from './board.js?v=5013af0ea924';
 import { boardCopy } from './boardData.js?v=85daa563800d';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
-import { taskPage } from './task.js?v=59be23f0fa8e';
-import { taskActions } from './taskActions.js?v=e2ef23e3bbac';
+import { taskPage } from './task.js?v=e3b2499ec59d';
+import { taskActions } from './taskActions.js?v=c344c787cd90';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=f982b6bcbf59';
+import { taskForms } from './taskForms.js?v=f1f6a8dab775';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
 import { taskSurface } from './taskSurface.js?v=42851bc95d2c';
 

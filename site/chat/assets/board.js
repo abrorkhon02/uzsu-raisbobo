@@ -9,7 +9,7 @@ import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { boardDrag } from './boardDrag.js?v=7ca9021c7897';
 import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusWords } from './boardData.js?v=85daa563800d';
-import { boardKeys } from './boardKeys.js?v=0f33014659b7';
+import { boardKeys } from './boardKeys.js?v=6040f93532e1';
 import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=64232e4b056c';
 import { taskDrawer } from './taskDrawer.js?v=65872c7cc58b';
 import { LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
@@ -288,29 +288,30 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       first: () => (data.me === null ? [] : [{ icon: 'plus', name: 'Assign them to me', key: 'M', run: () => take(ids) }]),
       extras: () => [],
       pick: (kind, picked, keyboard) => {
-        actions.together(ids, kind);
-        if (kind !== 'labels') return subjects.forEach((subject) => subject.pick(kind, picked, keyboard));
+        if (kind === 'assignee') return give(ids, subjects[0].choices().members.find((one) => one.id === picked));
+        const batch = actions.batchOf(ids);
+        if (kind !== 'labels') return subjects.forEach((subject) => subject.pick(kind, picked, keyboard, batch));
         // The list picked is what all of them share; each task gets what was added to it and loses what was taken off.
         const before = value('labels').map((label) => label.id);
         const added_ = picked.filter((label) => !before.includes(label.id));
         const removed = before.filter((id) => !picked.some((label) => label.id === id));
         for (const subject of subjects) {
           const now = subject.value('labels') ?? [];
-          subject.pick('labels', [...now.filter((label) => !removed.includes(label.id) && !added_.some((one) => one.id === label.id)), ...added_]);
+          subject.pick('labels', [...now.filter((label) => !removed.includes(label.id) && !added_.some((one) => one.id === label.id)), ...added_], keyboard, batch);
         }
         return undefined;
       },
     };
   };
 
-  /** Gives tasks to a person of the team, who is the reader for Assign to me. */
+  /** Gives tasks to a person of the team: the reader for Assign to me, the column's for a card let go there, or one picked for several. */
   const give = (ids, to) => {
     // One who has it already is left out, so that the note counts what changed.
     const moving = ids.filter((id) => taskOf(id)?.assignee?.id !== to.id);
-    if (moving.length > 1) actions.together(moving, 'assignee');
+    const batch = moving.length > 1 ? actions.batchOf(moving) : undefined;
     for (const id of moving) {
       const subject = subjectOf(id);
-      engine.pick(id, 'assignee', { id: to.id, name: to.name, me: to.id === data.me, mine: data.me }, subject.value('assignee'));
+      engine.pick(id, 'assignee', { id: to.id, name: to.name, me: to.id === data.me, mine: data.me }, subject.value('assignee'), batch);
     }
   };
   const take = (ids) => data.me !== null && give(ids, { id: data.me, name: me() });
@@ -327,8 +328,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     }
     const moving = ids.filter((id) => taskOf(id)?.stateId !== groupId);
     if (moving.length === 0) return render();
-    if (moving.length > 1) actions.together(moving, 'state');
-    for (const id of moving) subjectOf(id).pick('state', groupId);
+    const batch = moving.length > 1 ? actions.batchOf(moving) : undefined;
+    for (const id of moving) subjectOf(id).pick('state', groupId, false, batch);
     return undefined;
   };
 

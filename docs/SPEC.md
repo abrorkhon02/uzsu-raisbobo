@@ -2261,7 +2261,9 @@ in two heights on a phone, over the board from the right on a wide window. A car
 by dragging, from its menu and on a wide window by keys; a change shows at once through the same code as on My tasks, and offers
 Undo. On a card or a row that nobody has, "Assign" opens the list of people with the reader first, marked "Me". The menu and the
 open task have "Assign to me" (for several tasks "Assign them to me"), as does the key M, and the note after it reads
-"Assigned to you". A card shows five labels; the choices of a task know all of them. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is
+"Assigned to you". Several tasks changed by one press travel as one batch (`batchOf` in `taskActions.js`): one note once each of them
+has its answer, which counts what was refused ("Given to Aziz, 2 tasks, 1 refused"), and its Undo takes back these tasks and no
+later change of theirs. A card shows five labels; the choices of a task know all of them. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is
 deleted when another person signs in, when `board_teams` no longer names the team and when `board` refuses it. The last team,
 view, grouping, folded columns and drawer width are kept there too. The age of a board is the `at` of its answer: a copy
 older than five minutes says "Copy from 14:32" beside the line under the team's name, and after a `down` the board keeps the

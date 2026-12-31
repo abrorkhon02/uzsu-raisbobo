@@ -5,7 +5,7 @@ import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { dueWords, firstName } from './boardData.js?v=85daa563800d';
 import { face, free, hidden, mark, press } from './boardView.js?v=64232e4b056c';
-import { textTrees } from './task.js?v=59be23f0fa8e';
+import { textTrees } from './task.js?v=e3b2499ec59d';
 import { PRIORITY_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** A space held longer than this looks only while it is held. */

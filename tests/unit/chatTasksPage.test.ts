@@ -1780,6 +1780,53 @@ describe('a team’s board in Tasks', () => {
     expect({ once, moved, back: column(), said: page.find('#toastw').textContent }).toEqual({ once: [['DE:7', 'DE:s2']], moved: 'In Progress', back: 'Done', said: 'Couldn’t move the task' });
   });
 
+  /** A window with room for the columns side by side. */
+  const wide = () => vi.stubGlobal('innerWidth', 1280);
+  const nodeOf = (page: Page, id: string) => page.find('.bdpage').querySelectorAll('.bd-open').find((node) => node.dataset.id === id)!;
+  const THREE = { ...BOARD, tasks: [card('DE:7', 'Scan the hall keys', 'DE:s1'), card('DE:8', 'Print the badges', 'DE:s1'), card('DE:9', 'Order the chairs', 'DE:s1')] };
+  const PEOPLE = { state: 'ok', states: [], labels: [], members: [{ id: 'u-aziz', name: 'Aziz' }, { id: 'u-lena', name: 'Lena' }], present: { stateId: 'DE:s1', priority: 0, due: null, assigneeId: null, labels: [] } };
+
+  it('gives several tasks to one person as one change: one note once all have answered, with what was refused, and Undo for these alone', async () => {
+    device();
+    wide();
+    const answers: Array<(reply: Reply) => void> = [];
+    const page = await toBoard(
+      await chat(serve({ '/api/chat/board': () => ok(THREE), '/api/chat/task_choices': () => ok(PEOPLE), '/api/chat/task_change': () => new Promise<Reply>((resolve) => answers.push(resolve)), '/api/chat/task_undo': () => ok({ state: 'ok' }) })),
+    );
+    const give = async (ids: string[], person: string) => {
+      for (const id of ids) fire(nodeOf(page, id), 'click', { ctrlKey: true } as never);
+      await page.click(page.find('[data-do="bulk"][data-kind="assignee"]'));
+      await page.click(page.doc.body.querySelectorAll('.ta-item').find((node) => node.getAttribute('data-value') === person)!);
+      await page.click(page.find('[data-do="nosel"]'));
+    };
+    const sent = () => (asked(page, 'task_change') as Array<{ id: string; assignee: string }>).map(({ id, assignee }) => `${id} ${assignee}`);
+    const undone = () => (asked(page, 'task_undo') as Array<{ undo: string }>).map(({ undo }) => undo);
+    const said = () => page.find('#toastw').textContent;
+    const answer = async (at: number, reply: Reply) => (answers[at]!(reply), flush());
+
+    await give(['DE:7', 'DE:8', 'DE:9'], 'u-aziz');
+    // A second batch while the first is on its way: its change of a task waits for the first one's answer.
+    await give(['DE:7', 'DE:8'], 'u-lena');
+    await answer(0, ok({ state: 'ok', undo: 'a7' }));
+    await answer(1, { status: 403, body: null });
+    const early = said();
+    await answer(2, ok({ state: 'ok', undo: 'a9' }));
+    const first = said();
+    await answer(3, ok({ state: 'ok', undo: 'b7' }));
+    await answer(4, ok({ state: 'ok', undo: 'b8' }));
+    const second = said();
+    await page.click(page.find('.undo', page.find('#toastw')));
+    const ofSecond = undone();
+
+    expect({ sent: sent(), early, first, second, ofSecond }).toEqual({
+      sent: ['DE:7 u-aziz', 'DE:8 u-aziz', 'DE:9 u-aziz', 'DE:7 u-lena', 'DE:8 u-lena'],
+      early: '',
+      first: 'Given to Aziz, 2 tasks, 1 refused',
+      second: 'Assigned to you, 2 tasks',
+      ofSecond: ['b7', 'b8'],
+    });
+  });
+
   it('assigns a free task from the open task in one press, and from its card out of a list with the reader first', async () => {
     device();
     const read = taskRead(null);
