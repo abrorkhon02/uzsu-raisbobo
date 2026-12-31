@@ -142,7 +142,8 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
   try {
     if (role !== 'exec') {
       if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(change.kind) || targets.length === 0) return 'team';
-      if ((await officers.forTelegram(row.telegramUserId, { fresh: true })) === null) return await noAccount(deps, row);
+      const linked = role === 'officer' ? (await officers.forTelegram(row.telegramUserId, { fresh: true })) !== null : await teamAccess.hasAccount(row.telegramUserId, { fresh: true });
+      if (!linked) return await noAccount(deps, row);
     }
     for (const target of targets) {
       if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target)) continue;

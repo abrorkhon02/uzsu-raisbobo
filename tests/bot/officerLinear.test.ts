@@ -665,8 +665,10 @@ describe('a card made while still in the team', () => {
   it.each([
     ['executive', 'no Linear account is linked to them', 'link', '⚠️ Not changed: no Linear account is linked to you now. Leadership can connect it in the people register.'],
     ['officer', 'no Linear account is linked to them', 'link', '⚠️ Not changed: no Linear account is linked to you now. Leadership can connect it in the people register.'],
+    ['member', 'no Linear account is linked to them', 'link', '⚠️ Not changed: no Linear account is linked to you now. Leadership can connect it in the people register.'],
     ['executive', 'their linked account is gone', 'account', '⚠️ Not changed: your account is no longer linked to Linear.'],
-  ] as const)('says to an %s at the press that %s', async (rank, _what, missing, said) => {
+    ['member', 'their linked account is gone', 'account', '⚠️ Not changed: your account is no longer linked to Linear.'],
+  ] as const)('says to the %s at the press that %s', async (rank, _what, missing, said) => {
     const { h, linear } = await rankHarness(rank, true);
     await answerTo(h, 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     const card = h.tg.cardsIn(TG.bek.id).at(-1)!;
@@ -703,9 +705,12 @@ describe('a member with a linked account and a team', () => {
   it('gets the Linear tools and none of the other tools of an officer', async () => {
     const { h } = await rankHarness('member', true);
     const refused = await answerTo(h, 'ask_people', { text: 'Free on Friday?', people: ['Amina'] });
+    // A status round writes to other people, by the tool and by a card.
+    expect(await answerTo(h, 'status_round', { issues: ['OPS-12'] })).toContain('That tool is not available to this person.');
+    expect(await h.app.actions.propose({ kind: 'status_round', askerName: 'Bek', threadId: 1, issues: [{ identifier: 'OPS-12', title: 'Hall' }] }, TG.bek.id, { chatId: MEMBERS_CHAT })).toBe(false);
 
     expect(toolNames(h, 0)).toEqual(expect.arrayContaining(['list_issues', 'set_due_date', 'whats_new']));
-    for (const name of ['ask_people', 'delete_task', 'linear_invite', 'linear_remove', 'remind_about_task']) expect(toolNames(h, 0)).not.toContain(name);
+    for (const name of ['ask_people', 'delete_task', 'linear_invite', 'linear_remove', 'remind_about_task', 'status_round', 'status_round_report']) expect(toolNames(h, 0)).not.toContain(name);
     expect(refused).toContain('That tool is not available to this person.');
     expect(JSON.stringify(h.model.requests[0]!.system)).toContain("you may view and change Linear issues of the person's own teams only");
   });
@@ -746,6 +751,24 @@ describe('a member with a linked account and a team', () => {
     expect(h.tg.message(TG.bek.id, card.messageId).text).toContain('that issue or team is not one of your Linear teams now');
   });
 
+  it('writes nothing on an own task either once the link ended before the press, though Linear still has the account', async () => {
+    const { h, linear } = await rankHarness('member', true, [...USERS, OFFICER_USER]);
+    linear.members['team-ops']!.push(OFFICER_USER.id);
+    Object.assign(linear.issues.find(({ identifier }) => identifier === 'OPS-13')!, { assigneeId: OFFICER_USER.id, assigneeName: OFFICER_USER.name, assigneeEmail: OFFICER_USER.email });
+    h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+    h.tg.setStatus(MEMBERS_CHAT, OFFICER.id, 'member');
+    await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, email: OFFICER_USER.email, linearId: OFFICER_USER.id, source: 'card', now: h.now.value });
+    h.model.script(tool('set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' }), text('Done.'));
+    await h.send(privateText(OFFICER, 'move it'));
+    const card = h.tg.cardsIn(OFFICER.id).at(-1)!;
+    await unlink(h, OFFICER.id);
+
+    await h.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(OFFICER.id, card.messageId).text).toContain('⚠️ Not changed: no Linear account is linked to you now.');
+  });
+
   it('is shown in a group only the teams that the group may be shown, tasks included', async () => {
     const closed = await rankHarness('member', true);
     const refused = await answerTo(closed.h, 'list_issues', {}, MEMBERS_CHAT);
@@ -753,12 +776,18 @@ describe('a member with a linked account and a team', () => {
     expect(refused).toContain('That tool is not available to this person.');
 
     // Bek is in OPS and IT, and the group may be shown IT.
-    const { h } = await rankHarness('member', true, [...USERS], ['IT']);
+    const { h, linear } = await rankHarness('member', true, [...USERS], ['IT']);
     const listed = await answerTo(h, 'list_issues', {}, MEMBERS_CHAT);
     expect(listed).toContain('Renew the domain');
     expect(listed).not.toContain('Book the hall');
     expect(await answerTo(h, 'get_issue', { identifier: 'OPS-12' }, MEMBERS_CHAT)).toBe('{"error":"issue OPS-12 cannot be seen with your Linear access in this chat"}');
     await answerTo(h, 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }, MEMBERS_CHAT);
     expect(h.tg.cardsIn(MEMBERS_CHAT)).toEqual([]);
+
+    // A task of IT for several people, with Amina's part in OPS.
+    linear.parents['issue-OPS-12'] = 'issue-IT-7';
+    await h.rawStore.addSharedTask({ issueId: 'issue-IT-7', askerId: TG.amina.id, identifier: 'IT-7', title: 'Renew the domain', url: 'https://linear.app/example/issue/IT-7', passed: { title: 'Renew the domain', dueDate: null, labelIds: [] }, createdAt: h.now.value });
+    expect(JSON.parse(await answerTo(h, 'get_issue', { identifier: 'IT-7' }))).toMatchObject({ people: [{ name: 'Amina', done: false }] });
+    expect(JSON.parse(await answerTo(h, 'get_issue', { identifier: 'IT-7' }, MEMBERS_CHAT))).not.toHaveProperty('people');
   });
 });

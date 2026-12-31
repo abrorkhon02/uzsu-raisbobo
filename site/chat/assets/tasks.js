@@ -10,7 +10,7 @@ import { mount } from './markdown.js?v=2406815bce6b';
 import { taskPage } from './task.js?v=f17f450d1fb5';
 import { taskActions } from './taskActions.js?v=c8284162d2f4';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=8c0e71f2c61d';
+import { taskForms } from './taskForms.js?v=9b82e86399e2';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
 import { taskSurface } from './taskSurface.js?v=e99b66b4b5fc';
 

@@ -667,8 +667,11 @@ export interface ActionServiceOptions {
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
   withdrawQuestion?: (questionId: string, askerId: number) => Promise<boolean>;
   /** `ToolRunner.statusRoundPressed`, for the press on a status round card; how many messages were sent, and who was not asked. */
-  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, role: AskerRole) => Promise<{ asked: number; notAsked: string[] }>;
+  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, officer: boolean) => Promise<{ asked: number; notAsked: string[] }>;
 }
+
+/** Where a card stands; a change without a card has no message. */
+type CardRow = Pick<PendingAction, 'id' | 'chatId' | 'cardMessageId'>;
 
 /** A new task as a create card holds it. */
 export type NewTaskPayload = Extract<ActionPayload, { kind: 'create_issue' }>;
@@ -768,15 +771,16 @@ export class ActionService {
    */
   async createByPerson(telegramUserId: number, payload: NewTaskPayload & { writeId: string }, ids: readonly string[], same: (earlier: LinearIssue) => boolean): Promise<CreatedByPerson> {
     const lookups: LookupLog = { failed: false };
-    /** The rank says nothing here: everybody with access writes as a member does, by the team alone. */
+    /** Everybody with access: which teams are theirs is asked by the gate, whatever the rank. */
     const role = async (): Promise<AskerRole | null> => {
       lookups.failed = false;
       const tier = await this.options.access.watched(lookups).provenTier(telegramUserId, { fresh: true });
-      return tier === null || tier.kind === 'none' ? null : 'member';
+      return tier === null || tier.kind === 'none' ? null : tier.kind === 'exec' ? 'exec' : 'member';
     };
-    if ((await role()) === null) return 'refused';
-    const row = { id: payload.writeId, telegramUserId, chatId: telegramUserId, kind: 'create_issue' as const };
-    const authorize = writeGate({ ...this.gateDeps(row, lookups), role }, row, payload, 'member');
+    const runRole = await role();
+    if (runRole === null) return 'refused';
+    const row = { id: payload.writeId, telegramUserId, chatId: telegramUserId, cardMessageId: null, kind: 'create_issue' as const };
+    const authorize = writeGate({ ...this.gateDeps(row, lookups), role }, row, payload, runRole);
     for (const id of ids) {
       const earlier = await this.options.linear.getIssue(id);
       if (earlier === null || isRemoved(earlier)) continue;
@@ -812,9 +816,10 @@ export class ActionService {
    * as a member on a meeting card (calendar on), an idea card or, with a linked
    * Linear account, a Linear change, as an officer when the card is a Linear
    * change, or not at all (null). Which teams a change may touch is `writeGate`'s. The one rule for
-   * proposing, pressing and running a card. `lookups` then says whether a lookup of this answer failed.
+   * proposing, pressing and running a card. `lookups` then says whether a lookup of this answer failed. `own`: the card,
+   * when they asked for it; a member whose link ended since is still answered then, by the gate with the reason.
    */
-  private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean, lookups: LookupLog = { failed: false }): Promise<AskerRole | null> {
+  private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean, lookups: LookupLog = { failed: false }, own?: CardRow): Promise<AskerRole | null> {
     const { officers } = this.options;
     lookups.failed = false;
     const access = this.options.access.watched(lookups);
@@ -826,14 +831,22 @@ export class ActionService {
     if (question) return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
     if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (IDEA_KINDS.includes(kind)) return (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
-    // An officer or a member asks their own teams for a status, which changes nothing in Linear.
+    // An officer asks their own teams for a status, which changes nothing in Linear.
     if (officers === undefined || !(OFFICER_CHANGE_KINDS.includes(kind) || kind === 'status_round')) return null;
     if (await access.officerIn(telegramUserId, chatId, { fresh })) return 'officer';
-    return (await this.isLinked(officers, telegramUserId, lookups)) && (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
+    if (kind === 'status_round') return null;
+    const may = (await this.isLinked(officers, telegramUserId, lookups)) || (!lookups.failed && own !== undefined && (await this.askedBelowExec(own)));
+    return may && (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
+  }
+
+  /** Whether this card was asked for by somebody who was no exec then, and so was linked. */
+  private async askedBelowExec({ id, chatId, cardMessageId }: CardRow): Promise<boolean> {
+    const rank = cardMessageId === null ? undefined : (await this.originsOf(id, chatId, cardMessageId))?.rank;
+    return rank === 'member' || rank === 'officer';
   }
 
   /** Whether the register links this person to a Linear account; a failed read says no and is noted in `lookups`. */
-  private async isLinked(officers: OfficerScopes, telegramUserId: number, lookups: LookupLog = { failed: false }): Promise<boolean> {
+  private async isLinked(officers: OfficerScopes, telegramUserId: number, lookups: LookupLog): Promise<boolean> {
     try {
       return await officers.linked(telegramUserId);
     } catch (error) {
@@ -843,7 +856,7 @@ export class ActionService {
     }
   }
 
-  /** What `role` answers in a private chat for a person of this proven tier, without a lookup at Telegram. */
+  /** What `role` answers in a private chat for a person of this proven tier, without a lookup at Telegram; a member whose link ended is told nothing more of a card here. */
   private async privateRole(userId: number, tier: ReaderTier, kind: PendingKind): Promise<AskerRole | null> {
     if (tier === 'exec') return 'exec';
     if (MEETING_KINDS.includes(kind)) return this.options.meetings === undefined ? null : 'member';
@@ -851,7 +864,7 @@ export class ActionService {
     if (kind === 'ask_people' || kind === 'withdraw_question' || kind === 'remind_task') return tier === 'officer' ? 'officer' : null;
     const { officers } = this.options;
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
-    return tier === 'officer' || (await this.isLinked(officers, userId)) ? tier : null;
+    return tier === 'officer' || (await this.isLinked(officers, userId, { failed: false })) ? tier : null;
   }
 
   /**
@@ -1387,7 +1400,7 @@ export class ActionService {
     const lookups: LookupLog = { failed: false };
     const role = await this.role(telegramUserId, telegramUserId, 'assign', true, lookups);
     if (role === null || role === 'member') return 'refused';
-    const row = { id: this.newId(), telegramUserId, chatId: telegramUserId, kind: 'assign' as const };
+    const row = { id: this.newId(), telegramUserId, chatId: telegramUserId, cardMessageId: null, kind: 'assign' as const };
     const gate = writeGate(this.gateDeps(row, lookups), row, payload, role);
     const log = async (outcome: ActionOutcome): Promise<void> => {
       try {
@@ -1569,7 +1582,7 @@ export class ActionService {
     const row = await store.getPending(input.id);
     // Who may press a card is the rule the run applies: `role` for the card's kind in this chat, asked fresh. Anyone else
     // gets the same empty answer, so a refused press says nothing about the row.
-    const role = row ? await this.role(input.fromId, input.chatId, row.kind, true, lookups) : await this.goneRowRole(input.fromId, input.chatId);
+    const role = row ? await this.role(input.fromId, input.chatId, row.kind, true, lookups, row.telegramUserId === input.fromId ? row : undefined) : await this.goneRowRole(input.fromId, input.chatId);
     if (role === null) return row !== null && lookups.failed ? { unproven: true } : {};
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
@@ -1741,7 +1754,7 @@ export class ActionService {
     let payload = claimed;
     const { store, clock, logger } = this.options;
     const lookups: LookupLog = { failed: false };
-    const role = await this.role(row.telegramUserId, row.chatId, row.kind, true, lookups);
+    const role = await this.role(row.telegramUserId, row.chatId, row.kind, true, lookups, row);
     if (role === null) return dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload), lookups);
     // A card of more steps than the asker's tier may run (an exec demoted since it was posted) runs nothing.
     if (!withinTier(payload, role === 'exec')) {
@@ -1905,7 +1918,7 @@ export class ActionService {
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (payload.kind === 'status_round') {
-      const { asked, notAsked } = (await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role)) ?? { asked: 0, notAsked: [] };
+      const { asked, notAsked } = (await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role === 'officer')) ?? { asked: 0, notAsked: [] };
       if (asked === 0) throw new NobodyAsked(notAsked);
       return { identifier: null, notAsked };
     }
@@ -1966,9 +1979,9 @@ export class ActionService {
   }
 
   /** What the write gate reads for this card: the role is asked of Telegram past the cache on every call. */
-  private gateDeps(row: Pick<PendingAction, 'telegramUserId' | 'chatId' | 'kind'>, lookups: LookupLog): WriteGateDeps {
+  private gateDeps(row: CardRow & Pick<PendingAction, 'telegramUserId' | 'kind'>, lookups: LookupLog): WriteGateDeps {
     const { store, linear, clock, logger, officers, teamAccess } = this.options;
-    return { store, linear, clock, logger, officers, teamAccess, lookups, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true, lookups) };
+    return { store, linear, clock, logger, officers, teamAccess, lookups, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true, lookups, row) };
   }
 
   /**
@@ -2895,7 +2908,7 @@ export class ActionService {
    * running -> interrupted, with the card edit and the audit rows the run did not get to write; false when the row was
    * no longer running, or when the store could not tell what is logged already, so that the next sweep tries again.
    * Unless the run is known to have sent nothing, the change it stopped at was possibly sent, so it is logged
-   * unconfirmed and counts toward an officer's daily limit. A half-made task for several people is not over: its card
+   * unconfirmed. A half-made task for several people is not over: its card
    * goes back to waiting, within its hour, and the next press makes what is missing under the same ids.
    */
   private async interrupt(row: PendingAction, now: Date): Promise<'interrupted' | 'waiting' | false> {

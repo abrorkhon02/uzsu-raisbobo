@@ -176,16 +176,18 @@ person gets no tier.
   behind a confirmation card, with no limit of a day. An assignee must be
   a member of the issue's team.
 - **A member with teams.** A member whose register entry carries a Linear id and whose account is in at least one
-  Linear team gets the same Linear and status round tools (`OFFICER_LINEAR_TOOLS`) for those teams, with the checks of an
-  officer at the proposal and at the press, beside all of a member's own tools, and what an officer is told about Linear.
+  Linear team gets the Linear read and write tools of an officer (`MEMBER_LINEAR_TOOLS`) for those teams, with the checks of an
+  officer at the proposal and at the press, beside all of a member's own tools, and what an officer is told about Linear. Status
+  rounds write to other people and stay with officers and execs, the press on their card included. A member whose link ended
+  before the press on their own card reads the reason an officer reads.
   The rounds are those of an officer, the late Linear write included; the day's requests and the pool stay the member's.
   Whether they are offered is read from the register link and the teams kept for 10 minutes; Linear is asked only for a
   linked person whose teams are not kept, and a failed read offers nothing (`memberHasBoards`). Without a link or a team
   the request is that of any member. In a group every Linear tool, the tasks included, reaches only those of their teams that the
   group's `linearTeams` name, and in a group without any none is offered. An answer drawn from the boards in the private chat
   is its asker's alone and is never posted into a group from the app. Asking people, reminders of tasks, deleting, inviting
-  and removing people stay with those who had them, and a task is made or handed over without a card in the app
-  (`createByPerson`, `assignByPerson`) by nobody of the member rank.
+  and removing people stay with those who had them, and so does handing over the tasks of somebody who left (`assignByPerson`).
+  In the app a member makes and assigns tasks in their teams without a card ("The calls of one task").
 - `linear_batch`: one card, each step a create, an update or a comment (the tool
   accepts 2 to 120 steps). The card holds up to 100 steps for an exec and up to 10
   for a member or an officer; the limit follows the asker's tier in the card builder,
@@ -2246,7 +2248,7 @@ the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the s
 `openTask` (`src/web/openTask.ts`): the person's own, wherever it lies, or one of a team `TeamAccess` gives them, read past the
 cache. Every write takes `stillOpenTask` as its `authorize`, which reads both again. A task that is neither, a malformed id and
 `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`); teams that cannot be read answer `down`, for an id that does
-not exist too. `task` and `board` may be made 60 times a minute, `board_teams` 60 times in ten minutes; `task_state` and `task_comment` 60 times
+not exist too. A key without its workspace that two workspaces have is refused like an unknown one. `task` and `board` may be made 60 times a minute, `board_teams` 60 times in ten minutes; `task_state` and `task_comment` 60 times
 a minute and, each counted apart, 600 times an hour, which only guards against a loop.
 
 | Call | Body | Answer |
@@ -2274,7 +2276,8 @@ part has no text of its own, `sharedText`, the main task's text, to read. The pa
 open row has the button "Done", which picks the team's completed state as the status chip would (the `DONE_STATE_NAME` state
 in a team without one).
 
-For a part somebody else has, all of this is there only while the team of the main task is the reader's too.
+For a part somebody else has, all of this is there only while the team of the main task is the reader's too. Somebody who
+neither asked nor has a part sees in `people` only those whose parts lie in teams of theirs.
 
 The main task is nobody's, and a task of its team like any other: `task` gives it with `askedBy` and `people` without `mine`, and
 it can be changed. `mayDelete` is there only for whoever asked for it, under the rule of an own task. `link_target` leads to it for
@@ -2287,7 +2290,7 @@ a member never); a link to any other task of a team is not opened in the app.
 | Call | Body | Answer |
 | --- | --- | --- |
 | `task_choices` | `id`, or `team` for a new task | `{ state: "ok", states: [{ id, name, key }], labels: [{ id, name, group? }], members: [{ id, name }], present: { stateId, priority, due, assigneeId, labels: [{ id, name }] } }` or `{ state: "down" }`. |
-| `task_change` | `id` and exactly one of `stateId`; `priority` (0 to 4); `due` (a date or null); `assignee` (a member id); `labels: { added?, removed? }`; `title` with `text` and `version` | `{ state: "ok", undo? }`, `{ state: "changed" }`, `{ state: "long" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_change` | `id` and exactly one of `stateId`; `priority` (0 to 4); `due` (a date or null); `assignee` (a member id or null); `labels: { added?, removed? }`; `title` with `text` and `version` | `{ state: "ok", undo? }`, `{ state: "changed" }`, `{ state: "long" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_undo` | `undo` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_delete` | `id`, `subTasks` (the number the person was asked about) | `{ state: "ok", undo }`, `{ state: "subtasks", count }`, `{ state: "gone" }`, `{ state: "limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_teams` | none | `{ state: "ok", teams: [{ id, name, workspace }] }` or `{ state: "down" }`. |
@@ -2302,6 +2305,8 @@ a member never); a link to any other task of a team is not opened in the app.
 - **Refused** are a task that is not open to the person, a new assignee for an own task outside their teams, a state, label or assignee that is not among the choices, and a second label
   of a group that takes one (the labels are judged again on the last read before the write). A body with no change, two
   changes or a value of the wrong kind is a 400.
+- **Nobody.** `assignee: null` takes the person off the task, which the board then counts under `nobody`. A part of a task for
+  several people that nobody has keeps the main task open and is not counted among the people.
 - **Same value.** A change to what the task already has answers `ok` and writes nothing.
 - **Title and text.** `version` is the one `task` gave. A title or description changed since, also right before the write,
   answers `changed` and nothing is written; a change of anything else of the task does not count. A description longer than the 10,000 characters `task` gives is kept as it is: the
@@ -2348,6 +2353,10 @@ a member never); a link to any other task of a team is not opened in the app.
   description, priority, assignee, deadline, labels, and the state when one was sent), else `exists` with nothing written,
   on which the page reads that task and opens its edit form with the title that was typed.
   Its assignee hears of it through the new-task notices.
+- **Who is told.** Whoever is given a task hears of it once through the new-task notices, whoever gave it. A task somebody makes
+  for themself, takes or gets back by their own Undo in the app is recorded as seen (`markSeen`) and brings neither the post nor
+  the private message. No other change of a task sends a message of its own; the one post of a task for several people follows
+  its parts, and whoever asked for it gets the one line at its end.
 - **Limits.** `task_choices` 60 times a minute and `task_teams` 60 times in ten; `task_change`, `task_undo` and `task_create` 60 times
   a minute and 600 times an hour, `task_delete` 20 and 100 times, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.
 - **Logs** carry `task_changed` with the kind (and the number of labels added and removed), `task_change_undone` with the

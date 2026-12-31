@@ -10,7 +10,7 @@ import { chipNode } from './taskSurface.js?v=e99b66b4b5fc';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
-const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confirm the task', day_limit: 'Daily limit reached', refused: 'Not allowed', limited: LIMIT_LINE };
+const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confirm the task', refused: 'Not allowed', limited: LIMIT_LINE };
 const SAVE_LINES = { failed: 'Couldn’t save the task', unsure: 'Couldn’t confirm the change', changed: 'Changed in Linear meanwhile', long: 'This text is too long to change here', limited: LIMIT_LINE };
 const MADE_BEFORE = 'Already created';
 const subTaskLine = (count) => (count === 0 ? '' : count === 1 ? 'Its sub-task goes too.' : `Its ${count} sub-tasks go too.`);
@@ -339,7 +339,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
         created(reply.body.id, made);
         return;
       }
-      const outcome = answer === 'day_limit' ? 'day_limit' : reply.status === 403 ? 'refused' : reply.status === 429 ? 'limited' : outcomeOf(reply) === 'failed' ? 'down' : 'unsure';
+      const outcome = reply.status === 403 ? 'refused' : reply.status === 429 ? 'limited' : outcomeOf(reply) === 'failed' ? 'down' : 'unsure';
       if (!standing()) return void toast.tell(CREATE_LINES[outcome]);
       now.tell(CREATE_LINES[outcome]);
       now.paint();

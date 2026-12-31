@@ -365,7 +365,7 @@ export function groupRules(tier: GuideTier, { notion = false, mail = false, deta
   const own = { ...shared, reminders: MEMBER_REMINDER_PROMPT };
   // A linked officer has no release notes tool.
   if (tier === 'officer') return { ...own, status: STATUS_ROUND_PROMPT, about: guide };
-  return { ...own, ...(tier === 'member_linear' ? { status: STATUS_ROUND_PROMPT } : {}), about: `${WHATS_NEW_PROMPT}\n\n${guide}` };
+  return { ...own, about: `${WHATS_NEW_PROMPT}\n\n${guide}` };
 }
 
 function withKnowledge(base: string, knowledge: string | null): Anthropic.TextBlockParam[] {

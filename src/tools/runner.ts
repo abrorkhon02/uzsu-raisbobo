@@ -15,7 +15,6 @@ import { addressName, isAssignedTo } from '../reminders/issues';
 import { decodeIdentifier, idWorkspacePrefix, storedLabel, withShownLabels, withStoredLabels } from '../linear/identifier';
 import type { OfficerScope, OfficerScopes } from '../linear/officerScope';
 import type { SeenLinear, TeamAccess } from '../linear/teamAccess';
-import type { AskerRole } from '../services/linearWrites';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
 import type { RightsRegister } from '../accessRegister';
@@ -517,7 +516,7 @@ export const MEMBER_TOOL_REFUSAL =
 
 /** What a member with Linear teams hears back for any tool outside theirs. */
 export const MEMBER_LINEAR_TOOL_REFUSAL =
-  'That tool is not available to this person. They may view and change Linear issues of their own teams only (changes through confirmation cards) and use the other tools offered in this turn; no archiving, polls, pins, Notion edits, register writes, pings, mail or saving.';
+  'That tool is not available to this person. They may view and change Linear issues of their own teams only (changes through confirmation cards) and use the other tools offered in this turn; no status rounds, archiving, polls, pins, Notion edits, register writes, pings, mail or saving.';
 
 /** What an officer hears back for any tool outside the officer tools. */
 export const OFFICER_TOOL_REFUSAL =
@@ -1242,7 +1241,7 @@ export class ToolRunner {
    * The teams as they count in this chat. A member's Linear tools show a group, all of them, only the teams it may be
    * shown (`audienceScope`), since anybody may read there; null when it may be shown none.
    */
-  private async scopeIn(context: Pick<ToolContext, 'chat'>, own: OfficerScope, officer: boolean): Promise<OfficerScope | null> {
+  private async scopeIn(context: ToolContext, own: OfficerScope, officer: boolean): Promise<OfficerScope | null> {
     if (officer || context.chat.type === 'private') return inChat(own, context.chat.id);
     const teamIds = (await this.audienceScope(context, own))?.teamIds ?? new Set<string>();
     return teamIds.size === 0 ? null : { ...own, teamIds, ownTasks: false, chat: true };
@@ -1270,7 +1269,7 @@ export class ToolRunner {
         markRead(context);
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
         const fields = this.issueFields(issue, await this.mainTasks([issue]));
-        const people = await this.peopleOn(issue);
+        const people = await this.peopleOn(issue, scope);
         const { asked_by, text } = await this.partOf(issue, askerId, context.chat.id, scope);
         const description = text || issue.description;
         return ok({ ...fields, ...(asked_by === undefined ? {} : { asked_by }), ...(people === null ? {} : { people }), description: description === null ? null : truncate(description, MAX_DESCRIPTION_CHARS) }, [fields.url]);
@@ -1371,7 +1370,7 @@ export class ToolRunner {
    * are a member of, every team for the owner). A group shows only the Linear teams the access register lists for it, and an officer only those of them that
    * are also theirs; an entry that names no team is skipped. A group without any answers with LINEAR_LISTS_PRIVATE.
    */
-  private async audienceScope(context: Pick<ToolContext, 'chat'>, own: OfficerScope | null): Promise<TeamScope | null> {
+  private async audienceScope(context: ToolContext, own: OfficerScope | null): Promise<TeamScope | null> {
     if (context.chat.type === 'private') return own;
     const teamIds = new Set<string>();
     for (const entry of this.options.groupLinearTeams?.(context.chat.id) ?? []) {
@@ -1839,14 +1838,14 @@ export class ToolRunner {
     return { id: member.id, name: this.memberName(member) };
   }
 
-  /** For a task for several people, its main task or a part: who is on it and who is done. Null for any other task. */
-  private async peopleOn({ id, parentId }: LinearIssue): Promise<{ name: string; done: boolean }[] | null> {
+  /** For a task for several people, its main task or a part: who is on it and who is done, in a group by the parts it may be shown. Null for any other task. */
+  private async peopleOn({ id, parentId }: LinearIssue, scope: OfficerScope | null): Promise<{ name: string; done: boolean }[] | null> {
     const { store, linear, doneStateName, people } = this.options;
     const rows = await store.findSharedTasks([id, ...(parentId == null ? [] : [parentId])]);
     const main = rows.find((row) => row.issueId === id) ?? rows[0];
     if (main === undefined) return null;
     // Of a task outside the asker's teams only the own part is there.
-    const parts = await linear.listParts(main.issueId);
+    const parts = (await linear.listParts(main.issueId)).filter(({ team }) => scope?.chat !== true || scope.teamIds.has(team.id));
     return parts.length === 0 ? null : partHolders(parts, doneStateName, people).map(({ firstName, done }) => ({ name: firstName, done }));
   }
 
@@ -3359,12 +3358,11 @@ export class ToolRunner {
    * The press on a status round card: the issues on it are read again, within the teams of the asker as they are now.
    * Returns how many messages were sent.
    */
-  async statusRoundPressed(askerId: number, chatId: number, { issues, threadId, truncated = 0 }: { issues: readonly { identifier: string }[]; threadId: number; truncated?: number | undefined }, role: AskerRole): Promise<{ asked: number; notAsked: string[] }> {
-    const own = role === 'exec' ? null : ((await this.options.officers?.forTelegram(askerId, { fresh: true })) ?? null);
+  async statusRoundPressed(askerId: number, chatId: number, { issues, threadId, truncated = 0 }: { issues: readonly { identifier: string }[]; threadId: number; truncated?: number | undefined }, officer: boolean): Promise<{ asked: number; notAsked: string[] }> {
+    const own = officer ? ((await this.options.officers?.forTelegram(askerId, { fresh: true })) ?? null) : null;
     const bound = await this.seenBy(askerId, chatId, true);
-    if ((role !== 'exec' && own === null) || (bound.seen?.teamIds != null && !(await this.options.teamAccess.hasAccount(askerId)))) return { asked: 0, notAsked: [statusRoundCard.unlinked] };
-    const scope = own === null ? null : await bound.scopeIn({ chat: { id: chatId, type: chatId > 0 ? 'private' : 'group' } }, own, role === 'officer');
-    if (own !== null && scope === null) return { asked: 0, notAsked: [] };
+    if ((officer && own === null) || (bound.seen?.teamIds != null && !(await this.options.teamAccess.hasAccount(askerId)))) return { asked: 0, notAsked: [statusRoundCard.unlinked] };
+    const scope = own === null ? null : inChat(own, chatId);
     const sent = await bound.statusRound({ issues: issues.map(({ identifier }) => identifier) }, { placement: { chatId, threadId } }, scope, chatId, askerId);
     const { asked, skipped } = JSON.parse(sent.content) as { asked: unknown[]; skipped: { identifier: string; assignee: string | null; reason: string }[] };
     const missed = skipped.map(({ identifier, assignee, reason }) => ({ identifier: displayIdentifier(identifier), assignee: assignee === null ? null : linearName(assignee), reason }));

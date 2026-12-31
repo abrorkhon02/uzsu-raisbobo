@@ -309,7 +309,9 @@ export class FakeLinear implements LinearClient {
     const labelIds = [...(issue.labelIds ?? []).filter((id) => !removedLabelIds.includes(id)), ...addedLabelIds];
     const labelled = addedLabelIds.length + removedLabelIds.length > 0 ? { labelIds, labels: labelIds.map((id) => this.labels.find((label) => label.id === id)?.name ?? id) } : {};
     const canceled = stateId === undefined ? {} : { canceledAt: state.type === 'canceled' ? this.clock().toISOString() : null };
-    this.issues.set(issueId, { ...issue, ...fields, ...labelled, ...canceled, state });
+    const user = this.users.find(({ id }) => id === update.assigneeId);
+    const assigned = update.assigneeId === undefined ? {} : { assigneeName: user?.name ?? null, assigneeEmail: user?.email ?? null };
+    this.issues.set(issueId, { ...issue, ...fields, ...assigned, ...labelled, ...canceled, state });
     if (stateId !== undefined) this.writes.push({ kind: 'state', issueId, value: state.name });
     else this.writes.push({ kind: 'fields', issueId, value: JSON.stringify(update) });
   }

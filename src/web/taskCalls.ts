@@ -248,21 +248,30 @@ export function taskCalls({ answer, mayCall, stateMoved, boards }: TaskCallDeps)
     return name ? { askedBy: name } : {};
   };
 
-  /** What the page of a task for several people shows of it, on a part and on the main task; nothing for any other task. The other people are shown to a member of its team alone. */
-  const sharedView = async (userId: number, { issue: { id, parentId, assigneeId, description }, mine, email, inTeam }: OpenTask) => {
+  /**
+   * What the page of a task for several people shows of it, on a part and on the main task; nothing for any other task. The
+   * other people are shown to a member of its team alone, and to somebody who neither asked nor has a part only those of
+   * the parts that are open to them.
+   */
+  const sharedView = async (userId: number, { issue: { id, parentId, assigneeId, description }, mine, email, inTeam, reaches }: OpenTask) => {
     const { store } = answer;
+    const holdersOf = async (mainId: string, all: boolean) => {
+      const parts = await linear.listParts(mainId);
+      const open = all ? parts : (await Promise.all(parts.map(async (part) => ((await reaches(part.team.id)) ? [part] : [])))).flat();
+      return partHolders(open, doneStateName, people);
+    };
     const main = assigneeId === null ? await store.getSharedTask(id) : null;
-    if (main !== null) return { ...(await askedBy(userId, main.askerId)), people: shownPeople(partHolders(await linear.listParts(id), doneStateName, people), doneStateName) };
+    if (main !== null) return { ...(await askedBy(userId, main.askerId)), people: shownPeople(await holdersOf(id, main.askerId === userId), doneStateName) };
     const row = parentId == null ? null : await store.getSharedTask(parentId);
     if (row === null) return {};
     const [isOpen, whole] = await Promise.all([inTeam(), linear.getIssue(row.issueId)]);
     // Its text goes to whoever has a part; to a colleague of theirs only while its own team is open to them too.
     if (!mine && (whole === null || !(await answer.teamAccess.inTeam(userId, whole.team.id, { fresh: true })))) return {};
-    const parts = isOpen ? await linear.listParts(row.issueId) : null;
+    const holders = isOpen ? await holdersOf(row.issueId, mine || row.askerId === userId) : null;
     const text = partText(description, whole?.description ?? null);
     return {
       ...(await askedBy(userId, row.askerId)),
-      ...(parts === null ? {} : { people: shownPeople(partHolders(parts, doneStateName, people), doneStateName, mine && email !== null ? { email, partId: id } : undefined) }),
+      ...(holders === null ? {} : { people: shownPeople(holders, doneStateName, mine && email !== null ? { email, partId: id } : undefined) }),
       ...(text.trim() === '' ? {} : { sharedText: truncate(text, TASK_TEXT_MAX) }),
     };
   };

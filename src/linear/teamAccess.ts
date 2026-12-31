@@ -65,9 +65,9 @@ export class TeamAccess {
     return teamIds === null || teamIds.has(teamId);
   }
 
-  /** Whether a Linear account is linked to this person; without one no team is theirs. */
-  async hasAccount(userId: number): Promise<boolean> {
-    return (await this.scopeOf(userId, {})) !== null;
+  /** Whether a Linear account is linked to this person; without one no team is theirs. `fresh` for the check right before a write. */
+  async hasAccount(userId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
+    return (await this.scopeOf(userId, options)) !== null;
   }
 
   /** The name of this person beside their linked account; null without one. */

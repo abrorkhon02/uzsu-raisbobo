@@ -1,5 +1,5 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
-import type { Authorize, LinearIssue } from '../linear/types';
+import { LinearError, type Authorize, type LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { isAssignedTo, isRemoved } from '../reminders/issues';
 import { taskOwner } from '../reminders/ownTask';
@@ -17,6 +17,8 @@ export interface OpenTask {
   email: string | null;
   /** Whether the task lies in a team of theirs, which an own task need not. Rejects when that cannot be read. */
   inTeam: () => Promise<boolean>;
+  /** The same for any other team, by the same read. */
+  reaches: (teamId: string) => Promise<boolean>;
 }
 
 /**
@@ -31,16 +33,19 @@ export async function openTask(deps: OpenTaskDeps, userId: number, issueId: stri
   const owner = await taskOwner(deps, userId);
   // An own task does not depend on them, so a failure counts only where they are asked for.
   if (teamsFirst) await teams().catch(() => undefined);
-  const found = await deps.tasks.linear.getIssue(issueId);
+  const found = await deps.tasks.linear.getIssue(issueId).catch((error: unknown) => {
+    // A key without its workspace that two of them have: said aloud, it would tell of a team that is not theirs.
+    if (error instanceof LinearError && error.code === 'ambiguous_team_key') return null;
+    throw error;
+  });
   const issue = found === null || isRemoved(found) ? null : found;
-  const inTeam = async (): Promise<boolean> => {
-    const teamIds = await teams();
-    return issue !== null && (teamIds === null || teamIds.has(issue.team.id));
-  };
+  const reaches = async (teamId: string): Promise<boolean> => (await teams())?.has(teamId) ?? true;
+  // The teams are read for an unknown task too.
+  const inTeam = (): Promise<boolean> => reaches(issue?.team.id ?? '').then((open) => open && issue !== null);
   const mine = issue !== null && owner !== null && isAssignedTo(issue, owner.assigneeEmail);
   if (!mine && !(await inTeam())) return null;
   const name = owner?.entry.name ?? (await deps.createRights(userId))?.askerName;
-  return issue === null || name === undefined ? null : { issue, mine, name, email: owner?.assigneeEmail.toLowerCase() ?? null, inTeam };
+  return issue === null || name === undefined ? null : { issue, mine, name, email: owner?.assigneeEmail.toLowerCase() ?? null, inTeam, reaches };
 }
 
 /** `inTeam` for what an own task shows or offers beside itself: a membership that cannot be read gives none of it, and the task stays. */

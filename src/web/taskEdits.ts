@@ -5,6 +5,7 @@ import { LinearError, type Authorize, type IssueUpdate, type LinearClient, type 
 import { logError } from '../logger';
 import type { People } from '../people';
 import { isAssignedTo } from '../reminders/issues';
+import { memberOf } from '../reminders/members';
 import { taskOwner } from '../reminders/ownTask';
 import { UNDO_MS } from '../reminders/sharedTasks';
 import { singleLine, truncate } from '../text';
@@ -46,6 +47,8 @@ interface Back {
   unchanged: (issue: LinearIssue) => boolean;
   /** The log comment of taking it back, for the changes that have one. */
   log?: (askerName: string) => ChangePayload;
+  /** The lower-case address of whoever has the task then, for a change of that. */
+  gives?: string | null;
 }
 interface HeldChange extends Back {
   kind: ChangeKind;
@@ -63,6 +66,8 @@ interface Planned {
   holds?: (issue: LinearIssue) => boolean;
   /** The log comment of the change; only a new assignee or deadline has one. */
   log?: ChangePayload;
+  /** The lower-case address of whoever a change of the person gives the task to. */
+  gives?: string | null;
   back: Back;
   counts?: { added: number; removed: number };
 }
@@ -137,6 +142,17 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
       return tier !== null && tier.kind !== 'none';
     };
 
+  /** A task somebody gave themself is no news to them: the new-task notices know it as seen. Never rejects, since the change is made. */
+  const tookThemself = async (userId: number, issueId: string): Promise<void> => {
+    const entry = people.byTelegramId(userId);
+    if (entry === undefined) return;
+    try {
+      await answer.store.markSeen((await memberOf(answer.store, entry)).person.id, issueId);
+    } catch (error) {
+      logError(logger, error, 'own_task_seen_failed');
+    }
+  };
+
   /** A newer change of the same kind: what an older one could give back is no longer what stood before. */
   const forget = (userId: number, issueId: string, kind: ChangeKind): void => {
     for (const [id, held] of undos) if (held.userId === userId && held.issueId === issueId && held.kind === kind) undos.delete(id);
@@ -181,21 +197,25 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
     return issue.state.id === stateId ? 'same' : { update: { stateId }, back: stateBack(issue, stateId) };
   };
 
+  /** `null` takes the person off the task. */
   const planAssignee = async ({ issue, name }: OpenTask, assignee: unknown): Promise<Plan> => {
-    if (!isTaskId(assignee)) return { outcome: BAD };
-    const target = (await membersOf(issue.team.id)).find((member) => member.id === assignee);
+    if (assignee !== null && !isTaskId(assignee)) return { outcome: BAD };
+    const target = assignee === null ? null : (await membersOf(issue.team.id)).find((member) => member.id === assignee);
     if (target === undefined) return { outcome: REFUSED };
-    if (isAssignedTo(issue, target.email)) return 'same';
+    const given = (fresh: LinearIssue): boolean => (target === null ? fresh.assigneeId === null : isAssignedTo(fresh, target.email));
+    if (given(issue)) return 'same';
     const { id: issueId, identifier, title, assigneeName, assigneeEmail } = issue;
     // The very account, since an address may stand for another one by then.
     const former = issue.assigneeAccountId ?? issue.assigneeId;
     const formerName = former === null ? null : personName(people, { name: assigneeName ?? '', email: assigneeEmail ?? '' });
     return {
-      update: { assigneeId: target.id },
-      log: { kind: 'assign', askerName: name, issueId, identifier, title, assigneeId: target.id, assigneeName: target.name },
+      update: { assigneeId: target?.id ?? null },
+      log: { kind: 'assign', askerName: name, issueId, identifier, title, assigneeId: target?.id ?? null, assigneeName: target?.name ?? null },
+      gives: target?.email ?? null,
       back: {
         update: { assigneeId: former },
-        unchanged: (fresh) => isAssignedTo(fresh, target.email),
+        unchanged: given,
+        gives: assigneeEmail?.toLowerCase() ?? null,
         log: (askerName) => ({ kind: 'assign', askerName, issueId, identifier, title, assigneeId: former, assigneeName: formerName }),
       },
     };
@@ -290,12 +310,13 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
   const mayAssign = async (kind: ChangeKind, { inTeam }: OpenTask): Promise<boolean> => kind !== 'assignee' || (await inTeam());
 
   /** Gives the task what it had before the change, while it is still open to the person and still has what the change gave it. */
-  const restore = async (userId: number, { kind, issueId, teamId, update, unchanged, log }: HeldChange): Promise<ChatOutcome> => {
+  const restore = async (userId: number, { kind, issueId, teamId, update, unchanged, log, gives }: HeldChange): Promise<ChatOutcome> => {
     const holds = async (found: OpenTask): Promise<boolean> => found.issue.team.id === teamId && unchanged(found.issue) && (await mayAssign(kind, found));
     const found = await openTask(answer, userId, issueId);
     if (found === null || !(await holds(found))) return REFUSED;
     try {
       await linear.updateIssue(issueId, update, stillOpenTask(answer, userId, found, holds));
+      if (gives != null && gives === found.email) await tookThemself(userId, issueId);
       if (log !== undefined) await logChange(linear, log(found.name), found.issue, stillAdmitted(userId), people);
       await answer.taskChanged?.(found.issue.parentId ?? issueId);
       return ok();
@@ -470,6 +491,7 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
           };
           try {
             await linear.updateIssue(issue.id, planned.update, stillOpenTask(answer, userId, found, holds));
+            if (planned.gives != null && planned.gives === found.email) await tookThemself(userId, issue.id);
             logger.info({ event: 'task_changed', change: kind, ...planned.counts }, 'task changed');
             await answer.taskChanged?.(issue.parentId ?? issue.id);
             const undo = keepChange(userId, issue, kind, planned.back);
@@ -565,6 +587,7 @@ export function taskEdits({ answer, mayCall, boards }: TaskCallDeps): { calls: R
           if (made === 'unchecked') return { kind: 'ok', body: { state: 'down' } };
           // Never `ok`: what was sent this time is not what the task holds.
           if (made !== 'done') return { kind: 'ok', body: { state: 'exists', id: made.otherwise } };
+          if (owner !== null && owner === assignees.me) await tookThemself(userId, issueIn(team, id));
           logger.info({ event: 'task_created', labels: chosen.length }, 'task created');
           // The page's id is the task's: only its workspace is named before it, as every task id is.
           return ok({ id: issueIn(team, id) });
