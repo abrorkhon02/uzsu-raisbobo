@@ -9,7 +9,7 @@ import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { boardDrag } from './boardDrag.js?v=e114014e15e7';
 import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=136fa391562b';
-import { boardNew } from './boardNew.js?v=aee421cdf46b';
+import { boardNew } from './boardNew.js?v=a0b829c4a944';
 import { boardKeys } from './boardKeys.js?v=12d20088e1af';
 import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=3feb207e376f';
 import { taskDrawer } from './taskDrawer.js?v=f8e9c29a756f';
@@ -169,10 +169,25 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     for (const group of all) if (group.tasks.length > 0) met.add(key(group));
     return all.map((group) => ({ ...group, all: group.tasks, tasks: shownIn(group) }));
   };
-  /** What the search and Mine leave of a group; a task made here stands first, and one not sent stays whatever is searched. */
+  /**
+   * What the search and Mine leave of a group. What was made on this visit stands first, the newest on top, and one not
+   * sent stays whatever is searched.
+   */
   const shownIn = ({ tasks: own }) => {
-    const left = own.filter((task) => task.local === 'unsent' || matching(choice)(task));
-    return [...left.filter((task) => task.local !== undefined), ...left.filter((task) => task.local === undefined)];
+    const rank = (task) => {
+      const at = making.fresh(task.id);
+      return at >= 0 ? at : task.local !== undefined ? own.length : Infinity;
+    };
+    const shown = own.filter((task) => task.local === 'unsent' || matching(choice)(task));
+    return [...shown.filter((task) => rank(task) !== Infinity).sort((a, b) => rank(a) - rank(b)), ...shown.filter((task) => rank(task) === Infinity)];
+  };
+  /** A search or Mine would hide what was just made. */
+  const unhide = (id) => {
+    const task = taskOf(id);
+    if (task === undefined || matching(choice)(task)) return false;
+    choice.mine = false;
+    choice.query = field.value = '';
+    return true;
   };
   const folded = (group) => place.fold[key(group)] ?? !met.has(key(group));
   const listed = () => !desk() || place.view === 'list';
@@ -436,6 +451,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     place: placeOf,
     changed: () => render(),
     reread: () => void reread({ fresh: true }),
+    writing: (card) => unhide(card.id),
     closed: (group) => {
       render();
       [...body.querySelectorAll('[data-do="add"]')].find((node) => node.dataset.col === group)?.focus({ preventScroll: true });
@@ -1059,6 +1075,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     team = next;
     place.team = next.id;
     place.save();
+    making.visit();
     open = true;
     page.hidden = false;
     page.inert = false;
@@ -1096,11 +1113,17 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     left,
     titleOf: (id) => taskOf(id)?.title,
     /** A task made in the sheet: it is read, and said where it went. */
-    made: ({ state, assignee }) => {
+    made: ({ id, state, assignee }) => {
       const column = data?.columns.find((each) => each.id === state?.id);
       toast.tell(assignee?.me === false && assignee !== null ? `Task created for ${assignee.name}` : column === undefined ? 'Task created' : `Created in ${column.name}`, { done: true });
       newButton.focus({ preventScroll: true });
-      void reread({ fresh: true });
+      making.note(id);
+      void reread({ fresh: true })?.then(() => {
+        if (unhide(id)) render();
+        // Its column may have been scrolled.
+        const column = cardNode(id)?.closest('.bd-scroll, .bd-page');
+        if (column) column.scrollTop = 0;
+      });
     },
     /** For Telegram's Back and Escape, below the menu and the forms: the look inside, a new card, the selection. */
     layers: [

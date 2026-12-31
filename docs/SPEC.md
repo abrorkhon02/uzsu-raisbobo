@@ -2277,7 +2277,8 @@ the board close the open task and all that stands over the board. The keys act o
 when the pointer was moved or pressed last, and on the card in focus after the keyboard moved the focus; "Copy link", "Open in Linear" and "Delete" by key wait for a read of the task only
 while its address is not known, and any other press meanwhile takes the place of the one that waits. A new task stands as a card in
 its column from the first moment (`boardNew.js`). One that was refused or not confirmed stays there as "Not sent" with "Send again",
-under the same id, and "Discard", for as long as the app is open. In Triage the page offers no new task and no move to it; a
+under the same id, and "Discard", for as long as the app is open. Until the next visit of the board a task made here stands at the
+top of its column, the newest first, and a search or "Mine" that would hide it is cleared as it is made. In Triage the page offers no new task and no move to it; a
 task there says "Triage" on the card, in its menu and in the open task. While a card is held nothing is drawn anew: an answer that
 comes meanwhile waits until it is let go. The landing place follows what lies under the pointer, also while the board scrolls on under
 a card held still, and only the pointer that began a drag moves or ends it. A finger that holds a card and lifts without moving opens

@@ -24,12 +24,14 @@ const lineOf = ({ status, body }) => {
  * `column` and, where the columns are people, the `person`. `changed()` draws the board, `reread()` reads it past its
  * copy, and `closed(group)` follows the field as it goes.
  */
-export function boardNew({ api, uuid, toast, say, team, place, changed, reread, closed }) {
+export function boardNew({ api, uuid, toast, say, team, place, changed, reread, closed, writing }) {
   /** The field, by the group it stands in. */
   let field = null;
   /** By team, the cards of the tasks made here; `local` is `sending` or `unsent` until the server has it. */
   const made = new Map();
   const cardsOf = (at) => made.get(at) ?? [];
+  /** What was made here since this visit of the board began, the newest first. */
+  let recent = [];
 
   const send = async (at, card) => {
     card.local = 'sending';
@@ -59,6 +61,8 @@ export function boardNew({ api, uuid, toast, say, team, place, changed, reread, 
     const { column, person } = to;
     const card = { id: uuid(), ref: '', title, stateId: column.id, into: column.name, person, assignee: person ?? null, due: null, priority: 0, labels: [], updatedAt: new Date().toISOString() };
     made.set(at, [...cardsOf(at), card]);
+    recent.unshift(card);
+    writing(card);
     // The card holds the words from now on, and the field is free for the next.
     box.value = '';
     return void send(at, card);
@@ -93,6 +97,12 @@ export function boardNew({ api, uuid, toast, say, team, place, changed, reread, 
       field = null;
       if (!quiet) closed(group);
     },
+    /** Where a task made on this visit stands among them, the newest first; -1 for any other. */
+    fresh: (id) => recent.findIndex((card) => isIt(id, card.id)),
+    /** A task made in the sheet, which stands with those written here. */
+    note: (id) => recent.unshift({ id }),
+    /** A new visit of the board begins. */
+    visit: () => (recent = []),
     /** The tasks made here for a team that its last read did not have. */
     cards: () => cardsOf(team()?.id),
     /** Follows a read of this team's board, which has the tasks from now on. */

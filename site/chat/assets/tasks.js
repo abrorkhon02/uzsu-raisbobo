@@ -8,7 +8,7 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=d847a682ff71';
+import { boardPage, linkStep } from './board.js?v=0e83a8afbd82';
 import { boardCopy } from './boardData.js?v=136fa391562b';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
 import { taskPage } from './task.js?v=1a4df6f4390a';
@@ -730,7 +730,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   const added = (id, made) => {
     const { title: name, team, workspace, state, priority, due, assignee } = made;
     if (board.isOpen()) {
-      board.made(made);
+      board.made({ ...made, id });
       return void reread();
     }
     if (assignee?.me !== true) {

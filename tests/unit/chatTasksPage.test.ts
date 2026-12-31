@@ -1955,6 +1955,29 @@ describe('a team’s board in Tasks', () => {
       sameId: true,
       other: false,
     });
+
+    // A column with more than is shown at first, where a task without a deadline sorts last.
+    const long = Array.from({ length: 22 }, (_, at) => ({ ...card(`DE:${100 + at}`, `Task ${at}`, 'DE:s1'), due: '2027-01-05' }));
+    let tasks: unknown[] = long;
+    let read = 0;
+    const full = await toBoard(
+      await chat(
+        serve({
+          '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:it', name: 'Germany IT', workspace: 'Germany' }] }),
+          '/api/chat/board': ({ teamId }) => ok(teamId === 'DE:pr' ? OTHER : { ...BOARD, at: `2026-12-30T12:0${(read += 1)}:00.000Z`, tasks }),
+          '/api/chat/task_create': ({ title }) => ((tasks = [...long, card('DE:new', title as string, 'DE:s1')]), ok({ state: 'ok', id: 'DE:new' })),
+        }),
+      ),
+    );
+    await full.click(full.find('[data-do="add"]'));
+    await full.type(full.find('.bd-new textarea'), 'Hang the flags');
+    await full.click(full.find('.bd-new .pri'));
+    await full.telegram('activated');
+    const here = cards(full)[0];
+    await toTeam(full, 'Germany PR');
+    await toTeam(full, 'Germany IT');
+
+    expect({ here, nextVisit: cards(full).includes('Hang the flags') }).toEqual({ here: 'Hang the flags', nextVisit: false });
   });
 
   it('draws an answer that comes while a card is held only once it is let go, by the finger that holds it and by no other', async () => {
