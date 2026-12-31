@@ -10,7 +10,7 @@ import { mount } from './markdown.js?v=2406815bce6b';
 import { boardDrag } from './boardDrag.js?v=e114014e15e7';
 import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=136fa391562b';
 import { boardNew } from './boardNew.js?v=aee421cdf46b';
-import { boardKeys } from './boardKeys.js?v=3bc20314509d';
+import { boardKeys } from './boardKeys.js?v=f9bb9ac3e123';
 import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=3feb207e376f';
 import { taskDrawer } from './taskDrawer.js?v=f8e9c29a756f';
 import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
@@ -667,7 +667,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const same = [...body.querySelectorAll('[data-do]')].find((each) => each.dataset.do === held.act && each.dataset.id === held.id && each.dataset.col === held.col && each.dataset.key === held.key && each.dataset.kind === held.kind);
     const cards = new Map([...body.querySelectorAll('.bd-open')].map((each) => [each.dataset.id, each]));
     const near = cards.get(held.cards.find((id) => cards.has(id)));
-    (held.node.isConnected ? held.node : (same ?? near ?? titleButton()))?.focus({ preventScroll: true });
+    keys.restore(() => (held.node.isConnected ? held.node : (same ?? near ?? titleButton()))?.focus({ preventScroll: true }));
   };
 
   const drawHead = (all, what) => {

@@ -1862,22 +1862,31 @@ describe('a team’s board in Tasks', () => {
     expect({ changed, before, lost, said: again.find('#toastw').textContent, sent: asked(again, 'task_change') }).toEqual({ changed: [false, false], before: [true, true], lost: [false, false, true], said: 'This task is not there any more.', sent: [] });
   });
 
-  it('acts by key on the card in focus, and only without one on the card under the pointer', async () => {
+  it('acts by key on the card under the pointer, and on the focused one only after the keyboard moved the focus', async () => {
     device();
     wide();
     const page = await toBoard(await chat(serve({ '/api/chat/board': () => ok(THREE), '/api/chat/task_change': () => ok({ state: 'ok' }) })));
     const sent = () => (asked(page, 'task_change') as Array<{ id: string }>).map(({ id }) => id);
-    fire(nodeOf(page, 'DE:7'), 'pointerover', { pointerType: 'mouse' });
-    fire(nodeOf(page, 'DE:7'), 'pointermove', { pointerType: 'mouse', movementX: 1 } as never);
-    nodeOf(page, 'DE:8').focus();
-    fire(page.doc.activeElement, 'keydown', { key: 'm' });
-    await flush();
-    const focused = sent();
-    page.doc.activeElement.blur();
-    fire(page.doc.body, 'keydown', { key: 'm' });
-    await flush();
+    const point = (id: string) => {
+      fire(nodeOf(page, id), 'pointerover', { pointerType: 'mouse' });
+      fire(nodeOf(page, id), 'pointermove', { pointerType: 'mouse', movementX: 1 } as never);
+    };
+    const focus = (id: string) => (nodeOf(page, id).focus(), fire(nodeOf(page, id), 'focusin'));
+    const key = async (name: string) => (fire(page.doc.activeElement, 'keydown', { key: name }), flush());
 
-    expect({ focused, then: sent() }).toEqual({ focused: ['DE:8'], then: ['DE:8', 'DE:7'] });
+    point('DE:7');
+    await key('Tab');
+    focus('DE:8');
+    await key('m');
+    const byKeyboard = sent();
+    // A click leaves the focus on its card, and the pointer goes on to another.
+    fire(nodeOf(page, 'DE:9'), 'pointerdown', { pointerType: 'mouse' });
+    focus('DE:9');
+    fire(page.doc.body, 'pointerup', { pointerType: 'mouse' });
+    point('DE:7');
+    await key('m');
+
+    expect({ byKeyboard, afterClick: sent() }).toEqual({ byKeyboard: ['DE:8'], afterClick: ['DE:8', 'DE:7'] });
   });
 
   it('keeps a new task that was refused in its column as not sent, also while another team is open, and sends it again under one id', async () => {

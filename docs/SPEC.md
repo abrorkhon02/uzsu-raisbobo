@@ -2273,8 +2273,8 @@ older than five minutes says "Copy from 14:32" beside the line under the team's 
 last copy with that line and "Try again", in the grey of the other lines. An answer with the same `at` as the one on screen
 does not take back what was changed here since it was first read. A board is read when it is opened, after a new task and
 when the app is shown again; nothing reads it on a timer. The open task is read with it. Changing the team, losing it and leaving
-the board close the open task and all that stands over the board. The keys act on the card with the ring of the keyboard focus,
-and without one on the card under the pointer; "Copy link", "Open in Linear" and "Delete" by key wait for a read of the task only
+the board close the open task and all that stands over the board. The keys act on the card under the pointer
+when the pointer was moved or pressed last, and on the card in focus after the keyboard moved the focus; "Copy link", "Open in Linear" and "Delete" by key wait for a read of the task only
 while its address is not known, and any other press meanwhile takes the place of the one that waits. A new task stands as a card in
 its column from the first moment (`boardNew.js`). One that was refused or not confirmed stays there as "Not sent" with "Send again",
 under the same id, and "Discard", for as long as the app is open. In Triage the page offers no new task and no move to it; a

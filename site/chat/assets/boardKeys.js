@@ -21,8 +21,12 @@ export const letterOf = (event) => (/^[a-z]$/i.test(event.key ?? '') ? event.key
 
 export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, cardNode, cardButton, taskOf, me, drawer, selected, reveal, moved, openTask, showTask, select, act, search, undo }) {
   let hover = null;
-  /** The pointer moved since the keys last did: the card under it is the one meant. */
+  /** The pointer was moved or pressed after the keyboard last moved the focus: the card under it is the one meant. */
   let byPointer = false;
+  /** The last input was a key, so that a focus that moves now is the keyboard's doing. */
+  let keyed = false;
+  /** The board gives the focus back to what had it, which moves nothing. */
+  let restoring = false;
   let look = null;
   let held = null;
   let sheet = null;
@@ -58,10 +62,9 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
   };
 
   const focused = () => document.activeElement?.closest?.('[data-card]')?.dataset.card ?? null;
-  /** The card with the ring of the keyboard focus; one a click left in focus shows none and gives way to the pointer. */
-  const ringed = () => (document.activeElement?.matches?.(':focus-visible') === true ? focused() : null);
+  /** The card a key is for: the one under the pointer, or after the keyboard moved the focus the one that has it. */
   const cursor = () => {
-    const id = ringed() || (byPointer && hover) || focused() || drawer() || hover;
+    const id = byPointer ? hover || drawer() : focused() || drawer() || hover;
     return id && taskOf(id) !== undefined ? id : null;
   };
   const targets = () => {
@@ -158,6 +161,24 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
   };
 
   for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, pressed, true);
+  document.addEventListener('keydown', () => (keyed = true), true);
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      keyed = false;
+      byPointer = true;
+      hover = event.target?.closest?.('[data-card]')?.dataset.card ?? null;
+    },
+    true,
+  );
+  // By Tab, the arrows or an action of the keyboard that put the focus on a card.
+  page.addEventListener('focusin', (event) => {
+    if (keyed && !restoring && event.target.closest?.('[data-card]')) byPointer = false;
+  });
+  /** A focus a click left on another card would show its ring there as a key goes down. */
+  const leaveOthers = (at) => {
+    if (focused() !== null && focused() !== at) document.activeElement.blur?.();
+  };
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || sheet !== null || !enabled()) return;
     if (event.target?.matches?.('input, textarea, select')) {
@@ -171,7 +192,7 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
     }
     // A button beside the title of a card keeps its own Enter and Space.
     const button = document.activeElement?.closest?.('button');
-    if ((event.key === 'Enter' || event.key === ' ') && focused() !== null && button && button.dataset.do !== 'open') return;
+    if ((event.key === 'Enter' || event.key === ' ') && focused() !== null && button && button.dataset.do !== 'open' && !(byPointer && hover)) return;
     const letter = letterOf(event);
     if ((event.metaKey || event.ctrlKey) && letter === 'z') {
       if (undo()) event.preventDefault();
@@ -193,9 +214,12 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
       const at = cursor();
       // A button in focus keeps its own space, unless the pointer went to a card since.
       const own = document.activeElement?.matches?.('button') && focused() === null && !(byPointer && hover);
+      // With the pointer on no card, the card a click left in focus is not pressed either.
+      if (byPointer && at === null && focused() !== null) event.preventDefault();
       if (own || (at === null && look === null)) return;
       event.preventDefault();
       if (event.repeat) return;
+      leaveOthers(at);
       if (look !== null) {
         shut();
         held = { shut: true };
@@ -205,8 +229,10 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
       }
     } else if (event.key === 'Enter') {
       const at = cursor();
+      if (byPointer && at === null && focused() !== null) event.preventDefault();
       if (at !== null && (focused() !== null || document.activeElement === document.body)) {
         event.preventDefault();
+        leaveOthers(at);
         shut();
         openTask(at);
       }
@@ -226,8 +252,7 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
       if (name === null) return;
       event.preventDefault();
       shut();
-      // The focus a click left on another card would show its ring there after this key.
-      if (focused() !== null && focused() !== at) document.activeElement.blur?.();
+      leaveOthers(at);
       act(name, ids);
     }
   });
@@ -247,11 +272,18 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
   });
   page.addEventListener('pointerleave', () => (hover = null));
   document.addEventListener('pointermove', (event) => {
-    if (event.movementX || event.movementY || event.pointerType === 'touch') byPointer = event.pointerType === 'mouse';
+    if (!event.movementX && !event.movementY) return;
+    keyed = false;
+    byPointer = true;
   });
 
   return {
     shut,
+    restore: (give) => {
+      restoring = true;
+      give();
+      restoring = false;
+    },
     turn: () => turn,
     looking: () => look !== null,
     sheetOpen: () => sheet !== null,
