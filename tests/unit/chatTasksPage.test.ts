@@ -1641,7 +1641,7 @@ describe('the My tasks page', () => {
   });
 
   it('takes off the note with Undo on Escape before it closes the page, and closes the page on Telegram’s Back', async () => {
-    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok({ ...TASKS, groups: TASKS.groups.map((group) => ({ ...group, tasks: group.tasks.map((one) => ({ ...one, mayDelete: true })) })) }), '/api/chat/task_choices': () => ok({ state: 'ok', states: [], labels: [], members: [], present: { stateId: 'DE:s1', priority: 0, due: null, assigneeId: null, labels: [] }, subTasks: 0 }), '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }) }));
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok({ ...TASKS, groups: TASKS.groups.map((group) => ({ ...group, tasks: group.tasks.map((one) => ({ ...one, mayDelete: true })) })) }), '/api/chat/task_choices': () => ok({ state: 'ok', states: [{ id: 'DE:s1', name: 'In Progress', key: 'progress' }, { id: 'DE:s2', name: 'Done', key: 'done' }], labels: [], members: [], present: { stateId: 'DE:s1', priority: 0, due: null, assigneeId: null, labels: [] }, subTasks: 0 }), '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }) }));
     const remove = async () => {
       fire(page.find('.tkpage').querySelector('.tkrow')!, 'contextmenu', { clientX: 10, clientY: 10 });
       await flush();
@@ -1702,5 +1702,107 @@ describe('the My tasks page', () => {
       afterReopen: 25,
       twice: [30, [], 'Task 26'],
     });
+  });
+});
+
+describe('a team’s board in Tasks', () => {
+  const card = (id: string, title: string, stateId: string) => ({ id, ref: id.replace('DE:', 'IT-'), title, stateId, assignee: null, due: null, priority: 0, labels: [], updatedAt: '2026-12-30T10:00:00.000Z' });
+  const BOARD = {
+    state: 'ok',
+    team: { id: 'DE:it', name: 'Germany IT' },
+    at: '2026-12-30T10:00:00.000Z',
+    me: 'u-lena',
+    columns: [
+      { id: 'DE:s1', name: 'In Progress', type: 'started' },
+      { id: 'DE:s2', name: 'Done', type: 'completed' },
+    ],
+    tasks: [card('DE:7', 'Scan the hall keys', 'DE:s1')],
+    done: { more: false },
+    open: 1,
+    late: 0,
+    nobody: 1,
+  };
+  const TEAMS = { state: 'ok', teams: [{ id: 'DE:it', name: 'Germany IT' }, { id: 'DE:pr', name: 'Germany PR' }] };
+  const serve = (more: Serve = {}): Serve => ({ '/api/chat/board_teams': () => ok(TEAMS), '/api/chat/board': () => ok(BOARD), '/api/chat/task_choices': () => ok({ state: 'ok', states: [{ id: 'DE:s1', name: 'In Progress', key: 'progress' }, { id: 'DE:s2', name: 'Done', key: 'done' }], labels: [], members: [], present: { stateId: 'DE:s1', priority: 0, due: null, assigneeId: null, labels: [] } }), ...more });
+
+  /** Tasks, its title and there the team. */
+  const toBoard = async (page: Page): Promise<Page> => {
+    await toTasks(page);
+    await page.click(page.find('.bd-titlebtn', page.find('.tkpage')));
+    await page.click(page.doc.body.querySelectorAll('.ta-item').find((node) => node.textContent.includes('Germany IT'))!);
+    return page;
+  };
+  const cards = (page: Page) => page.find('.bdpage').querySelectorAll('.bd-name').map((node) => node.textContent);
+  const asked = (page: Page, call: string) => page.requests.filter((request) => request.path === `/api/chat/${call}`).map((request) => request.body);
+
+  /** The device's storage, which outlives the page. */
+  const device = () => {
+    const held = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => held.get(key) ?? null, setItem: (key: string, value: string) => held.set(key, value), removeItem: (key: string) => held.delete(key) });
+    return held;
+  };
+
+  it('shows the copy on the device to its person alone, and deletes it for another and for a team no longer theirs', async () => {
+    const held = device();
+    const waiting = () => new Promise<Reply>(() => {});
+    await toBoard(await chat(serve()));
+    const again = cards(await toBoard(await chat(serve({ '/api/chat/board': waiting }))));
+    const kept = held.get('rais.board');
+    const other = cards(await toBoard(await chat(serve({ '/api/chat/board': waiting }), true, { userId: 8 })));
+    const afterOther = held.has('rais.board');
+    held.set('rais.board', kept!);
+    await toTasks(await chat(serve({ '/api/chat/board_teams': () => ok({ state: 'ok', teams: [TEAMS.teams[1]] }) })));
+
+    expect({ again, other, afterOther, afterTeamLeft: held.has('rais.board') }).toEqual({ again: ['Scan the hall keys'], other: [], afterOther: false, afterTeamLeft: false });
+  });
+
+  it('sends a status chosen twice once, and takes a refused one back with a word', async () => {
+    device();
+    const answers: Array<(reply: Reply) => void> = [];
+    const page = await toBoard(await chat(serve({ '/api/chat/task_change': () => new Promise<Reply>((resolve) => answers.push(resolve)) })));
+    const column = () => page.find('.bdpage').querySelectorAll('.bd-page').find((node) => node.querySelector('.bd-card') !== null)?.getAttribute('aria-label');
+    const choose = async (name: string) => {
+      await page.click(page.find('.bd-st', page.find('.bdpage')));
+      await page.click(page.doc.body.querySelectorAll('.ta-item').filter((node) => node.textContent === name).at(-1)!);
+    };
+    const sent = () => (asked(page, 'task_change') as Array<{ id: string; stateId: string }>).map(({ id, stateId }) => [id, stateId]);
+
+    await choose('Done');
+    await choose('Done');
+    answers[0]!(ok({ state: 'ok' }));
+    await flush();
+    const once = sent();
+    await choose('In Progress');
+    const moved = column();
+    answers.at(-1)!(ok({ state: 'down' }));
+    await flush();
+
+    expect({ once, moved, back: column(), said: page.find('#toastw').textContent }).toEqual({ once: [['DE:7', 'DE:s2']], moved: 'In Progress', back: 'Done', said: 'Couldn’t move the task' });
+  });
+
+  it('closes on Back one layer at a time: the menu, the task, then Tasks', async () => {
+    device();
+    const page = await toBoard(await chat(serve({ '/api/chat/task': () => ok(taskRead(null)) })));
+    await page.click(page.find('.bd-open', page.find('.bdpage')));
+    await page.click(page.find('.tdmore'));
+    /** Whether the menu, the drawer and the board are up; one on its way out is not. */
+    const up = (selector: string) => page.doc.body.querySelectorAll(selector).some((node) => !node.classList.contains('leaving') && !node.hidden);
+    const open = () => [up('.ta-sheet'), up('.bd-drawer'), up('.bdpage')];
+    const seen = [open()];
+
+    for (let at = 0; at < 3; at += 1) {
+      vi.useFakeTimers();
+      await page.back();
+      await vi.advanceTimersByTimeAsync(1000);
+      vi.useRealTimers();
+      seen.push(open());
+    }
+
+    expect(seen).toEqual([
+      [true, true, true],
+      [false, true, true],
+      [false, false, true],
+      [false, false, false],
+    ]);
   });
 });

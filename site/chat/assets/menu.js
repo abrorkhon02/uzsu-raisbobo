@@ -1158,6 +1158,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     draw,
     offer,
     tell,
+    /** Takes the offered Undo, for the keys; false where none stands. */
+    undoNow: () => {
+      if (toast?.undo === undefined) return false;
+      undo(true);
+      return true;
+    },
     /** Takes the given toast off, when it still stands. */
     drop: (given) => {
       if (toast !== given) return;

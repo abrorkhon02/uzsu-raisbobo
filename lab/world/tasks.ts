@@ -55,7 +55,7 @@ const ROWS: readonly Row[] = [
 
 const LABELS: Record<string, LinearLabel[]> = {
   '*': [{ id: 'lab-label-festival', name: 'Festival' }, { id: 'lab-label-urgent', name: 'Waiting for others' }],
-  'lab-it': [{ id: 'lab-label-bug', name: 'Bug' }],
+  'lab-it': [{ id: 'lab-label-bug', name: 'Bug' }, { id: 'lab-label-members', name: 'Members' }, { id: 'lab-label-design', name: 'Design' }],
   'lab-uk': [{ id: 'lab-label-event', name: 'Event' }],
 };
 
@@ -155,7 +155,21 @@ export function labLinear(now: Date): LabLinear {
     description,
   });
   const by = (...keys: string[]): string[] => keys.map((key) => `lab-user-${key}`);
-  return new LabLinear({
+  // What the cards of a team's board show beside the title: labels, comments and sub-tasks.
+  const tagged = (title: string, ...labelIds: string[]): string => {
+    const issue = issues.find((each) => each.title === title)!;
+    issue.labelIds = labelIds;
+    issue.labels = labelIds.map((id) => LABELS['lab-it']!.concat(LABELS['*']!).find((label) => label.id === id)!.name);
+    return issue.id;
+  };
+  const card = tagged('Digital member card: first version', 'lab-label-members', 'lab-label-design');
+  const form = tagged('Contact form sends every message twice', 'lab-label-bug');
+  const said = (id: string, name: string, days: number, body: string) => ({ id, body, createdAt: ago(now, days).toISOString(), authorName: name, own: false });
+  const linear = new LabLinear({
+    comments: {
+      [card]: [said('lab-comment-1', 'Sardor Namunazoda', 2, 'Photos for one branch are still missing.'), said('lab-comment-2', 'Jahon Sinovov', 1, 'They come tonight. The rest is ready.')],
+      [form]: [said('lab-comment-3', 'Jahon Sinovov', 1, 'Who can check it on an older phone?')],
+    },
     teams: TEAMS,
     states,
     users,
@@ -169,4 +183,6 @@ export function labLinear(now: Date): LabLinear {
     ],
     projectMembers: { 'spring-festival': by('bahrom', 'anora'), 'digital-card': by('jahon', 'sardor'), 'uk-events': by('malika', 'kamola') },
   });
+  for (const title of ['Two ticket prices in the shop', 'Alarm 14 days before a certificate ends']) linear.parents[issues.find((each) => each.title === title)!.id] = card;
+  return linear;
 }
