@@ -641,6 +641,33 @@ describe('a reminder of a task for several people', { timeout: 20_000 }, () => {
 
   const app = () => createChatApi({ answer: h.full.answerDeps, delivery: h.full.delivery, botToken: '123:token', now: () => h.now.value });
 
+  describe('whose main task is in another team than its parts', () => {
+    const TITLE = 'Poster for the gala';
+
+    beforeEach(() => {
+      for (const [id, identifier, assigneeId] of [['a', 'OPS-13', 'lu-bek'], ['b', 'OPS-14', 'lu-dilnoza']] as const) {
+        de.setIssue(makeIssue({ ...GALA, id, identifier, parentId: 'p1', assigneeId, team: TEAMS.design }));
+      }
+    });
+
+    it.each<[string, string, boolean]>([
+      ['no longer names it to an asker who left its team', 'Bekzod', false],
+      ['still names it to an asker who left its team and has the part', 'Dilnoza', true],
+    ])('%s, when the reminder goes and when it is taken back', async (_what, person, named) => {
+      const going = await set(TG.dilnoza, { people: [person], when: '2026-10-29 10:00' });
+      const takenBack = await set(TG.dilnoza, { people: [person], when: '2026-10-30 10:00' });
+      expect([going, takenBack].map((card) => shown(TG.dilnoza, card).text.includes(TITLE))).toEqual([true, true]);
+      leave();
+
+      await tickAt('2026-10-29 10:00');
+      await press(TG.dilnoza, takenBack, 'Take back');
+
+      const cards = [going, takenBack].map((card) => shown(TG.dilnoza, card).text);
+      expect(cards).toEqual([expect.stringContaining('✅ Reminded'), expect.stringContaining('Reminder taken back.')]);
+      expect(cards.map((card) => card.includes(TITLE))).toEqual([named, named]);
+    });
+  });
+
   it('is set from the menu of the task, once under one key, and taken back there', async () => {
     const chat = app();
     const body = { id: POSTER, when: 'tomorrow', key: '00000000-0000-4000-8000-000000000001' };

@@ -1,4 +1,4 @@
-import type { LinearClient, LinearUser } from '../linear/types';
+import { LinearError, type LinearClient, type LinearUser } from '../linear/types';
 import type { People, Person } from '../people';
 import { isAddressProven, isOwnWord } from '../register/ownWord';
 import type { RegisterPerson, Store } from '../store/types';
@@ -12,6 +12,8 @@ export interface Recipient {
   entry: Person;
   /** The lower-case email of the person's tasks in Linear; differs from the entry's when one of the two was edited. */
   assigneeEmail: string;
+  /** The Linear account the register entry is linked to, also when the match is by email; null without a link. */
+  linearId: string | null;
 }
 
 export interface Directory {
@@ -40,10 +42,10 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
   const emailOfUser = new Map(users.map((user) => [user.id, user.email.toLowerCase()]));
   const active = new Set(emailOfUser.values());
 
-  const byLinearId = new Map<string, Person[]>();
-  const byEmail = new Map<string, Person[]>();
-  const add = (map: Map<string, Person[]>, email: string, entry: Person): void => {
-    map.set(email, [...(map.get(email) ?? []), entry]);
+  const byLinearId = new Map<string, Recipient[]>();
+  const byEmail = new Map<string, Recipient[]>();
+  const add = (map: Map<string, Recipient[]>, recipient: Recipient): void => {
+    map.set(recipient.assigneeEmail, [...(map.get(recipient.assigneeEmail) ?? []), recipient]);
   };
 
   let unproven = 0;
@@ -66,29 +68,49 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
       unproven += 1;
       continue;
     }
-    add(linked === undefined ? byEmail : byLinearId, email, entry);
+    add(linked === undefined ? byEmail : byLinearId, { entry, assigneeEmail: email, linearId: person.linearId });
   }
   const held = new Set(register.map((person) => person.telegramId));
   for (const entry of people.all) {
     const email = entry.linearEmail.toLowerCase();
-    if (!held.has(entry.telegramId) && active.has(email)) add(byEmail, email, entry);
+    if (!held.has(entry.telegramId) && active.has(email)) add(byEmail, { entry, assigneeEmail: email, linearId: null });
   }
 
   const recipients: Recipient[] = [];
   for (const email of active) {
     const matches = byLinearId.get(email) ?? byEmail.get(email) ?? [];
-    if (matches.length === 1) recipients.push({ entry: matches[0]!, assigneeEmail: email });
+    if (matches.length === 1) recipients.push(matches[0]!);
     else unproven += matches.length;
   }
   const served = new Set(recipients.map((recipient) => recipient.assigneeEmail));
   return { recipients, unproven, unread, noEmail: noEmail.filter((person) => !served.has(person.assigneeEmail)) };
 }
 
-/** The one way to find a person's tasks from their Telegram id, for the brief, the notices and the buttons. Rejects when Linear did not say whether their address is proven. */
+/**
+ * The one way to find a person's tasks from their Telegram id, for the brief, the notices and the buttons. `users` may be
+ * minutes old, so the linked account is read by its id now: a person stands for that account, not for whoever has its
+ * former address. Rejects, for the caller to try again later, when Linear does not say whose the address is or says that
+ * `users` is out of date. A `LinearError`, by which an undo knows that nothing was written and stays.
+ */
 export async function findRecipient(deps: Parameters<typeof reminderDirectory>[0], telegramId: number): Promise<Recipient | null> {
-  const { recipients, unread } = await reminderDirectory(deps);
-  if (unread.includes(telegramId)) throw new Error('the linked Linear account cannot be read');
-  return recipients.find(({ entry }) => entry.telegramId === telegramId) ?? null;
+  const { users, linear } = deps;
+  const read = new Map<string, ReturnType<LinearClient['account']>>();
+  /** One read of an account serves the proof of its address and the check below. */
+  const account: LinearClient['account'] = (id) => {
+    const answer = read.get(id) ?? linear.account(id);
+    read.set(id, answer);
+    return answer;
+  };
+  const { recipients, unread } = await reminderDirectory({ ...deps, linear: { account } });
+  if (unread.includes(telegramId)) throw new LinearError('the linked Linear account cannot be read', 'account_unread');
+  const found = recipients.find(({ entry }) => entry.telegramId === telegramId) ?? null;
+  if (found === null || found.linearId === null) return found;
+  const now = await account(found.linearId);
+  // Beside a link to an account that is suspended or gone the address stands for itself, and no newer list would change that.
+  const listed = users.some(({ id }) => id === found.linearId);
+  if (!listed && now?.active !== true) return found;
+  if (now?.active !== true || now.email.toLowerCase() !== found.assigneeEmail) throw new LinearError('the linked Linear account is not the one of the list any more', 'account_moved');
+  return found;
 }
 
 /**

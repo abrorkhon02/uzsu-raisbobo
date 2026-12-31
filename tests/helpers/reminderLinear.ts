@@ -260,9 +260,10 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve('invited');
   }
 
-  /** None is held but for a test that gives one. The mutations on accounts are not used by the reminder features. */
-  account(_userId: string): Promise<LinearAccount | null> {
-    return Promise.resolve(null);
+  /** Every user is active; a test that needs another account gives it. The mutations on accounts are not used by the reminder features. */
+  account(userId: string): Promise<LinearAccount | null> {
+    const user = this.users.find(({ id }) => id === userId);
+    return Promise.resolve(user === undefined ? null : { id: user.id, name: user.name, email: user.email, active: true, invited: false, inviteOpen: false, app: false, memberships: [] });
   }
 
   accountByEmail(): Promise<null> {
