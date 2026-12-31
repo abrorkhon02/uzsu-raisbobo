@@ -2265,7 +2265,10 @@ open task have "Assign to me" (for several tasks "Assign them to me"), as does t
 has its answer, which counts what was refused ("Given to Aziz, 2 tasks, 1 refused"), and its Undo takes back these tasks and no
 later change of theirs. A card shows five labels; the choices of a task know all of them. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is
 deleted when another person signs in, when `board_teams` no longer names the team and when `board` refuses it. The last team,
-view, grouping, folded columns and drawer width are kept there too. The age of a board is the `at` of its answer: a copy
+view, grouping, folded columns and drawer width are kept there too. Where the head of the board has no room, the search gives way
+first, then "Mine" and the switch between status and person show their signs for their words, and then the team's name is cut.
+The bar over several chosen tasks stands over what the drawer leaves of the board, on two or more lines where it must, and the
+drawer is pulled no further than leaves 240 px of it. The age of a board is the `at` of its answer: a copy
 older than five minutes says "Copy from 14:32" beside the line under the team's name, and after a `down` the board keeps the
 last copy with that line and "Try again", in the grey of the other lines. An answer with the same `at` as the one on screen
 does not take back what was changed here since it was first read. A board is read when it is opened, after a new task and

@@ -22,6 +22,8 @@ const FIRST = 480;
 const ROOMY = 1044;
 /** A column of the board and its place: what stays clear beside the drawer where the window allows. */
 const CLEAR = 312;
+/** The least of the board a pull leaves beside the drawer, for what stands over it, such as the selection bar. */
+const LEFT_OVER = 240;
 
 /** `close()` asks for the drawer to go, `step(by)` shows the task before or after, `resized()` follows a new width. */
 export function taskDrawer({ root, reduced, webApp, place, close, step, resized }) {
@@ -37,7 +39,9 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
 
   const width = () => {
     const room = root.getBoundingClientRect().width || 0;
-    const most = Math.max(NARROWEST, Math.min(WIDEST, room - 320));
+    // Beside the side menu the board is narrower than the window.
+    const board = root.querySelector('.bdpage')?.clientWidth || room;
+    const most = Math.max(NARROWEST, Math.min(WIDEST, room - 320, board - LEFT_OVER));
     const least = room === 0 ? NARROWEST : Math.max(360, Math.min(NARROWEST, room - CLEAR));
     const wanted = place.width ?? (room < ROOMY ? NARROWEST : FIRST);
     return Math.round(Math.max(least, Math.min(wanted, most)));

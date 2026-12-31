@@ -187,20 +187,46 @@ html[data-scheme="dark"] .bd-pill{background:#2a2a2c}
   .ui[data-side="open"]:has(>.bdpage:not([hidden]))>:is(.ib,.drawer){visibility:hidden}
   .ui[data-side="open"]:has(>.bdpage:not([hidden]))>.toastw{left:0}
 }
-.bdpage.desk .bd-name-box{flex:1 0 auto;max-width:46%;min-width:0}
+.bdpage.desk .bd-name-box{flex:1 1 auto;max-width:46%;min-width:96px}
 .bdpage.desk .bd-titlebtn{min-height:32px}
 .ui .bdpage.desk h1{font-size:24px;line-height:30px}
 .bdpage.desk .bd-status{min-height:20px;margin:0}
 .ui .bdpage.desk .bd-retry{margin-left:4px}
-.bdpage.desk .bd-tools{flex:0 1 auto;min-width:0;padding:0}
-.bdpage.desk .bd-search{flex:0 1 220px;min-width:130px}
+/* Where the head runs short, the search gives way first: the name shrinks only once the tools are at their narrowest. */
+.bdpage.desk .bd-tools{display:contents}
+.bdpage.desk .bd-tools>.bd-tool{margin-left:-4px}
+.ui .bd-by .sign{display:none}
+.ui .bd-by .tkmark{color:inherit}
+.bdpage.desk .bd-search{flex:0 100000 220px;min-width:130px}
 .ui .bdpage.desk .bd-search input{font-size:15px}
-@container bd (max-width:780px){
+/* Then the switches show their signs for their words; sooner where the back button stands clear of the menu's buttons. */
+@container bd (max-width:856px){
   .bdpage.desk .bd-head{gap:8px;padding-right:16px}
-  .bdpage.desk .bd-by,.bdpage.desk .bd-tool.wide span{display:none}
+  .bdpage.desk .bd-tools>.bd-tool{margin-left:0}
+  .bdpage.desk .bd-tool.wide span,.ui .bd-by .word{display:none}
+  .ui .bd-by .sign{display:grid}
+  .ui .bd-by button.w{padding:0}
   .ui .bdpage.desk .bd-tool.wide{width:44px;padding:0}
-  .bdpage.desk .bd-name-box{flex:1 0 auto;max-width:320px;min-width:0}
+  .bdpage.desk .bd-name-box{max-width:320px}
   .bdpage.desk .bd-search{min-width:96px}
+}
+@container bd (max-width:952px){
+  .ui[data-side="closed"] .bdpage.desk .bd-head{gap:8px;padding-right:16px}
+  .ui[data-side="closed"] .bdpage.desk .bd-tools>.bd-tool{margin-left:0}
+  .ui[data-side="closed"] .bdpage.desk .bd-tool.wide span,.ui[data-side="closed"] .bd-by .word{display:none}
+  .ui[data-side="closed"] .bd-by .sign{display:grid}
+  .ui[data-side="closed"] .bd-by button.w{padding:0}
+  .ui[data-side="closed"] .bdpage.desk .bd-tool.wide{width:44px;padding:0}
+  .ui[data-side="closed"] .bdpage.desk .bd-search{min-width:96px}
+}
+/* The narrowest head beside those buttons: the search is small until it is typed in, and takes the name's place then. */
+@container bd (max-width:699px){
+  .ui[data-side="closed"] .bdpage.desk .bd-head{gap:4px;padding:0 12px 0 8px}
+  .ui[data-side="closed"] .bdpage.desk .bd-search{flex-basis:44px;min-width:44px;gap:0;padding:0 13px}
+  .ui[data-side="closed"] .bdpage.desk .bd-search:focus-within{gap:8px;padding:0 12px}
+  .ui[data-side="closed"] .bdpage.desk .bd-name-box{min-width:88px}
+  .ui[data-side="closed"] .bdpage.desk .bd-head:has(.bd-search:focus-within) .bd-name-box{display:none}
+  .ui[data-side="closed"] .bdpage.desk .bd-search:focus-within{flex:1 1 auto}
 }
 .bd-cols{display:flex;flex:1;min-height:0;gap:10px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;padding:4px 24px 16px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;--fl:0px;--fr:0px;-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent);mask-image:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent)}
 .bd-cols::after{content:"";flex:0 0 var(--room,0px);margin-left:-10px}
@@ -222,7 +248,7 @@ html[data-scheme="dark"] .bd-pill{background:#2a2a2c}
 .bd-new div{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 .ui .bd-new .bd-btn{min-height:32px;padding:0 14px;border-radius:16px;font-size:14px}
 @media (pointer:coarse){.ui :is(.bd-new,.bd-unsent) .bd-btn{min-height:44px;border-radius:22px}}
-.bd-selbar{position:absolute;z-index:10;left:50%;bottom:20px;translate:-50% 0;display:flex;align-items:center;gap:4px;max-width:calc(100% - 16px);height:52px;overflow-x:auto;padding:0 6px 0 20px;border-radius:26px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 12px 32px -8px rgba(0,0,0,.4);font:500 14px/20px var(--sans);white-space:nowrap;scrollbar-width:none}
+.bd-selbar{position:absolute;z-index:10;left:0;right:var(--covered,0px);bottom:20px;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px;width:max-content;max-width:calc(100% - var(--covered,0px) - 16px);min-height:52px;margin:0 auto;padding:4px 6px 4px 20px;border-radius:26px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 12px 32px -8px rgba(0,0,0,.4);font:500 14px/20px var(--sans);white-space:nowrap}
 .bd-selbar .c{margin-right:10px;font-weight:600;font-variant-numeric:tabular-nums}
 .ui .bd-selbar button:not(.bd-ib){flex:none;height:44px;padding:0 12px;border:0;border-radius:22px;background:none;color:var(--text);cursor:pointer}
 @media (hover:hover) and (pointer:fine){

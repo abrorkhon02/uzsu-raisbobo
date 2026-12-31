@@ -12,7 +12,7 @@ import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowed
 import { boardNew } from './boardNew.js?v=aee421cdf46b';
 import { boardKeys } from './boardKeys.js?v=3bc20314509d';
 import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=3feb207e376f';
-import { taskDrawer } from './taskDrawer.js?v=b1104a5c3720';
+import { taskDrawer } from './taskDrawer.js?v=f8e9c29a756f';
 import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
 import { MIXED } from './taskSurface.js?v=9848a19f7c0c';
 
@@ -84,8 +84,10 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   page.hidden = true;
   const back = html(el('button', { class: 'mback', type: 'button', 'aria-label': 'Chat' }, icon('back'), el('span', null, 'Chat')));
   back.setAttribute('data-do', 'chat');
+  /** A side of the switch between columns by status and by person: its word, or its sign where the head has no room. */
+  const bySwitch = (value, words, sign) => press('w', 'by', { 'data-by': value, 'aria-label': words, title: words }, make('span', { class: 'sign' }, sign), make('span', { class: 'word' }, words));
   const views = make('div', { class: 'bd-views', role: 'group', 'aria-label': 'View' }, press('', 'view', { 'data-view': 'board', 'aria-label': 'Board', title: 'Board' }, glyph('board', 20)), press('', 'view', { 'data-view': 'list', 'aria-label': 'List', title: 'List' }, glyph('list', 20)));
-  const by = make('div', { class: 'bd-views bd-by', role: 'group', 'aria-label': 'Group by' }, press('w', 'by', { 'data-by': 'status' }, 'Status'), press('w', 'by', { 'data-by': 'person' }, 'Person'));
+  const by = make('div', { class: 'bd-views bd-by', role: 'group', 'aria-label': 'Group by' }, bySwitch('status', 'Status', mark('todo')), bySwitch('person', 'Person', glyph('team', 20)));
   const title = make('div', { class: 'bd-title' });
   const status = make('div', { class: 'bd-status', role: 'status' });
   const name = make('div', { class: 'bd-name-box' }, title, status);
@@ -612,6 +614,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   };
   /** Room for the drawer behind the last column, so much that the end of the board is the start of a column too. */
   function makeRoom() {
+    // The selection bar stands over what the drawer leaves of the board.
+    body.style.setProperty('--covered', `${drawer.width()}px`);
     const columns = body.querySelector('.bd-cols');
     if (columns === null) {
       const list = body.querySelector('.bd-list');
