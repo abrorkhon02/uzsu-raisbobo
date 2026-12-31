@@ -2269,7 +2269,16 @@ view, grouping, folded columns and drawer width are kept there too. The age of a
 older than five minutes says "Copy from 14:32" beside the line under the team's name, and after a `down` the board keeps the
 last copy with that line and "Try again", in the grey of the other lines. An answer with the same `at` as the one on screen
 does not take back what was changed here since it was first read. A board is read when it is opened, after a new task and
-when the app is shown again; nothing reads it on a timer.
+when the app is shown again; nothing reads it on a timer. The open task is read with it. Changing the team, losing it and leaving
+the board close the open task and all that stands over the board. The keys act on the card with the ring of the keyboard focus,
+and without one on the card under the pointer; "Copy link", "Open in Linear" and "Delete" by key wait for a read of the task only
+while its address is not known, and any other press meanwhile takes the place of the one that waits. A new task stands as a card in
+its column from the first moment (`boardNew.js`). One that was refused or not confirmed stays there as "Not sent" with "Send again",
+under the same id, and "Discard", for as long as the app is open. In Triage the page offers no new task and no move to it; a
+task there says "Triage" on the card, in its menu and in the open task. While a card is held nothing is drawn anew: an answer that
+comes meanwhile waits until it is let go. The landing place follows what lies under the pointer, also while the board scrolls on under
+a card held still, and only the pointer that began a drag moves or ends it. A finger that holds a card and lifts without moving opens
+its menu at every width.
 
 **The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
 the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through

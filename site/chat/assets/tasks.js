@@ -8,7 +8,7 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=df08ef4be784';
+import { boardPage, linkStep } from './board.js?v=ee7604a70525';
 import { boardCopy } from './boardData.js?v=85daa563800d';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
 import { taskPage } from './task.js?v=020e76313303';

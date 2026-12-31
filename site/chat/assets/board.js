@@ -7,12 +7,12 @@ import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardDrag } from './boardDrag.js?v=8b38f5d39341';
+import { boardDrag } from './boardDrag.js?v=8a941e9b7c6a';
 import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusWords } from './boardData.js?v=85daa563800d';
 import { boardNew } from './boardNew.js?v=b936faffe805';
 import { boardKeys } from './boardKeys.js?v=2d06f1d206b4';
 import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=95247fe80436';
-import { taskDrawer } from './taskDrawer.js?v=65872c7cc58b';
+import { taskDrawer } from './taskDrawer.js?v=b1104a5c3720';
 import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
 import { MIXED } from './taskSurface.js?v=42851bc95d2c';
 
@@ -680,6 +680,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
 
   const render = () => {
     if (!open || team === null) return;
+    // Under a held card nothing moves; it is drawn as the card is let go.
+    if (drag.held()) return;
     arrange();
     const what = view();
     const all = tasks();
@@ -732,7 +734,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const since = engine.mark();
     // The open task is read with its card, so that both show what somebody else changed.
     if (drawer.isOpen()) detail.reread(detail.current());
-    const done = api.routine('board', { teamId: at.id, ...(fresh ? { fresh: true } : {}) }).then((reply) => {
+    const done = api.routine('board', { teamId: at.id, ...(fresh ? { fresh: true } : {}) }).then((reply) => new Promise((settle) => drag.free(() => settle(reply)))).then((reply) => {
       if (pending?.team === at.id) pending = null;
       // Refused says the team is not theirs, and nothing of it is kept.
       if (reply.status === 403) {
@@ -947,7 +949,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     if (node === null) return;
     event.preventDefault();
     // A finger says so by its own long press.
-    if (!desk() || drag.touching()) return;
+    if (event.pointerType === 'touch' || drag.touching()) return;
     const id = node.dataset.card;
     keys.shut();
     if (!selected.has(id) && selected.size > 0) {
@@ -981,7 +983,10 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     if (!open) return;
     // A keyboard shortens the window: the page is not drawn anew under the field being typed in.
     if (arranged === desk() && document.activeElement?.matches?.('textarea, input') === true) return;
-    if (arranged !== desk()) closeTask();
+    if (arranged !== desk()) {
+      drag.cancel();
+      closeTask();
+    }
     render();
     if (desk() && drawer.isOpen()) reveal(detail.current());
   });

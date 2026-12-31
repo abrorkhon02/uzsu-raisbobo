@@ -90,9 +90,11 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
   };
 
   const down = (event) => {
+    // A second finger neither moves the drawer nor ends the pull of the first.
+    if (event.isPrimary === false) return;
     globalThis.cancelAnimationFrame?.(coasting);
     pull = null;
-    if (open === null || open.desk || event.isPrimary === false || (event.button ?? 0) !== 0) return;
+    if (open === null || open.desk || (event.button ?? 0) !== 0) return;
     // A mouse takes the drawer by its head; its wheel and its selecting stay its own.
     if (event.pointerType === 'mouse' && event.target.closest('.bd-grab, .mhead') === null) return;
     pull = { id: event.pointerId, x: event.clientX, y: event.clientY, last: event.clientY, moving: false, scrolled: false, trail: [{ pos: event.clientY, at: event.timeStamp }] };
@@ -161,7 +163,7 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
     if (open !== null && !open.desk && !full && event.target.matches?.('.tdtext')) settle(true);
   };
   const clicked = (event) => {
-    if (!swallow) return;
+    if (!swallow && pull?.moving !== true) return;
     swallow = false;
     event.stopPropagation();
     event.preventDefault();
@@ -194,13 +196,16 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
       grip.addEventListener('pointerdown', (event) => {
         event.preventDefault();
         event.stopPropagation();
+        if (event.isPrimary === false) return;
         const from = { x: event.clientX, w: width() };
         const drag = (at) => {
+          if (at.pointerId !== event.pointerId) return;
           place.width = from.w + from.x - at.clientX;
           page.style.width = `${width()}px`;
           resized();
         };
-        const end = () => {
+        const end = (at) => {
+          if (at.pointerId !== event.pointerId) return;
           document.removeEventListener('pointermove', drag);
           document.removeEventListener('pointerup', end);
           document.removeEventListener('pointercancel', end);
@@ -276,7 +281,7 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
       gone();
       full = false;
       const dim = desk ? null : make('div', { class: 'bd-dim' });
-      dim?.addEventListener('click', () => close());
+      dim?.addEventListener('click', () => pull?.moving !== true && close());
       if (dim !== null) page.parentNode.insertBefore(dim, page);
       page.classList.add('bd-drawer');
       if (desk) page.classList.add('desk');

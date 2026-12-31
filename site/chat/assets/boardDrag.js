@@ -1,6 +1,7 @@
 // Holding and dragging a card. With a mouse the card goes with the pointer to another column, and the column shows the
-// place it will take. A finger holds a card until it lifts, and the landing places rise from below with its first move;
-// let go without one, it opens the card's menu. A row of the list is only held, which opens its menu.
+// place it will take. A finger holds a card until it lifts, and on a phone the landing places rise from below with its
+// first move; let go without one, it opens the card's menu. A row of the list is only held, which opens its menu. Only
+// the pointer that began it moves or ends any of this.
 
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { face, free, groupMark } from './boardView.js?v=95247fe80436';
@@ -19,7 +20,12 @@ const OPEN_MS = 300;
 export function boardDrag({ root, page, reduced, webApp, desk, task, groups, picked, drop, menu, lifted, redraw, covered, unfold, enabled }) {
   let press = null;
   let held = null;
+  /** The click a hold or a drag ends with does nothing, wherever it lands; the next press begins anew. */
   let swallow = false;
+  /** The finger that holds something, until it lifts. */
+  let finger = null;
+  /** What waits until the card is let go. */
+  let waiting = [];
 
   const cardsOf = (id) => [...page.querySelectorAll('[data-card]')].find((node) => node.dataset.card === id) ?? null;
 
@@ -40,11 +46,13 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
   };
 
   const lift = () => {
-    const { node, x, y, id } = press;
+    const { x, y, id, touch, pointer } = press;
     const one = task(id);
-    if (one === undefined) return;
+    // The board may have been drawn anew since the press.
+    const node = cardsOf(id);
+    if (one === undefined || node === null) return;
     const box = node.getBoundingClientRect();
-    held = { id, ids: picked(id), node, x, y, x0: x, y0: y, dx: x - box.left, dy: y - box.top, w: box.width, h: box.height, over: null, moved: false, frame: 0 };
+    held = { id, touch, pointer, ids: picked(id), node, x, y, x0: x, y0: y, dx: x - box.left, dy: y - box.top, w: box.width, h: box.height, under: null, over: null, moved: false, frame: 0 };
     lifted();
     if (desk()) {
       held.ghost = ghostFor(node);
@@ -106,7 +114,7 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
         if (held === null) return;
         const column = unfold(group.id);
         if (column === null) return;
-        held.over = column;
+        held.under = held.over = column;
         column.classList.add('over');
         land(column);
       }, OPEN_MS);
@@ -114,7 +122,7 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     }
     const box = over.querySelector('.bd-scroll');
     const one = task(held.id);
-    if (box === null || group.tasks.some((each) => each.id === one.id)) return;
+    if (one === undefined || box === null || group.tasks.some((each) => each.id === one.id)) return;
     const slot = make('div', { class: 'bd-slot' });
     slot.style.height = `${held.h}px`;
     const after = group.tasks.find((each) => (each.due ?? '9999') > (one.due ?? '9999'));
@@ -136,8 +144,18 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
       const top = Math.min(y - frame.top - 76, held.moved ? held.top - frame.top - 52 : 10_000);
       held.ghost.style.transform = `translate(${Math.max(8, Math.min(x - frame.left - wide / 2, frame.width - wide - 8))}px,${Math.max(8, top)}px)`;
       if (far < 24) return;
-    } else held.ghost.style.transform = `translate(${x - frame.left - held.dx}px,${y - frame.top - held.dy}px)`;
-    const under = document.elementFromPoint?.(x, y)?.closest('[data-drop]') ?? null;
+    } else {
+      if (Math.hypot(x - held.x0, y - held.y0) > SLOP_PX) held.moved = true;
+      held.ghost.style.transform = `translate(${x - frame.left - held.dx}px,${y - frame.top - held.dy}px)`;
+    }
+    aim();
+  };
+
+  /** Marks what lies under the pointer as where the card would land. */
+  const aim = () => {
+    const under = document.elementFromPoint?.(held.x, held.y)?.closest('[data-drop]') ?? null;
+    if (under === held.under) return;
+    held.under = under;
     // A group that takes no card, as Triage, is no landing place.
     const over = groups().find((each) => each.id === under?.dataset.drop)?.drop === true ? under : null;
     if (over === held.over) return;
@@ -148,7 +166,7 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     if (desk()) land(over);
   };
 
-  /** Near its edge a column and the board scroll on by themselves. */
+  /** Near its edge a column and the board scroll on by themselves, and what comes under the card is where it lands. */
   function edge() {
     if (held === null) return;
     const speed = (at, from, to, zone) => (at < from + zone ? -Math.ceil((from + zone - at) / 6) : at > to - zone ? Math.ceil((at - to + zone) / 6) : 0);
@@ -161,6 +179,7 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
         const within = inner.getBoundingClientRect();
         inner.scrollTop += Math.max(-12, Math.min(12, speed(held.y, within.top, within.bottom, 56)));
       }
+      aim();
     }
     held.frame = window.requestAnimationFrame(edge);
   }
@@ -176,19 +195,28 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     root.classList.remove('bd-dragging');
     was.ghost.remove();
     was.node.classList.remove('pressed');
+    const waited = waiting;
+    waiting = [];
     const group = to === null ? undefined : groups().find((each) => each.id === to);
     if (group !== undefined && group.drop) drop(was.ids, group.id);
     else redraw();
+    for (const run of waited) run();
   };
 
   page.addEventListener('pointerdown', (event) => {
-    swallow = false;
-    if (!enabled() || held !== null || (event.button ?? 0) !== 0) return;
+    // A second finger does nothing.
+    if (event.isPrimary === false || held !== null) return;
+    window.clearTimeout(press?.timer);
+    press = null;
+    if (!enabled() || (event.button ?? 0) !== 0) return;
     const node = event.target.closest('[data-card]');
     if (node === null || event.target.closest('.bd-st, .bd-take, .bd-takefree, .bd-unsent') !== null || task(node.dataset.card)?.local !== undefined) return;
-    const touch = event.pointerType === 'touch';
-    press = { node, id: node.dataset.card, x: event.clientX, y: event.clientY, touch, board: node.classList.contains('bd-card') };
-    if (touch || !desk())
+    // The kind of pointer decides what holding does, not the width of the window.
+    const touch = event.pointerType === 'touch' || event.pointerType === 'pen';
+    const pointer = event.pointerId;
+    if (touch) finger = pointer;
+    press = { pointer, id: node.dataset.card, x: event.clientX, y: event.clientY, touch, board: node.classList.contains('bd-card') };
+    if (touch)
       press.timer = window.setTimeout(() => {
         if (press === null || held !== null) return;
         if (press.board) return lift();
@@ -199,10 +227,10 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
       }, HOLD_MS);
   });
   document.addEventListener('pointermove', (event) => {
-    if (press === null) return;
+    if (press === null || event.pointerId !== press.pointer) return;
     if (held !== null) return void place(event.clientX, event.clientY);
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < SLOP_PX) return;
-    if (desk() && !press.touch && press.board) {
+    if (!press.touch && press.board) {
       lift();
       if (held !== null) place(event.clientX, event.clientY);
     } else {
@@ -211,14 +239,14 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     }
   });
   const release = (event) => {
-    if (press === null) return;
+    if (event.pointerId === finger) finger = null;
+    if (press === null || event.pointerId !== press.pointer) return;
     window.clearTimeout(press.timer);
     const done = held;
     press = null;
     if (done === null) return;
     swallow = true;
-    window.setTimeout(() => (swallow = false), 60);
-    const rested = event.type === 'pointerup' && !done.moved && !desk() && Math.hypot(event.clientX - done.x0, event.clientY - done.y0) < SLOP_PX;
+    const rested = event.type === 'pointerup' && done.touch && !done.moved && Math.hypot(event.clientX - done.x0, event.clientY - done.y0) < SLOP_PX;
     end(event.type === 'pointerup' ? (done.over?.dataset.drop ?? null) : null);
     if (rested) menu(done.ids, { x: done.x, y: done.y }, done.id);
   };
@@ -226,10 +254,12 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
   document.addEventListener('pointercancel', release);
   document.addEventListener('touchmove', (event) => held !== null && event.preventDefault(), { passive: false });
   page.addEventListener('dragstart', (event) => event.preventDefault());
-  page.addEventListener(
+  root.addEventListener('pointerdown', (event) => event.isPrimary !== false && (swallow = false), true);
+  root.addEventListener(
     'click',
     (event) => {
-      if (!swallow) return;
+      // The keyboard's clicks have no count.
+      if ((!swallow && held === null) || event.detail === 0) return;
       swallow = false;
       event.stopPropagation();
       event.preventDefault();
@@ -241,7 +271,9 @@ export function boardDrag({ root, page, reduced, webApp, desk, task, groups, pic
     /** A card is held: nothing else is to happen. */
     held: () => held !== null,
     /** True when a touch is what is pressing, whose context menu the hold stands for. */
-    touching: () => press?.touch === true || held !== null,
+    touching: () => finger !== null || held !== null,
+    /** Runs `then` at once, or as soon as no card is held. */
+    free: (then) => (held === null ? then() : void waiting.push(then)),
     cancel: () => {
       window.clearTimeout(press?.timer);
       press = null;

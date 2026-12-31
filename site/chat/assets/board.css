@@ -242,6 +242,7 @@ html[data-scheme="dark"] .bd-dim{background:rgba(0,0,0,.5)}
 .ui>.rtpage.tdpage.bd-drawer{z-index:6;left:0;right:0;top:auto;bottom:var(--kb,0px);height:calc(100% - 10px - var(--kb,0px));border-radius:26px 26px 0 0;box-shadow:0 0 0 1px var(--hair),0 -12px 36px -16px rgba(0,0,0,.4)}
 html[data-scheme="dark"] .ui>.rtpage.tdpage.bd-drawer{--ground:#171719;--card:#27272a;background:#171719}
 .ui>.rtpage.tdpage.bd-drawer:not(.desk),.ui>.rtpage.tdpage.bd-drawer:not(.desk) *{touch-action:none}
+.ui>.rtpage.tdpage.bd-drawer:not(.desk) :is(.tbl,.tbl *){touch-action:pan-x}
 .tdpage.bd-drawer>.mhead .mback{display:none}
 .ui .rtpage.tdpage.bd-drawer .mhead{align-items:center;gap:0}
 .bd-grab{flex:none;width:36px;height:4px;margin:8px auto 0;border-radius:2px;background:color-mix(in srgb,var(--text) 25%,var(--ground))}

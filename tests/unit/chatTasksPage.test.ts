@@ -1867,7 +1867,7 @@ describe('a team’s board in Tasks', () => {
     wide();
     const page = await toBoard(await chat(serve({ '/api/chat/board': () => ok(THREE), '/api/chat/task_change': () => ok({ state: 'ok' }) })));
     const sent = () => (asked(page, 'task_change') as Array<{ id: string }>).map(({ id }) => id);
-    fire(nodeOf(page, 'DE:7'), 'pointerover', { pointerType: 'mouse' } as never);
+    fire(nodeOf(page, 'DE:7'), 'pointerover', { pointerType: 'mouse' });
     fire(nodeOf(page, 'DE:7'), 'pointermove', { pointerType: 'mouse', movementX: 1 } as never);
     nodeOf(page, 'DE:8').focus();
     fire(page.doc.activeElement, 'keydown', { key: 'm' });
@@ -1913,13 +1913,36 @@ describe('a team’s board in Tasks', () => {
     });
   });
 
+  it('draws an answer that comes while a card is held only once it is let go, by the finger that holds it and by no other', async () => {
+    device();
+    let answer: unknown = BOARD;
+    const page = await toBoard(await chat(serve({ '/api/chat/board': () => ok(answer) })));
+    const finger = (type: string, pointerId: number) => fire(type === 'pointerdown' ? nodeOf(page, 'DE:7') : page.doc.body, type, { pointerType: 'touch', pointerId, isPrimary: pointerId === 1, clientX: 40, clientY: 40 } as never);
+    const held = () => [standing(page, '.bd-tag'), cards(page)];
+    // The list of teams takes the tap that follows its closing.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    finger('pointerdown', 1);
+    await new Promise((resolve) => setTimeout(resolve, 420));
+    answer = { ...BOARD, at: '2026-12-30T10:01:00.000Z', tasks: [card('DE:7', 'Scan every key', 'DE:s1')] };
+    await page.telegram('activated');
+    const meanwhile = held();
+    finger('pointerdown', 2);
+    finger('pointerup', 2);
+    await flush();
+    const second = held();
+    finger('pointercancel', 1);
+    await flush();
+
+    expect({ meanwhile, second, then: held() }).toEqual({ meanwhile: [true, ['Scan the hall keys']], second: [true, ['Scan the hall keys']], then: [false, ['Scan every key']] });
+  });
+
   it('names Triage in the menu and the open task, and offers no new task in it', async () => {
     device();
     wide();
     const triage = { ...BOARD, columns: [{ id: 'DE:s0', name: 'Triage', type: 'triage' }, ...BOARD.columns], tasks: [card('DE:7', 'Scan the hall keys', 'DE:s0'), card('DE:8', 'Print the badges', 'DE:s1')] };
     const read = taskRead(null);
     const page = await toBoard(await chat(serve({ '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:it', name: 'Germany IT', workspace: 'Germany' }] }), '/api/chat/board': () => ok(triage), '/api/chat/task': () => ok({ ...read, task: { ...read.task, id: 'DE:7', status: 'backlog', stateId: 'DE:s0', mine: false, assignee: null } }) })));
-    fire(nodeOf(page, 'DE:7'), 'contextmenu', { clientX: 5, clientY: 5 } as never);
+    fire(nodeOf(page, 'DE:7'), 'contextmenu', { clientX: 5, clientY: 5 });
     await flush();
     const menu = page.find('.ta-item[data-kind="state"] .ta-val').textContent;
     await page.back();
