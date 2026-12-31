@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SttOtherLanguage, SttOverloaded, SttUnavailable, type Audio } from '../../src/model/transcribe';
+import { SttOtherLanguage, SttOverloaded, SttStopped, SttUnavailable, type Audio } from '../../src/model/transcribe';
 import { loadEngine } from '../../src/speech/engine';
 import { faststart } from '../../src/speech/faststart';
 import { SpeechFilesWrong, speechFilesReady } from '../../src/speech/files';
@@ -76,25 +76,48 @@ describe('the speech engine in its child process', () => {
     expect(pid()).not.toBe(killed);
   });
 
-  it('leaves no ffmpeg behind when the engine is stopped', async () => {
-    const tools = mkdtempSync(join(tmpdir(), 'speech-stop-'));
-    const ffmpeg = join(tools, 'ffmpeg');
-    writeFileSync(ffmpeg, `#!/bin/sh\necho $$ > '${join(tools, 'pid')}'\nexec sleep 30\n`, { mode: 0o755 });
-    const { engine } = start({ decode: undefined, ffmpeg });
-    const running = engine(recording(1)).catch((error: unknown) => error);
-    const waiting = engine(recording(1)).catch((error: unknown) => error);
-    const pid = await vi.waitFor(() => {
-      const written = Number(readFileSync(join(tools, 'pid'), 'utf8'));
-      expect(written).toBeGreaterThan(0);
-      return written;
-    });
-    rmSync(join(tools, 'pid'));
-    engine.stop();
-    await vi.waitFor(() => expect(alive(pid)).toBe(false));
-    expect(await running).toBeInstanceOf(Error);
-    expect(await waiting).toBeInstanceOf(Error);
-    expect(existsSync(join(tools, 'pid'))).toBe(false);
-    rmSync(tools, { recursive: true });
+  it('leaves no ffmpeg behind when the engine is stopped, and stops each recording as stopped', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const tools = mkdtempSync(join(tmpdir(), 'speech-stop-'));
+      const ffmpeg = join(tools, 'ffmpeg');
+      writeFileSync(ffmpeg, `#!/bin/sh\necho $$ > '${join(tools, 'pid')}'\nexec sleep 30\n`, { mode: 0o755 });
+      const { engine } = start({ decode: undefined, ffmpeg, idleMs: 987654 });
+      const running = engine(recording(1)).catch((error: unknown) => error);
+      const waiting = engine(recording(1)).catch((error: unknown) => error);
+      const pid = await vi.waitFor(() => {
+        const written = Number(readFileSync(join(tools, 'pid'), 'utf8'));
+        expect(written).toBeGreaterThan(0);
+        return written;
+      });
+      rmSync(join(tools, 'pid'));
+      engine.stop();
+      await vi.waitFor(() => expect(alive(pid)).toBe(false));
+      const runningError = await running;
+      expect(runningError).toBeInstanceOf(SttStopped);
+      expect((runningError as Error).message).toBe('the speech engine was stopped');
+      const waitingError = await waiting;
+      expect(waitingError).toBeInstanceOf(SttStopped);
+      expect((waitingError as Error).message).toBe('the speech engine was stopped');
+      expect(existsSync(join(tools, 'pid'))).toBe(false);
+      rmSync(tools, { recursive: true });
+
+      // Stopped while the child reads a recording, with one waiting behind it: both are stopped, not timed out or crashed.
+      const hearing = start({ idleMs: 987654 });
+      const reading = hearing.engine(recording(2)).catch((error: unknown) => error);
+      const behind = hearing.engine(recording(1)).catch((error: unknown) => error);
+      await vi.waitFor(() => expect(hearing.log()).toContain('got 2'));
+      hearing.engine.stop();
+      const readingError = await reading;
+      expect(readingError).toBeInstanceOf(SttStopped);
+      expect((readingError as Error).message).toBe('the speech engine was stopped');
+      const behindError = await behind;
+      expect(behindError).toBeInstanceOf(SttStopped);
+      expect((behindError as Error).message).toBe('the speech engine was stopped');
+      expect(timers.mock.calls.map((call) => call[1])).not.toContain(987654);
+    } finally {
+      timers.mockRestore();
+    }
   });
 
   it('says that voice is not available when the child crashes, and starts a new one for the next', async () => {

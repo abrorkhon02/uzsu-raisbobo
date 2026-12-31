@@ -165,6 +165,9 @@ export class SttOtherLanguage extends Error {
 /** The engine did not get to the recording in time: its queue is full or the work ran over its limit. */
 export class SttOverloaded extends Error {}
 
+/** The engine was stopped while the recording was waiting or being read: it was not tried, not failed. */
+export class SttStopped extends Error {}
+
 /** Whether a failure means voice is not available: the engine is gone, or the API refuses the key or its credits. */
 export function isSttOutage(error: unknown): boolean {
   return error instanceof SttUnavailable || (error instanceof SttError && (error.status === 401 || error.status === 402 || error.status === 429));

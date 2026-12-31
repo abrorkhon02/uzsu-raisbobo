@@ -4,7 +4,7 @@ import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
 import { berlinDate, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
-import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, SttOtherLanguage, SttOverloaded, isSttOutage, sttCostMicroUsd, voiceReservationSeconds, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
+import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttStopped, isSttOutage, sttCostMicroUsd, voiceReservationSeconds, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
@@ -215,7 +215,8 @@ type Handover = 'language' | 'engine_failed' | 'engine_busy';
 
 /**
  * Has one transcriber read a recording: reserves the cost first and books it, unless the transcriber is free. `failure`
- * is set when the transcriber was called and gave nothing, which is what a fallback takes over from.
+ * is set when the transcriber was called and gave nothing, which is what a fallback takes over from; an engine stopped
+ * while shutting down gives nothing without `failure`.
  */
 async function readBy(transcribe: Transcriber, audio: Audio, seconds: number, who: VoiceAsker, deps: HearDeps, handover?: Handover): Promise<{ heard: Transcript } | { refused: VoiceRefusal; failure: Handover } | { refused: VoiceRefusal }> {
   const { logger, spend } = deps;
@@ -229,6 +230,11 @@ async function readBy(transcribe: Transcriber, audio: Audio, seconds: number, wh
     if (error instanceof SttIndeterminate) await paid?.book(sttCostMicroUsd(seconds, error.keytermsSent));
     paid?.release();
     if (error instanceof SttOtherLanguage) return { refused: 'language', failure: 'language' };
+    // The engine was stopped while shutting down: nothing failed and the recording does not go to the fallback.
+    if (error instanceof SttStopped) {
+      logger.info({ event: 'voice_transcribe_stopped' }, 'speech engine stopped while reading');
+      return { refused: 'unavailable' };
+    }
     logError(logger, error, 'voice_transcribe_failed', handover === undefined ? {} : { reason: handover });
     return { refused: isSttOutage(error) ? 'unavailable' : 'failed', failure: error instanceof SttOverloaded ? 'engine_busy' : 'engine_failed' };
   }

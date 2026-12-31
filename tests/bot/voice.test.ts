@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
-import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, reportingOutages, SttError, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttUnavailable, sttCostMicroUsd, withFallback, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, reportingOutages, SttError, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttUnavailable, SttStopped, sttCostMicroUsd, withFallback, type Audio, type Transcriber } from '../../src/model/transcribe';
 import { turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -733,6 +733,18 @@ describe('voice messages', () => {
     const read = h.logs.map((line) => JSON.parse(line) as { event?: string; handover?: string }).filter(({ event }) => event === 'voice_read');
     expect(read.map(({ handover }) => handover)).toEqual(['language', 'engine_failed', 'engine_busy']);
     expect(h.logs.join('')).not.toContain(SAID);
+    // A stopped engine is not a failure: no fallback, no charge, no alert, and an info log instead of an error.
+    failure = new SttStopped('the speech engine was stopped');
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'x', duration: 90 }));
+    expect(h.tg.lastTextTo(TG.member.id)).toBe('🎙 Voice is not available right now. Type it for me, please.');
+    expect(scribe.heard).toHaveLength(3);
+    expect(await sttUsage(h)).toEqual(Array.from({ length: 3 }, () => ({ pool: 'member', user: TG.member.id, cost: 5000 })));
+    expect(await h.store.memberVoiceUsed(TG.member.id, '2026-11-08')).toBe(4);
+    expect(stt.told).toEqual(['engine', 'engine']);
+    expect(h.model.requests).toHaveLength(3);
+    const events = h.logs.map((line) => JSON.parse(line) as { event?: string; msg?: string; level?: number });
+    expect(events.filter(({ msg }) => msg === 'voice_transcribe_failed')).toHaveLength(2);
+    expect(events.filter(({ event }) => event === 'voice_transcribe_stopped').map(({ level }) => level)).toEqual([30]);
   });
 
   const NOT_THAT_LANGUAGE = '🎙 I cannot listen to that language just now. Type it for me, please.';
