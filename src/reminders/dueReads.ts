@@ -63,13 +63,11 @@ export class DueReader {
 
 /** How long the list of Linear users is used before it is read again. */
 const USERS_TTL_MS = 10 * 60 * 1000;
-/** From this age on a list that cannot be read again is not used either: addresses may have changed hands since. */
-const USERS_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
  * The Linear users of every workspace for button presses, notices and the brief. A workspace that
- * does not answer keeps the users last read for an hour; after that, and when
- * it was never read, the call fails, because a person could be matched wrongly.
+ * does not answer keeps the users last read; one that was never read fails
+ * the call, because a person could be matched wrongly without its users.
  */
 export class LinearUsers {
   private readonly known = new Map<LinearClient, { users: LinearUser[]; at: number }>();
@@ -97,7 +95,7 @@ export class LinearUsers {
           this.known.set(client, { users, at: now });
           return users;
         } catch (error) {
-          if (known === undefined || now - known.at >= USERS_MAX_AGE_MS) throw error;
+          if (known === undefined) throw error;
           return known.users;
         }
       }),

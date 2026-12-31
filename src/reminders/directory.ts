@@ -107,8 +107,9 @@ export async function findRecipient(deps: Parameters<typeof reminderDirectory>[0
   if (found === null || found.linearId === null) return found;
   const now = await account(found.linearId);
   // Beside a link to an account that is suspended or gone the address stands for itself, and no newer list would change that.
-  const stands = users.some(({ id }) => id === found.linearId) || now?.active === true;
-  if (stands && now?.email.toLowerCase() !== found.assigneeEmail) throw new LinearError('the linked Linear account has another address now', 'account_moved');
+  const listed = users.some(({ id }) => id === found.linearId);
+  if (!listed && now?.active !== true) return found;
+  if (now?.active !== true || now.email.toLowerCase() !== found.assigneeEmail) throw new LinearError('the linked Linear account is not the one of the list any more', 'account_moved');
   return found;
 }
 

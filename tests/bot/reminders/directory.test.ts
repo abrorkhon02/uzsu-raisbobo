@@ -103,6 +103,7 @@ describe('who the daily run may write to', () => {
     ['finds a person whose linked account has the address of the list', LINKED, 9001, [{ id: 'UK:u2', email: 'Oybek@example.org', active: true }], 'oybek@example.org'],
     ['fails for a person whose linked account has another address by now', LINKED, 9001, [{ id: 'UK:u2', email: 'new@example.org', active: true }], null],
     ['fails for a person whose linked account is gone by now', LINKED, 9001, [], null],
+    ['fails for a person whose linked account is suspended by now', LINKED, 9001, [{ id: 'UK:u2', email: 'oybek@example.org' }], null],
     ['fails for a person whose linked account is active under another address and not in the list yet', BESIDE, 9001, [{ id: 'DE:old', email: 'new@example.org', active: true }], null],
     ['finds a person by address beside a link to a suspended account', BESIDE, 9001, [{ id: 'DE:old', email: 'before@example.org' }], 'oybek@example.org'],
     ['finds a person by an address of their own word that the linked account has', BESIDE, 8001, [{ id: 'DE:old', email: 'oybek@example.org' }], 'oybek@example.org'],
