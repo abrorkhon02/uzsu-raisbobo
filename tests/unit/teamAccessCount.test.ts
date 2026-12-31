@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { teamAccessCounts } from '../../scripts/team-access-count';
 import { linkOf } from '../../src/linear/officerScope';
 import { parsePeople } from '../../src/people';
-import { isOwnWord } from '../../src/register/ownWord';
+import { isAddressProven } from '../../src/register/ownWord';
 import type { RegisterPerson } from '../../src/store/types';
 
 const EXECS = -1001000000900;
@@ -15,8 +15,10 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
   const access = {
     teamsOf: (id: number) => (id === 6 ? Promise.reject(new Error('offline')) : Promise.resolve(id === 1 ? null : new Set(teams[id] ?? []))),
     hasAccount: (id: number) => Promise.resolve(id in teams),
-    accountGone: (id: number) => Promise.resolve(id === 15 || id === 16),
   };
+  // Two linked accounts that are suspended, one of them under another address; the others are missing.
+  const held: Record<string, string> = { 'lu-thirteen': 'Someone@example.org', 'lu-moved': 'other@example.org' };
+  const account = (id: string) => Promise.resolve(held[id] === undefined ? null : { id, name: 'Someone', email: held[id], active: false, invited: false, inviteOpen: false, app: false, memberships: [] });
   const place = { state: 'confirmed', country: 'DE' } as const;
 
   const lines = await teamAccessCounts(
@@ -47,10 +49,11 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
         entry(14, { emailBy: 11 }),
         entry(15, { emailBy: 15, linearId: 'lu-gone' }),
         entry(16, { emailBy: 11, linearId: 'lu-gone-too' }),
+        entry(17, { emailBy: 17, linearId: 'lu-moved' }),
       ],
       people: parsePeople(JSON.stringify([{ name: 'Listed Person', telegramId: 12, linearEmail: 'listed@example.org' }])),
       linkOf,
-      isOwnWord,
+      proven: (person) => isAddressProven(person, { account }),
     },
     access,
   );
@@ -63,7 +66,7 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
     'officer: every team 0, member of teams 0, member of none 0, no linked account 0, not read 1',
     'register entries with a Telegram id and an address but no usable link, members included: 5',
     'register entries whose address nothing but their own word proves, members included: 1',
-    'linked register entries whose address the person wrote, without a confirmed position: 2',
-    'linked register entries whose Linear user is not active any more and whose address only the person wrote: 1',
+    'linked register entries whose address the person wrote, without a confirmed position: 3',
+    'linked register entries whose address only the person wrote and whose Linear account is missing or has another one: 2',
   ]);
 });

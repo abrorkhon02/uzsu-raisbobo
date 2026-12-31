@@ -66,10 +66,10 @@ function placesByPerson({ groups }: DepartmentsConfig, personOf: (email: string)
   return places;
 }
 
-export async function dryPlaces(sources: FileSources & { departments: DepartmentsConfig }, store: LivePositionsOptions['store'] & AddressSources['store'], users: AddressSources['users'], clock: Clock = systemClock): Promise<PlaceCounts> {
+export async function dryPlaces(sources: FileSources & { departments: DepartmentsConfig }, store: LivePositionsOptions['store'] & AddressSources['store'], { users, linear }: Pick<AddressSources, 'users' | 'linear'>, clock: Clock = systemClock): Promise<PlaceCounts> {
   const { departments, people } = sources;
   const held = await filled(sources, store, clock);
-  const addresses = await addressesOf(held.map(({ userId }) => userId), { store, people, users });
+  const addresses = await addressesOf(held.map(({ userId }) => userId), { store, people, users, linear });
   const holders = withAddresses(held, people, addresses);
   const accounts = new Map(holders.flatMap(({ userId, emails }) => emails.map((email) => [email, String(userId)] as const)));
   const personOf = (email: string): string => accounts.get(email) ?? email;
@@ -100,10 +100,11 @@ async function main(): Promise<void> {
   const departments = loadDepartments(env.GROUP_CHAT_ID, register.groups.filter(({ kind }) => kind === 'exec').map(({ chatId }) => chatId));
   if (departments === null) throw new ConfigError('config/departments.json: is missing, so nothing is shown in any group');
   const logger = createLogger('silent');
-  const workspaces = env.linearWorkspaces.map(({ label, apiKey }) => new WorkspaceLinearClient([{ label, client: new HttpLinearClient({ apiKey, logger }) }]));
+  const workspaces = env.linearWorkspaces.map(({ label, apiKey }) => ({ label, client: new HttpLinearClient({ apiKey, logger }) }));
+  const users = new LinearUsers(workspaces.map((workspace) => new WorkspaceLinearClient([workspace])), systemClock);
   const prisma = new PrismaClient({ log: [], errorFormat: 'minimal' });
   try {
-    process.stdout.write(formatPlaceCounts(await dryPlaces({ register, people, departments }, new PrismaStore(prisma), new LinearUsers(workspaces, systemClock))));
+    process.stdout.write(formatPlaceCounts(await dryPlaces({ register, people, departments }, new PrismaStore(prisma), { users, linear: new WorkspaceLinearClient(workspaces) })));
   } finally {
     await prisma.$disconnect();
   }

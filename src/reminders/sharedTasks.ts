@@ -34,7 +34,7 @@ export interface SharedTasksOptions {
   /** The Linear users, which tie a person to the assignee of a part. */
   users: Pick<LinearUsers, 'read'>;
   /** The teams of whoever reads a private message, which decide whether it names the others. */
-  teamAccess: Pick<TeamAccess, 'teamsOf'>;
+  teamAccess: Pick<TeamAccess, 'teamsOf' | 'inTeam'>;
   posts: Pick<TaskPosts, 'inGroup'>;
   /** Removes the post a reminder replaced. */
   honks: Pick<HonkService, 'remove'>;
@@ -759,8 +759,8 @@ export class SharedTasks {
 
   /** The people by the address of their part, for those the register ties to a Telegram account. */
   private async recipients(): Promise<Map<string, Recipient>> {
-    const { store, people, users } = this.options;
-    const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+    const { store, people, users, linear } = this.options;
+    const { recipients } = await reminderDirectory({ store, people, users: await users.read(), linear });
     return new Map(recipients.map((recipient) => [recipient.assigneeEmail, recipient]));
   }
 
@@ -875,8 +875,7 @@ export class SharedTasks {
       await store.claimSharedTold(row.issueId, clock());
       return;
     }
-    const teamIds = await teamAccess.teamsOf(row.askerId, { fresh: true });
-    if (teamIds !== null && !teamIds.has(main.team.id)) {
+    if (!(await teamAccess.inTeam(row.askerId, main.team.id, { fresh: true }))) {
       await store.claimSharedTold(row.issueId, clock());
       return;
     }

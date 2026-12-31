@@ -1,11 +1,10 @@
 import type { People } from '../people';
-import { isOwnWord } from '../register/ownWord';
 import { findRecipient } from '../reminders/directory';
 import type { LinearUsers } from '../reminders/dueReads';
 import { isAssignedTo } from '../reminders/issues';
-import type { RegisterPerson, Store } from '../store/types';
+import type { Store } from '../store/types';
 import type { OfficerScope, OfficerScopes } from './officerScope';
-import { LinearError, type LinearClient, type LinearIssue, type LinearProject } from './types';
+import { LinearError, type LinearClient, type LinearIssue, type LinearProject, type SubIssues } from './types';
 import { idWorkspacePrefix } from './identifier';
 import { emailId } from './workspaces';
 
@@ -86,11 +85,6 @@ export class TeamAccess {
     return chatId > 0 ? this.assigneeAccount(userId) : null;
   }
 
-  /** Whether nothing but their own word says that the address of this register entry is theirs; a link whose Linear user is gone proves nothing. */
-  async onlyOwnWord(entry: RegisterPerson): Promise<boolean> {
-    return isOwnWord(entry) || (isOwnWord(entry, { linkGone: true }) && (await this.accountGone(entry.telegramId!)));
-  }
-
   /** The main task of this part, which holds its text: for whoever has the part, in the private chat, and for whoever reaches the main task itself. */
   async mainOf(userId: number, chatId: number, part: LinearIssue): Promise<LinearIssue | null> {
     const main = part.parentId == null ? null : await this.deps.linear.getIssue(part.parentId);
@@ -99,7 +93,7 @@ export class TeamAccess {
     return reach === null || holds(reach, main) || isOwn(reach, part) ? main : null;
   }
 
-  /** Whether the register links this person to a Linear account that is gone now. */
+  /** Whether the register links this person to a Linear account that is not active now. */
   async accountGone(userId: number): Promise<boolean> {
     return (await this.deps.officers.linked(userId)) && !(await this.hasAccount(userId));
   }
@@ -146,21 +140,36 @@ export class TeamAccess {
   }
 
   /**
-   * Whether every part of this task on all levels, those in the trash included, is open to this person in this chat: what
-   * a delete takes along and an undo brings back. Read past the cache.
+   * What stands below this task on all levels, which a delete takes along and an undo brings back; null while any of it,
+   * the trash included, is not open to this person in this chat. One read past the cache serves the right and the count.
+   * `itself` judges the task too.
    */
-  async reachesParts(userId: number, chatId: number, issueId: string): Promise<boolean> {
+  async partsBelow(userId: number, chatId: number, issueId: string, { itself = false }: { itself?: boolean } = {}): Promise<SubIssues | null> {
+    const { linear } = this.deps;
     const reach = await this.reach(userId, chatId, { fresh: true });
-    if (reach === null) return true;
+    const isOpen = (issue: LinearIssue | null): boolean => issue !== null && (reach === null || holds(reach, issue));
+    if (itself && !isOpen(await linear.getIssueOrRemoved(issueId))) return null;
+    const found: SubIssues = { count: 0, trashed: [] };
     const seen = new Set([issueId]);
+    /** The parts in the trash with all below them, which is neither counted nor named apart. */
+    const inTrash = new Set<string>();
     let level = [issueId];
     while (level.length > 0) {
-      const parts = (await this.deps.linear.listPartsOf(level)).filter(({ id }) => !seen.has(id));
-      if (!parts.every((part) => holds(reach, part))) return false;
-      level = parts.map(({ id }) => id);
-      for (const id of level) seen.add(id);
+      const parts = (await linear.listPartsOf(level)).filter(({ id }) => !seen.has(id));
+      if (!parts.every(isOpen)) return null;
+      level = [];
+      for (const { id, parentId, trashed, archivedAt } of parts) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        level.push(id);
+        if (parentId != null && inTrash.has(parentId)) inTrash.add(id);
+        else if (trashed === true) {
+          inTrash.add(id);
+          found.trashed.push(id);
+        } else if (archivedAt == null) found.count += 1;
+      }
     }
-    return true;
+    return found;
   }
 
   /** Whether this person may see this task, asked in this chat. */
@@ -186,8 +195,8 @@ export class TeamAccess {
 
   /** Without a link: the address the reminders and the task list find this person's own tasks under. */
   private async assigneeAccount(userId: number): Promise<{ id: string; email: string } | null> {
-    const { store, people, users } = this.deps;
-    const email = (await findRecipient({ store, people, users: await users.read() }, userId))?.assigneeEmail;
+    const { store, people, users, linear } = this.deps;
+    const email = (await findRecipient({ store, people, users: await users.read(), linear }, userId))?.assigneeEmail;
     return email === undefined ? null : { id: emailId(email), email };
   }
 }
@@ -306,7 +315,6 @@ function withinTeams(all: LinearClient, reach: Reach): LinearClient {
       return openAll(found.flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, query.limit));
     },
     listComments: async (issueId, limit) => ((await isOpen(issueId)) ? all.listComments(issueId, limit) : []),
-    subIssues: async (issueId) => ((await isOpen(issueId)) ? all.subIssues(issueId) : { count: 0, trashed: [] }),
     listParts: async (issueId) => ((await isOpen(issueId)) ? openAll(await all.listParts(issueId)) : []),
     listPartsOf: async (issueIds) => openAll(await all.listPartsOf(issueIds)),
     listIssuesOrRemoved: async (issueIds) => openAll(await all.listIssuesOrRemoved(issueIds)),

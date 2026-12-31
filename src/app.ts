@@ -324,7 +324,7 @@ export function createApp(options: AppOptions): App {
   const positions: LivePositions = new LivePositions({ files, people: options.people, departments: options.departments ?? null, store: options.store, clock, logger, execGroupsOf: (userId, lookups) => access.execGroupCountries(userId, lookups) });
   const { register } = positions;
   const linearUsers = options.linearUsers ?? new LinearUsers([options.linear], clock);
-  const places = new Placement({ positions, store: options.store, people: options.people, users: linearUsers, logger });
+  const places = new Placement({ positions, store: options.store, people: options.people, users: linearUsers, linear: options.linear, logger });
   const access: Access = new Access({ api: bot.api, people: options.people, register, clock, logger });
   const positionDesk = new PositionDesk(positions, { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock);
   // The one authority over who receives answer content; every answer path is handed this instance.

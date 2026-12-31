@@ -1314,6 +1314,22 @@ describe('the card of somebody who left, asked for in words', () => {
         expect([shown, results, held()[0]]).toEqual(expected);
       });
 
+      it('counts and hands over the tasks of somebody proven by the link of their invite alone, and lets them back in, once the departure has suspended that account', async () => {
+        const w = await world();
+        await addressed(w.h, MALIKA, 'malika@uzsu.example', MALIKA);
+        await testPrisma().registerPerson.updateMany({ where: { telegramId: BigInt(MALIKA.id) }, data: { linearId: 'DE_IT:lu-malika' } });
+        const { id, card, hand, held } = await gone(LENA, 'Malika', undefined, { w, of: 'malika' });
+        await w.h.app.idle();
+        // What Rais remembers of the account from before has run out.
+        w.h.now.value = new Date(w.h.now.value.getTime() + 11 * 60 * 1000);
+
+        expect([w.de.inactive, counted(await card())]).toEqual([['lu-malika'], [['Take back', 'Hand over 3 tasks'], ['3 in your teams, stay with Malika for now', OUTSIDE]]]);
+        expect([await hand([['issue-1', 'Lena Weber']]), held()[0]]).toEqual([[200, ['Handed to Lena']], 'lu-lena']);
+        expect(await w.h.app.leaving.takeBack(LENA.id, id)).toEqual({ outcome: 'returning' });
+        await w.h.app.idle();
+        expect([w.de.inactive, await stateOf(w.h, id)]).toEqual([[], { state: 'returned', stopped: null }]);
+      });
+
       it.each<[string, string[], unknown[]]>([
         ['some of their teams', ['team-it'], [['Order the banner'], ['Changed meanwhile', 'Handed to Malika'], 'lu-farida', ['No open tasks in your teams', OUTSIDE], ['Farida Weber left Germany. 3 open tasks wait for you to hand over.']]],
         ['none of their teams', [], [[], ['Changed meanwhile', 'Changed meanwhile'], 'lu-farida', ['No open tasks in your teams', OUTSIDE], []]],
@@ -1375,6 +1391,23 @@ describe('the card of somebody who left, asked for in words', () => {
           spy.mockRestore();
           w.de.issues.find(({ id }) => id === 'issue-1')!.team = TEAMS.find((team) => team.id === 'team-it')!;
           return read(issue);
+        });
+        const [, results] = await hand([['issue-1', 'Malika Weber']]);
+        expect([results, held()[0]]).toEqual([['Changed meanwhile'], 'lu-farida']);
+      });
+
+      it('leaves alone a task that moves to another team while the right to hand it over is read for the last time', async () => {
+        const { w, hand, held } = await gone();
+        const { access } = w.h.app;
+        const judged = w.de.getIssueOrRemoved.bind(w.de);
+        vi.spyOn(w.de, 'getIssueOrRemoved').mockImplementationOnce((issue) => {
+          // The gate of the write has read the team, and what is asked after it is the right of this departure.
+          const tier = access.freshTier.bind(access);
+          vi.spyOn(access, 'freshTier').mockImplementationOnce((...args) => {
+            w.de.issues.find(({ id }) => id === 'issue-1')!.team = TEAMS.find((team) => team.id === 'team-it')!;
+            return tier(...args);
+          });
+          return judged(issue);
         });
         const [, results] = await hand([['issue-1', 'Malika Weber']]);
         expect([results, held()[0]]).toEqual([['Changed meanwhile'], 'lu-farida']);

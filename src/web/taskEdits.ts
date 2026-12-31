@@ -311,9 +311,10 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
    */
   const countedSubTasks = async (userId: number, issueId: string): Promise<{ subTasks: number; parts?: string[] } | { refusal: string } | undefined> => {
     try {
-      if (!(await deletion.reachesParts(userId, issueId))) return { refusal: DELETE_PARTS_HIDDEN };
-      const [{ count }, parts] = await Promise.all([linear.subIssues(issueId), deletion.partNames(issueId)]);
-      return { subTasks: count, ...(parts === null ? {} : { parts }) };
+      const below = await deletion.partsBelow(userId, issueId);
+      if (below === null) return { refusal: DELETE_PARTS_HIDDEN };
+      const parts = await deletion.partNames(issueId);
+      return { subTasks: below.count, ...(parts === null ? {} : { parts }) };
     } catch (error) {
       logError(logger, error, 'sub_tasks_failed');
       return undefined;

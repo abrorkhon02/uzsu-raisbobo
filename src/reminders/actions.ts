@@ -147,7 +147,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   async function assigneeOf(issue: LinearIssue, linearUsers: LinearUser[]): Promise<Member | null> {
     const email = issue.assigneeEmail?.toLowerCase();
     if (email === undefined) return null;
-    const { recipients } = await reminderDirectory({ store, people, users: linearUsers });
+    const { recipients } = await reminderDirectory({ store, people, users: linearUsers, linear });
     const found = recipients.find((recipient) => recipient.assigneeEmail === email);
     return found ? memberOf(store, found.entry) : null;
   }
@@ -160,7 +160,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   }
 
   async function walkerOf(owner: Member): Promise<Walker | null> {
-    const found = await findRecipient({ store, people, users: await users.read() }, owner.entry.telegramId);
+    const found = await findRecipient({ store, people, users: await users.read(), linear }, owner.entry.telegramId);
     return found ? { ...found, person: owner.person } : null;
   }
 
@@ -342,7 +342,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       return null;
     }
     const holders = partHolders(parts, doneStateName, people);
-    const { recipients } = await reminderDirectory({ store, people, users: linearUsers });
+    const { recipients } = await reminderDirectory({ store, people, users: linearUsers, linear });
     const mine = recipients.find((recipient) => recipient.entry.telegramId === ctx.from?.id);
     const holder = holders.find((each) => each.email === mine?.assigneeEmail);
     if (!mine || !holder) {

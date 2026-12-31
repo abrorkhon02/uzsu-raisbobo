@@ -128,8 +128,8 @@ export class Nudges {
   }
 
   private async recipients(): Promise<Map<string, Recipient>> {
-    const { store, people, users } = this.deps;
-    const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+    const { store, people, users, linear } = this.deps;
+    const { recipients } = await reminderDirectory({ store, people, users: await users.read(), linear });
     return new Map(recipients.map((recipient) => [recipient.assigneeEmail, recipient]));
   }
 

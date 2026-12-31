@@ -554,15 +554,22 @@ describe('whose boards and tasks somebody reaches', () => {
     expect(await mine(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} my tasks`))).toBe(NO_ACCOUNT);
   });
 
-  it('names the account on the card of a task for somebody whose address only their own word proves', async () => {
+  it.each<[string, string, string, string | null, string]>([
+    ['the account for somebody whose address only their own word proves', 'Zafar', 'bek@uzsu.example', null, 'Bek N.'],
+    ['the account for them by their username', '@zafar_t', 'bek@uzsu.example', null, 'Bek N.'],
+    ['the account for them beside a link whose Linear user is gone', 'Zafar', 'bek@uzsu.example', 'lu-nobody', 'Bek N.'],
+    ['the person whose link leads to that account', 'Zafar', 'zt@uzsu.example', 'lu-zt', 'Zafar Testov'],
+  ])('names on the card of a task %s', async (_whom, asked, email, linearId, named) => {
     const h = await createHarness();
-    await h.rawStore.insertRegisterPerson({ name: 'Zafar Testov', telegramId: 88002, email: 'bek@uzsu.example', source: 'card', now: h.now.value });
+    // In Linear alone, not in people.json.
+    h.linear.users.push({ id: 'lu-zt', name: 'Z. T.', email: 'zt@uzsu.example' });
+    await h.rawStore.insertRegisterPerson({ name: 'Zafar Testov', telegramId: 88002, telegramUsername: 'zafar_t', email, linearId, source: 'card', now: h.now.value });
     await wroteOwnAddress(h, 88002);
-    h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Zafar' }), text('Done.'));
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: asked }), text('Done.'));
 
     await h.send(privateText(TG.amina, 'give OPS-12 to Zafar'));
 
-    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Assign to Bek N. (was Amina)\n\nBook the hall for the winter meetup OPS-12']);
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([`Assign to ${named} (was Amina)\n\nBook the hall for the winter meetup OPS-12`]);
   });
 
   it.each(['executive', 'officer'] as const)('refuses an %s whose membership cannot be read, to see and at the press', async (rank) => {

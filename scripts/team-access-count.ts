@@ -42,7 +42,8 @@ interface Sources {
   entries: readonly RegisterPerson[];
   people: Pick<People, 'byTelegramId'>;
   linkOf: typeof OfficerScopeModule.linkOf;
-  isOwnWord: typeof OwnWordModule.isOwnWord;
+  /** Whether the address of an entry is proven, its Linear link asked. */
+  proven: (entry: RegisterPerson) => Promise<boolean>;
 }
 
 function ranksOf({ register, positions, memberships }: Pick<Sources, 'register' | 'positions' | 'memberships'>): Map<number, Rank> {
@@ -68,7 +69,7 @@ function ranksOf({ register, positions, memberships }: Pick<Sources, 'register' 
 }
 
 /** The lines to print: one for each rank somebody holds, and four for the register. Asked one by one, so that Linear is not flooded. */
-export async function teamAccessCounts(sources: Sources, access: Pick<Access, 'teamsOf' | 'hasAccount' | 'accountGone'>): Promise<string> {
+export async function teamAccessCounts(sources: Sources, access: Pick<Access, 'teamsOf' | 'hasAccount'>): Promise<string> {
   const rows = new Map<Rank, { every: number; some: number; none: number; unlinked: number; unread: number }>();
   for (const [userId, rank] of ranksOf(sources)) {
     const row = rows.get(rank) ?? { every: 0, some: 0, none: 0, unlinked: 0, unread: 0 };
@@ -83,15 +84,16 @@ export async function teamAccessCounts(sources: Sources, access: Pick<Access, 't
       row.unread += 1;
     }
   }
-  const { entries, people, linkOf, isOwnWord } = sources;
+  const { entries, people, linkOf, proven } = sources;
   const unlinkedEntries = entries.filter((entry) => entry.telegramId !== null && entry.email !== null && linkOf(entry, entry.telegramId) === null).length;
-  const ownWord = entries.filter((entry) => isOwnWord(entry) && people.byTelegramId(entry.telegramId!) === undefined).length;
   // Linked by an earlier sync from the person's own word, or by a position that has ended: to be looked at by hand.
   const placed = new Set(sources.positions.filter(({ state }) => state === 'confirmed').map(({ userId }) => userId));
   const unsureLinks = entries.filter(({ telegramId, emailBy, linearId }) => telegramId !== null && linearId !== null && emailBy === telegramId && !placed.has(telegramId) && people.byTelegramId(telegramId) === undefined).length;
-  let goneLinks = 0;
+  let [ownWord, goneLinks] = [0, 0];
   for (const entry of entries) {
-    if (isOwnWord(entry, { linkGone: true }) && !isOwnWord(entry) && people.byTelegramId(entry.telegramId!) === undefined && (await access.accountGone(entry.telegramId!))) goneLinks += 1;
+    if (entry.telegramId === null || people.byTelegramId(entry.telegramId) !== undefined || (await proven(entry))) continue;
+    if (entry.linearId === null) ownWord += 1;
+    else goneLinks += 1;
   }
   const ranks = RANKS.flatMap((rank) => {
     const row = rows.get(rank);
@@ -99,7 +101,7 @@ export async function teamAccessCounts(sources: Sources, access: Pick<Access, 't
     const { every, some, none, unlinked, unread } = row;
     return [`${rank}: every team ${every}, member of teams ${some}, member of none ${none}, no linked account ${unlinked}, not read ${unread}`];
   });
-  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`, `linked register entries whose address the person wrote, without a confirmed position: ${unsureLinks}`, `linked register entries whose Linear user is not active any more and whose address only the person wrote: ${goneLinks}`].join('\n');
+  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`, `linked register entries whose address the person wrote, without a confirmed position: ${unsureLinks}`, `linked register entries whose address only the person wrote and whose Linear account is missing or has another one: ${goneLinks}`].join('\n');
 }
 
 /** A module of the build: node reads this file as it is, but not the sources, whose imports name no file ending. */
@@ -115,7 +117,7 @@ async function main(print: (line: string) => void): Promise<void> {
   const { WorkspaceLinearClient } = await built<typeof WorkspacesModule>('linear/workspaces');
   const { OfficerScopes, linkOf } = await built<typeof OfficerScopeModule>('linear/officerScope');
   const { TeamAccess } = await built<typeof TeamAccessModule>('linear/teamAccess');
-  const { isOwnWord } = await built<typeof OwnWordModule>('register/ownWord');
+  const { isAddressProven } = await built<typeof OwnWordModule>('register/ownWord');
   const { LinearUsers } = await built<typeof DueReadsModule>('reminders/dueReads');
   const { PrismaStore } = await built<typeof PrismaStoreModule>('store/prismaStore');
 
@@ -131,7 +133,7 @@ async function main(print: (line: string) => void): Promise<void> {
     const officers = new OfficerScopes({ store, linear, clock: systemClock });
     const access = new TeamAccess({ owner: register.owner, officers, store, people, linear, users });
     const [positions, memberships, entries] = [await store.positions.all(), await store.listGroupMemberships(), await store.findRegisterPeople({ limit: EVERY_ENTRY })];
-    print(await teamAccessCounts({ register, positions, memberships, entries, people, linkOf, isOwnWord }, access));
+    print(await teamAccessCounts({ register, positions, memberships, entries, people, linkOf, proven: (entry) => isAddressProven(entry, linear) }, access));
   } finally {
     await prisma.$disconnect();
   }

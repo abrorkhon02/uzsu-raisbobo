@@ -288,7 +288,7 @@ export class ReminderService {
     const holding = berlinMinutesOfDay(now) < reminderHour * 60 + WORKSPACE_HOLD_MINUTES;
     const yesterday = await store.jobRunStatus(runKey(addDays(today, -1)));
     const yesterdayOpen = yesterday === 'failed' || yesterday === 'running';
-    const directory = await reminderDirectory({ store, people, users: read.users });
+    const directory = await reminderDirectory({ store, people, users: read.users, linear: this.options.linear });
     summary.unproven = directory.unproven;
 
     const ready: { recipient: Recipient; unread: string[] }[] = [];

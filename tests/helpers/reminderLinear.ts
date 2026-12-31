@@ -14,7 +14,6 @@ import {
   type LinearUser,
   type NewIssue,
   type ProjectAddResult,
-  type SubIssues,
   type UserTeams,
   type WorkspacePeople,
 } from '../../src/linear/types';
@@ -348,10 +347,5 @@ export class FakeLinear implements LinearClient {
   listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]> {
     this.enter('listIssuesOrRemoved', [issueIds]);
     return Promise.resolve([...this.issues.values()].filter((i) => issueIds.includes(i.id)).map((i) => ({ ...i })));
-  }
-
-  /** Not used by the reminder features. */
-  subIssues(): Promise<SubIssues> {
-    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
   }
 }

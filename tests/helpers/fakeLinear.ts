@@ -22,7 +22,6 @@ import {
   type OpenInvite,
   type ProjectAddResult,
   type ProjectQuery,
-  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
   type WorkspacePeople,
@@ -265,23 +264,6 @@ export class FakeLinear implements LinearClient {
     return this.issues.filter((i) => this.parents[i.id] === issueId).flatMap((child) => [child, ...this.below(child.id)]);
   }
 
-  subIssues(issueId: string): Promise<SubIssues> {
-    this.reads.push('subIssues');
-    this.check();
-    const found: SubIssues = { count: 0, trashed: [] };
-    const walk = (parent: string): void => {
-      for (const child of this.issues.filter((i) => this.parents[i.id] === parent)) {
-        if (child.trashed === true) found.trashed.push(child.id);
-        else {
-          if (!child.archivedAt) found.count += 1;
-          walk(child.id);
-        }
-      }
-    };
-    walk(issueId);
-    return Promise.resolve(found);
-  }
-
   listParts(issueId: string): Promise<LinearIssue[]> {
     this.reads.push('listParts');
     this.check();
@@ -343,7 +325,7 @@ export class FakeLinear implements LinearClient {
   listUsers(): Promise<LinearUser[]> {
     this.reads.push('listUsers');
     this.check();
-    return Promise.resolve([...this.users]);
+    return Promise.resolve(this.users.filter(({ id }) => this.isActive(id)));
   }
 
   listTeamStates(teamId: string): Promise<LinearState[]> {
@@ -362,7 +344,7 @@ export class FakeLinear implements LinearClient {
     this.reads.push('userTeams');
     this.check();
     const user = this.users.find((u) => u.id === userId);
-    if (!user) return Promise.resolve(null);
+    if (!user || !this.isActive(userId)) return Promise.resolve(null);
     const teamIds = this.teams.filter((team) => (this.members[team.id] ?? []).includes(userId)).map((team) => team.id);
     return Promise.resolve({ user: { ...user }, teamIds });
   }

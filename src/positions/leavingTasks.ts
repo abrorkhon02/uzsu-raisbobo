@@ -221,7 +221,6 @@ export class LeavingTasks {
   private async handOne(actor: number, departure: Departure, askerName: string, left: readonly LeftAccount[], listed: LinearIssue | undefined, task: string, to: string): Promise<HandedTask> {
     const { linear, people, actions, accounts, logger } = this.deps;
     const not = (state: Exclude<Handed, 'done'>): HandedTask => ({ id: task, state, words: HANDED_WORDS[state] });
-    const holding = (issue: LinearIssue): LeftAccount | undefined => left.find((account) => isWith(account, issue));
     try {
       // Handed over by an earlier press whose answer was lost.
       const again = listed === undefined && this.given.get(departure.id)?.get(task) === to;
@@ -235,10 +234,12 @@ export class LeavingTasks {
         actor,
         { kind: 'assign', askerName, issueId: issue.id, identifier: issue.identifier, title: issue.title, assigneeId: target.id, assigneeName: target.name },
         async () => {
+          if (!(await this.may(actor, departure))) return false;
+          const proven: LeftAccount[] = [];
+          for (const account of left) if (await accounts.theirs(actor, departure.userId, account)) proven.push(account);
+          // The last read before the send. The gate judged the team the task was in when it was listed.
           const fresh = await linear.getIssue(issue.id);
-          // The gate judged the team the task was in when it was listed.
-          const account = fresh !== null && fresh.team.id === issue.team.id && stillOpen(fresh) ? holding(fresh) : undefined;
-          return account !== undefined && (await this.may(actor, departure)) && (await accounts.theirs(actor, departure.userId, account));
+          return fresh !== null && fresh.team.id === issue.team.id && stillOpen(fresh) && proven.some((account) => isWith(account, fresh));
         },
       );
       if (outcome === 'refused') return not('refused');

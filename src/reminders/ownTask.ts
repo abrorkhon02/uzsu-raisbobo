@@ -24,8 +24,8 @@ interface OwnTaskDeps {
 
 /** Who the signed-in person is in Linear; null for nobody, and for an entry that only a username ties to the Telegram id. */
 export async function taskOwner({ store, tasks }: Pick<OwnTaskDeps, 'store' | 'tasks'>, userId: number): Promise<Recipient | null> {
-  const { users, people } = tasks;
-  return findRecipient({ store, people, users: await users.read() }, userId);
+  const { linear, users, people } = tasks;
+  return findRecipient({ store, people, users: await users.read(), linear }, userId);
 }
 
 /**

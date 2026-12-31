@@ -19,7 +19,6 @@ import {
   type NewIssue,
   type OpenInvite,
   type ProjectQuery,
-  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
   type WorkspacePeople,
@@ -434,12 +433,6 @@ export class WorkspaceLinearClient implements LinearClient {
     const target = this.decode(issueId);
     const issue = await target.workspace.client.getIssueOrRemoved(target.rawId);
     return issue === null ? null : prefixIssue(target.workspace.label, issue);
-  }
-
-  async subIssues(issueId: string): Promise<SubIssues> {
-    const { workspace, rawId } = this.decode(issueId);
-    const { count, trashed } = await workspace.client.subIssues(rawId);
-    return { count, trashed: trashed.map((id) => prefixId(workspace.label, id)) };
   }
 
   async listParts(issueId: string): Promise<LinearIssue[]> {

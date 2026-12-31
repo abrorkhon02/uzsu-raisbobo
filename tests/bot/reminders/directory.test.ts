@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parsePeople } from '../../../src/people';
-import { personByTelegramId, reminderDirectory } from '../../../src/reminders/directory';
+import { findRecipient, personByTelegramId, reminderDirectory } from '../../../src/reminders/directory';
 import { EMAIL_WRITER_UNKNOWN, type NewRegisterPerson } from '../../../src/store/types';
 import { MemoryStore } from '../../helpers/memoryStore';
 
@@ -11,10 +11,19 @@ const users = [
   { id: 'UK:u2', name: 'Oybek', email: 'oybek@example.org' },
 ];
 
+/** Linear as it answers for one account by its id, a suspended one too. */
+const accounts = (...held: { id: string; email: string }[]) => ({
+  account: (id: string) => {
+    const found = held.find((each) => each.id === id);
+    return Promise.resolve(found === undefined ? null : { ...found, name: 'Someone', active: false, invited: false, inviteOpen: false, app: false, memberships: [] });
+  },
+});
+const nobody = accounts();
+
 async function recipientsOf(...entries: Omit<NewRegisterPerson, 'source' | 'now'>[]) {
   const store = new MemoryStore();
   for (const entry of entries) expect(await store.insertRegisterPerson({ ...entry, source: 'linear', now: NOW })).not.toBeNull();
-  const { recipients, unproven } = await reminderDirectory({ store, people, users });
+  const { recipients, unproven } = await reminderDirectory({ store, people, users, linear: nobody });
   return { got: recipients.map((r) => [r.entry.telegramId, r.assigneeEmail]), unproven };
 }
 
@@ -51,24 +60,40 @@ describe('who the daily run may write to', () => {
     const entry = (await store.insertRegisterPerson({ name: 'Someone', ...fields, source: 'card', now: NOW }))!;
     store.register.set(entry.id, { ...entry, emailBy });
 
-    const { recipients } = await reminderDirectory({ store, people, users });
+    const { recipients } = await reminderDirectory({ store, people, users, linear: nobody });
 
     expect(recipients.find((recipient) => recipient.entry.telegramId === fields.telegramId)?.assigneeEmail ?? null).toBe(expected);
     // The commands and buttons of the reminders know the same people.
     expect((await personByTelegramId({ store, people }, fields.telegramId)) !== null).toBe(expected !== null);
   });
 
-  it.each<[string, number, string | null]>([
-    ['leaves out an address that the person wrote', 8001, null],
-    ['keeps an address that somebody else wrote', 9001, 'oybek@example.org'],
-  ])('%s beside a link whose Linear user is gone', async (_what, emailBy, expected) => {
+  /** An entry whose link leads to no active account, while its address has one. */
+  async function linkedElsewhere(emailBy: number): Promise<MemoryStore> {
     const store = new MemoryStore();
-    const entry = (await store.insertRegisterPerson({ name: 'Someone', telegramId: 8001, email: 'oybek@example.org', linearId: 'UK:gone', source: 'card', now: NOW }))!;
+    const entry = (await store.insertRegisterPerson({ name: 'Someone', telegramId: 8001, email: 'oybek@example.org', linearId: 'DE:old', source: 'card', now: NOW }))!;
     store.register.set(entry.id, { ...entry, emailBy });
+    return store;
+  }
 
-    const { recipients } = await reminderDirectory({ store, people, users });
+  it.each<[string, number, Parameters<typeof accounts>, string | null]>([
+    ['leaves out an address that the person wrote beside a link whose Linear user is gone', 8001, [], null],
+    ['keeps an address that somebody else wrote beside such a link', 9001, [], 'oybek@example.org'],
+    ['keeps an address that the person wrote beside a link to a suspended account that has it', 8001, [{ id: 'DE:old', email: 'Oybek@example.org' }], 'oybek@example.org'],
+    ['leaves out an address that the person wrote beside a link to an account with another one', 8001, [{ id: 'DE:old', email: 'other@example.org' }], null],
+  ])('%s', async (_what, emailBy, held, expected) => {
+    const store = await linkedElsewhere(emailBy);
+
+    const { recipients } = await reminderDirectory({ store, people, users, linear: accounts(...held) });
 
     expect(recipients.find((recipient) => recipient.entry.telegramId === 8001)?.assigneeEmail ?? null).toBe(expected);
+  });
+
+  it('fails for the one person whose linked account cannot be read, and serves everybody else', async () => {
+    const deps = { store: await linkedElsewhere(8001), people, users, linear: { account: () => Promise.reject(new Error('Linear does not answer')) } };
+
+    expect((await reminderDirectory(deps)).recipients.map(({ entry }) => entry.telegramId)).toEqual([7001]);
+    expect((await findRecipient(deps, 7001))?.assigneeEmail).toBe('amina@example.org');
+    await expect(findRecipient(deps, 8001)).rejects.toThrow('cannot be read');
   });
 
   it('keeps a people.json person the register does not hold', async () => {

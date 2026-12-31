@@ -7,6 +7,7 @@ import type { TeamAccess } from '../linear/teamAccess';
 import type { LinearAccount, LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
+import { isAddressProven } from '../register/ownWord';
 import { runPeopleCard } from '../services/linearPeople';
 import { EMAIL_WRITER_UNKNOWN, type Store } from '../store/types';
 import type { PeoplePlaceResult } from '../tools/peopleCards';
@@ -19,7 +20,7 @@ import type { PositionCountry } from './types';
 export interface LeavingLinearDeps {
   linear: LinearClient;
   /** Whose tasks the person who ends it reaches: only these are counted. */
-  teamAccess: Pick<TeamAccess, 'linearFor' | 'onlyOwnWord'>;
+  teamAccess: Pick<TeamAccess, 'linearFor'>;
   access: RightsRegister;
   people: People;
   store: Store;
@@ -300,15 +301,16 @@ export class LeavingLinear {
   }
 
   /**
-   * The addresses that may stand for this Telegram account: in people.json, or in the entry it is proven for with a writer who
-   * is known. One the person alone wrote is nobody's word but theirs, and the account behind it is left for somebody by hand.
+   * The addresses that may stand for this Telegram account: in people.json, or in its own entry, with a known writer and
+   * proven, which a link to an account that a leaving has suspended still does. The account behind any other is left for
+   * somebody by hand.
    */
   async addresses(userId: number): Promise<{ emails: string[]; name: string; linked: string | null }> {
-    const { people, store, teamAccess } = this.deps;
+    const { people, store, linear } = this.deps;
     const listed = people.byTelegramId(userId);
     const entry = await store.findRegisterPersonByContact({ telegramId: userId });
     const own = entry !== null && entry.telegramId === userId && !entry.telegramIdByUsername ? entry : null;
-    const written = own?.email != null && own.emailBy !== EMAIL_WRITER_UNKNOWN && !(await teamAccess.onlyOwnWord(own)) ? [own.email] : [];
+    const written = own?.email != null && own.emailBy !== EMAIL_WRITER_UNKNOWN && (await isAddressProven(own, linear)) ? [own.email] : [];
     const emails = [...new Set([...(listed === undefined ? [] : [listed.linearEmail]), ...written].map((email) => email.toLowerCase()))];
     return { emails, name: own?.name ?? listed?.name ?? emails[0] ?? '', linked: linkOf(own, userId) };
   }

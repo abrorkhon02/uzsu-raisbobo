@@ -170,9 +170,10 @@ export function chatDeletion(deps: ChatDeletionDeps) {
     const targets: DeleteTarget[] = [];
     for (const issue of found.values()) {
       if (!(await service.mayDeleteNow(userId, issue.id))) return { reason: 'not_allowed', refused: DELETE_NOT_ALLOWED, line: true };
-      if (!(await service.reachesParts(userId, issue.id))) return { reason: 'parts_hidden', refused: DELETE_PARTS_HIDDEN, line: true };
-      const [{ count }, parts] = await Promise.all([linear.subIssues(issue.id), service.partNames(issue.id)]);
-      targets.push({ issueId: issue.id, identifier: issue.identifier, title: truncate(singleLine(issue.title), TITLE_MAX), url: issue.url, subTasks: count, ...(parts === null ? {} : { parts }) });
+      const below = await service.partsBelow(userId, issue.id);
+      if (below === null) return { reason: 'parts_hidden', refused: DELETE_PARTS_HIDDEN, line: true };
+      const parts = await service.partNames(issue.id);
+      targets.push({ issueId: issue.id, identifier: issue.identifier, title: truncate(singleLine(issue.title), TITLE_MAX), url: issue.url, subTasks: below.count, ...(parts === null ? {} : { parts }) });
     }
     return { tasks: targets };
   };
@@ -183,7 +184,7 @@ export function chatDeletion(deps: ChatDeletionDeps) {
       const found = await service.ownOrRemoved(userId, issueId);
       if (found === null) return { state: (await linear.getIssueOrRemoved(issueId)) === null ? 'gone' : 'changed' };
       if (!(await service.mayDeleteNow(userId, issueId))) return { state: 'refused' };
-      if (!(await service.reachesParts(userId, issueId))) return { state: 'hidden' };
+      if ((await service.partsBelow(userId, issueId)) === null) return { state: 'hidden' };
       // Somebody else's task is never taken along unnamed. In the trash already, the service says so.
       if (parts !== undefined && found.issue.trashed !== true) {
         const now = await service.partNames(issueId);

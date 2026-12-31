@@ -56,7 +56,7 @@ import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedC
 import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
-import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
+import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_REPORT_READS, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
   statusAskMessages,
@@ -78,7 +78,7 @@ import { CARD_MARGIN } from '../services/batchPages';
 import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, partText, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
 import { inviteRight, type Invitee } from '../linear/peopleFacts';
 import { setsOwnCountry } from '../register/ownCountry';
-import { confirmsAddress } from '../register/ownWord';
+import { confirmsAddress, isAddressProven } from '../register/ownWord';
 import { personByTelegramId } from '../reminders/directory';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
@@ -3518,24 +3518,16 @@ export class ToolRunner {
       // identifier is read from Linear. A Linear read failure fails the report instead of dropping issues.
       const { linear } = this.options;
       const labels = linear.workspaceLabels?.() ?? [];
-      const inScope = new Map<string, Promise<boolean>>();
-      const visible = (stored: string): Promise<boolean> => {
-        let known = inScope.get(stored);
-        if (known === undefined) {
-          // The key names the team the task was in when it was asked about; the one it is in now counts.
-          const { workspace, identifier } = decodeIdentifier(stored, labels);
-          known = linear.getIssue(workspace === null ? identifier : `${workspace}:${identifier}`).then((issue) => issue !== null && (scope === null || scope.teamIds.has(issue.team.id)));
-          inScope.set(stored, known);
-        }
-        return known;
+      const visible = new Set<string>();
+      const read = async (stored: string): Promise<void> => {
+        // The key names the team the task was in when it was asked about; the one it is in now counts.
+        const { workspace, identifier } = decodeIdentifier(stored, labels);
+        const issue = await linear.getIssue(workspace === null ? identifier : `${workspace}:${identifier}`);
+        if (issue !== null && (scope === null || scope.teamIds.has(issue.team.id))) visible.add(stored);
       };
-      const cut: typeof asks = [];
-      for (const ask of asks) {
-        const kept: string[] = [];
-        for (const identifier of ask.issueIdentifiers) if (await visible(identifier)) kept.push(identifier);
-        if (kept.length > 0) cut.push({ ...ask, issueIdentifiers: kept });
-      }
-      asks = cut;
+      const asked = [...new Set(asks.flatMap(({ issueIdentifiers }) => issueIdentifiers))];
+      for (let at = 0; at < asked.length; at += STATUS_REPORT_READS) await Promise.all(asked.slice(at, at + STATUS_REPORT_READS).map(read));
+      asks = asks.map((ask) => ({ ...ask, issueIdentifiers: ask.issueIdentifiers.filter((identifier) => visible.has(identifier)) })).filter(({ issueIdentifiers }) => issueIdentifiers.length > 0);
     }
     const topics = await store.listForumTopics(chatId);
     const names = await store.registerNamesByTelegramId(asks.map((ask) => ask.personTelegramId));
@@ -3556,7 +3548,7 @@ export class ToolRunner {
 
   /** The register entry of an issue's assignee, by Linear id first and email second; null when the register has none. */
   private async registerForAssignee(issue: LinearIssue): Promise<RegisterPerson | null> {
-    const { people, store } = this.options;
+    const { people, store, linear } = this.options;
     if (issue.assigneeId !== null) {
       const byLinear = await store.findRegisterPersonByContact({ linearId: issue.assigneeId });
       if (byLinear !== null) return byLinear;
@@ -3565,7 +3557,7 @@ export class ToolRunner {
       const byEmail = await store.findRegisterPersonByContact({ email: issue.assigneeEmail });
       // Whoever only claims the address is not asked about the tasks of its account.
       const listed = byEmail?.telegramId == null ? undefined : people.byTelegramId(byEmail.telegramId);
-      if (byEmail !== null && (!(await this.options.teamAccess.onlyOwnWord(byEmail)) || listed?.linearEmail.toLowerCase() === issue.assigneeEmail.toLowerCase())) return byEmail;
+      if (byEmail !== null && (listed?.linearEmail.toLowerCase() === issue.assigneeEmail.toLowerCase() || (await isAddressProven(byEmail, linear)))) return byEmail;
     }
     return null;
   }

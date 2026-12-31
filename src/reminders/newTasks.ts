@@ -146,8 +146,8 @@ export class NewTaskService {
 
   /** The people the daily run would write to, by Telegram id. */
   private async recipients(): Promise<Map<number, Recipient>> {
-    const { store, people, users } = this.options;
-    const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+    const { store, people, users, linear } = this.options;
+    const { recipients } = await reminderDirectory({ store, people, users: await users.read(), linear });
     return new Map(recipients.map((recipient) => [recipient.entry.telegramId, recipient]));
   }
 
