@@ -52,7 +52,7 @@ import { leavingSheet } from './leavingSheet.js?v=c2be6247e1f6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=e6956d6a1b1d';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=6b42f8b77044';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
@@ -449,6 +449,19 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /** Whether a question an earlier visit kept is in the history after all: it stands there, and is not asked again. */
   const keptAndStored = (item) => item.kept === true && storedSends.has(item.sentAs ?? item.clientId);
 
+  /** The questions not sent that the rows just read show were sent after all: they are noted as answered and leave the list. */
+  const settleBy = (read) => {
+    const settled = state.failed.filter((item) => isAnswered(read, item.clientId) || keptAndStored(item));
+    // Noted before the change is told: a listener that finds a send nowhere takes it for dropped.
+    for (const item of settled) ended.set(item.clientId, 'answered');
+    return { settled, failed: settled.length === 0 ? state.failed : state.failed.filter((item) => !settled.includes(item)) };
+  };
+  /** A row just read, under the id of the bubble that was one of the `settled`. */
+  const rowRead = (settled) => (row) => {
+    const sent = row.role === 'user' ? settled.find((item) => item.clientId === row.clientId) : undefined;
+    return sent === undefined ? rowFrom(row) : { ...rowFrom(row), localId: sent.localId };
+  };
+
   /**
    * Reads the newest rows and today's limit, when the chat opens or is reloaded. A chat on screen is kept current by
    * `sync`, which leaves today's limit alone: a reload unlocks a new day.
@@ -468,18 +481,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // A question that was not sent outlasts the read, unless its answer is in it.
     const read = body.rows.filter(isRow);
     noteStored(read);
-    const settled = state.failed.filter((item) => isAnswered(read, item.clientId) || keptAndStored(item));
-    const failed = settled.length === 0 ? state.failed : state.failed.filter((item) => !settled.includes(item));
-    // Noted before the change is told: a listener that finds a send nowhere takes it for dropped.
-    for (const item of settled) ended.set(item.clientId, 'answered');
+    const { settled, failed } = settleBy(read);
     // Stored without an answer, it stands here once, as the bubble that can be sent again.
     const waits = (row) => row.role === 'user' && failed.some((item) => item.clientId === row.clientId && rowOf(item.localId) !== undefined);
-    const stored = read
-      .filter((row) => !waits(row))
-      .map((row) => {
-        const sent = row.role === 'user' ? settled.find((item) => item.clientId === row.clientId) : undefined;
-        return sent === undefined ? rowFrom(row) : { ...rowFrom(row), localId: sent.localId };
-      });
+    const stored = read.filter((row) => !waits(row)).map(rowRead(settled));
     const rows = placeUnsent(stored, state.rows, failed);
     const hasMore = body.rows.length >= PAGE_SIZE;
     mark = body.mark ?? null;
@@ -500,12 +505,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ olderBusy: true });
     const { status, body } = await api.history({ at: oldest.at, id: oldest.id });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ olderBusy: false, olderFailed: true });
-    noteStored(body.rows.filter(isRow));
-    const older = body.rows.filter(isRow).map(rowFrom);
+    const read = body.rows.filter(isRow);
+    noteStored(read);
+    const { settled, failed } = settleBy(read);
+    const older = read.map(rowRead(settled));
+    const sentBubbles = new Set(settled.map((item) => item.localId));
     for (const row of older) readAs.set(row.id, row.markdown);
     if (older.some((row) => row.unproven === true)) mark = null;
-    const page = { hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] };
-    return set({ olderBusy: false, olderFailed: false, ...page, reply: barOn(state.reply, page) }, 'top');
+    const page = { hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows.filter((row) => row.local !== true || !sentBubbles.has(row.id))] };
+    return set({ olderBusy: false, olderFailed: false, failed, ...page, reply: barOn(state.reply, page) }, 'top');
   };
 
   /** Takes a read of the history from the page's oldest row on into the chat on screen, and draws nothing when it says nothing new. */

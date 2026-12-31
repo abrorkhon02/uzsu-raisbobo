@@ -98,7 +98,7 @@ export function keptWaiting(storage) {
  */
 export function unsentStore(storage, user) {
   const key = user === undefined || user === null ? null : `${UNSENT_KEY}.${user}`;
-  /** The ids this window held when it last read or wrote. */
+  /** The ids this window held when it last read or wrote, without those storage did not take. */
   let held = new Set();
   const stored = () => {
     try {
@@ -127,13 +127,17 @@ export function unsentStore(storage, user) {
       const left = before.filter((item) => now.has(item.clientId) || !held.has(item.clientId));
       const added = items.filter((item) => !there.has(item.clientId) && !held.has(item.clientId));
       held = new Set(now.keys());
+      /** What storage did not take is not held: it is written once there is room. */
+      const refused = (entries) => entries.forEach((item) => held.delete(item.clientId));
       try {
         put([...left.map((item) => now.get(item.clientId) ?? item), ...added]);
       } catch {
+        refused(added);
         // Storage refuses: what is new stays in this page only, and nothing sent may stay behind.
         try {
           put(left);
         } catch {
+          refused(left);
           try {
             storage.removeItem(key);
           } catch {

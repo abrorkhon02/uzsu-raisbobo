@@ -1070,6 +1070,21 @@ describe('a message that failed without a connection', () => {
     expect([page.byId('msgs').querySelectorAll('[data-action="retry"]').length, messages(page).filter((text) => text === 'First').length, lasting.size]).toEqual([0, 1, 0]);
   });
 
+  it('leaves the list once an older page holds the send the server stored, and is not sent again', async () => {
+    const lasting = lastingStore();
+    // Kept without its files: it has another id now, and remembers the one of its first send.
+    lasting.set('rais.unsent.7', JSON.stringify([{ clientId: 'r-first', sentAs: 'first', text: 'First', bar: null, pageId: null }]));
+    const newest = Array.from({ length: 50 }, (_, at) => ({ id: 100 + at, role: 'user', at: `2026-03-10T11:00:${String(at).padStart(2, '0')}.000Z`, markdown: `m${100 + at}` }));
+    const older = [{ id: 20, role: 'user', at: '2026-03-10T10:00:20.000Z', markdown: 'First', clientId: 'first' }];
+    const api = server([], { '/api/chat/history': (body) => ok({ rows: body.before === undefined ? newest : older, mark: 'm', answering: false }) });
+    const page = await api.open({ userId: 7 });
+
+    fire(page.byId('msgs'), 'scroll');
+    await flush();
+
+    expect([page.byId('msgs').querySelectorAll('[data-action="retry"]').length, messages(page).filter((text) => text === 'First').length, lasting.size, sends(page)]).toEqual([0, 1, 0, []]);
+  });
+
   it('starts its new chat by Try again after the app was closed', async () => {
     lastingStore();
     const first = server();
@@ -1145,6 +1160,20 @@ describe('a message that failed without a connection', () => {
     store.write([{ clientId: 'b', text: 'b' }]);
 
     expect(lasting.size).toBe(0);
+  });
+
+  it('writes a message that did not fit once there is room', () => {
+    const lasting = new Map<string, string>();
+    let room = 80;
+    const store = unsentStore({ ...storageOver(lasting), setItem: (key: string, value: string) => { if (value.length > room) throw new Error('full'); lasting.set(key, value); } }, 7);
+    const items = [{ clientId: 'a', text: 'a' }, { clientId: 'b', text: 'b'.repeat(80) }];
+    store.write(items.slice(0, 1));
+    store.write(items);
+    room = 1000;
+
+    store.write(items);
+
+    expect(unsentStore(storageOver(lasting), 7).read()).toEqual(items);
   });
 
   it('is never stored while it holds text shaped like an access key', async () => {
