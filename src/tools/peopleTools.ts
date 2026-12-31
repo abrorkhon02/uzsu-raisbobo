@@ -6,6 +6,7 @@ import { workspaceCountry } from '../linear/country';
 import { matchWorkspaceLabel, storedLabel } from '../linear/identifier';
 import { accountRight, inviteCancelRight, workspaceRight, type PeopleFactsDeps } from '../linear/peopleFacts';
 import type { AccountAction, PeopleRight } from '../linear/peopleRights';
+import type { TeamAccess } from '../linear/teamAccess';
 import type { LinearAccount, LinearClient, LinearTeam } from '../linear/types';
 import { redactEmails } from '../notion/write';
 import type { People } from '../people';
@@ -34,6 +35,8 @@ export interface PeopleToolDeps {
   access: RightsRegister;
   people: People;
   store: Store;
+  /** Whose tasks the asker reaches: the card names and counts no others. */
+  teamAccess: Pick<TeamAccess, 'linearFor'>;
   /** The one team a key or name means; throws when there is none or more than one. */
   team: (name: string) => Promise<LinearTeam>;
 }
@@ -314,7 +317,7 @@ async function removalsAt(deps: PeopleToolDeps, found: Found, askerId: number, w
     if (!right.allowed) found.left.push(notIncluded(right, person, workspace, team.name));
     else {
       allowed = true;
-      found.places.push({ do: 'remove', workspace, accountId: account.id, person, membershipId: id, teamId: team.id, teamName: team.name, tasks: await openTasks(deps.linear, account.id, team.id) });
+      found.places.push({ do: 'remove', workspace, accountId: account.id, person, membershipId: id, teamId: team.id, teamName: team.name, tasks: await openTasks(deps, askerId, account.id, team.id) });
     }
   }
   if (!allowed || account.invited) return;
@@ -327,7 +330,7 @@ async function removalsAt(deps: PeopleToolDeps, found: Found, askerId: number, w
 async function suspensionAt(deps: PeopleToolDeps, found: Found, askerId: number, workspace: string, account: LinearAccount, lastTeams?: { id: string; name: string }[]): Promise<void> {
   const person = linearName(account);
   const right = await rightTo(deps, askerId, { kind: 'suspend' }, account);
-  if (right.allowed) found.places.push({ do: 'suspend', workspace, accountId: account.id, person, tasks: await openTasks(deps.linear, account.id), ...(lastTeams === undefined ? {} : { lastTeams }) });
+  if (right.allowed) found.places.push({ do: 'suspend', workspace, accountId: account.id, person, tasks: await openTasks(deps, askerId, account.id), ...(lastTeams === undefined ? {} : { lastTeams }) });
   else if (right.reason === 'already_suspended') found.already.push({ person, say: (who) => `${who === null ? 'Already' : `${who} is already`} suspended in ${workspaceShown(workspace)}.` });
   else {
     const left = notIncluded(right, person, workspace);
@@ -339,7 +342,11 @@ async function suspensionAt(deps: PeopleToolDeps, found: Found, askerId: number,
 async function returnAt(deps: PeopleToolDeps, found: Found, askerId: number, workspace: string, account: LinearAccount): Promise<void> {
   const person = linearName(account);
   const right = await rightTo(deps, askerId, { kind: 'reactivate' }, account);
-  if (right.allowed) found.places.push({ do: 'reactivate', workspace, accountId: account.id, person, teamNames: account.memberships.map(({ team }) => team.name) });
+  if (right.allowed) {
+    const { teamIds } = await deps.teamAccess.linearFor(askerId, askerId);
+    const teams = account.memberships.map(({ team }) => team).filter(({ id }) => teamIds === null || teamIds.has(id));
+    found.places.push({ do: 'reactivate', workspace, accountId: account.id, person, teamIds: teams.map(({ id }) => id), teamNames: teams.map(({ name }) => name), ...(teamIds === null ? { all: true as const } : {}) });
+  }
   else if (account.active) found.already.push({ person, say: (who) => `${who === null ? 'Already has' : `${who} already has`} access to ${workspaceShown(workspace)}.` });
   else found.left.push(notIncluded(right, person, workspace));
 }
@@ -363,7 +370,10 @@ function oneAddress(emails: readonly string[]): string | null {
 
 const severalAddresses = (person: string, emails: readonly string[]): string => `${person} is in Linear under more than one address: ${[...new Set(emails.map((email) => email.toLowerCase()))].join(', ')}. Ask which one they mean, written in their own message.`;
 
-async function openTasks(linear: LinearClient, accountId: string, teamId?: string): Promise<OpenTasks> {
+/** The open tasks of the account that the asker may see; the card stands in their private chat. */
+async function openTasks({ teamAccess }: PeopleToolDeps, askerId: number, accountId: string, teamId?: string): Promise<OpenTasks> {
+  const { linear, teamIds } = await teamAccess.linearFor(askerId, askerId);
   const issues = await linear.listIssues({ assigneeId: accountId, openOnly: true, limit: MAX_COUNTED_TASKS + 1, ...(teamId === undefined ? {} : { teamId }) });
-  return { count: issues.length, titles: issues.slice(0, MAX_TASK_TITLES).map(({ title }) => redactEmails(singleLine(title))) };
+  const named = issues.slice(0, MAX_TASK_TITLES);
+  return { count: issues.length, titles: named.map(({ title }) => redactEmails(singleLine(title))), teamIds: [...new Set(named.map(({ team }) => team.id))], ...(teamIds === null ? { all: true as const } : {}) };
 }

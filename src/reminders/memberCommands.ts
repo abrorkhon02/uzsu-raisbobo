@@ -9,7 +9,8 @@ import * as copy from './copy';
 import { addDays, berlinDate, berlinInstant } from './dates';
 import { placeOf, type DepartmentsConfig } from './departments';
 import { isOpen, listAssigned, orderTasks } from './issues';
-import { personByTelegramId } from './directory';
+import { findRecipient, personByTelegramId } from './directory';
+import type { LinearUsers } from './dueReads';
 import { tasksKeyboard } from './keyboards';
 import { memberOf, type Member } from './members';
 import { mentionOf, postInHomes, type PostedLine } from './pauses';
@@ -21,6 +22,7 @@ export const MAX_PAUSE_DAYS = 14;
 export interface MemberCommandOptions {
   store: Store;
   linear: LinearClient;
+  users: Pick<LinearUsers, 'read'>;
   people: People;
   logger: Logger;
   clock: Clock;
@@ -46,7 +48,7 @@ export type Connected = { ok: true; member: Member } | { ok: false; reason: 'str
  * own topics are posted here, wherever the command came from.
  */
 export function createMemberCommands(options: MemberCommandOptions) {
-  const { store, linear, people, logger, clock, doneStateName, reminderHour, departments } = options;
+  const { store, linear, users, people, logger, clock, doneStateName, reminderHour, departments } = options;
 
   /** The sender as a member, by Telegram id through the people register. Says nothing itself. */
   async function connect(ctx: BotContext): Promise<Connected> {
@@ -79,11 +81,12 @@ export function createMemberCommands(options: MemberCommandOptions) {
     return { answer: copy.resumeConfirmed, lines };
   }
 
-  /** The member's open tasks, soonest deadline first, with the URL buttons of the listed ones; shown in a group, only those that have their place there. */
+  /** The open tasks of the Linear account the member is proven to have now, whatever address their state is kept under, soonest deadline first, with the URL buttons of the listed ones; shown in a group, only those that have their place there. */
   async function tasks(member: Member, shownIn?: number): Promise<{ text: string; keyboard?: InlineKeyboard }> {
     let issues: LinearIssue[];
     try {
-      issues = await withoutMainTasks(options, await listAssigned(linear, member.person.email));
+      const recipient = await findRecipient({ store, people, users: await users.read(), linear }, member.entry.telegramId);
+      issues = recipient === null ? [] : await withoutMainTasks(options, await listAssigned(linear, recipient.assigneeEmail));
     } catch (error) {
       logError(logger, error, 'tasks_fetch_failed');
       return { text: copy.tasksLinearDown };

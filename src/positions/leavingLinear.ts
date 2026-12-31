@@ -3,9 +3,11 @@ import type { RightsRegister } from '../accessRegister';
 import { workspaceCountry } from '../linear/country';
 import { linkOf } from '../linear/officerScope';
 import { isTheirs } from '../linear/peopleFacts';
+import type { TeamAccess } from '../linear/teamAccess';
 import type { LinearAccount, LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
+import { isAddressProven } from '../register/ownWord';
 import { runPeopleCard } from '../services/linearPeople';
 import { EMAIL_WRITER_UNKNOWN, type Store } from '../store/types';
 import type { PeoplePlaceResult } from '../tools/peopleCards';
@@ -17,6 +19,8 @@ import type { PositionCountry } from './types';
 
 export interface LeavingLinearDeps {
   linear: LinearClient;
+  /** Whose tasks the person who ends it reaches: only these are counted. */
+  teamAccess: Pick<TeamAccess, 'linearFor'>;
   access: RightsRegister;
   people: People;
   store: Store;
@@ -214,7 +218,7 @@ export class LeavingLinear {
 
   /** One request by a card of one place, with the proof read once more right before it. No result: it was not sent. */
   private async request({ actor, userId, gate }: RunFor, kind: PeopleCardKind, card: PeoplePayload): Promise<{ proven: boolean; result: PeoplePlaceResult | undefined }> {
-    const { linear, access, people, store, logger, clock } = this.deps;
+    const { linear, teamAccess, access, people, store, logger, clock } = this.deps;
     const [step] = card.places;
     let proven = true;
     const theirs = async (): Promise<boolean> => (proven = step !== undefined && (await this.theirs(actor, userId, { id: step.do === 'cancel_invite' ? step.inviteId : step.accountId, email: card.email })));
@@ -224,7 +228,7 @@ export class LeavingLinear {
       await store.logAction({ at: clock(), telegramUserId: actor, kind, linearIdentifier: `workspace:${place.workspace}`, outcome: came.outcome === 'already' ? 'done' : came.outcome });
     };
     try {
-      await runPeopleCard({ linear, logger, facts: { linear, access, people, store }, askerId: actor, gate: () => gate(theirs), record }, card);
+      await runPeopleCard({ linear, teamAccess, logger, facts: { linear, access, people, store }, askerId: actor, gate: () => gate(theirs), record }, card);
     } catch {
       // That it failed is in the recorded result, and why; without one nothing was sent.
     }
@@ -296,13 +300,17 @@ export class LeavingLinear {
     return isTheirs(this.deps, actor, userId, account);
   }
 
-  /** The addresses that may stand for this Telegram account in people.json, or in the entry it is proven for with a writer who is known. */
+  /**
+   * The addresses that may stand for this Telegram account: in people.json, or in its own entry, with a known writer and
+   * proven, which a link to an account that a leaving has suspended still does. The account behind any other is left for
+   * somebody by hand.
+   */
   async addresses(userId: number): Promise<{ emails: string[]; name: string; linked: string | null }> {
-    const { people, store } = this.deps;
+    const { people, store, linear } = this.deps;
     const listed = people.byTelegramId(userId);
     const entry = await store.findRegisterPersonByContact({ telegramId: userId });
     const own = entry !== null && entry.telegramId === userId && !entry.telegramIdByUsername ? entry : null;
-    const written = own?.email != null && own.emailBy !== EMAIL_WRITER_UNKNOWN ? [own.email] : [];
+    const written = own?.email != null && own.emailBy !== EMAIL_WRITER_UNKNOWN && (await isAddressProven(own, linear)) ? [own.email] : [];
     const emails = [...new Set([...(listed === undefined ? [] : [listed.linearEmail]), ...written].map((email) => email.toLowerCase()))];
     return { emails, name: own?.name ?? listed?.name ?? emails[0] ?? '', linked: linkOf(own, userId) };
   }

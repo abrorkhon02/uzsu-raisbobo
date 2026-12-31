@@ -11,6 +11,7 @@ import type { Store } from '../store/types';
 import * as copy from './copy';
 import type { DepartmentsConfig } from './departments';
 import { personByTelegramId } from './directory';
+import type { LinearUsers } from './dueReads';
 import { HTML_OPTIONS } from './html';
 import { identify, type ExecGate } from './members';
 import { createMemberCommands } from './memberCommands';
@@ -18,6 +19,7 @@ import { createMemberCommands } from './memberCommands';
 export interface PrivateOptions {
   store: Store;
   linear: LinearClient;
+  users: Pick<LinearUsers, 'read'>;
   people: People;
   logger: Logger;
   clock: Clock;

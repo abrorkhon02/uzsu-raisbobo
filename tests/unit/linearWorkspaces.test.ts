@@ -341,6 +341,17 @@ describe('WorkspaceLinearClient', () => {
     expect((await linear.viewer()).id).toBe('email:raisbobo@uzsu.example');
   });
 
+  it('gives the teams of the account that holds the address now, when it went to another account between two reads', async () => {
+    const it = new FakeLinear({ teams: [IT_TEAM], users: [AMINA], members: { [IT_TEAM.id]: [AMINA.id] } });
+    const ops = new FakeLinear({ teams: [OPS_TEAM], users: [{ id: 'ops-amina', name: 'Amina', email: 'amina@uzsu.example' }], members: { [OPS_TEAM.id]: ['ops-amina'] } });
+    const linear = new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'OPS', client: ops }]);
+    const teams = async (): Promise<readonly string[] | undefined> => (await linear.userTeams('IT:it-amina'))?.teamIds;
+
+    expect(await teams()).toEqual(['IT:it-team', 'OPS:ops-team']);
+    ops.users.splice(0, 1, { id: 'ops-amina', name: 'Amina', email: 'old@uzsu.example' }, { id: 'ops-other', name: 'Amina Other', email: 'amina@uzsu.example' });
+    expect(await teams()).toEqual(['IT:it-team']);
+  });
+
   it('caches an assignee lookup per workspace for ten minutes', async () => {
     let now = 0;
     const { it, ops } = setup();

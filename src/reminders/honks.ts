@@ -172,9 +172,9 @@ export class HonkService {
 
   /** The assignee email of each person by the email of their state, where the register ties them to one; null when Linear does not answer. */
   private async assigneeEmails(): Promise<Map<string, string> | null> {
-    const { store, people, users, logger } = this.options;
+    const { store, people, users, linear, logger } = this.options;
     try {
-      const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+      const { recipients } = await reminderDirectory({ store, people, users: await users.read(), linear });
       return new Map(recipients.map(({ entry, assigneeEmail }) => [entry.linearEmail.toLowerCase(), assigneeEmail]));
     } catch (error) {
       logError(logger, error, 'honk_users_failed');

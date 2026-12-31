@@ -1,7 +1,9 @@
 import { INVITEE_REGISTER_SCAN, nameable } from '../calendar/invitees';
 import { tellApart } from '../details/people';
+import { shownName } from '../linear/comments';
 import type { LinearClient, LinearTeam, LinearUser } from '../linear/types';
 import type { People, Person } from '../people';
+import { isAddressProven } from '../register/ownWord';
 import type { RegisterPerson, Store } from '../store/types';
 import { nameWords, truncate } from '../text';
 
@@ -30,6 +32,8 @@ interface Known {
   emails: string[];
   /** On config/people.json, so a first name alone means them before somebody who could not be given the task. */
   listed: boolean;
+  /** Whether the address is proven to be theirs, asked only of whom the card is to name. */
+  proven: () => Promise<boolean>;
 }
 
 type Account = (email: string) => Promise<LinearUser | null>;
@@ -48,7 +52,7 @@ export class AssigneeFinder {
     private readonly deps: {
       people: People;
       store: Pick<Store, 'findRegisterPeople' | 'findRegisterPersonByContact'>;
-      linear: Pick<LinearClient, 'findUserByEmail' | 'findUserInWorkspace' | 'listUsers'>;
+      linear: Pick<LinearClient, 'findUserByEmail' | 'findUserInWorkspace' | 'listUsers' | 'account'>;
     },
   ) {}
 
@@ -106,10 +110,10 @@ export class AssigneeFinder {
     const person = (await this.everyone()).find(isThem);
     if (person === undefined) return miss('unknown', written);
     const known = await accountOf(person, account);
-    if (known !== null) return { user: known, name: person.shown };
+    if (known !== null) return { user: known, name: await givenName(person, known) };
     const everyone = await this.withLinear();
     const joined = await accountOf(everyone.find(isThem)!, account);
-    if (joined !== null) return { user: joined, name: person.shown };
+    if (joined !== null) return { user: joined, name: await givenName(person, joined) };
     // Linear may hold them under an address nobody told Rais. Only their full name proves that, when nobody else Rais knows carries it.
     const full = person.names.filter((name) => fullWords(name).length > 1);
     const named = everyone.filter((other) => !isThem(other) && full.some((name) => isCalled(other, name)));
@@ -136,15 +140,18 @@ export class AssigneeFinder {
 
   /** The register, and those of people.json it does not hold; people.json alone when the register is too large to match a name in. */
   private everyone(): Promise<Known[]> {
-    this.known ??= this.deps.store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN }).then((entries) => {
-      const { people } = this.deps;
+    this.known ??= this.deps.store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN }).then(async (entries) => {
+      const { people, linear } = this.deps;
       if (entries.length >= INVITEE_REGISTER_SCAN) return people.all.map(ofPerson);
       const listed = new Set<Person>();
-      const known = entries.map((entry) => {
-        const person = (entry.telegramId === null ? undefined : people.byTelegramId(entry.telegramId)) ?? (entry.email === null ? undefined : people.byEmail(entry.email));
+      const known: Known[] = [];
+      for (const entry of entries) {
+        const proven = (): Promise<boolean> => isAddressProven(entry, linear);
+        const byAddress = entry.email === null ? undefined : people.byEmail(entry.email);
+        const person = (entry.telegramId === null ? undefined : people.byTelegramId(entry.telegramId)) ?? (byAddress !== undefined && (await proven()) ? byAddress : undefined);
         if (person !== undefined) listed.add(person);
-        return ofEntry(entry, person);
-      });
+        known.push(ofEntry(entry, person, person === undefined ? proven : yes));
+      }
       return [...known, ...people.all.filter((person) => !listed.has(person)).map(ofPerson)];
     });
     return this.known;
@@ -185,8 +192,14 @@ async function settle(written: string, fitting: readonly Known[], account: Accou
   const others = first.person.listed ? [] : fitting.filter((person) => person !== first.person && !samePerson(person, first.person));
   // Somebody Rais knows by exactly this name is meant, or asking for them could never succeed.
   const exact = first.person.id !== null && isCalled(first.person, written) && !others.some((person) => isCalled(person, written));
-  return others.length > 0 && !exact ? several(written, [first.person, ...others]) : { user: first.user, name: first.person.shown };
+  return others.length > 0 && !exact ? several(written, [first.person, ...others]) : { user: first.user, name: await givenName(first.person, first.user) };
 }
+
+const yes = (): Promise<boolean> => Promise.resolve(true);
+
+/** Whom the card names: the person, or the account that gets the task while neither the link nor a proven address says that it is theirs. */
+const givenName = async ({ linearId, proven, shown }: Known, account: LinearUser): Promise<string> =>
+  account.id === linearId || (await proven()) ? shown : (shownName(account.name) ?? shown);
 
 /** Those with an active account, each account once: one person may be held twice. */
 async function withAccounts(people: readonly Known[], account: Account): Promise<{ person: Known; user: LinearUser }[]> {
@@ -204,7 +217,7 @@ async function accountOf({ emails }: Known, account: Account): Promise<LinearUse
   return null;
 }
 
-function ofEntry(entry: RegisterPerson, person: Person | undefined): Known {
+function ofEntry(entry: RegisterPerson, person: Person | undefined, proven: Known['proven']): Known {
   return {
     id: entry.id,
     names: [...(person === undefined ? [] : [person.name]), ...(nameable(entry) ? [entry.name] : [])],
@@ -215,6 +228,7 @@ function ofEntry(entry: RegisterPerson, person: Person | undefined): Known {
     linearId: entry.linearId,
     emails: [...new Set([person?.linearEmail, entry.email].flatMap((email) => email?.toLowerCase() ?? []))],
     listed: person !== undefined,
+    proven,
   };
 }
 
@@ -228,6 +242,7 @@ const ofPerson = ({ name, telegramId, telegramUsername, linearEmail }: Person): 
   linearId: null,
   emails: [linearEmail.toLowerCase()],
   listed: true,
+  proven: yes,
 });
 
 /** Linear gives the address when a user has no name. */
@@ -243,6 +258,7 @@ const ofUser = (user: LinearUser): Known => ({
   linearId: user.id,
   emails: [user.email.toLowerCase()],
   listed: false,
+  proven: yes,
 });
 
 /** The name with the most words, the first of equal ones. */

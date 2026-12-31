@@ -115,7 +115,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
   ];
   const brief = createBriefBuilder({
     linear,
-    reader: async (id) => findRecipient({ store, people: LAB_ALLOWLIST, users: await linear.listUsers() }, id),
+    reader: async (id) => findRecipient({ store, people: LAB_ALLOWLIST, users: await linear.listUsers(), linear }, id),
     github: labGitHub(now),
     repos: [...LAB_REPOS],
     health: createHealthChecker({ urls: [], files: [] }),

@@ -116,8 +116,8 @@ export function statusAskMessages(
   return chunks.map((chunk) => ({ html: statusAskHtml(person, chunk), issues: chunk }));
 }
 
-/** Who is replying: an exec sees every asked issue, a linked officer only those of their own teams, anyone else none. */
-export type StatusAudience = { kind: 'exec' } | { kind: 'officer'; teamIds: ReadonlySet<string> } | { kind: 'member' };
+/** Who is replying: an exec or an officer sees the asked issues of these teams, null for every team; anyone else sees none. */
+export type StatusAudience = { kind: 'exec' | 'officer'; teamIds: ReadonlySet<string> | null } | { kind: 'member' };
 
 export interface StatusReplyInput {
   chatId: number;
@@ -165,8 +165,8 @@ function roundOf(asks: readonly StatusAsk[], of: StatusAsk): StatusAsk[] {
  * reached). Context and marking apply only while the round has an unanswered
  * ask: the context covers the union of the round's issues and the returned
  * callback marks every unanswered ask of the round, for the asked person
- * only. The block is built for execs and linked officers (officers see only
- * the issues of their own teams); members get none.
+ * only. The block is built for execs and linked officers, who see only the
+ * issues of their own teams; members get none.
  */
 export async function resolveStatusReply(input: StatusReplyInput, deps: StatusReplyDeps): Promise<StatusReply> {
   if (input.repliedMessageId === undefined) return NO_STATUS_REPLY;
@@ -223,7 +223,7 @@ export async function resolveStatusReply(input: StatusReplyInput, deps: StatusRe
     } catch (error) {
       logger.warn({ event: 'status_reply_issue_failed', err: { name: (error as Error).name } }, 'status ask issue unreadable');
     }
-    if (audience.kind === 'officer' && (issue === null || !audience.teamIds.has(issue.team.id))) continue;
+    if (audience.teamIds !== null && (issue === null || !audience.teamIds.has(issue.team.id))) continue;
     shown.push(displayIdentifier(identifier));
     if (issue === null) {
       states.push(`- ${displayIdentifier(identifier)}: could not be read from Linear now`);

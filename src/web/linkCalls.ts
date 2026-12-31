@@ -25,7 +25,7 @@ function dueWords(due: IsoDate | null, today: IsoDate): string[] {
 }
 
 export interface LinkCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'notionView' | 'officers'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'notionView' | 'teamAccess'>;
   /** Counts one call by this person; false over the limit. */
   mayCall: (userId: number) => boolean;
 }

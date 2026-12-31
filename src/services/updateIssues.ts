@@ -536,8 +536,8 @@ async function writeChange(deps: UpdateIssuesDeps, row: PendingAction, own: Acti
   }
 }
 
-/** A failure that another press may get past: an officer's refusal is not one. */
-const retryable = (result: IssuesItemResult): boolean => result.state === 'unknown' || (result.state === 'failed' && result.note === undefined);
+/** A failure that another press may get past: a refusal is not one, a check that could not be made is. */
+const retryable = (result: IssuesItemResult): boolean => result.state === 'unknown' || (result.state === 'failed' && (result.note === undefined || result.note === 'unchecked'));
 
 /**
  * Why an officer may not make the main task or one of its parts, asked for all of them before the first write; null when

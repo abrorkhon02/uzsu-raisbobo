@@ -1468,6 +1468,7 @@ Status: done with this change.
 Decision: except for the owner of the register, a leader deletes tasks, and leaders and executives invite, remove, suspend and reactivate people, only in the Linear workspaces of their own country. The owner acts everywhere.
 Decided by: owner ("make sure that each one of them can only, edit and delete and add their own branches workspace in the first place").
 Overrules: D-192 where any executive invites to any team. Open, asked: whether creating and editing tasks is limited in the same way; until then it stays as it is.
+Answered by D-225: boards and tasks follow the Linear teams of the person. This entry still holds for deleting and for inviting and removing people.
 Status: done, live since 27 Dec.
 
 ### D-202 2026-12-27 InfoCom tasks of the UK Executive Circle have their own topic
@@ -1660,3 +1661,15 @@ Decided by: owner on 2026-12-30 ("ok I like the stickerpack", "Own Mosh pack", "
 - `scripts/sticker-pack.ts` refuses a sticker with fewer pictures a second.
 - Rais sends only from his own pack, by the rules in SPEC "Stickers".
 Status: both packs are public; the three stickers of Mosh were replaced on 2026-12-30 by ones with 30 pictures a second and a repaired chin. Status of the decision: active.
+
+### D-225 2026-12-30 Boards and tasks follow the Linear teams
+Decision: everybody sees and changes only the boards and tasks of the Linear teams they are a member of, as far as their rank allows. Executives, leadership and global roles are no exception. Only the owner of the register sees every team.
+Decided by: owner on 2026-12-30 ("you see your own teams dashboard", "Global ppl yes the same rule"). The points below are rulings of the orchestrator.
+- An own task stays with its person whatever its team. Only the owner gives one outside the person's teams to somebody else.
+- Without a linked Linear account no team is open. A membership that cannot be read refuses.
+- Cards about a person speak of the reader's teams alone and say so. The owner is told the number of tasks left after a departure or a hand-over.
+- An address in the people register that nobody but the person wrote stands for no Linear account until leadership writes it again.
+- What a person was already answered stays in their own history.
+- Leaders still add people, themselves too, to teams of their country (D-205; confirmed by the owner on 2026-12-31).
+Overrules: executives read and change every team. Settles the open question of D-201.
+Status: built, goes live with the next release. Status of the decision: active.

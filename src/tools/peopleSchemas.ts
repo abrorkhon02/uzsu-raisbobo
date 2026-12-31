@@ -13,8 +13,8 @@ export const MAX_COUNTED_TASKS = 50;
 
 const label = z.string().min(1);
 const id = z.string().min(1);
-/** The open tasks a person has at a place when the card is made. */
-const tasksSchema = z.object({ count: z.number().int().min(0), titles: z.array(z.string()).max(MAX_TASK_TITLES) });
+/** The open tasks a person has at a place when the card is made, of those the asker may see. `teamIds`: the teams of the named ones. `all`: that is every team, as for the owner alone. */
+const tasksSchema = z.object({ count: z.number().int().min(0), titles: z.array(z.string()).max(MAX_TASK_TITLES), teamIds: z.array(id).optional(), all: z.literal(true).optional() });
 export type OpenTasks = z.infer<typeof tasksSchema>;
 
 /** The person as Linear names the account of the place. */
@@ -31,7 +31,8 @@ const placeSchema = z.discriminatedUnion('do', [
     /** The teams the person was to leave, when these are all of the workspace: nobody can leave the last one, so the workspace is closed. The press compares them. */
     lastTeams: z.array(z.object({ id, name: z.string() })).optional(),
   }),
-  z.object({ do: z.literal('reactivate'), workspace: label, accountId: id, person, teamNames: z.array(z.string()) }),
+  /** The teams of the asker the person comes back to; `all`: that is every team, as for the owner alone. */
+  z.object({ do: z.literal('reactivate'), workspace: label, accountId: id, person, teamNames: z.array(z.string()), teamIds: z.array(id).optional(), all: z.literal(true).optional() }),
   z.object({ do: z.literal('cancel_invite'), workspace: label, inviteId: id }),
 ]);
 export type PeoplePlaceStep = z.infer<typeof placeSchema>;

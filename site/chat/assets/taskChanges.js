@@ -10,7 +10,7 @@
  * `parts` behind, which the same press asks for again.
  */
 export const outcomeOf = ({ status, body }) => {
-  if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long', gone: 'gone', subtasks: 'subtasks', limit: 'day_limit', parts: 'parts' })[body?.state] ?? 'unsure';
+  if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long', gone: 'gone', subtasks: 'subtasks', limit: 'day_limit', parts: 'parts', hidden: 'failed' })[body?.state] ?? 'unsure';
   if (status === 429) return 'limited';
   return status >= 400 && status < 500 ? 'failed' : 'unsure';
 };

@@ -23,7 +23,7 @@ const itState = (id: string): LinearState => STATES[IT.id]!.find((state) => stat
 
 /** The brief recipient 7001; 7002 has no entry in the reminder directory. */
 const READER = (telegramId: number): Promise<Recipient | null> =>
-  Promise.resolve(telegramId === 7001 ? { entry: { name: 'Amina K.', telegramId: 7001, linearEmail: 'amina@uzsu.example' }, assigneeEmail: 'amina@uzsu.example' } : null);
+  Promise.resolve(telegramId === 7001 ? { entry: { name: 'Amina K.', telegramId: 7001, linearEmail: 'amina@uzsu.example' }, assigneeEmail: 'amina@uzsu.example', linearId: null } : null);
 
 function anIssue(
   number: number,

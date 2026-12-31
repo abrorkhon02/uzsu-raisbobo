@@ -102,6 +102,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .msgs>*+.ts{margin-top:28px}
 /* The row of actions stands tight to its message, and the next message clearly further off, so whose row it is is seen */
 .msgs>.ai+.acts,.msgs>.ai+.foot,.msgs>.me+.acts,.msgs>.mrow+.acts,.msgs>.tr+.acts,.msgs>.fold+.acts{margin-top:2px}
+/* The filled button stands clear of the bubble above it; icons alone keep close */
+.msgs>.ai+.foot:has(>.open:not([hidden])){margin-top:8px}
 .msgs>.tline+.acts{margin-top:4px}
 .msgs>.acts+*,.msgs>.foot+*{margin-top:var(--s4)}
 .msgs>.acts+.ts,.msgs>.foot+.ts{margin-top:28px}

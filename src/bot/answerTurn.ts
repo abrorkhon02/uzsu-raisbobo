@@ -41,7 +41,7 @@ import type { LeavingTasks } from '../positions/leavingTasks';
 import type { PersonLeftPayload } from '../tools/positionSchemas';
 import type { LeavingDesk } from '../positions/leavingDesk';
 import type { ConfirmOutcome, PressedCards } from '../services/confirmCards';
-import type { OfficerScopes } from '../linear/officerScope';
+import type { TeamAccess } from '../linear/teamAccess';
 import type { MessageHandlerOptions } from './messages';
 
 /** A live status that shows nothing, for a follow-up that may end without a word. */
@@ -87,8 +87,8 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   createRights: ActionService['createRights'];
   /** Told of a task changed in the app, so that a task for several people follows at once. Never rejects. */
   taskChanged?: (issueId: string) => Promise<void>;
-  /** The Linear teams of an officer, which decide what of Linear they may still read. */
-  officers?: Pick<OfficerScopes, 'forTelegram'>;
+  /** Whose boards and tasks somebody reaches, asked for everything of Linear beside their own tasks. */
+  teamAccess: Pick<TeamAccess, 'inTeam' | 'mayChange' | 'partsBelow'>;
   /** `ActionService.createByPerson`. */
   createByPerson: ActionService['createByPerson'];
   /** The Notion pages of the app; absent while Notion is not configured. */

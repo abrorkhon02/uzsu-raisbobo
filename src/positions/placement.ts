@@ -1,4 +1,5 @@
 import { workspaceCountry, type WorkspaceCountry } from '../linear/country';
+import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { DepartmentsConfig, TaskGroup } from '../reminders/departments';
@@ -76,11 +77,12 @@ export interface AddressSources {
   store: Pick<Store, 'findRegisterPeople'>;
   people: People;
   users: Pick<LinearUsers, 'read'>;
+  linear: Pick<LinearClient, 'account'>;
 }
 
 /** The addresses of each of these accounts, as the daily run matches them to Linear and as the lists may name them. */
-export async function addressesOf(userIds: readonly number[], { store, people, users }: AddressSources): Promise<Map<number, string[]>> {
-  const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+export async function addressesOf(userIds: readonly number[], { store, people, users, linear }: AddressSources): Promise<Map<number, string[]>> {
+  const { recipients } = await reminderDirectory({ store, people, users: await users.read(), linear });
   const wanted = new Set(userIds);
   const linked = new Set(recipients.map(({ assigneeEmail }) => assigneeEmail));
   return new Map(

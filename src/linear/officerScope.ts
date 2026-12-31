@@ -67,10 +67,14 @@ export async function officerChangesToday(
 export interface OfficerScope {
   /** The name of the register entry: the name the change logs show. */
   name: string;
+  /** The Linear user, as the Linear client names them. */
+  userId: string;
   /** The Linear email; "me" resolves by it in every workspace. */
   email: string;
   /** The ids of the teams the officer is a member of, as the Linear client names them. */
   teamIds: ReadonlySet<string>;
+  /** The tasks assigned to them count too, whatever the team. */
+  ownTasks?: boolean;
 }
 
 export interface OfficerScopesOptions {
@@ -110,9 +114,18 @@ export class OfficerScopes {
     const person = await this.options.store.findRegisterPersonByContact({ telegramId });
     const linearId = linkOf(person, telegramId);
     if (person === null || linearId === null) return null;
+    return this.scopeOf(person.name, linearId, options);
+  }
+
+  /** The same for a person known by the address of their Linear account alone. */
+  async forEmail(name: string, email: string, options: { fresh?: boolean } = {}): Promise<OfficerScope | null> {
+    const user = await this.options.linear.findUserByEmail(email);
+    return user === null ? null : this.scopeOf(name, user.id, options);
+  }
+
+  private async scopeOf(name: string, linearId: string, options: { fresh?: boolean }): Promise<OfficerScope | null> {
     const teams = await this.teamsOf(linearId, options.fresh === true);
-    if (teams === null) return null;
-    return { name: person.name, email: teams.user.email, teamIds: new Set(teams.teamIds) };
+    return teams === null ? null : { name, userId: teams.user.id, email: teams.user.email, teamIds: new Set(teams.teamIds) };
   }
 
   private async teamsOf(linearId: string, fresh: boolean): Promise<UserTeams | null> {
