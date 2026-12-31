@@ -8,15 +8,15 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=ee7604a70525';
-import { boardCopy } from './boardData.js?v=85daa563800d';
+import { boardPage, linkStep } from './board.js?v=59dcb6ab8229';
+import { boardCopy } from './boardData.js?v=136fa391562b';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
-import { taskPage } from './task.js?v=020e76313303';
-import { taskActions } from './taskActions.js?v=bd84ba58d5ea';
+import { taskPage } from './task.js?v=1b9e1544e41c';
+import { taskActions } from './taskActions.js?v=637135115f9f';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=f1f6a8dab775';
+import { taskForms } from './taskForms.js?v=bec7b9252a69';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=42851bc95d2c';
+import { taskSurface } from './taskSurface.js?v=9848a19f7c0c';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -272,10 +272,13 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       if (id !== undefined && !board.isOpen()) detail.reread(id);
       return list;
     },
-    returned: (id) => {
-      if (open && alone === null && !detail.isOpen() && !board.isOpen()) (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true });
+    returned: (id, keyboard) => {
+      // On a board the card gets it after a click too, unless somebody is typing.
+      if (board.isOpen()) return void (document.activeElement?.matches?.('input, textarea') !== true && board.toCard(id));
+      if (keyboard && open && alone === null && !detail.isOpen() && !board.isOpen()) (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true });
     },
     instead: (id) => {
+      if (board.isOpen()) return board.near(id);
       const here = open && alone === null && !board.isOpen() ? rowButtons() : [];
       return here[Math.min(spots.get(id) ?? 0, here.length - 1)];
     },
@@ -683,10 +686,17 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     if (surface.covers() > 0 && hidden > 0) body.scrollTop += hidden;
   };
 
+  /** The focus after a form over a task: the open task, its card or its row. */
+  const toTask = (id, over) => {
+    if (over) detail.focus();
+    else if (board.isOpen()) board.toCard(id);
+    else (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true });
+  };
+
   const openEdit = (id) => {
     const over = detail.isOpen() && detail.current() === id;
     const name = over ? detail.titled() : board.isOpen() ? board.titleOf(id) : rows().find((task) => task.id === id)?.title;
-    forms.edit({ id, title: name ?? '', under: over ? detail.node : board.isOpen() ? board.node : page, back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })) });
+    forms.edit({ id, title: name ?? '', under: over ? detail.node : board.isOpen() ? board.node : page, back: () => toTask(id, over) });
   };
 
   const openDelete = (id, name) => {
@@ -694,7 +704,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     forms.remove({
       title: name,
       under: detail.isOpen() ? detail.node : board.isOpen() ? board.node : page,
-      back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })),
+      back: () => toTask(id, over),
       count: () => actions.subTasks(id),
       parts: () => actions.parts(id),
       load: (options) => actions.load(id, options),

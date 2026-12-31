@@ -3,7 +3,7 @@
 
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { dueWords, firstName, longDay } from './boardData.js?v=85daa563800d';
+import { dueWords, firstName, longDay } from './boardData.js?v=136fa391562b';
 import { initials, PRIORITY_NAMES, priorityMark, statusMark } from './taskParts.js?v=100ac097b8ad';
 
 const tree = (node) => mount(document, node);
@@ -31,7 +31,8 @@ const due = (task, now) =>
 const priority = ({ priority }) =>
   priority === 1 || priority === 2 ? [make('span', { class: `bd-prio p${priority}`, role: 'img', 'aria-label': PRIORITY_NAMES[priority], title: PRIORITY_NAMES[priority] }, tree(priorityMark(priority, 16)))] : [];
 
-const label = ({ name, color }) => {
+/** A label in its colour, on a card and in the look at one. */
+export const label = ({ name, color }) => {
   const node = make('span', { class: 'bd-lab' }, name);
   if (/^#[0-9a-f]{3,8}$/i.test(color ?? '')) node.style.setProperty('--lab', color);
   return node;
@@ -140,5 +141,6 @@ export function loading(desk) {
       { class: 'bd-cols', 'aria-busy': 'true', 'aria-label': 'Loading' },
       ...[[96, 74, 116], [74, 96], [116, 74, 96, 74], [96, 74]].map((heights) => make('section', { class: 'bd-col' }, make('div', { class: 'bd-scroll' }, ...cards(heights)))),
     );
-  return make('div', { class: 'bd-pager', 'aria-busy': 'true', 'aria-label': 'Loading' }, make('section', { class: 'bd-page' }, ...cards([118, 96, 118, 78, 96])));
+  // The strip of the columns has its place from the start.
+  return make('div', { class: 'bd-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, make('div', { class: 'bd-pager' }, make('section', { class: 'bd-page' }, ...cards([118, 96, 118, 78, 96]))), make('div', { class: 'bd-stripw' }, make('div', { class: 'bd-strip' })));
 }

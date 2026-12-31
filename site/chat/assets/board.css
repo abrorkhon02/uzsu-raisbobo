@@ -6,6 +6,8 @@ html[data-scheme="dark"] .ui{--well:#0e0e0f;--tile:#1c1c1e;--tile-up:#242426;--s
 .ui .bdpage :is(input,textarea):focus-visible{outline:0}
 .bdpage{container:bd/inline-size}
 .bdpage svg{flex:none}
+/* The place of what comes with the first read. */
+.bdpage .held{visibility:hidden}
 
 /* Head */
 .bd-top{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;height:58px;padding:10px 12px 4px}
@@ -25,6 +27,7 @@ html[data-scheme="dark"] .ui .bd-views button[aria-pressed="true"]{background:#3
 .tkpage .bd-title:has(.bd-whose){margin-bottom:4px}
 .bd-status{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:8px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
 .bd-status span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bd-status .bd-parts{display:flex;flex-wrap:wrap;gap:0 4px;min-width:0;height:20px;overflow:hidden}
 .bd-status.down{color:var(--danger)}
 .bd-status .bd-age{display:flex;flex:none;align-items:center;gap:4px;margin-left:auto}
 .ui .bd-retry{position:relative;flex:none;height:28px;margin-left:auto;padding:0 12px;border:0;border-radius:14px;background:var(--box);color:var(--text);font:600 14px/20px var(--sans);cursor:pointer}
@@ -114,6 +117,8 @@ html[data-scheme="dark"] .ui .bd-views button[aria-pressed="true"]{background:#3
 .bd-pager{display:flex;flex:1;min-height:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;border-radius:20px 20px 0 0;background:var(--well);scroll-snap-type:x mandatory;scrollbar-width:none}
 .bd-page{display:flex;flex:0 0 100%;flex-direction:column;gap:10px;padding:14px 16px 88px;scroll-snap-align:start;scroll-snap-stop:always}
 .bd-page>*{flex:none}
+.bd-wait{display:flex;flex:1;flex-direction:column;min-height:0}
+.bd-wait .bd-strip{height:60px}
 .bd-stripw{flex:none;padding-bottom:var(--safe);background:var(--ground);box-shadow:0 -1px 0 var(--hair)}
 .bd-strip{position:relative;display:flex;gap:4px;overflow-x:auto;padding:8px 12px;scrollbar-width:none;--fl:0px;--fr:0px;-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent);mask-image:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent)}
 .bd-strip.bd-fr,.bd-cols.bd-fr{--fr:32px}.bd-strip.bd-fl,.bd-cols.bd-fl{--fl:32px}
@@ -194,7 +199,7 @@ html[data-scheme="dark"] .bd-pill{background:#2a2a2c}
   .bdpage.desk .bd-head{gap:8px;padding-right:16px}
   .bdpage.desk .bd-by,.bdpage.desk .bd-tool.wide span{display:none}
   .ui .bdpage.desk .bd-tool.wide{width:44px;padding:0}
-  .bdpage.desk .bd-name-box{flex:1 1 auto;min-width:210px}
+  .bdpage.desk .bd-name-box{flex:1 0 auto;max-width:320px;min-width:0}
   .bdpage.desk .bd-search{min-width:96px}
 }
 .bd-cols{display:flex;flex:1;min-height:0;gap:10px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;padding:4px 24px 16px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;--fl:0px;--fr:0px;-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent);mask-image:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent)}

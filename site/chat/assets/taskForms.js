@@ -6,7 +6,7 @@ import { make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { outcomeOf } from './taskChanges.js?v=197c9111e6f1';
 import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
-import { chipNode } from './taskSurface.js?v=42851bc95d2c';
+import { chipNode } from './taskSurface.js?v=9848a19f7c0c';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
@@ -261,7 +261,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
         if (mineDraft.assignee !== null) return mineDraft.assignee;
         if (present === undefined) return { name: me(), me: true };
         const own = choices.members.find((one) => one.id === present.assigneeId);
-        return own === undefined ? null : { ...own, me: true };
+        return own === undefined ? null : { ...own, name: me(), me: true };
       },
       pick: (kind, value) => {
         const choices = choicesOf();

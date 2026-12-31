@@ -30,9 +30,9 @@ export const firstName = (assignee, me) => (assignee === null ? 'Nobody' : assig
 
 /**
  * The tasks of a board with what was changed here since they were read at `mark`; a deleted or canceled one is left out.
- * `extra` are tasks just made, which no read has yet. `now` is today and `at` the moment, for what is late and stuck.
+ * `extra` are tasks just made, which no read has yet, and `meName` is the one name the reader goes by on the page. `now` is today and `at` the moment, for what is late and stuck.
  */
-export function boardTasks(board, { overrides, mark, now, at = Date.now(), extra = [] }) {
+export function boardTasks(board, { overrides, mark, meName, now, at = Date.now(), extra = [] }) {
   const columns = new Map(board.columns.map((column) => [column.id, column]));
   const seen = new Set(board.tasks.map((task) => task.id));
   return [...board.tasks, ...extra.filter((task) => !seen.has(task.id))].flatMap((task) => {
@@ -41,7 +41,8 @@ export function boardTasks(board, { overrides, mark, now, at = Date.now(), extra
     const stateId = over.state?.id ?? task.stateId;
     const column = columns.get(stateId);
     if (column === undefined) return [];
-    const assignee = over.assignee === undefined ? task.assignee : over.assignee === null ? null : { id: over.assignee.id, name: over.assignee.name };
+    const has = over.assignee === undefined ? task.assignee : over.assignee;
+    const assignee = has === null ? null : { id: has.id, name: has.id === board.me ? meName : has.name };
     const due = over.due === undefined ? task.due : over.due;
     const done = column.type === 'completed';
     const changed = Object.keys(over).length > 0;
@@ -72,7 +73,7 @@ export const byDue = (a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999') 
 const byChange = (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt));
 
 /** Columns by status, or by person: the reader, nobody, then the others who have an open task, by name. */
-export function groupsOf(board, tasks, by) {
+export function groupsOf(board, tasks, by, meName) {
   if (by !== 'person') {
     return board.columns.map((column) => ({
       id: column.id,
@@ -86,9 +87,8 @@ export function groupsOf(board, tasks, by) {
   const people = new Map();
   for (const { assignee } of [...board.tasks, ...tasks]) if (assignee !== null && assignee.id !== board.me) people.set(assignee.id, assignee);
   const group = (id, name, person) => ({ id: `person:${id}`, name, person, tasks: open.filter((task) => (task.assignee?.id ?? null) === (person?.id ?? null)).sort(byDue) });
-  const own = open.find((task) => task.mine)?.assignee ?? board.tasks.find((task) => task.assignee?.id === board.me)?.assignee;
   return [
-    ...(board.me === null ? [] : [group(board.me, 'You', { id: board.me, name: own?.name ?? 'You' })]),
+    ...(board.me === null ? [] : [group(board.me, 'You', { id: board.me, name: meName })]),
     group('nobody', 'Nobody', null),
     ...[...people.values()].sort((a, b) => a.name.localeCompare(b.name)).map((person) => group(person.id, person.name, person)),
   ];
@@ -108,15 +108,15 @@ export const matching = ({ query, mine }) => {
   return (task) => (!mine || task.mine) && (sought === '' || plain([task.title, task.assignee?.name ?? '', ...task.labels.map((label) => label.name)].join(' ')).includes(sought));
 };
 
-/** The line under the team's name, over what the search and Mine leave. */
-export function statusWords(tasks, choice, cut) {
+/** The parts of the line under the team's name, the least needed last, over what the search and Mine leave. */
+export function statusParts(tasks, choice, cut) {
   const open = tasks.filter((task) => !task.done);
   const all = `${open.length}${cut ? '+' : ''} open`;
-  if (choice.query.trim() !== '') return `${open.filter(matching(choice)).length} found`;
-  if (choice.mine) return `${open.filter(matching(choice)).length} of yours, ${all}`;
+  if (choice.query.trim() !== '') return [`${open.filter(matching(choice)).length} found`];
+  if (choice.mine) return [`${open.filter(matching(choice)).length} of yours`, all];
   const late = open.filter((task) => task.late).length;
   const nobody = open.filter((task) => task.assignee === null).length;
-  return [all, ...(late > 0 ? [`${late} late`] : []), `${nobody} with nobody`].join(', ');
+  return [all, ...(late > 0 ? [`${late} late`] : []), `${nobody} with nobody`];
 }
 
 const COPY_KEY = 'rais.board';

@@ -3,9 +3,10 @@
 
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { dueWords, firstName } from './boardData.js?v=85daa563800d';
-import { face, free, hidden, mark, press } from './boardView.js?v=95247fe80436';
-import { textTrees } from './task.js?v=020e76313303';
+import { dueWords, firstName } from './boardData.js?v=136fa391562b';
+import { face, free, hidden, label, mark, press } from './boardView.js?v=3feb207e376f';
+import { linkOf, openLink } from './links.js?v=32f0c3e17614';
+import { textTrees } from './task.js?v=1b9e1544e41c';
 import { PRIORITY_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** A space held longer than this looks only while it is held. */
@@ -82,12 +83,18 @@ export function boardKeys({ root, page, reduced, webApp, api, enabled, lanes, ca
       person,
       ...(task.due === null ? [] : [make('span', { class: task.late ? 'bd-fact bd-due late' : 'bd-fact' }, glyph('cal', 16), dueWords(task, today()))]),
       ...(task.priority ? [make('span', { class: 'bd-fact' }, PRIORITY_NAMES[task.priority])] : []),
-      ...task.labels.map((label) => make('span', { class: 'bd-lab' }, label.name)),
+      ...task.labels.map(label),
     );
     const rest = make('div', { class: 'bd-lookrest' });
     const node = make('section', { class: 'bd-look', role: 'dialog', 'aria-label': task.title }, make('div', { class: 'bd-lt' }, mark(task.mark), make('span', {}, task.column.name), make('span', {}, task.ref), x), make('h2', {}, task.title), who, rest);
     x.addEventListener('click', () => shut());
-    node.addEventListener('click', (event) => event.stopPropagation());
+    node.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (event.target.closest('a[href], a[data-url]') === null) return;
+      // As in the open task, never in place of the app.
+      event.preventDefault();
+      void openLink(webApp, linkOf(event));
+    });
     root.append(node);
     look = { node, id };
     place(id);

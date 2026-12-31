@@ -7,14 +7,14 @@ import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardDrag } from './boardDrag.js?v=8a941e9b7c6a';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusWords } from './boardData.js?v=85daa563800d';
-import { boardNew } from './boardNew.js?v=b936faffe805';
-import { boardKeys } from './boardKeys.js?v=2d06f1d206b4';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=95247fe80436';
+import { boardDrag } from './boardDrag.js?v=e114014e15e7';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=136fa391562b';
+import { boardNew } from './boardNew.js?v=aee421cdf46b';
+import { boardKeys } from './boardKeys.js?v=3bc20314509d';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=3feb207e376f';
 import { taskDrawer } from './taskDrawer.js?v=b1104a5c3720';
 import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
-import { MIXED } from './taskSurface.js?v=42851bc95d2c';
+import { MIXED } from './taskSurface.js?v=9848a19f7c0c';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;
@@ -141,11 +141,13 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const full = new Map();
   /** The card the last drawer or menu was opened from. */
   let from = null;
+  /** The task whose card gets the focus as soon as it stands on the board. */
+  let wanted = null;
   let drawn = '';
 
   const key = (group) => `${team.id}|${group.id}`;
   const rawOf = (id) => data?.tasks.find((task) => task.id === id) ?? making.cards().find((task) => task.id === id);
-  const tasks = () => (data === null ? [] : boardTasks(data, { overrides: engine.overrides, mark: dataMark, now: today(), extra: making.cards() }));
+  const tasks = () => (data === null ? [] : boardTasks(data, { overrides: engine.overrides, mark: dataMark, meName: me(), now: today(), extra: making.cards() }));
   const taskOf = (id) => tasks().find((task) => task.id === id);
   /** Of these tasks the ones that can be changed. One made here waits until Linear has it; where none is left, it is said. */
   const present = (ids) => {
@@ -156,7 +158,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const groups = (all = tasks()) => {
     if (data === null) return [];
     const by_ = desk() ? place.by : 'status';
-    return groupsOf(data, all, by_).map((group) => ({ ...group, drop: group.person === undefined ? group.type !== 'triage' : group.person !== null }));
+    return groupsOf(data, all, by_, me()).map((group) => ({ ...group, drop: group.person === undefined ? group.type !== 'triage' : group.person !== null }));
   };
   const shownGroups = () => {
     const all = groups();
@@ -210,7 +212,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     if (one === undefined) return void toast.tell(GONE_LINE);
     if (one.local !== undefined) return;
     from = id;
-    detail.open({ id, title: one.title, team: data.team.name, ref: one.ref, board: true, meId: data.me, mine: one.mine, stuck: one.stuck, columns: stateList() }, 'Board', drawer);
+    detail.open({ id, title: one.title, team: data.team.name, ref: one.ref, board: true, meId: data.me, mine: one.mine, stuck: one.stuck, meName: me(), columns: stateList() }, 'Board', drawer);
     // Under the phone's drawer the board takes no tap; beside the wide one it stays in use.
     page.inert = !desk();
     labelDrawer();
@@ -240,7 +242,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     detail.close();
     page.inert = false;
     render();
-    cardButton(from)?.focus({ preventScroll: true });
+    toCard(from);
     moved();
   };
 
@@ -285,6 +287,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       ...subject,
       keys: desk(),
       meId: data.me,
+      meName: me(),
       first: () => {
         const one = taskOf(id);
         return one === undefined || one.mine || data.me === null ? [] : [{ icon: 'plus', name: 'Assign to me', key: 'M', run: () => take([id]) }];
@@ -305,6 +308,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       id: ids[0],
       keys: desk(),
       meId: data.me,
+      meName: me(),
       title: () => `${ids.length} tasks`,
       value,
       choices: subjects[0].choices,
@@ -374,7 +378,14 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   /* ---- menus ---- */
   const cardNode = (id) => [...body.querySelectorAll('[data-card]')].find((node) => node.dataset.card === id) ?? null;
   const cardButton = (id) => cardNode(id)?.querySelector('.bd-open') ?? null;
-  const back_ = (id) => () => (cardButton(id) ?? (drawer.isOpen() ? detail.node.querySelector('.tdtitle') : title.querySelector('button')))?.focus({ preventScroll: true });
+  const titleButton = () => title.querySelector('button');
+  /** Gives the focus to the card of a task, also one that comes back with the next read; under the drawer of a phone to the open task. */
+  const toCard = (id) => {
+    if (drawer.isOpen() && !desk()) return detail.focus();
+    const button = cardButton(id);
+    wanted = button === null ? id : null;
+    return (button ?? titleButton())?.focus({ preventScroll: true });
+  };
 
   const openMenu = (given, point, keyboard = false, at = given[0]) => {
     const ids = present(given);
@@ -383,7 +394,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const subject = ids.length > 1 ? together(ids) : subjectOf(id);
     actions.load(id);
     if (ids.length === 1) void readFull(id);
-    surface.open({ subject, point, under: page, keyboard, back: back_(id) });
+    surface.open({ subject, point, under: page, keyboard, back: () => toCard(id) });
     moved();
   };
 
@@ -393,7 +404,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     if (ids.length === 0) return;
     const subject = ids.length > 1 ? together(ids) : subjectOf(ids[0]);
     actions.load(ids[0]);
-    surface.open({ subject, kind, anchor, keyboard, under: page, back: back_(ids[0]) });
+    surface.open({ subject, kind, anchor, keyboard, under: page, back: () => toCard(ids[0]) });
     moved();
   };
 
@@ -641,12 +652,18 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const focusMark = () => {
     const at = document.activeElement;
     if (at === null || !body.contains(at)) return null;
-    return { act: at.dataset.do, id: at.dataset.id, col: at.dataset.col, key: at.dataset.key, kind: at.dataset.kind };
+    const own = at.closest('[data-card]')?.dataset.card;
+    const lane = lanes().find((ids) => ids.includes(own)) ?? [];
+    const place_ = lane.indexOf(own);
+    // Where its card leaves the board, the next one of the column takes the focus, else the one before.
+    return { node: at, cards: [own, ...lane.slice(place_ + 1), ...lane.slice(0, Math.max(0, place_)).reverse()], act: at.dataset.do, id: at.dataset.id, col: at.dataset.col, key: at.dataset.key, kind: at.dataset.kind };
   };
   const focusBack = (held) => {
     if (held === null) return;
-    const node = [...body.querySelectorAll('[data-do]')].find((each) => each.dataset.do === held.act && each.dataset.id === held.id && each.dataset.col === held.col && each.dataset.key === held.key && each.dataset.kind === held.kind);
-    node?.focus({ preventScroll: true });
+    const same = [...body.querySelectorAll('[data-do]')].find((each) => each.dataset.do === held.act && each.dataset.id === held.id && each.dataset.col === held.col && each.dataset.key === held.key && each.dataset.kind === held.kind);
+    const cards = new Map([...body.querySelectorAll('.bd-open')].map((each) => [each.dataset.id, each]));
+    const near = cards.get(held.cards.find((id) => cards.has(id)));
+    (held.node.isConnected ? held.node : (same ?? near ?? titleButton()))?.focus({ preventScroll: true });
   };
 
   const drawHead = (all, what) => {
@@ -657,9 +674,12 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         : [make('h1', { class: 'vh' }, 'Tasks'), one]),
     );
     const usable = what === 'board';
-    tools.hidden = !usable;
-    views.hidden = !usable;
-    by.hidden = !usable;
+    // While the first read is out their place is held, so that nothing jumps once they come.
+    const waits = what === 'loading';
+    for (const node of [tools, views, by]) {
+      node.hidden = !usable && !waits;
+      node.classList.toggle('held', waits);
+    }
     mineButton.hidden = data?.me === null;
     newButton.hidden = !mayCreate();
     mineButton.setAttribute('aria-pressed', String(choice.mine));
@@ -673,7 +693,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         make('span', {}, failed === LIMIT_LINE ? LIMIT_LINE : down ? copyFrom(seenAt) : `Linear is silent. ${copyFrom(seenAt)}`),
         press('bd-retry', 'retry', {}, 'Try again'),
       );
-    } else status.replaceChildren(...(usable ? [make('span', {}, statusWords(all, choice, data.cut === true)), ...(old ? [make('span', { class: 'bd-age' }, glyph('clock', 16), copyFrom(seenAt))] : [])] : []));
+    } else status.replaceChildren(...(usable ? [make('div', { class: 'bd-parts' }, ...statusParts(all, choice, data.cut === true).map((part, at, parts) => make('span', {}, at < parts.length - 1 ? `${part}, ` : part))), ...(old ? [make('span', { class: 'bd-age' }, glyph('clock', 16), copyFrom(seenAt))] : [])] : []));
   };
 
   const view = () => (data === null ? (failed ? 'failed' : 'loading') : bare() && !making.isOpen() ? 'empty' : 'board');
@@ -724,6 +744,11 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     showTab();
     if (typing) making.focus();
     else focusBack(held);
+    if (wanted !== null && cardNode(wanted) !== null) {
+      // Not where the reader has gone elsewhere meanwhile.
+      if ([document.body, titleButton()].includes(document.activeElement)) cardButton(wanted).focus({ preventScroll: true });
+      wanted = null;
+    }
     labelDrawer();
   };
 
@@ -994,6 +1019,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const show = (next) => {
     const changed = team?.id !== next.id;
     if (changed) {
+      wanted = null;
       if (open) clearOver();
       team = next;
       const held = copy.of(next.id);
@@ -1046,6 +1072,9 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     reread,
     closeTask,
     take: (id) => take([id]),
+    toCard,
+    /** What takes the focus of a note about this task as it leaves. */
+    near: (id) => cardButton(id) ?? titleButton(),
     titleOf: (id) => taskOf(id)?.title,
     /** A task made in the sheet: it is read, and said where it went. */
     made: ({ state, assignee }) => {

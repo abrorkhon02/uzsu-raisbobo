@@ -4,7 +4,7 @@
 // the pointer that began it moves or ends any of this.
 
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { face, free, groupMark } from './boardView.js?v=95247fe80436';
+import { face, free, groupMark } from './boardView.js?v=3feb207e376f';
 
 /** A finger held this long lifts a card. */
 const HOLD_MS = 380;

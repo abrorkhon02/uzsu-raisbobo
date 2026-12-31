@@ -25,7 +25,7 @@ const partsLine = (verb, names) => `Couldn’t ${verb} the part of ${names.join(
  * anew, where the page cannot tell what Linear holds, and `leaving(id)` runs as a task is given away or canceled. `ask(task)` is Ask Rais, `edit(id, title)` opens the form of
  * the title and text, `remove(id, title)` asks before a delete, and `redraw()` follows the choices that arrive.
  * `deleted(id)` follows a task that Linear no longer has, and `askAgain(id, asked)` asks once more with what was picked,
- * false where the person has moved on. `returned(id)` puts the focus on the row of a task that is back, and `instead(id)`
+ * false where the person has moved on. `returned(id, keyboard)` puts the focus on the row of a task that is back, and `instead(id)`
  * gives the row that stands where that one did.
  */
 export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, reread, leaving, edit, remove, deleted, askAgain, redraw, returned, instead }) {
@@ -161,7 +161,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
         undo: async (keyboard) => {
           // The row is back before the answer, and the keyboard goes with it.
           const answers = held.map((one) => engine.undo(one.id, one.token, one.kind));
-          if (keyboard) returned(id);
+          returned(id, keyboard);
           const results = await Promise.all(answers);
           // Of several, the first that did not come back stands for them.
           const result = results.find((one) => one.outcome !== 'ok') ?? results.find((one) => !one.shown) ?? results[0];
@@ -171,7 +171,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
             if (there.status === 200 && there.body?.state === 'ok') {
               say('Restored');
               await reread();
-              if (keyboard) returned(id);
+              returned(id, keyboard);
               return;
             }
           }
@@ -272,8 +272,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
       if (kind === 'assignee') {
         // A task of a colleague, or of nobody, comes from a board and says so.
         if (task.mine === false) return task.assignee === null || task.assignee === undefined ? null : { id: task.assigneeId ?? known?.present.assigneeId ?? null, name: task.assignee, me: false };
-        const own = known?.members.find((one) => one.id === known.present.assigneeId);
-        return { id: task.assigneeId ?? known?.present.assigneeId ?? null, name: task.assignee ?? own?.name ?? me(), me: true };
+        return { id: task.assigneeId ?? known?.present.assigneeId ?? null, name: me(), me: true };
       }
       const stateId = task.stateId ?? known?.present.stateId;
       // A board names every column, also one a task is not moved to, such as Triage.
@@ -296,12 +295,13 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
         const known = ready();
         const mine = data().meId;
         const from = value(kind);
+        const isMe = (who) => who === (mine ?? known.present.assigneeId);
         const next =
           kind === 'state'
             ? // The page of a task knows its states before the choices are read.
               (known?.states ?? data().states).find((one) => one.id === picked)
             : kind === 'assignee'
-              ? { ...known.members.find((one) => one.id === picked), me: mine === undefined ? picked === known.present.assigneeId : picked === mine, ...(mine === undefined ? {} : { mine }) }
+              ? { ...known.members.find((one) => one.id === picked), ...(isMe(picked) ? { me: true, name: me() } : { me: false }), ...(mine === undefined ? {} : { mine }) }
               : picked;
         if ((kind === 'state' && next.key === 'canceled') || (kind === 'assignee' && !next.me)) leaving(id, kind);
         // These two can be taken back, from a note that the keyboard is led to.

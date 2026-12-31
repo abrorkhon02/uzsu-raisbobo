@@ -14,7 +14,7 @@ import { linkOf, openLink } from './links.js?v=32f0c3e17614';
 import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=2406815bce6b';
 import { outcomeOf } from './taskChanges.js?v=197c9111e6f1';
 import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
-import { chipNode, presentOf } from './taskSurface.js?v=42851bc95d2c';
+import { chipNode, presentOf } from './taskSurface.js?v=9848a19f7c0c';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -94,7 +94,7 @@ const facts = (subject) => {
  * The people of a task for several people and who of them is done. The reader's own row follows `state`, the status the
  * open part has now, and has the button Done while that part is open.
  */
-const peopleTrees = (people, state) => {
+const peopleTrees = (people, state, meName) => {
   const rows = people.map((one) => (one.mine ? { ...one, done: one.rest && isFinished(state) } : one));
   const personTree = ({ name, done, mine }) => {
     const press = mine === true && !isFinished(state);
@@ -103,7 +103,7 @@ const peopleTrees = (people, state) => {
     return el(
       'li',
       { class: mine ? 'tdperson mine' : 'tdperson' },
-      el('span', { class: 'tdav', 'aria-hidden': 'true' }, initials(name)),
+      el('span', { class: 'tdav', 'aria-hidden': 'true' }, initials(mine ? (meName ?? name) : name)),
       el('span', { class: 'tdpname', ...unheard }, name),
       press
         ? el('button', { class: 'tddone', type: 'button', 'data-action': 'td-done', 'aria-label': 'Mark your part done' }, 'Done')
@@ -187,7 +187,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     const full = () => ({ ...task, mark, ...(row.board ? { meId: row.meId, columns: row.columns } : {}) });
     let known = full();
     const subject = actions.subject(at, () => (at === id && task !== null ? (known = full()) : known));
-    return row.board ? { ...subject, meId: row.meId } : subject;
+    return row.board ? { ...subject, meId: row.meId, meName: row.meName } : subject;
   };
   const titled = () => actions.engine.overrides(id, mark).title ?? (task ?? row).title;
 
@@ -228,7 +228,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
       ...(task.askedBy === undefined ? [] : [make('p', { class: 'tdby' }, `Asked by ${task.askedBy}`)]),
       set,
       ...(row.stuck ? [make('p', { class: 'bd-stuckline' }, glyph('stuck', 18), `No change for ${row.stuck} days`)] : []),
-      ...(task.people === undefined ? [] : peopleTrees(task.people, subject.value('state').key).map(html)),
+      ...(task.people === undefined ? [] : peopleTrees(task.people, subject.value('state').key, row.meName).map(html)),
     ];
   };
 

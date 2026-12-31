@@ -2,7 +2,7 @@ import type { BoardQuery, LinearIssue, LinearLabel, LinearProject, LinearState, 
 import { emailId } from '../../src/linear/workspaces';
 import { FakeLinear } from '../../tests/helpers/fakeLinear';
 import type { Authorize, CreatedIssue, IssueQuery, IssueUpdate, NewIssue } from '../../src/linear/types';
-import { BOARD_LABELS, BOARD_MEMBERS, BOARD_STATES, BOARD_TEAM, boardIssues, LONG_USERS } from './board';
+import { BOARD_LABELS, BOARD_MEMBERS, BOARD_STATES, BOARD_TEAM, boardIssues, labelColour, LONG_USERS } from './board';
 import { ago, dated, dayAt } from './dates';
 import { LAB_PEOPLE } from './people';
 
@@ -73,7 +73,7 @@ export class LabLinear extends FakeLinear {
     const board = await super.teamBoard(teamId, query);
     const cut = ({ comments, parts, ...card }: TeamBoard['open'][number]) => ({
       ...card,
-      labels: card.labels.slice(0, 5),
+      labels: card.labels.slice(0, 5).map((label) => ({ ...label, color: labelColour(label.id) })),
       ...(comments !== undefined && comments < 10 ? { comments } : {}),
       ...(parts !== undefined && parts.total < 6 ? { parts } : {}),
     });
@@ -107,7 +107,7 @@ export class LabLinear extends FakeLinear {
       dueDate: input.dueDate ?? null,
       updatedAt: new Date().toISOString(),
       team,
-      state: this.states[team.id]!.find((state) => state.type === 'unstarted')!,
+      state: this.states[team.id]!.find((state) => (input.stateId === undefined ? state.type === 'unstarted' : state.id === input.stateId))!,
       assigneeId: null,
       assigneeName: null,
       assigneeEmail: null,

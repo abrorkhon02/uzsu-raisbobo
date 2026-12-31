@@ -4,7 +4,7 @@
 // it is stored or logged.
 
 import { make } from './formSheet.js?v=c06c213cca98';
-import { press } from './boardView.js?v=95247fe80436';
+import { press } from './boardView.js?v=3feb207e376f';
 import { LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
 
 const DOWN = 'Linear did not answer';

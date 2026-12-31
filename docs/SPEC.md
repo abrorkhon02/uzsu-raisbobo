@@ -2278,7 +2278,8 @@ under the same id, and "Discard", for as long as the app is open. In Triage the 
 task there says "Triage" on the card, in its menu and in the open task. While a card is held nothing is drawn anew: an answer that
 comes meanwhile waits until it is let go. The landing place follows what lies under the pointer, also while the board scrolls on under
 a card held still, and only the pointer that began a drag moves or ends it. A finger that holds a card and lifts without moving opens
-its menu at every width.
+its menu at every width. After Undo, and after the forms of Edit and Delete, the focus is on the card of the task, or on the next one where
+the card left. The reader goes by one name on the page, the one Telegram gives.
 
 **The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
 the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through

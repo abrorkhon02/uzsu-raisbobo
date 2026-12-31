@@ -1936,6 +1936,21 @@ describe('a team’s board in Tasks', () => {
     expect({ meanwhile, second, then: held() }).toEqual({ meanwhile: [true, ['Scan the hall keys']], second: [true, ['Scan the hall keys']], then: [false, ['Scan every key']] });
   });
 
+  it('opens a link in the look at a task as in the open task, never in place of the app', async () => {
+    device();
+    wide();
+    const page = await toBoard(await chat(serve({ '/api/chat/task': () => ok(taskRead('The [plan](https://linear.app/uzsu/issue/IT-9) stands.')) })));
+    const opened = openedLinks();
+    let kept = 0;
+    nodeOf(page, 'DE:7').focus();
+    fire(page.doc.activeElement, 'keydown', { key: ' ' });
+    await flush();
+    fire(page.find('.bd-look a'), 'click', { preventDefault: () => (kept += 1) });
+    await flush();
+
+    expect({ opened, kept }).toEqual({ opened: ['https://linear.app/uzsu/issue/IT-9'], kept: 1 });
+  });
+
   it('names Triage in the menu and the open task, and offers no new task in it', async () => {
     device();
     wide();

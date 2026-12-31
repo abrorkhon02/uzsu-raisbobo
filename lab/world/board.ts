@@ -42,6 +42,9 @@ export const BOARD_LABELS: LinearLabel[] = [
   'Tarjima va o‘zbek tilidagi matnlar',
   'Согласование с правлением',
 ].map((name, at) => ({ id: `lab-ev-label-${at}`, name }));
+/** The colours of labels, each its own, as Linear gives them. */
+const COLOURS = ['#5E6AD2', '#26B5CE', '#BB87FC', '#4CB782', '#F2994A', '#95A2B3', '#EB5757', '#F2C94C', '#0F783C', '#C52828'];
+export const labelColour = (id: string): string => COLOURS[Number(/\d+$/.exec(id)?.[0] ?? id.length) % COLOURS.length]!;
 
 const TITLES = [
   'Dark mode for the member card',
