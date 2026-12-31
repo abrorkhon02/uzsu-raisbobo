@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { STT_MODEL, SttIndeterminate, SttOtherLanguage, SttUnavailable, type Transcriber, type Transcript } from '../../src/model/transcribe';
+import { SPOKEN_RULE } from '../../src/model/prompt';
 import type { Raw } from '../helpers/answerPageWeb';
 import { post, signed, startChatServer, type ChatServerOptions, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
@@ -343,6 +344,17 @@ describe('the question of a recording', () => {
 
     expect(prompt(started).at(-1)).toBe('where is the ladder?');
     expect(await questions(started, MEMBER)).toEqual(['[voice message] where is the ladder?']);
+  });
+
+  it('tells the model the question was spoken, and not when it was typed', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(text('In the cellar.'), text('In the cellar.'));
+    await speak(started, MEMBER);
+    await send(started, MEMBER);
+    await post(started.port, 'send', { initData: signed(started.h, MEMBER), text: 'where is the ladder?', clientId: 'client-0002' });
+
+    expect(prompt(started, 0)).toContain(SPOKEN_RULE);
+    expect(prompt(started, 1)).not.toContain(SPOKEN_RULE);
   });
 
   it.each([

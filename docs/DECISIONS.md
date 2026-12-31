@@ -1681,3 +1681,10 @@ Decided by: owner on 2026-12-30 ("you see your own teams dashboard", "Global ppl
 - Leaders still add people, themselves too, to teams of their country (D-205; confirmed by the owner on 2026-12-31).
 Overrules: executives read and change every team. Settles the open question of D-201.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-226 2026-12-31 TinyASR reads voice messages up to two minutes, ElevenLabs the rest
+Decision: the server is switched to `SPEECH_ENGINE=tinyasr` once this change is live. Recordings over two minutes go straight to ElevenLabs, like other languages and recordings TinyASR fails on. A spoken turn tells the model that names can be misspelled: one clear match is used and named, otherwise he asks who is meant.
+Decided by: owner on 2026-12-31 ("Yeah, sounds good to me. We can use that."), after his own recordings were read on the server. The two-minute limit is a ruling of the orchestrator.
+Why: 120 seconds of speech took 38 seconds on the server and 300 seconds ran into the 60-second limit. Mixed Uzbek, Russian and English was read well; one name of four was wrong.
+Overrules: nothing; completes D-224.
+Status: built; the switch follows the release.

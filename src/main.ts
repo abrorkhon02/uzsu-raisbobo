@@ -141,13 +141,17 @@ async function main(): Promise<void> {
   const stickers = loadStickers();
   // Set once the bot exists; nothing is heard before.
   let voiceOutage = (): Promise<void> => Promise.resolve();
-  const tinyAsr = env.SPEECH_ENGINE === 'tinyasr' ? tinyAsrTranscriber({ dir: speechDir(process.env), logger }) : null;
   const told = (): void => void voiceOutage();
   const elevenLabs =
     env.ELEVENLABS_API_KEY === undefined
       ? undefined
       : reportingOutages(elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }), told);
-  // With TinyASR, ElevenLabs reads what it cannot: another language, or a recording it failed on.
+  // TinyASR reads up to two minutes (38 s for 120 s of speech, 60 s time limit); with no fallback behind it, longer ones are tried as before.
+  const tinyAsr =
+    env.SPEECH_ENGINE === 'tinyasr'
+      ? tinyAsrTranscriber({ dir: speechDir(process.env), logger, ...(elevenLabs === undefined ? {} : { maxSeconds: 120 }) })
+      : null;
+  // With TinyASR, ElevenLabs reads what it cannot: another language, one over two minutes, or a recording it failed on.
   const heardBy = tinyAsr === null ? elevenLabs : withFallback(reportingOutages(tinyAsr, told), elevenLabs);
   const app = createApp({
     stickers,

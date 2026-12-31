@@ -4,7 +4,7 @@ import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
 import { berlinDate, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
-import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttStopped, isSttOutage, sttCostMicroUsd, voiceReservationSeconds, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
+import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttStopped, SttTooLong, isSttOutage, sttCostMicroUsd, voiceReservationSeconds, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
@@ -195,9 +195,9 @@ export async function hearAudio(audio: Audio, seconds: number, who: VoiceAsker, 
     read = await readBy(transcribe.fallback, audio, seconds, who, deps, handover);
     if ('refused' in read) {
       // Another language that the key, its credits or the budget keep from being heard gets its own line; a failed
-      // engine with a spent budget keeps the engine's.
+      // engine with a spent budget keeps the engine's. A recording too long for the first engine gets the fallback's refusal as it is.
       if (handover === 'language' && (read.refused === 'spent' || read.refused === 'unavailable')) return { refused: refuse(logger, 'language', { seconds }) };
-      if (handover !== 'language' && read.refused === 'spent') return { refused: first.refused };
+      if (handover !== 'language' && handover !== 'length' && read.refused === 'spent') return { refused: first.refused };
     }
   }
   if ('refused' in read) return { refused: read.refused === 'language' ? refuse(logger, 'language', { seconds }) : read.refused };
@@ -211,7 +211,7 @@ export async function hearAudio(audio: Audio, seconds: number, who: VoiceAsker, 
 }
 
 /** Why a recording goes on to the fallback. */
-type Handover = 'language' | 'engine_failed' | 'engine_busy';
+type Handover = 'language' | 'engine_failed' | 'engine_busy' | 'length';
 
 /**
  * Has one transcriber read a recording: reserves the cost first and books it, unless the transcriber is free. `failure`
@@ -230,6 +230,7 @@ async function readBy(transcribe: Transcriber, audio: Audio, seconds: number, wh
     if (error instanceof SttIndeterminate) await paid?.book(sttCostMicroUsd(seconds, error.keytermsSent));
     paid?.release();
     if (error instanceof SttOtherLanguage) return { refused: 'language', failure: 'language' };
+    if (error instanceof SttTooLong) return { refused: 'failed', failure: 'length' };
     // The engine was stopped while shutting down: nothing failed and the recording does not go to the fallback.
     if (error instanceof SttStopped) {
       logger.info({ event: 'voice_transcribe_stopped' }, 'speech engine stopped while reading');

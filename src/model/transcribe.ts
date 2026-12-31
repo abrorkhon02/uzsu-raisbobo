@@ -162,6 +162,13 @@ export class SttOtherLanguage extends Error {
   }
 }
 
+/** The engine did not read the recording because it is longer than the `maxSeconds` it is given. */
+export class SttTooLong extends Error {
+  constructor() {
+    super('the recording is too long');
+  }
+}
+
 /** The engine did not get to the recording in time: its queue is full or the work ran over its limit. */
 export class SttOverloaded extends Error {}
 

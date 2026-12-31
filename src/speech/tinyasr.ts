@@ -2,7 +2,7 @@ import { fork, spawn, type ChildProcess } from 'node:child_process';
 import { constants, setPriority } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '../logger';
-import { MAX_VOICE_SECONDS, SttOtherLanguage, SttOverloaded, SttStopped, SttUnavailable, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
+import { MAX_VOICE_SECONDS, SttOtherLanguage, SttOverloaded, SttStopped, SttTooLong, SttUnavailable, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
 import { SAMPLE_RATE, type Reading } from './engine';
 import { faststart } from './faststart';
 import { speechFilesReady } from './files';
@@ -27,6 +27,8 @@ export interface TinyAsrOptions {
   /** The folder of the pinned engine and model files. */
   dir: string;
   logger: Logger;
+  /** Longest recording the decoded sound may have, in seconds: a longer one throws `SttTooLong` without asking the child. */
+  maxSeconds?: number;
   /** Tests give their own child, decoder, ffmpeg, files check and times. */
   child?: string;
   ffmpeg?: string;
@@ -71,8 +73,8 @@ function decode(bytes: Uint8Array, ffmpeg: string, signal: AbortSignal): Promise
  * Speech to text by TinyASR on this server: one recording at a time, up to `MAX_WAITING` behind it, each with 60 s for
  * the work. The child starts with the first recording and ends when idle, when a recording runs over its time and when
  * it fails. Costs nothing. Throws `SttUnavailable` when the engine cannot run (files or ffmpeg missing, a crash),
- * `SttOverloaded` when the queue is full or the time is up, `SttStopped` when the engine was stopped meanwhile, and
- * `SttOtherLanguage` for a recording it does not read.
+ * `SttOverloaded` when the queue is full or the time is up, `SttStopped` when the engine was stopped meanwhile,
+ * `SttOtherLanguage` for a recording it does not read and `SttTooLong` for one whose decoded sound is over `maxSeconds`.
  */
 export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
   const { dir, logger } = options;
@@ -173,6 +175,7 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
     const limit = setTimeout(() => clock.abort(), options.workMs ?? WORK_MS);
     try {
       const pcm = await samplesOf(bytes, clock.signal);
+      if (options.maxSeconds !== undefined && pcm.length / SAMPLE_RATE > options.maxSeconds) throw new SttTooLong();
       const { text, language } = await recognize(pcm, clock.signal);
       return { text, engine: 'tinyasr', workMs: Math.round(performance.now() - began), ...(language === undefined ? {} : { language }), ...(pcm.length === 0 ? {} : { seconds: pcm.length / SAMPLE_RATE }) };
     } catch (error) {

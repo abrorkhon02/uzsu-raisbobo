@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
-import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, reportingOutages, SttError, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttUnavailable, SttStopped, sttCostMicroUsd, withFallback, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, reportingOutages, SttError, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttUnavailable, SttStopped, SttTooLong, sttCostMicroUsd, withFallback, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { SPOKEN_RULE } from '../../src/model/prompt';
 import { turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { animationMessage, documentMessage, groupChat, groupText, privateChat, videoMessage, voiceMessage, BOT_MENTION } from '../helpers/telegram';
+import { animationMessage, documentMessage, groupChat, groupText, privateChat, privateText, videoMessage, voiceMessage, BOT_MENTION } from '../helpers/telegram';
 import { MemoryStore } from '../helpers/memoryStore';
 
 afterAll(async () => {
@@ -757,6 +758,7 @@ describe('voice messages', () => {
     ['another language and a failed call', new SttOtherLanguage(), 400, '⚠️ I could not listen to that voice message. Send it again, or type it.', []],
     ['a full queue without a key', new SttOverloaded('full'), undefined, '⚠️ I could not listen to that voice message. Send it again, or type it.', ['engine']],
     ['a failed engine and a refused key', new SttUnavailable('gone'), 401, NOT_AVAILABLE, ['engine', 'fallback']],
+    ['a recording too long and a refused key', new SttTooLong(), 401, NOT_AVAILABLE, ['fallback']],
   ])('says what it can of %s', async (_, failure, status, said, told) => {
     const stt = handingOver(() => failure, status === undefined ? undefined : () => Promise.reject(new SttError(status)));
     const h = await harness(stt.transcribe);
@@ -770,6 +772,7 @@ describe('voice messages', () => {
   it.each([
     ['another language', new SttOtherLanguage(), NOT_THAT_LANGUAGE],
     ['a failed engine', new SttUnavailable('gone'), NOT_AVAILABLE],
+    ['a recording too long for the engine', new SttTooLong(), '🧾 Rais is doing his taxes. Come back later, and bring a calculator.'],
   ])('does not call the fallback for %s when the budget is spent', async (_, failure, said) => {
     const scribe = fakeTranscriber();
     const h = await createHarness({ register, transcribe: handingOver(() => failure, scribe.transcribe).transcribe, memberMonthlyBudgetUsd: 0.00001 });
@@ -778,6 +781,32 @@ describe('voice messages', () => {
     await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'x', duration: 90 }));
     expect(h.tg.lastTextTo(TG.member.id)).toBe(said);
     expect(scribe.heard).toHaveLength(0);
+  });
+
+  it('sends a recording the first engine finds too long to the fallback once, booked once, with no alert and no error log', async () => {
+    const scribe = fakeTranscriber(SAID, 121);
+    const stt = handingOver(() => new SttTooLong(), scribe.transcribe);
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('x', OGG);
+    h.model.script(text('Done.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'x', duration: 121 }));
+    expect(scribe.heard).toHaveLength(1);
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 6723 }]);
+    expect(stt.told).toEqual([]);
+    const read = h.logs.map((line) => JSON.parse(line) as { event?: string; handover?: string; engine?: string }).filter(({ event }) => event === 'voice_read');
+    expect(read.map(({ handover, engine }) => ({ handover, engine }))).toEqual([{ handover: 'length', engine: 'elevenlabs' }]);
+    expect(h.logs.join('')).not.toContain('voice_transcribe_failed');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Done.');
+  });
+
+  it('tells the model a voice turn was spoken, and a typed turn not', async () => {
+    const h = await harness(fakeTranscriber().transcribe);
+    h.tg.addFile('v1', OGG);
+    h.model.script(text('Done.'), text('Done.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'v1', duration: 12, size: OGG.length }));
+    await h.send(privateText(TG.amina, 'what is the ladder?'));
+    expect(questionBlocks(h, 0)).toContain(SPOKEN_RULE);
+    expect(questionBlocks(h, 1)).not.toContain(SPOKEN_RULE);
   });
 
   it('downloads a recording for the fallback when the engine is known to be down', async () => {

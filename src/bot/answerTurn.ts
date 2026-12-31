@@ -614,7 +614,16 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : path.tier === 'exec'
         ? await askAssistant(deps, {
             tier: 'exec',
-            question: { text: asked, deep: false, onDefaultModel: skill !== undefined || input.scheduled !== undefined, ...(input.scheduled === undefined ? { reactions: true as const } : {}), files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
+            question: {
+              text: asked,
+              deep: false,
+              onDefaultModel: skill !== undefined || input.scheduled !== undefined,
+              ...(input.scheduled === undefined ? { reactions: true as const } : {}),
+              ...(input.voice === true ? { spoken: true as const } : {}),
+              files: attached,
+              ...(replyContext === undefined ? {} : { replyContext }),
+              context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts },
+            },
             live,
           })
         : await askAssistant(deps, {
@@ -622,6 +631,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
             question: {
               text: asked,
               reactions: true,
+              ...(input.voice === true ? { spoken: true as const } : {}),
               files: attached,
               ...(slot === undefined ? {} : { slot }),
               ...(replyContext === undefined ? {} : { replyContext }),
