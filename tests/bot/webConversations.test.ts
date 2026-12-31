@@ -438,6 +438,17 @@ describe('two questions of one person at once', () => {
     expect(await running()).toEqual([false, false, false]);
   });
 
+  it('names a chat still without an id to the check as soon as its question is stored', async () => {
+    const s = await start();
+    const first = slow('By ferry.');
+    s.h.model.script(first.step);
+    const sent = ask(s, 'how do we travel?', { new: 'chat', clientId: 'client-new-chat' });
+    await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(1));
+    const { conversation } = JSON.parse((await call(s, 'changes', { clientId: 'client-new-chat' })).body) as { conversation?: { id: string; title: string } };
+    first.finish();
+    expect(conversation).toMatchObject({ id: answered(await sent).conversation!.id, title: 'how do we travel?' });
+  });
+
   it('wait for each other in one conversation', async () => {
     const s = await start();
     await seed(s.h);

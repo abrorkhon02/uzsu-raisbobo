@@ -112,7 +112,8 @@ function className(record: Record<string, unknown>): string {
   const own = typeof record.name === 'string' && SAFE_NAME.test(record.name) ? record.name : 'Error';
   if (own !== 'Error') return own;
   const ctor = (record as { constructor?: { name?: unknown } }).constructor?.name;
-  return typeof ctor === 'string' && SAFE_NAME.test(ctor) ? ctor : own;
+  // A plain object is a summary that is summed up again by the `err` serializer: its constructor names nothing.
+  return typeof ctor === 'string' && ctor !== 'Object' && SAFE_NAME.test(ctor) ? ctor : own;
 }
 
 /**

@@ -123,7 +123,7 @@ async function main(): Promise<void> {
   const brief = createBriefBuilder({
     linear,
     today: async (telegramId, now) => (meetings === null ? undefined : meetingsToday(store, meetings, telegramId, now)),
-    reader: async (telegramId) => findRecipient({ store, people, users: await linearUsers.read() }, telegramId),
+    reader: async (telegramId) => findRecipient({ store, people, users: await linearUsers.read(), linear }, telegramId),
     github,
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),

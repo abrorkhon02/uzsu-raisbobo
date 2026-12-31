@@ -17,7 +17,7 @@ const NOW = new Date('2026-12-01T10:00:00.000Z');
 const CHAT = -1001234567890;
 const ACTIONS = ['3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f601', '3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f602'] as const;
 
-const EMAIL_ACTIONS = [1, 2, 3, 4, 5].map((n) => `3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f61${n}`);
+const EMAIL_ACTIONS = [1, 2, 3, 4, 5, 6, 7].map((n) => `3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f61${n}`);
 
 async function runningAction(id: string): Promise<void> {
   await store.createPending({ id, telegramUserId: 5_123_456_789, chatId: CHAT, kind: 'update_person', payload: {}, createdAt: NOW, expiresAt: new Date(NOW.getTime() + 600_000) });
@@ -171,6 +171,12 @@ describe('register table constraints', () => {
     await prisma.registerPerson.update({ where: { id: person.id }, data: { emailBy: 0n } });
     expect(await card(4, 9, person.id, {}, { email: 'malika@example.test' })).toBe('done');
     expect(await emailBy()).toBe(9);
+    // The person's own word for it gives way to whoever confirms it, and to nobody else's.
+    await prisma.registerPerson.update({ where: { id: person.id }, data: { telegramId: 77n, emailBy: 77n } });
+    expect(await card(5, 77, person.id, {}, { email: 'malika@example.test' })).toBe('done');
+    expect(await emailBy()).toBe(77);
+    expect(await card(6, 5, person.id, {}, { email: 'malika@example.test' })).toBe('done');
+    expect(await emailBy()).toBe(5);
 
     expect(await card(3, 8, null, {}, { name: 'Nodira', email: 'nodira@example.test' })).toBe('done');
     expect(await emailBy((await store.findRegisterPersonByContact({ email: 'nodira@example.test' }))!.id)).toBe(8);

@@ -130,7 +130,7 @@ describe('a press', () => {
 
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Cancelled.');
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('OPS-12: Cancelled.');
     expect(h.linear.mutations).toEqual([]);
     // The keyboard as first sent carries the callback id; the closed card no longer does.
     const sent = h.tg.callsOf('sendMessage').find((c) => c.messageId === card.messageId)!.payload.reply_markup as { inline_keyboard: { callback_data?: string }[][] };

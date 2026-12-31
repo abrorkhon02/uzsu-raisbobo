@@ -233,7 +233,7 @@ describe('status reply rounds', () => {
         replierId: 7,
         replierFallbackName: 'Olim',
         now: NOW,
-        audience: () => Promise.resolve<StatusAudience>({ kind: 'exec' }),
+        audience: () => Promise.resolve<StatusAudience>({ kind: 'exec', teamIds: null }),
       },
       deps,
     );

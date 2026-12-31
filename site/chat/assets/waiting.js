@@ -16,6 +16,9 @@ import { clock } from './voice.js?v=9c07ed2e1134';
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';
 
+/** Where the messages that failed without a connection are kept, for they have to outlast the app. */
+export const UNSENT_KEY = 'rais.unsent';
+
 /**
  * `more` added to the waiting message as a new line, or null when the two cannot be one message: a recording holds no
  * text, a message has one quote and one answer page, a follow-up to an answer page and a change of a card take no files,
@@ -85,4 +88,63 @@ export function keptWaiting(storage) {
   } catch {
     return [];
   }
+}
+
+/**
+ * The messages the Telegram account `user` could not send for want of a connection, under a key of its own; without an
+ * account nothing is kept or read. Another window of the account keeps its messages there too, so a write merges by
+ * `clientId` with what stands there now: what this window held and holds no longer was sent or removed here, and what it
+ * still holds that is gone from there was sent or removed in the other one.
+ */
+export function unsentStore(storage, user) {
+  const key = user === undefined || user === null ? null : `${UNSENT_KEY}.${user}`;
+  /** The ids this window held when it last read or wrote, without those storage did not take. */
+  let held = new Set();
+  const stored = () => {
+    try {
+      const items = JSON.parse((key !== null && storage?.getItem(key)) || '[]');
+      return Array.isArray(items) ? items.filter((item) => typeof item?.text === 'string' && item.text !== '' && typeof item.clientId === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  const put = (items) => {
+    if (items.length === 0) storage?.removeItem(key);
+    else storage?.setItem(key, JSON.stringify(items));
+  };
+  return {
+    /** The messages an earlier visit, or another window, left. */
+    read() {
+      const items = stored();
+      held = new Set(items.map((item) => item.clientId));
+      return items;
+    },
+    write(items) {
+      if (key === null) return;
+      const before = stored();
+      const there = new Set(before.map((item) => item.clientId));
+      const now = new Map(items.map((item) => [item.clientId, item]));
+      const left = before.filter((item) => now.has(item.clientId) || !held.has(item.clientId));
+      const added = items.filter((item) => !there.has(item.clientId) && !held.has(item.clientId));
+      held = new Set(now.keys());
+      /** What storage did not take is not held: it is written once there is room. */
+      const refused = (entries) => entries.forEach((item) => held.delete(item.clientId));
+      try {
+        put([...left.map((item) => now.get(item.clientId) ?? item), ...added]);
+      } catch {
+        refused(added);
+        // Storage refuses: what is new stays in this page only, and nothing sent may stay behind.
+        try {
+          put(left);
+        } catch {
+          refused(left);
+          try {
+            storage.removeItem(key);
+          } catch {
+            // It refuses this too: nothing more to do.
+          }
+        }
+      }
+    },
+  };
 }

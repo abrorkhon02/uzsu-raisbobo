@@ -131,8 +131,8 @@ const placeOf = (name: string): Place | undefined => (Object.hasOwn(TOOL_PLACES,
 
 const words = (pattern: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})`, 'iu');
 
-/** An issue key such as OPS-12, and the verbs that ask for a change of the issue they stand near; every gap is bounded, since a question may be long. */
-const ISSUE_KEY = '(?<![\\p{L}\\p{N}])[a-z][a-z0-9]{1,9}-\\d';
+/** An issue key such as OPS-12, but not a word of the same shape such as covid-19, and the verbs that ask for a change of the issue they stand near; every gap is bounded, since a question may be long. */
+const ISSUE_KEY = '(?<![\\p{L}\\p{N}])(?!(?:covid|sars|top|mid|utf|iso|din|gpt|win|sha)-)[a-z][a-z0-9]{1,9}-\\d';
 const CHANGE_VERB =
   '(?:(?:move|set|change|push|postpone|assign|reassign|mark|close|reopen|rename|cancel|add|put|give(?! (?:me|us|an?|the)(?!\\p{L}))|update(?! (?:on|about|for)(?!\\p{L})))(?!\\p{L})|verschieb|verleg|setz|änder|schließ|markier|gib(?! (?:mir|uns)(?!\\p{L}))|перенес|передвин|сдвин|передай|назнач|измени|поменяй|закрой|поставь|ko[\'ʻ’‘`]?chir|o[\'ʻ’‘`]?zgartir|кўчир|ўзгартир|\\p{L}{2,30}(?<!men|biz)ga ber)';
 
@@ -156,7 +156,7 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   routines: words(
     '(?:morning )?brief(?:ing)?(?!\\p{L})|only when it matters|every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
   ),
-  polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|ping (?!(?:me|is|was|pong|time)(?!\\p{L}))\\p{L}|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
+  polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|ping (?!(?:me|is|was|pong|time|means?|meaning|stands?)(?!\\p{L}))\\p{L}|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
   notion_edit: words('(?:create|add|write|append|update|change|edit|put|remove|delete) .{0,60}(?:notion)|(?:schreib|erstell|änder|ergänz|lösch|entfern)\\p{L}* .{0,60}notion|(?:созда|добав|запиш|измен|удал|убер)\\p{L}* .{0,60}(?:notion|ноушен)|notion\\p{L}* .{0,40}(?:qo[\'ʻ’‘`]?sh|yoz|yarat|o[\'ʻ’‘`]?zgartir|o[\'ʻ’‘`]?chir)'),
   memory: words('forget (?:this|that|my) (?:message)|(?<!(?:n[\'’]t|not|never) )forget (?:this|that)(?= *(?:please *)?(?:[.,!?\n]|$))|save (?:this|that|it) (?:to|in|for|as)|vergiss (?:diese|meine) nachricht|забудь (?:это |моё |мое )?сообщени|сохрани (?:это|в)|(?:bu |shu )?xabarni unut|bilimlar bazasiga'),
   details: words('(?:change|update|correct|show|see) my (?:name|e-?mail|position|details)|my (?:(?:first |last |sur)?name|e-?mail(?: address)?|position|details) (?:is|are) .{0,30}(?:wrong|incorrect|outdated|out of date|misspel|not (?:right|correct))|i(?:[\'’]ve)? (?:got|have) a new (?:e-?mail address|(?:last |sur)?name|position)(?!\\p{L})|(?:ändere|zeig\\p{L}*) (?:mir )?(?:meine[nr]? )(?:namen?|e-?mail|position|daten)|(?:измени|покажи|обнови|поменяй)\\p{L}* (?:мо[йиюеё]\\p{L}* )(?:имя|почт|должност|данны)|(?:ismim|emailim|lavozimim|ma[\'ʻ’‘`]?lumotlarim)\\p{L}* .{0,30}(?:o[\'ʻ’‘`]?zgartir|ko[\'ʻ’‘`]?rsat)'),

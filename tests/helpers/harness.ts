@@ -80,12 +80,19 @@ export function testPrisma(): PrismaClient {
   return sharedPrisma;
 }
 
-/** Empties every table. Only ever pointed at the throwaway test database. */
+const TABLES = ['pending_actions', 'action_log', 'usage_records', 'member_daily_usage', 'web_search_daily_usage', 'job_runs', 'knowledge_pages', 'mail_cursors', 'application_cursors', 'application_alert_deliveries', 'reminder_people', 'sent_reminders', 'issue_mutes', 'seen_issues', 'snoozes', 'honks', 'pings', 'department_boards', 'members', 'scheduled_deletions', 'chat_messages', 'saved_facts', 'register_people', 'member_details', 'polls', 'poll_answers', 'chat_reminders', 'group_memberships', 'structure_roles', 'forum_topics', 'status_asks', 'calendar_links', 'calendar_link_requests', 'calendar_meetings', 'ideas', 'idea_proposal_daily_usage', 'dev_messages', 'answer_pages', 'answer_page_tombstones', 'chat_id_counters', 'conversation_memory', 'conversations', 'memory_notes', 'memory_changes', 'memory_settings', 'skills', 'skill_schedules', 'routines', 'feedback_cases', 'feedback_senders', 'feedback_events', 'feedback_copies', 'feedback_notices', 'app_recaps', 'shared_tasks', 'questions', 'question_people', 'positions', 'position_requests', 'position_notices', 'position_invites', 'person_pictures', 'task_nudges', 'sticker_offs', 'sticker_sends', 'sticker_finishes', 'departures', 'group_leavings'];
+
+/**
+ * Empties every table. Only ever pointed at the throwaway test database. By DELETE, since TRUNCATE gives every table and
+ * index a new file, and the next DROP DATABASE syncs all of them first: hundreds of thousands after a run of the suites.
+ */
 export async function truncateAll(prisma: PrismaClient, tries = 3): Promise<void> {
-  const emptied = prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps", "shared_tasks", "questions", "question_people", "positions", "position_requests", "position_notices", "position_invites", "person_pictures", "task_nudges", "sticker_offs", "sticker_sends", "sticker_finishes", "departures", "group_leavings"',
-  );
+  const tables = TABLES.map((name) => `"${name}"`);
+  // One statement for all deletes, so the order of the tables does not matter to their keys.
+  const emptied = prisma.$transaction([
+    prisma.$executeRawUnsafe(`LOCK TABLE ${tables.join(', ')} IN EXCLUSIVE MODE`),
+    prisma.$executeRawUnsafe(`WITH ${tables.slice(1).map((table, at) => `d${at} AS (DELETE FROM ${table})`).join(', ')} DELETE FROM ${tables[0]}`),
+  ]);
   // A write that a finished test left running can hold a table that this needs; PostgreSQL then ends one of the two.
   await emptied.catch((error: unknown) => {
     if (tries <= 1 || !String(error).includes('40P01')) throw error;

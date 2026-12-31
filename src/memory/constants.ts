@@ -17,6 +17,8 @@ export const FILE_MARKER_PATTERN = '(^|\\n)\\[(photo|(image|PDF|file): [^\\n]*)\
 export const FORWARD_MARKER = '[forwarded from ';
 /** What chat memory keeps of a recording before it is read: a marker, never the audio. */
 export const VOICE_MARKER = '[voice message]';
+/** Stands behind VOICE_MARKER when the recording is a file that was sent, an audio or a video: its words are not the sender's own. */
+export const RECORDING_FILE_MARKER = '[recording file]';
 export const MEMORY_MS = MEMORY_DAYS * DAY_MS;
 /** How long a deleted conversation can be brought back; from then on the next sweep removes it for good. */
 export const UNDO_MS = 10 * 60 * 1000;

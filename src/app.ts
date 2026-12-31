@@ -55,6 +55,7 @@ import type { KnowledgeIndex } from './knowledge/index';
 import type { KnowledgeSource } from './notion/sync';
 import { NotionView } from './notion/view';
 import { OfficerScopes } from './linear/officerScope';
+import { TeamAccess } from './linear/teamAccess';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
 import { MailAccess } from './mail/access';
@@ -323,7 +324,7 @@ export function createApp(options: AppOptions): App {
   const positions: LivePositions = new LivePositions({ files, people: options.people, departments: options.departments ?? null, store: options.store, clock, logger, execGroupsOf: (userId, lookups) => access.execGroupCountries(userId, lookups) });
   const { register } = positions;
   const linearUsers = options.linearUsers ?? new LinearUsers([options.linear], clock);
-  const places = new Placement({ positions, store: options.store, people: options.people, users: linearUsers, logger });
+  const places = new Placement({ positions, store: options.store, people: options.people, users: linearUsers, linear: options.linear, logger });
   const access: Access = new Access({ api: bot.api, people: options.people, register, clock, logger });
   const positionDesk = new PositionDesk(positions, { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock);
   // The one authority over who receives answer content; every answer path is handed this instance.
@@ -360,6 +361,7 @@ export function createApp(options: AppOptions): App {
   });
   const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep, appButton });
   const officers = new OfficerScopes({ store: options.store, linear: options.linear, clock });
+  const teamAccess = new TeamAccess({ owner: register.owner, officers, store: options.store, people: options.people, linear: options.linear, users: linearUsers });
   const calendarOptions = options.calendar;
   const google = calendarOptions
     ? new GoogleClient({
@@ -410,6 +412,7 @@ export function createApp(options: AppOptions): App {
     store: options.store,
     linear: options.linear,
     officers,
+    teamAccess,
     api: bot.api,
     access,
     clock,
@@ -489,6 +492,7 @@ export function createApp(options: AppOptions): App {
     memory,
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
+    teamAccess,
     ...(codeAgent ? { code: codeAgent } : {}),
     statusTeam: (person, chatId, named) => {
       const country = register.groups.find((group) => group.chatId === chatId)?.country;
@@ -620,7 +624,7 @@ export function createApp(options: AppOptions): App {
   const inviteDesk = new InviteDesk({ positions, store: options.store, desk: positionDesk, facts: { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock, logger });
   const invites = new InviteService({ store: options.store, desk: inviteDesk, positions: positionService, groups, access, api: bot.api, nameOf: (userId) => questions.nameOf(userId), formUrl, owner: register.owner, botUsername: () => bot.botInfo.username, clock, logger });
   const leavingRights = new LeavingRights({ byFiles: (userId) => positions.byFiles(userId), execNow: (userId, log) => access.execGroupCountries(userId, { log }) });
-  const leavingLinear = new LeavingLinear({ linear: options.linear, access: register, people: options.people, store: options.store, clock, logger });
+  const leavingLinear = new LeavingLinear({ linear: options.linear, teamAccess, access: register, people: options.people, store: options.store, clock, logger });
   const leaving = new Leaving({
     store: options.store,
     positions,
@@ -635,7 +639,7 @@ export function createApp(options: AppOptions): App {
     api: bot.api,
     nameOf: (userId) => questions.nameOf(userId),
     background,
-    changed: (id) => background(() => leavingDesk.redraw(id)),
+    changed: (id) => background(() => leavingDesk.went(id)),
     clock,
     logger,
   });
@@ -643,8 +647,8 @@ export function createApp(options: AppOptions): App {
     options.askLeft !== true
       ? null
       : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: askLeftOver({ api: bot.api, nameOf: async (userId) => (await options.store.getMemberDetails(userId))?.fullName ?? (await questions.nameOf(userId)), logger }), clock, logger });
-  const leavingTasks: LeavingTasks = new LeavingTasks({ linear: options.linear, accounts: leavingLinear, rights: leavingRights, positions, access, actions, people: options.people, doneStateName: options.doneStateName, taskChanged, botToken: options.token, clock, logger });
-  const leavingDesk: LeavingDesk = new LeavingDesk({ store: options.store, leaving, groupLeavings: () => groupLeavings, rights: leavingRights, linear: leavingLinear, tasks: leavingTasks, button: (target) => questionLink(target, true), positions, access, memory, api: bot.api, names: (userIds) => structure.names(userIds), clock, logger });
+  const leavingTasks: LeavingTasks = new LeavingTasks({ linear: options.linear, teamAccess, accounts: leavingLinear, rights: leavingRights, positions, access, actions, people: options.people, doneStateName: options.doneStateName, taskChanged, tellOwner: (departure, count) => leavingDesk.tellOwner(departure, count), botToken: options.token, clock, logger });
+  const leavingDesk: LeavingDesk = new LeavingDesk({ store: options.store, leaving, groupLeavings: () => groupLeavings, rights: leavingRights, linear: leavingLinear, tasks: leavingTasks, button: (target) => questionLink(target, true), positions, access, memory, api: bot.api, owner: register.owner, names: (userIds) => structure.names(userIds), clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
@@ -689,7 +693,7 @@ export function createApp(options: AppOptions): App {
         clock,
         api: bot.api,
         access,
-        officers,
+        teamAccess,
         ...options.reminders,
         placed: (departments: DepartmentsConfig) => places.departments(departments),
         groupChatId: options.groupChatId,
@@ -825,7 +829,7 @@ export function createApp(options: AppOptions): App {
     people: options.people,
     store: options.store,
     linear: options.linear,
-    officers,
+    teamAccess,
     clock,
     sleep: options.sleep ?? realSleep,
     answers,
@@ -909,6 +913,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, leavingDesk, groupLeavings, places, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { positionService, leavingDesk, leavingTasks, leavingCards: { post: (payload, userId) => actions.proposeOnPage(payload, userId), read: (userId, cardId) => actions.ownLeavingCard(userId, cardId) }, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, nudges: () => reminders?.nudges ?? null, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(stickers.configured ? { stickers: true } : {}), ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { positionService, leavingDesk, leavingTasks, leavingCards: { post: (payload, userId) => actions.proposeOnPage(payload, userId), read: (userId, cardId) => actions.ownLeavingCard(userId, cardId) }, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, nudges: () => reminders?.nudges ?? null, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, teamAccess, ...(stickers.configured ? { stickers: true } : {}), ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

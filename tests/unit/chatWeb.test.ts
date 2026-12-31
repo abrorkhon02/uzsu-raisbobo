@@ -1496,6 +1496,23 @@ describe('a send whose turn set a reminder and then could not end', () => {
     expect(logged.join('')).not.toContain('invented words');
   });
 
+  it('marks that answer as not saved when its row cannot be written', async () => {
+    const started = await start();
+    const { h } = started;
+    const record = h.rawStore.recordChatMessage.bind(h.rawStore);
+    h.rawStore.recordChatMessage = (message, shownText) => (message.answer === undefined ? record(message, shownText) : Promise.reject(new Error('database down')));
+    h.model.script(REMINDER, () => {
+      vi.spyOn(h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
+        throw new Error('invented words of the store');
+      });
+      return text('Done.');
+    });
+
+    const res = await sendOnce(started);
+
+    expect((JSON.parse(res.body) as { answer: object }).answer).toMatchObject({ markdown: DONE, unsaved: true });
+  });
+
   it('says what was done when access is denied once right after the change and granted again', async () => {
     const started = await start();
     const { h } = started;

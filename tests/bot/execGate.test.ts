@@ -46,7 +46,7 @@ function failLookups(h: Harness): void {
 const PAYLOAD: ActionPayload = {
   kind: 'set_due_date',
   askerName: 'Amina',
-  issueId: 'issue-12',
+  issueId: 'issue-OPS-12',
   identifier: 'OPS-12',
   title: 'Book the hall',
   dueDate: '2026-11-30',
@@ -129,7 +129,7 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
     await result.after?.();
 
     expect(h.linear.mutations.map((m) => m.method)).toEqual(['updateIssue', 'addComment']);
-    expect(h.linear.mutations[1]!.args[1]).toMatch(/^Log: Amina asked to set the deadline to 2026-11-30\. Done\.$/);
+    expect(h.linear.mutations[1]!.args[1]).toBe('Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.');
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'done' });
   });
 
@@ -315,7 +315,7 @@ describe('access lost between the model call and the tool dispatch (invariant 1)
 
     await h.send(privateText(TG.amina, 'which teams are there?'));
 
-    expect(h.linear.reads).toEqual(['listTeams']);
+    expect(h.linear.reads).toEqual(['findUserByEmail', 'userTeams', 'listTeams']);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Linear is napping.']);
   });
 

@@ -16,7 +16,7 @@ import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, 
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
-import { longTexts } from './fold.js?v=ce1747597710';
+import { longTexts } from './fold.js?v=0ca179e81501';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=95f6bbfc09df';
 import { positionCards, positionSlot } from './positionCard.js?v=0912999debb6';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
@@ -27,7 +27,7 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=7895797ed0c4';
 import { settingsPage } from './settings.js?v=f431bafd0c69';
 import { pagesPage } from './pages.js?v=5d6a90c85f46';
-import { tasksPage } from './tasks.js?v=a36a9730f878';
+import { tasksPage } from './tasks.js?v=f24ad5c3a7f2';
 import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
 import { examplesPage, skillsPage } from './skills.js?v=e3410df6a7f4';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=50c3dee832a3';
@@ -37,11 +37,11 @@ import { feedbackCases } from './feedbackCases.js?v=33b0729dc241';
 import { questionCards } from './questionCard.js?v=bbc0eaefd3a4';
 import { questionsPage } from './questions.js?v=3bf84ef1e1ac';
 import { peoplePage } from './people.js?v=f1d3f63284dd';
-import { chatCalls, conversationStore } from './conversations.js?v=d5bd189f5e7d';
-import { threadViews } from './thread.js?v=28d5bc30078b';
+import { chatCalls, conversationStore } from './conversations.js?v=a8f0a30c18d5';
+import { threadViews } from './thread.js?v=2c7a054e8180';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=2dde3f971b67';
 import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
-import { DELETE_FAILED, navigation } from './menu.js?v=b94e90dc9fcc';
+import { DELETE_FAILED, navigation } from './menu.js?v=2349e1042ec1';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c07ed2e1134';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -52,7 +52,7 @@ import { leavingSheet } from './leavingSheet.js?v=e9b54213e12d';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=8c5471deb16f';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=e679dc2ee6fc';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
@@ -441,6 +441,27 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return bar.card !== undefined || quotable(bar.messageId, on) ? bar : null;
   };
 
+  /** The ids of the sends the server has a row of. */
+  const storedSends = new Set();
+  const noteStored = (rows) => {
+    for (const row of rows) if (typeof row.clientId === 'string') storedSends.add(row.clientId);
+  };
+  /** Whether a question an earlier visit kept is in the history after all: it stands there, and is not asked again. */
+  const keptAndStored = (item) => item.kept === true && storedSends.has(item.sentAs ?? item.clientId);
+
+  /** The questions not sent that the rows just read show were sent after all: they are noted as answered and leave the list. */
+  const settleBy = (read) => {
+    const settled = state.failed.filter((item) => isAnswered(read, item.clientId) || keptAndStored(item));
+    // Noted before the change is told: a listener that finds a send nowhere takes it for dropped.
+    for (const item of settled) ended.set(item.clientId, 'answered');
+    return { settled, failed: settled.length === 0 ? state.failed : state.failed.filter((item) => !settled.includes(item)) };
+  };
+  /** A row just read, under the id of the bubble that was one of the `settled`. */
+  const rowRead = (settled) => (row) => {
+    const sent = row.role === 'user' ? settled.find((item) => item.clientId === row.clientId) : undefined;
+    return sent === undefined ? rowFrom(row) : { ...rowFrom(row), localId: sent.localId };
+  };
+
   /**
    * Reads the newest rows and today's limit, when the chat opens or is reloaded. A chat on screen is kept current by
    * `sync`, which leaves today's limit alone: a reload unlocks a new day.
@@ -459,18 +480,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
     // A question that was not sent outlasts the read, unless its answer is in it.
     const read = body.rows.filter(isRow);
-    const settled = state.failed.filter((item) => isAnswered(read, item.clientId));
-    const failed = settled.length === 0 ? state.failed : state.failed.filter((item) => !settled.includes(item));
-    // Noted before the change is told: a listener that finds a send nowhere takes it for dropped.
-    for (const item of settled) ended.set(item.clientId, 'answered');
+    noteStored(read);
+    const { settled, failed } = settleBy(read);
     // Stored without an answer, it stands here once, as the bubble that can be sent again.
     const waits = (row) => row.role === 'user' && failed.some((item) => item.clientId === row.clientId && rowOf(item.localId) !== undefined);
-    const stored = read
-      .filter((row) => !waits(row))
-      .map((row) => {
-        const sent = row.role === 'user' ? settled.find((item) => item.clientId === row.clientId) : undefined;
-        return sent === undefined ? rowFrom(row) : { ...rowFrom(row), localId: sent.localId };
-      });
+    const stored = read.filter((row) => !waits(row)).map(rowRead(settled));
     const rows = placeUnsent(stored, state.rows, failed);
     const hasMore = body.rows.length >= PAGE_SIZE;
     mark = body.mark ?? null;
@@ -491,16 +505,21 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ olderBusy: true });
     const { status, body } = await api.history({ at: oldest.at, id: oldest.id });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ olderBusy: false, olderFailed: true });
-    const older = body.rows.filter(isRow).map(rowFrom);
+    const read = body.rows.filter(isRow);
+    noteStored(read);
+    const { settled, failed } = settleBy(read);
+    const older = read.map(rowRead(settled));
+    const sentBubbles = new Set(settled.map((item) => item.localId));
     for (const row of older) readAs.set(row.id, row.markdown);
     if (older.some((row) => row.unproven === true)) mark = null;
-    const page = { hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] };
-    return set({ olderBusy: false, olderFailed: false, ...page, reply: barOn(state.reply, page) }, 'top');
+    const page = { hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows.filter((row) => row.local !== true || !sentBubbles.has(row.id))] };
+    return set({ olderBusy: false, olderFailed: false, failed, ...page, reply: barOn(state.reply, page) }, 'top');
   };
 
   /** Takes a read of the history from the page's oldest row on into the chat on screen, and draws nothing when it says nothing new. */
   const merge = (body) => {
     const read = body.rows.filter(isRow);
+    noteStored(read);
     const fresh = read.map(rowFrom);
     /** The client id of the send each row came from, where the server still knows it. */
     const origin = new Map(read.map((row) => [row.id, row.clientId]));
@@ -509,8 +528,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const bubble = state.rows.find((row) => row.local === true && row.id === sent.localId);
       const running = sent === state.pending;
       // A send that failed here but was answered there: its reply was lost on the way.
-      const settled = !running && isAnswered(read, sent.clientId);
-      return bubble === undefined ? [] : [{ bubble, clientId: sent.clientId, running, settled }];
+      const settled = !running && (isAnswered(read, sent.clientId) || keptAndStored(sent));
+      return bubble === undefined ? [] : [{ bubble, clientId: sent.kept === true ? (sent.sentAs ?? sent.clientId) : sent.clientId, running, settled }];
     });
     const settled = new Set(own.filter((item) => item.settled).map((item) => item.bubble.id));
     for (const item of own) if (item.settled) ended.set(item.clientId, 'answered');
@@ -813,6 +832,28 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { rows = state.rows, ...rest } = patch;
     set({ rows: [...rows, local], failed: [...state.failed, notSent({ clientId: message.clientId, text: message.text, localId: local.id, pageId: message.pageId ?? undefined, reply, ...picksOf(message.mentions) })], ...rest }, 'end');
   };
+
+  /** The questions an earlier visit could not send without a connection, not sent here either, each under the id it had. */
+  const restoreUnsent = (items) => {
+    const known = new Set(state.failed.map((item) => item.clientId));
+    for (const { clientId, sentAs, text, bar, pageId, mentions } of items) {
+      if (known.has(clientId) || storedSends.has(sentAs ?? clientId)) continue;
+      const { local, reply } = bubbleOf(clientId, { text, files: [], bar: bar ?? null, mentions });
+      set({ rows: [...state.rows, local], failed: [...state.failed, notSent({ clientId, text, localId: local.id, pageId: pageId ?? undefined, reply, ...picksOf(mentions), lost: true, kept: true, ...(sentAs === undefined ? {} : { sentAs }) })] }, 'end');
+    }
+  };
+  /** What a question not sent goes on as after the app has closed: its words, quote and page. */
+  const unsentWords = () =>
+    state.failed
+      .filter((item) => item.lost === true && item.broke !== true && item.text !== '' && rowOf(item.localId)?.voice === undefined)
+      .map(({ clientId, sentAs, text, localId, pageId, reply, mentions }) => ({
+        // Without its files it is another message, which the server takes under another id, made from the one it had.
+        ...((rowOf(localId)?.files ?? []).length === 0 ? { clientId, ...(sentAs === undefined ? {} : { sentAs }) } : { clientId: `r-${clientId}`.slice(0, 64), sentAs: sentAs ?? clientId }),
+        text,
+        bar: reply === undefined ? null : (bars.get(reply) ?? null),
+        pageId: pageId ?? null,
+        ...picksOf(mentions),
+      }));
 
   /** A question not sent, for words that come back to this chat and have no room in its field. */
   const addUnsent = ({ text, pageId, reply = null, mentions }) => asUnsent({ clientId: newId(), text, files: [], bar: reply, pageId, ...picksOf(mentions) });
@@ -1508,7 +1549,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const voice = rowOf(localId)?.voice;
       if (voice !== undefined) voice.words = undefined;
     }
-    set({ failed: state.failed.map(({ change: _, ...item }) => ({ ...item, clientId: newId(), lost: undefined, seeking: undefined })) });
+    set({ failed: state.failed.map(({ change: _, ...item }) => ({ ...item, clientId: newId(), lost: undefined, seeking: undefined, kept: undefined, sentAs: undefined })) });
     return true;
   };
 
@@ -1775,6 +1816,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     removeWaiting,
     removeUnsent,
     addUnsent,
+    restoreUnsent,
+    unsentWords,
     takeUnsent,
     sendVoice,
     holdSend,
@@ -3196,6 +3239,7 @@ function boot() {
     rows: () => chat.state.rows,
     reduced,
     clear: CLEAR,
+    closeToEnd: () => nearEnd() && toEnd(),
     resized: () => {
       if (stuck) toEnd();
       syncLatest();
@@ -3502,6 +3546,8 @@ function boot() {
   const handOver = (item) => {
     const { followUp: asked, kept: before } = item;
     const picked = heldPicks(item);
+    const owed = item.unsent ?? [];
+    delete item.unsent;
     delete item.followUp;
     delete item.kept;
     const typed = takeTyped(item);
@@ -3509,7 +3555,7 @@ function boot() {
     if (item === entry) mention.set([]);
     const asks = item.chat?.takeUnsent() ?? [];
     const waits = asks.pop();
-    const parts = [...asks, asked?.text, waits, apart(before?.text ?? '', before?.bar?.said), ...typed].filter((words = '') => words.trim() !== '').map((words) => ({ text: words }));
+    const parts = [...asks, ...owed.map(({ text: words }) => words), asked?.text, waits, apart(before?.text ?? '', before?.bar?.said), ...typed].filter((words = '') => words.trim() !== '').map((words) => ({ text: words }));
     const { main } = store;
     if (parts.length > 0) {
       const field = entry === main ? text : { value: main.draft };
@@ -3531,6 +3577,15 @@ function boot() {
       }
     }
     if (parts.length > 0 || before !== undefined) writeWaiting();
+    writeUnsent();
+  };
+  /** Puts the messages an earlier visit could not send back into their chat, once it is open. */
+  const restoreUnsent = (item) => {
+    const { unsent } = item;
+    if (unsent === undefined || item.chat.state.phase !== 'ready') return;
+    delete item.unsent;
+    item.chat.restoreUnsent(unsent);
+    writeUnsent();
   };
   /** Sends the follow-up of a chat that opened; one that closed gives its words back, and the main chat keeps its own. */
   const settleFollowUp = (item, state) => {
@@ -4580,6 +4635,18 @@ function boot() {
     });
     keepWaiting(storage, items);
   };
+  const unsentKept = unsentStore(lastingStore(), webApp?.initDataUnsafe?.user?.id);
+  /** Keeps the messages that failed without a connection where the app's closing leaves them. */
+  const writeUnsent = () => {
+    const items = store.all().filter((item) => !item.removed).flatMap((item) => {
+      const held = [...(item.unsent ?? []), ...(item.chat?.unsentWords() ?? [])];
+      // A message that may hold an access key, or one for the feedback form, waits in memory only.
+      return held
+        .filter(({ text: words }) => mayStore(item.chat, words) && feedbackWords(words) === null)
+        .map(({ text: words, clientId, sentAs, bar, pageId, mentions }) => ({ text: words, clientId, sentAs, bar: storedBar(bar), pageId, mentions: pickBody(mentions), ...homeOf(item) }));
+    });
+    unsentKept.write(items);
+  };
   /** Puts the message an earlier visit left waiting into the draft of its conversation, ahead of what stands there. */
   const bringBack = (item) => {
     const { kept } = item;
@@ -4608,7 +4675,8 @@ function boot() {
     const same = (item) => item.id === null && !item.main && ((start !== undefined && item.start?.clientId === start) || (thread !== undefined && item.kind === 'thread' && item.pageId === thread.pageId && item.messageId === thread.messageId && item.parent === thread.parent));
     const there = conversation === 'new' ? (store.all().find(same) ?? store.fresh(new Date().toISOString())) : store.known(conversation);
     if (thread !== undefined) Object.assign(there, { kind: 'thread' }, thread);
-    if (typeof start === 'string' && there.id === null) there.start ??= { clientId: start, names: {} };
+    // What that send names is read from the entry when it is tried again.
+    if (typeof start === 'string' && there.id === null) there.start ??= { clientId: start };
     return there;
   };
   /** A question waiting for its files is kept, so a reload before it is sent does not lose its text. */
@@ -4743,8 +4811,10 @@ function boot() {
       stamp(item, state);
       if (state.failed !== item.failure) {
         item.failure = state.failed;
+        writeUnsent();
         seek(item);
       }
+      if (state.phase === 'ready' && item.unsent !== undefined) globalThis.queueMicrotask(() => restoreUnsent(item));
       if (item === entry) render(state);
       else if (!quiet && threads.awaits(item)) redraw();
       // Nothing outside the card shows the run.
@@ -4818,10 +4888,10 @@ function boot() {
     entry.restored = restored;
     // A thread that said it was removed takes its menu row and the line under its answer with its screen.
     if (entry.kind === 'thread' && chat.state.phase === 'removed' && chat.state.access !== true) entry.removed = true;
-    // An unused new chat leaves no trace, apart from typed text and picks, which the page holds until it closes.
+    // An unused new chat leaves no trace, apart from typed text, picks and a quote, which the page holds until it closes.
     if (!isBlank(entry)) return;
     for (const file of chat.state.tray) chat.removeFile(file.key);
-    if (entry.draft.trim() === '' && entry.picks.length === 0) store.forget(entry);
+    if (entry.draft.trim() === '' && entry.picks.length === 0 && chat.state.reply === null) store.forget(entry);
   };
 
   const toMenuButton = () => document.getElementById('menubtn')?.focus({ preventScroll: true });
@@ -5901,6 +5971,13 @@ function boot() {
     return item;
   });
   writeWaiting();
+  for (const { text: words, clientId, sentAs, bar, pageId, mentions, ...where } of unsentKept.read()) {
+    const item = typeof where.conversation === 'string' ? kindOf(where) : store.main;
+    item.unsent = [...(item.unsent ?? []), { text: words, clientId, sentAs, bar, pageId, mentions: readPicks(mentions) }];
+    unsentBefore.push(item);
+    // A chat made before this line has opened already and tells of nothing more.
+    globalThis.queueMicrotask(() => item.chat !== null && restoreUnsent(item));
+  }
   // What a start_param asks for and a question from an answer page go ahead of the place in the address, and that place
   // ahead of the conversation an earlier visit left open.
   const place = followUp === null && webApp?.initDataUnsafe?.start_param == null ? named : null;

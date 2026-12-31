@@ -22,7 +22,6 @@ import {
   type OpenInvite,
   type ProjectAddResult,
   type ProjectQuery,
-  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
   type WorkspacePeople,
@@ -257,29 +256,13 @@ export class FakeLinear implements LinearClient {
     this.reads.push('getIssueOrRemoved');
     this.check();
     const found = this.issues.find((i) => i.id === issueId);
-    return Promise.resolve(found ? { ...found } : null);
+    const parentId = this.parents[issueId];
+    return Promise.resolve(found ? { ...found, ...(parentId === undefined ? {} : { parentId }) } : null);
   }
 
   /** The issues below this one over all levels, removed ones included. */
   private below(issueId: string): LinearIssue[] {
     return this.issues.filter((i) => this.parents[i.id] === issueId).flatMap((child) => [child, ...this.below(child.id)]);
-  }
-
-  subIssues(issueId: string): Promise<SubIssues> {
-    this.reads.push('subIssues');
-    this.check();
-    const found: SubIssues = { count: 0, trashed: [] };
-    const walk = (parent: string): void => {
-      for (const child of this.issues.filter((i) => this.parents[i.id] === parent)) {
-        if (child.trashed === true) found.trashed.push(child.id);
-        else {
-          if (!child.archivedAt) found.count += 1;
-          walk(child.id);
-        }
-      }
-    };
-    walk(issueId);
-    return Promise.resolve(found);
   }
 
   listParts(issueId: string): Promise<LinearIssue[]> {
@@ -343,7 +326,7 @@ export class FakeLinear implements LinearClient {
   listUsers(): Promise<LinearUser[]> {
     this.reads.push('listUsers');
     this.check();
-    return Promise.resolve([...this.users]);
+    return Promise.resolve(this.users.filter(({ id }) => this.isActive(id)));
   }
 
   listTeamStates(teamId: string): Promise<LinearState[]> {
@@ -362,7 +345,7 @@ export class FakeLinear implements LinearClient {
     this.reads.push('userTeams');
     this.check();
     const user = this.users.find((u) => u.id === userId);
-    if (!user) return Promise.resolve(null);
+    if (!user || !this.isActive(userId)) return Promise.resolve(null);
     const teamIds = this.teams.filter((team) => (this.members[team.id] ?? []).includes(userId)).map((team) => team.id);
     return Promise.resolve({ user: { ...user }, teamIds });
   }
@@ -602,7 +585,7 @@ export class FakeLinear implements LinearClient {
     if (earlier && this.deletedIssues.has(earlier.identifier)) throw new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
     if (earlier) return { ...earlier, found: this.foundAfter() };
     this.mutations.push({ method: 'createIssue', args: [input] });
-    this.check();
+    this.check('createIssue');
     await this.gate;
     const team = this.teams.find((t) => t.id === input.teamId)!;
     this.nextNumber += 1;

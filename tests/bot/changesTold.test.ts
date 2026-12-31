@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { NO_CHANGE } from '../../src/assistant';
+import type { AnswerTurnResult } from '../../src/bot/answerTurn';
 import { BURST_QUIET_MS } from '../../src/bot/bursts';
 import { MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
 import type { CodeSource } from '../../src/github/code';
@@ -198,6 +199,19 @@ describe('a change before a reply that ends the turn from inside a tool', () => 
     expect([sent.told.markdown, sent.answer.markdown]).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
     const history = JSON.parse((await post(server.port, 'history', { initData: signed(server.h, TG.amina.id) })).body) as { rows: { role: string; markdown: string; firstPart?: string }[] };
     expect(history.rows.filter((row) => row.role === 'rais').map((row) => row.firstPart ?? row.markdown)).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
+  });
+
+  it('is marked as not saved on top of the answer when its row cannot be written', async () => {
+    server = await startChatServer({ register: REGISTER, pages: true });
+    await withSummary(server.h);
+    const record = server.h.rawStore.recordChatMessage.bind(server.h.rawStore);
+    server.h.rawStore.recordChatMessage = (row, shownText) => (row.answer === undefined ? record(row, shownText) : Promise.reject(new Error('database down')));
+    server.h.model.script(call(REMINDER), tool('summarize_chat', { chat: 'DE Infocom' }), text('Bek found a hall.'));
+
+    const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'remind me on Friday about receipts and summarise DE Infocom');
+
+    const { told: row } = JSON.parse(body) as { told: Extract<AnswerTurnResult, { kind: 'answered' }>['told'] };
+    expect([row?.markdown, row?.unsaved]).toEqual([ALREADY, true]);
   });
 });
 

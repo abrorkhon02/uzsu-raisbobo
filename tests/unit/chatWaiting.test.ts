@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChat, type ChatApi, type ChatReply } from '../../site/chat/assets/chat.js';
+import { unsentStore } from '../../site/chat/assets/waiting.js';
 import { fire, pressDown } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
@@ -1022,6 +1023,167 @@ describe('a recording that waits', () => {
     await ask(page, 'And by date');
 
     expect([row(page), field(page).value, texts(page)]).toEqual([['Waiting', 'Voice message, 0:02'], 'And by date', ['First']]);
+  });
+});
+
+describe('a message that failed without a connection', () => {
+  const storageOver = (lasting: Map<string, string>) => ({ getItem: (key: string) => lasting.get(key) ?? null, setItem: (key: string, value: string) => lasting.set(key, value), removeItem: (key: string) => lasting.delete(key) });
+  const lastingStore = () => {
+    const lasting = new Map<string, string>();
+    vi.stubGlobal('localStorage', storageOver(lasting));
+    return lasting;
+  };
+
+  it('is there as not sent after the app was closed, goes under the same id by Try again and is then kept no longer', async () => {
+    const lasting = lastingStore();
+    const first = server();
+    const before = await first.open({ userId: 7 });
+    await ask(before, 'First');
+    await first.answer(0, { status: 0, body: null });
+    const tried = sends(before)[0]!.clientId;
+
+    const other = await server().open({ userId: 8 });
+    const second = server();
+    const page = await second.open({ userId: 7 });
+    const found = [messages(other), messages(page).at(-1), texts(page)];
+    await press(page, 'retry');
+    await second.answer(0, stored(20, 'Done.'));
+
+    expect(found).toEqual([['Who approves leave?', 'Your line manager approves it.'], 'First', []]);
+    expect([sends(page)[0]!.clientId, lasting.size]).toEqual([tried, 0]);
+  });
+
+  /** The history as a server gives it that stored the question under `clientId`, whose reply the page lost. */
+  const withStored = (clientId: unknown, answered: boolean) => ({
+    '/api/chat/history': () => ok({ rows: [...HISTORY, { id: 20, role: 'user', at: '2026-03-10T10:00:20.000Z', markdown: 'First', clientId }, ...(answered ? [{ id: 21, role: 'rais', at: '2026-03-10T10:00:21.000Z', markdown: 'Done.', clientId }] : [])], mark: 'm', answering: false }),
+  });
+
+  it.each([true, false])('does not come back as not sent when the server had stored it, answered: %s', async (answered) => {
+    const lasting = lastingStore();
+    const first = server();
+    const before = await first.open({ userId: 7 });
+    await ask(before, 'First');
+    await first.answer(0, { status: 0, body: null });
+
+    const page = await server([], withStored(sends(before)[0]!.clientId, answered)).open({ userId: 7 });
+
+    expect([page.byId('msgs').querySelectorAll('[data-action="retry"]').length, messages(page).filter((text) => text === 'First').length, lasting.size]).toEqual([0, 1, 0]);
+  });
+
+  it('leaves the list once an older page holds the send the server stored, and is not sent again', async () => {
+    const lasting = lastingStore();
+    // Kept without its files: it has another id now, and remembers the one of its first send.
+    lasting.set('rais.unsent.7', JSON.stringify([{ clientId: 'r-first', sentAs: 'first', text: 'First', bar: null, pageId: null }]));
+    const newest = Array.from({ length: 50 }, (_, at) => ({ id: 100 + at, role: 'user', at: `2026-03-10T11:00:${String(at).padStart(2, '0')}.000Z`, markdown: `m${100 + at}` }));
+    const older = [{ id: 20, role: 'user', at: '2026-03-10T10:00:20.000Z', markdown: 'First', clientId: 'first' }];
+    const api = server([], { '/api/chat/history': (body) => ok({ rows: body.before === undefined ? newest : older, mark: 'm', answering: false }) });
+    const page = await api.open({ userId: 7 });
+
+    fire(page.byId('msgs'), 'scroll');
+    await flush();
+
+    expect([page.byId('msgs').querySelectorAll('[data-action="retry"]').length, messages(page).filter((text) => text === 'First').length, lasting.size, sends(page)]).toEqual([0, 1, 0, []]);
+  });
+
+  it('starts its new chat by Try again after the app was closed', async () => {
+    lastingStore();
+    const first = server();
+    const before = await first.open({ userId: 7 });
+    await before.click(before.byId('newchat'));
+    await ask(before, 'First');
+    await first.answer(0, { status: 0, body: null });
+
+    const page = await server().open({ userId: 7 });
+    await press(page, 'retry');
+
+    expect(sends(page)).toEqual([expect.objectContaining({ new: 'chat', clientId: sends(before)[0]!.clientId })]);
+  });
+
+  it('starts its new thread by Try again after the app was closed', async () => {
+    lastingStore();
+    const threads = { '/api/chat/history': (body: Record<string, unknown>) => ok({ rows: body.conversation === undefined ? [HISTORY[0], { ...HISTORY[1], thread: 'button' }] : [], mark: 'm', answering: false }) };
+    const first = server([], threads);
+    const before = await first.open({ userId: 7 });
+    await before.click(before.find('[data-action="thread-start"][data-id="2"]'));
+    await ask(before, 'First');
+    await first.answer(0, { status: 0, body: null });
+
+    const page = await server([], threads).open({ userId: 7 });
+    await page.click(page.find('[data-action="thread-start"][data-id="2"]'));
+    await press(page, 'retry');
+
+    expect(sends(page)).toEqual([expect.objectContaining({ new: 'thread', messageId: 2, clientId: sends(before)[0]!.clientId })]);
+  });
+
+  it('is kept under a key of its account, and not at all without an account', async () => {
+    const lasting = lastingStore();
+    for (const userId of [undefined, 7]) {
+      const api = server();
+      const page = await api.open({ userId });
+      await ask(page, 'First');
+      await api.answer(0, { status: 0, body: null });
+      expect([...lasting.keys()]).toEqual(userId === undefined ? [] : ['rais.unsent.7']);
+    }
+  });
+
+  it('is neither erased nor brought back by another open window of the account', () => {
+    const lasting = new Map<string, string>();
+    const open = () => unsentStore(storageOver(lasting), 7);
+    const item = (clientId: string) => ({ clientId, text: clientId });
+    const kept = () => open().read().map(({ clientId }) => clientId);
+
+    const one = open();
+    one.write([item('a')]);
+    const two = open();
+    two.read();
+    one.write([item('a'), item('b')]);
+    two.write([item('a'), item('c')]);
+    expect(kept()).toEqual(['a', 'b', 'c']);
+    // The first window sends `a`; the second one still holds it.
+    one.write([item('b')]);
+    two.write([item('a'), item('c')]);
+    expect(kept()).toEqual(['b', 'c']);
+    // Taken out and put back in one window, it is kept again.
+    one.write([]);
+    one.write([item('b')]);
+    expect(kept()).toEqual(['c', 'b']);
+    expect([...lasting.keys()]).toEqual(['rais.unsent.7']);
+  });
+
+  it('leaves no sent message behind when storage refuses the write', () => {
+    const lasting = new Map<string, string>();
+    unsentStore(storageOver(lasting), 7).write([{ clientId: 'a', text: 'a' }, { clientId: 'b', text: 'b' }]);
+    const full = { ...storageOver(lasting), setItem: () => { throw new Error('full'); } };
+    const store = unsentStore(full, 7);
+    store.read();
+
+    store.write([{ clientId: 'b', text: 'b' }]);
+
+    expect(lasting.size).toBe(0);
+  });
+
+  it('writes a message that did not fit once there is room', () => {
+    const lasting = new Map<string, string>();
+    let room = 80;
+    const store = unsentStore({ ...storageOver(lasting), setItem: (key: string, value: string) => { if (value.length > room) throw new Error('full'); lasting.set(key, value); } }, 7);
+    const items = [{ clientId: 'a', text: 'a' }, { clientId: 'b', text: 'b'.repeat(80) }];
+    store.write(items.slice(0, 1));
+    store.write(items);
+    room = 1000;
+
+    store.write(items);
+
+    expect(unsentStore(storageOver(lasting), 7).read()).toEqual(items);
+  });
+
+  it('is never stored while it holds text shaped like an access key', async () => {
+    const lasting = lastingStore();
+    const first = server();
+    const before = await first.open({ userId: 7 });
+    await ask(before, 'ABCD-EFGH-JKLM-NPQR');
+    await first.answer(0, { status: 0, body: null });
+
+    expect(lasting.size).toBe(0);
   });
 });
 

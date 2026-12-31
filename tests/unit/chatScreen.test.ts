@@ -260,6 +260,7 @@ describe('chat screen: history', () => {
       'removeWaiting',
       'renew',
       'reread',
+      'restoreUnsent',
       'retry',
       'retryTargets',
       'savedCard',
@@ -283,6 +284,7 @@ describe('chat screen: history', () => {
       'undoCard',
       'undoNote',
       'unsent',
+      'unsentWords',
       'voiceNote',
     ]);
   });

@@ -291,13 +291,14 @@ describe('refusals at proposal time', () => {
     expect(uk.writes).toEqual([]);
   }
 
-  it('refuses an unknown page for every tool', async () => {
-    const message = 'No indexed Notion page with that id. Call search_knowledge to find the page. Nothing was proposed.';
-    await refused('notion_create_page', { parent: 'page-missing', title: 'T' }, message);
-    await refused('notion_append', { page: 'page-missing', text: 'Body' }, message);
-    await refused('notion_remove_text', { page: 'page-missing', lines: ['Body'] }, message);
-    await refused('notion_change_text', { page: 'page-missing', old: 'Body', new: 'Text' }, message);
-    await refused('notion_update_property', { page: 'page-missing', property: 'Status', value: 'Done' }, message);
+  it.each([
+    ['notion_create_page', { parent: 'page-missing', title: 'T' }],
+    ['notion_append', { page: 'page-missing', text: 'Body' }],
+    ['notion_remove_text', { page: 'page-missing', lines: ['Body'] }],
+    ['notion_change_text', { page: 'page-missing', old: 'Body', new: 'Text' }],
+    ['notion_update_property', { page: 'page-missing', property: 'Status', value: 'Done' }],
+  ])('refuses an unknown page for %s', async (name, input) => {
+    await refused(name, input, 'No indexed Notion page with that id. Call search_knowledge to find the page. Nothing was proposed.');
   });
 
   it('refuses an email in the title, the text and the value, whatever the page', async () => {
