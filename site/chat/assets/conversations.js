@@ -135,8 +135,9 @@ export function chatCalls(initData, told = () => {}) {
     /** Whether this is the send that started the conversation, which it names the same way however often it is repeated. */
     const opens = (clientId) => entry.start?.clientId === clientId;
     const first = (clientId, pageId) => {
-      if (unborn() && !opens(clientId)) entry.start = { clientId, names: { ...starts(), ...page(pageId) } };
-      return opens(clientId) ? entry.start.names : { ...own(), ...page(pageId) };
+      // A start kept from an earlier visit has its id alone.
+      if (unborn() && (!opens(clientId) || entry.start.names === undefined)) entry.start = { ...(opens(clientId) ? entry.start : {}), clientId, names: { ...starts(), ...page(pageId) } };
+      return opens(clientId) && entry.start.names !== undefined ? entry.start.names : { ...own(), ...page(pageId) };
     };
     /**
      * Takes from a reply where the conversation stands: named, it is stored. While the first send is under way, its own
@@ -169,7 +170,7 @@ export function chatCalls(initData, told = () => {}) {
      * Resolves to true when a call that failed in passing left that open, for the next check to look again.
      */
     const adopt = async () => {
-      const lost = new Set((entry.chat?.state.failed ?? []).filter((item) => item.lost === true).map((item) => item.clientId));
+      const lost = new Set((entry.chat?.state.failed ?? []).filter((item) => item.lost === true).map((item) => item.sentAs ?? item.clientId));
       if (!unborn() || lost.size === 0) return;
       const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/conversations', {});
       if (status !== 200 || !Array.isArray(body?.conversations)) return passes(status);

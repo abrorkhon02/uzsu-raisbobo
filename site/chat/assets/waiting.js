@@ -90,25 +90,57 @@ export function keptWaiting(storage) {
   }
 }
 
-const allUnsent = (storage) => {
-  try {
-    const items = JSON.parse(storage?.getItem(UNSENT_KEY) ?? '[]');
-    return Array.isArray(items) ? items.filter((item) => typeof item?.text === 'string' && item.text !== '') : [];
-  } catch {
-    return [];
-  }
-};
-
-/** Keeps the text of the messages `user` could not send for want of a connection; other accounts on the device keep theirs. */
-export function keepUnsent(storage, user, items) {
-  try {
-    const all = [...allUnsent(storage).filter((item) => item.user !== user), ...items.map((item) => ({ ...item, user }))];
-    if (all.length === 0) storage?.removeItem(UNSENT_KEY);
-    else storage?.setItem(UNSENT_KEY, JSON.stringify(all));
-  } catch {
-    // Storage refuses: the messages stay in this page only.
-  }
+/**
+ * The messages the Telegram account `user` could not send for want of a connection, under a key of its own; without an
+ * account nothing is kept or read. Another window of the account keeps its messages there too, so a write merges by
+ * `clientId` with what stands there now: what this window held and holds no longer was sent or removed here, and what it
+ * still holds that is gone from there was sent or removed in the other one.
+ */
+export function unsentStore(storage, user) {
+  const key = user === undefined || user === null ? null : `${UNSENT_KEY}.${user}`;
+  /** The ids this window held when it last read or wrote. */
+  let held = new Set();
+  const stored = () => {
+    try {
+      const items = JSON.parse((key !== null && storage?.getItem(key)) || '[]');
+      return Array.isArray(items) ? items.filter((item) => typeof item?.text === 'string' && item.text !== '' && typeof item.clientId === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  const put = (items) => {
+    if (items.length === 0) storage?.removeItem(key);
+    else storage?.setItem(key, JSON.stringify(items));
+  };
+  return {
+    /** The messages an earlier visit, or another window, left. */
+    read() {
+      const items = stored();
+      held = new Set(items.map((item) => item.clientId));
+      return items;
+    },
+    write(items) {
+      if (key === null) return;
+      const before = stored();
+      const there = new Set(before.map((item) => item.clientId));
+      const now = new Map(items.map((item) => [item.clientId, item]));
+      const left = before.filter((item) => now.has(item.clientId) || !held.has(item.clientId));
+      const added = items.filter((item) => !there.has(item.clientId) && !held.has(item.clientId));
+      held = new Set(now.keys());
+      try {
+        put([...left.map((item) => now.get(item.clientId) ?? item), ...added]);
+      } catch {
+        // Storage refuses: what is new stays in this page only, and nothing sent may stay behind.
+        try {
+          put(left);
+        } catch {
+          try {
+            storage.removeItem(key);
+          } catch {
+            // It refuses this too: nothing more to do.
+          }
+        }
+      }
+    },
+  };
 }
-
-/** The messages `user` could not send on an earlier visit. */
-export const keptUnsent = (storage, user) => allUnsent(storage).filter((item) => item.user === user);
