@@ -13,6 +13,7 @@ import { parseDepartments } from '../../src/reminders/departments';
 import { startedKey, type ReminderMode } from '../../src/reminders/reminders';
 import type { StickerConfig } from '../../src/stickers/config';
 import { PrismaStore } from '../../src/store/prismaStore';
+import type { LinearAccount } from '../../src/linear/types';
 import type { Store } from '../../src/store/types';
 import { testPrisma, truncateAll, usingPrisma } from './harness';
 import { MemoryStore } from './memoryStore';
@@ -251,6 +252,16 @@ export async function personOf(h: { store: Store }, who: { id: number }): Promis
   if (!entry) throw new Error('not a person of PEOPLE_CONFIG');
   return h.store.ensurePerson(entry.linearEmail);
 }
+
+/** Someone of the register alone, linked to the Linear account `linearId`, who wrote the address of the entry themselves. */
+export async function registerOwnWord(h: Pick<Harness, 'store' | 'now'>, who: { id: number }, name: string, email: string, linearId: string): Promise<void> {
+  const entry = (await h.store.insertRegisterPerson({ name, telegramId: who.id, email, linearId, country: 'DE', source: 'card', now: h.now.value }))!;
+  if (h.store instanceof MemoryStore) h.store.register.set(entry.id, { ...entry, emailBy: who.id });
+  else await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { emailBy: BigInt(who.id) } });
+}
+
+/** A suspended Linear account with this address, as Linear answers for it by its id. */
+export const suspended = (id: string, email: string): LinearAccount => ({ id, name: 'Someone', email, active: false, invited: false, inviteOpen: false, app: false, memberships: [] });
 
 /** The status of a job-run row (`running`, `failed` or `finished`); null when there is none. */
 export async function jobStatus(h: { store: Store }, key: string): Promise<string | null> {

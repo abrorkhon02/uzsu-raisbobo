@@ -19,7 +19,6 @@ import {
   type NewIssue,
   type OpenInvite,
   type ProjectQuery,
-  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
   type WorkspacePeople,
@@ -246,7 +245,8 @@ export class WorkspaceLinearClient implements LinearClient {
     const lists = await Promise.all(
       this.workspaces.map(async (workspace): Promise<UserTeams | null> => {
         if (home !== null && workspace.label === home.label) return home.found;
-        const user = await this.resolveEmail(workspace, email);
+        // Past the cache: an address may stand for another account by now.
+        const user = await this.resolveEmail(workspace, email, { fresh: true });
         return user === null ? null : workspace.client.userTeams(user.id);
       }),
     );
@@ -435,12 +435,6 @@ export class WorkspaceLinearClient implements LinearClient {
     return issue === null ? null : prefixIssue(target.workspace.label, issue);
   }
 
-  async subIssues(issueId: string): Promise<SubIssues> {
-    const { workspace, rawId } = this.decode(issueId);
-    const { count, trashed } = await workspace.client.subIssues(rawId);
-    return { count, trashed: trashed.map((id) => prefixId(workspace.label, id)) };
-  }
-
   async listParts(issueId: string): Promise<LinearIssue[]> {
     const { workspace, rawId } = this.decode(issueId);
     return (await workspace.client.listParts(rawId)).map((part) => prefixIssue(workspace.label, part));
@@ -515,13 +509,14 @@ export class WorkspaceLinearClient implements LinearClient {
     return decoded.rawId;
   }
 
-  private async resolveEmail(workspace: WorkspaceEntry, email: string): Promise<LinearUser | null> {
+  private async resolveEmail(workspace: WorkspaceEntry, email: string, { fresh = false }: { fresh?: boolean } = {}): Promise<LinearUser | null> {
     const key = `${workspace.label}\u0000${email.toLowerCase()}`;
     const cached = this.assigneeCache.get(key);
-    if (cached && this.now() - cached.at < CACHE_TTL_MS) return cached.user;
+    if (!fresh && cached && this.now() - cached.at < CACHE_TTL_MS) return cached.user;
     const user = await workspace.client.findUserByEmail(email);
     // Only found users are cached: a user Linear does not know yet must be looked up again at the next call.
-    if (user !== null) this.assigneeCache.set(key, { at: this.now(), user });
+    if (user === null) this.assigneeCache.delete(key);
+    else this.assigneeCache.set(key, { at: this.now(), user });
     return user;
   }
 }

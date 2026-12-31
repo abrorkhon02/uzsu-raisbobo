@@ -74,7 +74,7 @@ export class Walk {
         continue;
       }
       const { issue } = looked;
-      const others = await this.deps.shared.others(issue);
+      const others = await this.deps.shared.others(issue, walker.entry.telegramId);
       const links = await this.deps.posts.links(walker, [issue]);
       return {
         text: copy.walkText(place + 1, tasks.length, { issue, kind: kindNow(task, issue, today), ...(others === undefined ? {} : { others }) }, today, lines, links),
@@ -101,7 +101,7 @@ export class Walk {
     const open = await Promise.all(
       looked.flatMap(({ task, issue }) => {
         if (issue === null) return [];
-        return [this.deps.shared.others(issue).then((others) => ({ kind: kindNow(task, issue, today), issue, ...(others === undefined ? {} : { others }) }))];
+        return [this.deps.shared.others(issue, walker.entry.telegramId).then((others) => ({ kind: kindNow(task, issue, today), issue, ...(others === undefined ? {} : { others }) }))];
       }),
     );
     if (open.length === 0) return { text: copy.listEmptyText };

@@ -11,8 +11,10 @@ import {
   makeIssue,
   DEPARTMENTS_CONFIG,
   privateCallback,
+  registerOwnWord,
   seedLinear,
   STATES,
+  suspended,
   TEAMS,
   testPrisma,
   TG,
@@ -82,6 +84,15 @@ async function ask(who: Who, input: Record<string, unknown> = {}, words = 'remin
   // A later turn may carry the tools it loads ahead of the call's own result.
   return h.model.toolResults(h.model.requests.length - 1).at(-1)!.content as string;
 }
+
+/** Dilnoza is taken out of the team of the poster in Linear. */
+const leave = (): void => {
+  const teamsOf = de.userTeams.bind(de);
+  de.userTeams = async (userId) => {
+    const found = await teamsOf(userId);
+    return found === null || userId !== 'lu-dilnoza' ? found : { ...found, teamIds: [TEAMS.design.id] };
+  };
+};
 
 const refusal = (why: string): string => JSON.stringify({ error: `Not proposed: ${why}` });
 const cardOf = (who: Who) => h.tg.cardsIn(who.id).at(-1)!;
@@ -203,6 +214,25 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
     expect(h.tg.lastTextTo(TG.dilnoza.id)).toBe('⚠️ Reminder to Bekzod about OPS-12 was not sent: it could not be sent on its day.');
   });
 
+  it('waits while Linear does not say whose address the assignee has, and nobody is told that the task moved', async () => {
+    const olga = TG.noUsername;
+    h = await open({ register: { ...REGISTER, exec: [...REGISTER.exec, olga.id] }, started: [TG.amina, olga] });
+    h.tg.setStatus(GROUP.chatId, olga.id, 'member');
+    de.addUser({ id: 'lu-outsider', name: 'Olga Outsider', email: 'olga@example.org' });
+    await registerOwnWord(h, olga, 'Olga Outsider', 'olga@example.org', 'DE_OPS:lu-before');
+    de.setIssue(makeIssue({ ...GALA, assigneeId: 'lu-outsider' }));
+    const account = vi.spyOn(de, 'account').mockResolvedValue(suspended('lu-before', 'olga@example.org'));
+    const made = await h.full.reminders!.nudges!.create(TG.amina.id, { issueId: POSTER, userIds: null, at: at('2026-10-29 10:00') }, '00000000-0000-4000-8000-000000000009', null);
+    expect(made).toMatchObject({ rows: [{ state: 'waiting' }] });
+
+    account.mockRejectedValueOnce(new Error('Linear does not answer'));
+    await tickAt('2026-10-29 10:00');
+    expect([h.tg.textsTo(TG.amina.id), reminded(h, olga)]).toEqual([[], []]);
+    await tickAt('2026-10-29 10:01');
+
+    expect(reminded(h, olga)).toEqual([expect.stringContaining('Amina asks about OPS-12')]);
+  });
+
   it('taken back while it was being checked says nothing about not being sent', async () => {
     await set(TG.dilnoza, { when: '2026-10-29 10:00' });
     const [row] = await h.store.nudges.listWaiting(TG.dilnoza.id);
@@ -232,6 +262,70 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
     await h.full.reminders!.nudges!.create(olim, { issueId: POSTER, userIds: null, at: null }, '00000000-0000-4000-8000-000000000009', null);
 
     expect(reminded(h, TG.bek)).toEqual([expect.stringContaining(said)]);
+  });
+
+  describe('by an executive who is not in the team of the task', () => {
+    it('is refused in the words for a task that does not exist', async () => {
+      leave();
+
+      const outside = await ask(TG.dilnoza);
+      const missing = await ask(TG.dilnoza, { task: 'DE_OPS:OPS-999' });
+
+      expect(outside).toContain('error');
+      expect(outside.replace(':p1 ', ':# ')).toBe(missing.replace(':OPS-999 ', ':# '));
+      expect(h.tg.cardsIn(TG.dilnoza.id)).toEqual([]);
+    });
+
+    it('is not named to them any more while it waits', async () => {
+      await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+      leave();
+      h.now.value = instantAt('2026-10-29', 9 * 60, 'Europe/Berlin');
+
+      const listed = await ask(TG.dilnoza, {}, 'what reminders have I set', 'list_reminders');
+
+      expect(await h.store.nudges.listWaiting(TG.dilnoza.id)).toHaveLength(1);
+      expect(listed).not.toMatch(/OPS-12|Poster|Bekzod/);
+    });
+
+    it('is not set by the press on a card made before they left', async () => {
+      await ask(TG.dilnoza);
+      leave();
+
+      await press(TG.dilnoza, cardOf(TG.dilnoza).messageId, '✅ Do it');
+
+      expect(reminded(h, TG.bek)).toEqual([]);
+      expect(await h.store.nudges.listWaiting(TG.dilnoza.id)).toEqual([]);
+    });
+
+    it('is not set by the press once no Linear account is linked to them, and says that', async () => {
+      await ask(TG.dilnoza);
+      for (const linear of [de, uk, h.linear]) {
+        const teamsOf = linear.userTeams.bind(linear);
+        linear.userTeams = async (userId) => (userId === 'lu-dilnoza' ? null : teamsOf(userId));
+      }
+
+      await press(TG.dilnoza, cardOf(TG.dilnoza).messageId, '✅ Do it');
+
+      expect(reminded(h, TG.bek)).toEqual([]);
+      expect(h.tg.messagesTo(TG.dilnoza.id).map(({ payload }) => payload.text)).toContain('Not set: no Linear account is linked to you now. Leadership can connect it in the people register.');
+    });
+
+    it.each([
+      ['they left while it waited', leave],
+      ['the task is done and Linear does not say whether they are', (): void => {
+        de.setIssue(makeIssue({ ...GALA, state: STATES.done }));
+        de.userTeams = () => Promise.reject(new Error('Linear does not answer'));
+      }],
+    ])('is not sent when %s, and neither the notice nor the card names it', async (_case, change) => {
+      const card = await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+      change();
+
+      await tickAt('2026-10-29 10:00');
+
+      expect(reminded(h, TG.bek)).toEqual([]);
+      expect(h.tg.textsTo(TG.dilnoza.id).filter((value) => value.includes('was not sent'))).toEqual(['⚠️ A reminder you asked for was not sent.']);
+      expect(shown(TG.dilnoza, card).text).toBe('Reminder\n\n⚠️ A reminder you asked for was not sent.');
+    });
   });
 
   it('shows no address of an assignee who has no name in Linear', async () => {
@@ -500,6 +594,49 @@ describe('a reminder of a task for several people', { timeout: 20_000 }, () => {
 
     expect(reminded(h, TG.bek)).toHaveLength(1);
     expect(reminded(h, TG.dilnoza)).toEqual([]);
+  });
+
+  it('reaches for somebody with one part, outside the team, that part alone', async () => {
+    const teamsOf = de.userTeams.bind(de);
+    de.userTeams = async (userId) => {
+      const found = await teamsOf(userId);
+      return found === null || userId !== 'lu-bek' ? found : { ...found, teamIds: [TEAMS.design.id] };
+    };
+
+    const main = await ask(TG.bek);
+    const missing = await ask(TG.bek, { task: 'DE_OPS:OPS-999' });
+    expect(main).toContain('error');
+    expect(main.replace(':p1 ', ':# ')).toBe(missing.replace(':OPS-999 ', ':# '));
+    expect(h.tg.cardsIn(TG.bek.id)).toEqual([]);
+
+    const reminding = (id: string, n: number) => app().handle('task_remind', TG.bek.id, { id, when: 'now', key: `00000000-0000-4000-8000-00000000010${n}` });
+    expect(await reminding(POSTER, 1)).toEqual(await reminding('DE_OPS:p404', 2));
+    expect([...reminded(h, TG.bek), ...reminded(h, TG.dilnoza)]).toEqual([]);
+
+    await ask(TG.bek, { task: 'DE_OPS:a' });
+    expect(cardOf(TG.bek).text).toBe('Reminder\n\nRemind Bekzod of Poster for the gala, now');
+    await press(TG.bek, cardOf(TG.bek).messageId, '✅ Do it');
+    expect(reminded(h, TG.bek)).toEqual([expect.stringContaining('OPS-13')]);
+    expect(reminded(h, TG.dilnoza)).toEqual([]);
+
+    const takenBack = (id: string) => app().handle('task_unremind', TG.bek.id, { id });
+    expect(await takenBack(POSTER)).toEqual({ kind: 'ok', body: { state: 'ok', line: 'Nothing left to take back.' } });
+    expect(await takenBack('DE_OPS:p404')).toEqual({ kind: 'ok', body: { state: 'ok', line: 'Nothing left to take back.' } });
+  });
+
+  it('reaches for whoever asked, once the team is not open to them, their own part alone', async () => {
+    const { passed } = (await h.store.getSharedTask(POSTER))!;
+    await h.store.addSharedTask({ issueId: 'DE_OPS:p9', askerId: TG.dilnoza.id, identifier: 'OPS-19', title: 'Seating plan', url: 'https://linear.app/example/issue/OPS-19', passed, createdAt: h.now.value });
+    de.setIssue(makeIssue({ id: 'p9', identifier: 'OPS-19', title: 'Seating plan' }));
+    de.setIssue(makeIssue({ id: 'c', identifier: 'OPS-20', parentId: 'p9', assigneeId: 'lu-bek' }));
+    de.setIssue(makeIssue({ id: 'd', identifier: 'OPS-21', parentId: 'p9', assigneeId: 'lu-dilnoza' }));
+    leave();
+
+    const answer = await app().handle('task_remind', TG.dilnoza.id, { id: 'DE_OPS:p9', when: 'now', key: '00000000-0000-4000-8000-000000000003' });
+
+    expect(answer).toEqual({ kind: 'ok', body: { state: 'ok', line: 'Reminded' } });
+    expect(reminded(h, TG.bek)).toEqual([]);
+    expect(reminded(h, TG.dilnoza)).toEqual([expect.stringContaining('OPS-21')]);
   });
 
   const app = () => createChatApi({ answer: h.full.answerDeps, delivery: h.full.delivery, botToken: '123:token', now: () => h.now.value });

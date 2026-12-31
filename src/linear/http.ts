@@ -27,7 +27,6 @@ import {
   type OpenInvite,
   type ProjectAddResult,
   type ProjectQuery,
-  type SubIssues,
   type TeamMembership,
   type UserTeams,
   type WorkspaceInvite,
@@ -40,8 +39,6 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 2;
 const MAX_RETRY_AFTER_SECONDS = 30;
 const PAGE_SIZE = 100;
-/** Sub-issues read in one page, and parents asked for at once; Linear allows no more. */
-const SUB_ISSUES_PAGE = 250;
 /** Pages read for a list that is filtered after Linear answered (views, projects by status). */
 const MAX_FILTER_PAGES = 5;
 
@@ -952,52 +949,6 @@ export class HttpLinearClient implements LinearClient {
     const issue = parseIssue(data.issue);
     if (issue === null) throw new LinearError('unexpected issue answer', 'BAD_RESPONSE');
     return issue;
-  }
-
-  async subIssues(issueId: string): Promise<SubIssues> {
-    const seen = new Set([issueId]);
-    const trashed: string[] = [];
-    let count = 0;
-    let level = [issueId];
-    while (level.length > 0) {
-      const below: string[] = [];
-      for (let at = 0; at < level.length; at += SUB_ISSUES_PAGE) {
-        const ids = level.slice(at, at + SUB_ISSUES_PAGE);
-        let after: string | null = null;
-        do {
-          const data: { issues?: unknown } = await this.request(
-            `query SubIssues($ids: [ID!], $first: Int!, $after: String) {
-               issues(filter: { parent: { id: { in: $ids } } }, first: $first, after: $after, includeArchived: true) {
-                 nodes { id trashed archivedAt }
-                 pageInfo { hasNextPage endCursor }
-               }
-             }`,
-            { ids, first: SUB_ISSUES_PAGE, after },
-          );
-          const page = asObject(data.issues);
-          const info = asObject(page?.pageInfo);
-          const next = str(info?.endCursor);
-          // A count that may be too low would let more go than the person was told.
-          if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== 'boolean' || (info.hasNextPage && next === null)) throw new LinearError('unexpected sub-issue answer', 'BAD_RESPONSE');
-          for (const value of page.nodes) {
-            const node = asObject(value);
-            const id = str(node?.id);
-            if (id === null) throw new LinearError('unexpected sub-issue answer', 'BAD_RESPONSE');
-            if (seen.has(id)) continue;
-            seen.add(id);
-            if (node?.trashed === true) {
-              trashed.push(id);
-              continue;
-            }
-            if (str(node?.archivedAt) === null) count += 1;
-            below.push(id);
-          }
-          after = info.hasNextPage ? next : null;
-        } while (after !== null);
-      }
-      level = below;
-    }
-    return { count, trashed };
   }
 
   /**

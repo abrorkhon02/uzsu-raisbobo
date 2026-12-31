@@ -967,7 +967,7 @@ export const TOOLS: Anthropic.Tool[] = [
         },
         team: {
           type: 'string',
-          description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams.',
+          description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams open to them.',
         },
         query: {
           type: 'string',
@@ -1015,7 +1015,7 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams.' },
+        team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams open to them.' },
         query: { type: 'string', maxLength: MAX_ISSUE_QUERY_CHARS, description: 'Words of the project name.' },
         state: { type: 'string', maxLength: 32, description: 'Part of the status name or type, for example started or completed.' },
       },
@@ -1031,7 +1031,7 @@ export const TOOLS: Anthropic.Tool[] = [
     description: `The saved custom views of Linear: name, description, owner, whether it is shared and url; at most ${MAX_LISTED_VIEWS}. Read only: a view's filter is never run.`,
     input_schema: {
       type: 'object',
-      properties: { team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY. Leave out for all teams.' } },
+      properties: { team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY. Leave out for all teams open to them.' } },
     },
   },
   {

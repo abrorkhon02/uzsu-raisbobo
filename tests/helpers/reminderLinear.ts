@@ -5,6 +5,7 @@ import {
   type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
+  type LinearAccount,
   type LinearClient,
   type LinearComment,
   type LinearIssue,
@@ -14,7 +15,6 @@ import {
   type LinearUser,
   type NewIssue,
   type ProjectAddResult,
-  type SubIssues,
   type UserTeams,
   type WorkspacePeople,
 } from '../../src/linear/types';
@@ -190,7 +190,7 @@ export class FakeLinear implements LinearClient {
     this.enter('listAssignedOpenIssues', [query.assigneeId]);
     const asked = (i: LinearIssue): boolean => (query.unassigned === true ? i.assigneeId === null : query.assigneeId === undefined || i.assigneeId === query.assigneeId);
     const holds = (i: LinearIssue): boolean => (query.words ?? []).every((word) => `${i.title} ${i.description ?? ''}`.toLowerCase().includes(word.toLowerCase()));
-    return Promise.resolve([...this.issues.values()].filter((i) => asked(i) && holds(i)).map((i) => ({ ...i })));
+    return Promise.resolve([...this.issues.values()].filter((i) => (query.teamId === undefined || i.team.id === query.teamId) && asked(i) && holds(i)).map((i) => ({ ...i })));
   }
 
   listTeams(): Promise<LinearTeam[]> {
@@ -260,8 +260,8 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve('invited');
   }
 
-  /** The accounts and the mutations on them are not used by the reminder features. */
-  account(): Promise<null> {
+  /** None is held but for a test that gives one. The mutations on accounts are not used by the reminder features. */
+  account(_userId: string): Promise<LinearAccount | null> {
     return Promise.resolve(null);
   }
 
@@ -348,10 +348,5 @@ export class FakeLinear implements LinearClient {
   listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]> {
     this.enter('listIssuesOrRemoved', [issueIds]);
     return Promise.resolve([...this.issues.values()].filter((i) => issueIds.includes(i.id)).map((i) => ({ ...i })));
-  }
-
-  /** Not used by the reminder features. */
-  subIssues(): Promise<SubIssues> {
-    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
   }
 }

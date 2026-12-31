@@ -63,9 +63,3 @@ export function decodeIdentifier(stored: string, labels: readonly string[]): { w
 export function issueKey(identifier: string): string | null {
   return /^([A-Za-z0-9]+)-\d+$/.exec(identifier)?.[1]?.toUpperCase() ?? null;
 }
-
-/** Whether the team (a composite id such as DE:team-1) is in `workspace` and has the key of `identifier`; both compared ignoring case. */
-export function teamHoldsIdentifier(team: { id: string; key: string }, workspace: string, identifier: string): boolean {
-  const key = issueKey(identifier);
-  return key !== null && team.key.toUpperCase() === key && (idWorkspacePrefix(team.id) ?? '').toLowerCase() === workspace.toLowerCase();
-}

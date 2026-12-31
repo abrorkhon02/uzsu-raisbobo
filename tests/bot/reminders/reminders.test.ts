@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { postKey, RETRY_DELAY_MS, runKey } from '../../../src/reminders/reminders';
 import {
   createHarness,
@@ -9,8 +9,10 @@ import {
   makeIssue,
   personOf,
   qid,
+  registerOwnWord,
   NINE_BERLIN,
   STATES,
+  suspended,
   TEAMS,
   testPrisma,
   TG,
@@ -479,6 +481,24 @@ describe('the daily run and the catch-up', () => {
     const sent = restarted.tg.textsIn(GROUP.chatId, GROUP.opsTopic);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('OPS-2');
+  });
+
+  it('keeps the day open while Linear does not say whose address somebody has, and reminds them at the retry', async () => {
+    const register = { on: true, groups: [{ key: 'superheroes', chatId: GROUP.chatId, country: 'DE' as const, kind: 'exec' as const }], exec: [TG.noUsername.id], brief: [], mail: new Map(), owner: TG.amina.id, members: null };
+    h = await createHarness({ started: [TG.noUsername], register });
+    h.tg.setStatus(GROUP.chatId, TG.noUsername.id, 'member');
+    h.linear.addUser({ id: 'lu-outsider', name: 'Olga Outsider', email: 'olga@example.org' });
+    await registerOwnWord(h, TG.noUsername, 'Olga Outsider', 'olga@example.org', qid('lu-before'));
+    assign({ id: 'o1', identifier: 'OPS-1', title: 'Seating plan', dueDate: DUE_IN_3, assigneeId: 'lu-outsider' });
+    vi.spyOn(h.linear, 'account').mockRejectedValueOnce(new Error('Linear does not answer')).mockResolvedValue(suspended('lu-before', 'olga@example.org'));
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 0, failures: 1 });
+    expect(await status('2026-10-28')).toBe('failed');
+
+    h.now.value = new Date(h.now.value.getTime() + RETRY_DELAY_MS + 1000);
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1, failures: 0 });
+    expect(h.tg.textsTo(TG.noUsername.id)).toEqual([expect.stringContaining('Seating plan')]);
+    expect(await status('2026-10-28')).toBe('finished');
   });
 
   it('keeps the day open after a failure and retries once the delay has passed, without repeats', async () => {

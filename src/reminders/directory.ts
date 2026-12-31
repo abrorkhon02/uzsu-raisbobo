@@ -1,5 +1,6 @@
-import type { LinearUser } from '../linear/types';
+import type { LinearClient, LinearUser } from '../linear/types';
 import type { People, Person } from '../people';
+import { isAddressProven, isOwnWord } from '../register/ownWord';
 import type { RegisterPerson, Store } from '../store/types';
 
 /** More than the register will hold; the read is one query. */
@@ -15,8 +16,10 @@ export interface Recipient {
 
 export interface Directory {
   recipients: Recipient[];
-  /** People left out because two of them match one Linear user, or because only a username ties the Telegram id to the entry. */
+  /** People left out because two of them match one Linear user, or because nothing proves the Telegram id or the address of the entry. */
   unproven: number;
+  /** The Telegram ids of those left out because Linear did not say whether their address is proven. */
+  unread: number[];
   /** Register people without an email whose Linear user has no other recipient: nothing can be stored for them, so nothing is sent. */
   noEmail: { id: string; name: string; telegramId: number; assigneeEmail: string }[];
 }
@@ -27,11 +30,12 @@ export interface Directory {
  * config/people.json whom the register does not hold is added, so nobody
  * the Deadline Goose served is lost. A Linear user belongs to one person: a
  * match by Linear id beats one by email, and two matches of the same strength
- * are left out, because a task must never reach the wrong person. `users`
+ * are left out, because a task must never reach the wrong person. Without a
+ * link to an active Linear user the address has to be proven. `users`
  * are the active Linear users of every workspace.
  */
-export async function reminderDirectory(deps: { store: Pick<Store, 'findRegisterPeople'>; people: People; users: readonly LinearUser[] }): Promise<Directory> {
-  const { store, people, users } = deps;
+export async function reminderDirectory(deps: { store: Pick<Store, 'findRegisterPeople'>; people: People; users: readonly LinearUser[]; linear: Pick<LinearClient, 'account'> }): Promise<Directory> {
+  const { store, people, users, linear } = deps;
   const register = await store.findRegisterPeople({ limit: REGISTER_LIMIT });
   const emailOfUser = new Map(users.map((user) => [user.id, user.email.toLowerCase()]));
   const active = new Set(emailOfUser.values());
@@ -43,6 +47,7 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
   };
 
   let unproven = 0;
+  const unread: number[] = [];
   const noEmail: Directory['noEmail'] = [];
   for (const person of register) {
     const linked = person.linearId === null ? undefined : emailOfUser.get(person.linearId);
@@ -54,7 +59,10 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
     }
     const email = linked ?? entry.linearEmail.toLowerCase();
     if (!active.has(email)) continue;
-    if (isUnproven(person, people)) {
+    const known = linked !== undefined || people.byTelegramId(entry.telegramId) !== undefined;
+    const proven = known || (await isAddressProven(person, linear).catch(() => null));
+    if (proven === null) unread.push(entry.telegramId);
+    if (isUnproven(person, people, proven === true)) {
       unproven += 1;
       continue;
     }
@@ -73,17 +81,19 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
     else unproven += matches.length;
   }
   const served = new Set(recipients.map((recipient) => recipient.assigneeEmail));
-  return { recipients, unproven, noEmail: noEmail.filter((person) => !served.has(person.assigneeEmail)) };
+  return { recipients, unproven, unread, noEmail: noEmail.filter((person) => !served.has(person.assigneeEmail)) };
 }
 
-/** The one way to find a person's tasks from their Telegram id, for the brief, the notices and the buttons. */
+/** The one way to find a person's tasks from their Telegram id, for the brief, the notices and the buttons. Rejects when Linear did not say whether their address is proven. */
 export async function findRecipient(deps: Parameters<typeof reminderDirectory>[0], telegramId: number): Promise<Recipient | null> {
-  return (await reminderDirectory(deps)).recipients.find(({ entry }) => entry.telegramId === telegramId) ?? null;
+  const { recipients, unread } = await reminderDirectory(deps);
+  if (unread.includes(telegramId)) throw new Error('the linked Linear account cannot be read');
+  return recipients.find(({ entry }) => entry.telegramId === telegramId) ?? null;
 }
 
 /**
  * Everyone who may have reminders, without a look at Linear: the register's
- * people with a Telegram id that proves who they are, and those of
+ * people whose Telegram id and address are proven, and those of
  * config/people.json it does not hold.
  */
 async function registeredPeople(store: Pick<Store, 'findRegisterPeople'>, people: People): Promise<Person[]> {
@@ -91,7 +101,7 @@ async function registeredPeople(store: Pick<Store, 'findRegisterPeople'>, people
   const held = new Set(register.map((person) => person.telegramId));
   const entries = register.flatMap((person) => {
     const entry = entryOf(person, people);
-    return entry === null || isUnproven(person, people) ? [] : [entry];
+    return entry === null || isUnproven(person, people, !isOwnWord(person)) ? [] : [entry];
   });
   return [...entries, ...people.all.filter((entry) => !held.has(entry.telegramId))];
 }
@@ -114,9 +124,9 @@ export async function stateNames(deps: { store: Pick<Store, 'findRegisterPeople'
   return entries.filter((entry) => wanted.has(entry.linearEmail.toLowerCase())).map((entry) => entry.name).sort((a, b) => a.localeCompare(b, 'en'));
 }
 
-/** Only a username ties the Telegram id to the entry, and config/people.json does not confirm it. */
-function isUnproven(person: RegisterPerson, people: People): boolean {
-  return person.telegramIdByUsername && person.telegramId !== null && people.byTelegramId(person.telegramId) === undefined;
+/** Only a username ties the Telegram id to the entry, or its address is not `proven`, and config/people.json does not confirm it. */
+function isUnproven(person: RegisterPerson, people: People, proven: boolean): boolean {
+  return person.telegramId !== null && (person.telegramIdByUsername || !proven) && people.byTelegramId(person.telegramId) === undefined;
 }
 
 /** The register entry as a person; config/people.json keeps the state key of those it lists. Null without a Telegram id or an email. */

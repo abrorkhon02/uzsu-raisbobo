@@ -119,7 +119,7 @@ export interface Refused {
 export interface QuestionPeopleDeps {
   store: Store;
   people: People;
-  linear: Pick<LinearClient, 'findUserByEmail' | 'findUserInWorkspace' | 'listUsers'>;
+  linear: Pick<LinearClient, 'findUserByEmail' | 'findUserInWorkspace' | 'listUsers' | 'account'>;
 }
 
 export interface DraftDeps extends QuestionPeopleDeps, AskCheckDeps {

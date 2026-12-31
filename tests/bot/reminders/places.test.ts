@@ -552,9 +552,10 @@ describe('the place of somebody by their position', () => {
   it('is counted beside the member lists by a dry run that writes nothing', async () => {
     const w = await newWorld();
     const clients = [['DE_IT', w.de], ['UK_EXEC', w.uk]] as const;
+    const linear = new WorkspaceLinearClient(clients.map(([label, client]) => ({ label, client })));
     const users = new LinearUsers(clients.map(([label, client]) => new WorkspaceLinearClient([{ label, client }])), () => w.h.now.value);
     const sources = { register: OWNED, people: parsePeople(JSON.stringify(PEOPLE_CONFIG)), departments: parseDepartments(SETTINGS) };
-    const count = async () => formatPlaceCounts(await dryPlaces(sources, w.h.store, users, () => w.h.now.value));
+    const count = async () => formatPlaceCounts(await dryPlaces(sources, w.h.store, { users, linear }, () => w.h.now.value));
     // Nothing is filled yet: what the start would fill moves nobody.
     expect(await count()).toBe('dry run (nothing written)\nsame place: 7\nmoved: 0\nplaced anew: 0\nwithout a place: 0\n');
     expect(await w.h.store.positions.all()).toEqual([]);

@@ -69,7 +69,7 @@ function briefTick(
   const linear = new WorkspaceLinearClient(workspaces, { now: () => h.now.value.getTime() });
   const brief = createBriefBuilder({
     linear,
-    reader: async (id) => findRecipient({ store, people, users: await linear.listUsers() }, id),
+    reader: async (id) => findRecipient({ store, people, users: await linear.listUsers(), linear }, id),
     github: null,
     repos: [],
     health: { run: () => Promise.resolve([]) },

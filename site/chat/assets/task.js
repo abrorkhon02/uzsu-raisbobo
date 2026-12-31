@@ -12,7 +12,7 @@ import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make } from './formSheet.js?v=f2955527f1bd';
 import { linkOf, openLink } from './links.js?v=32f0c3e17614';
 import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=2406815bce6b';
-import { outcomeOf } from './taskChanges.js?v=464574f6068e';
+import { outcomeOf } from './taskChanges.js?v=adfbcd7b959d';
 import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
 import { chipNode, presentOf } from './taskSurface.js?v=bab9aefc51b3';
 

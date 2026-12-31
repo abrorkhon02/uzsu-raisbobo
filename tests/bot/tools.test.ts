@@ -21,6 +21,9 @@ function resultJson(requestIndex: number, n = 0): unknown {
   return JSON.parse(result.content as string);
 }
 
+/** What a list tells the model of what it leaves out, in the private chat of somebody with teams. */
+const SHOWN = 'Only the boards and tasks of the Linear teams this person is a member of are shown, and the tasks assigned to them. If they asked for something else, say that in one plain sentence. Never say or hint whether a team, project or task exists beyond that.';
+
 describe('read tools', () => {
   it('list_issues: the model gets the issues, and its answer goes out as HTML', async () => {
     h.model.script(tool('list_issues', { assignee: 'me' }), text('You have one open task: OPS-12, due 20 November. *No pressure.*'));
@@ -30,6 +33,7 @@ describe('read tools', () => {
     expect(h.model.requests).toHaveLength(2);
     expect(h.model.toolResults(1)[0]!.is_error).toBeUndefined();
     expect(resultJson(1)).toEqual({
+      shown: SHOWN,
       total: 1,
       truncated: false,
       issues: [
@@ -292,7 +296,7 @@ describe('read tools', () => {
 
     await h.send(privateText(TG.amina, 'who and what?'));
 
-    expect(resultJson(1, 0)).toEqual({ teams: [{ key: 'OPS', name: 'Operations' }, { key: 'IT', name: 'Germany IT' }] });
+    expect(resultJson(1, 0)).toEqual({ teams: [{ key: 'OPS', name: 'Operations' }, { key: 'IT', name: 'Germany IT' }], shown: SHOWN });
     expect(resultJson(1, 1)).toEqual({ people: ['Amina', 'Bek', 'Dilnoza'], note: 'Not everyone: any name or @username in the people register can be given to the Linear tools as well.' });
   });
 

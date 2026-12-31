@@ -7,6 +7,9 @@ export const GENERAL_TOPIC_ID = 1;
 export const GENERAL_TOPIC_NAME = 'General';
 export const MAX_STATUS_ROUND_ISSUES = 20;
 export const STATUS_ROUND_REPORT_DAYS = 7;
+
+/** How many tasks the report reads from Linear side by side. */
+export const STATUS_REPORT_READS = 5;
 /** A reply to a later Rais message counts as a reply to the sender's own ask only for this long after the ask. */
 export const STATUS_ASK_REPLY_DAYS = 7;
 
