@@ -610,6 +610,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     title: 'Mosh sleeps on My tasks',
     items: ['Mosh sleeps on My tasks when nothing is open. Tap him to pet him.'],
   },
+  {
+    id: '2026-12-31-1',
+    version: '0.53',
+    date: '2026-12-31',
+    title: 'Mosh smiles in his sleep',
+    items: ['Mosh now and then smiles in his sleep, and petting him on My tasks looks new.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

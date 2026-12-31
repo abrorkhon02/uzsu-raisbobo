@@ -195,7 +195,7 @@ const taskFormsJs = stamped(read(TASK_FORMS_JS), { ...taskBase, 'taskSurface.js'
 const taskActionsJs = stamped(read(TASK_ACTIONS_JS), taskBase);
 const taskJs = stamped(read(TASK_JS), { ...taskBase, 'taskSurface.js': hash(taskSurfaceJs) });
 // Mosh's pictures and their places, each under the hash of its own bytes.
-const petFiles = ['pet-mosh.json', ...[0, 1, 2, 3, 4, 5].map((sheet) => `pet-mosh-${sheet}.webp`)];
+const petFiles = ['pet-mosh.json', ...[0, 1, 2, 3, 4, 5, 6, 7].map((sheet) => `pet-mosh-${sheet}.webp`)];
 const petMoshJs = stamped(read(PET_MOSH_JS), Object.fromEntries(petFiles.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))])));
 const tasksJs = stamped(read(TASKS_JS), { ...taskBase, 'petMosh.js': hash(petMoshJs), 'task.js': hash(taskJs), 'taskFilter.js': hash(taskFilterJs), 'taskSurface.js': hash(taskSurfaceJs), 'taskForms.js': hash(taskFormsJs), 'taskActions.js': hash(taskActionsJs) });
 const notionPageJs = stamped(read(NOTION_PAGE_JS), feedbackPages);

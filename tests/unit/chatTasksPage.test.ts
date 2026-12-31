@@ -34,18 +34,27 @@ const openedLinks = (): string[] => {
 
 /**
  * Gives the page what Mosh is made of, his places as the file has them. `asked` lists what was requested of him, and
- * `drawn` the sheets drawn from, each once per run of it: sheet 0 is all of his sleep and lies under every picture.
+ * `picture()` names what stands on the canvas: `rest` is the picture all movements start from, `sleep` any other one of
+ * his sleep, `dream 7` and `pet 7` picture 7 of those movements.
  */
 const mosh = (page: Page) => {
   const asked: string[] = [];
-  const drawn: string[] = [];
+  const places = JSON.parse(readFileSync(path.resolve(__dirname, '../../site/chat/assets/pet-mosh.json'), 'utf8')) as {
+    movements: Record<string, { patches: (number[] | null)[] }>;
+  };
+  const names = new Map<string, string>();
+  for (const [movement, { patches }] of Object.entries(places.movements)) {
+    patches.forEach((patch, i) => {
+      if (patch !== null) names.set(patch.slice(0, 3).join(), movement === 'sleep' ? 'sleep' : `${movement} ${i}`);
+    });
+  }
+  let picture = 'rest';
   const nameOf = (url: string) => /pet-mosh([\w-]*)\./.exec(url)![1]!.slice(1) || 'places';
   const real = fetch;
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
     if (!url.includes('pet-mosh')) return real(url, init);
     asked.push(nameOf(url));
-    const places = readFileSync(path.resolve(__dirname, '../../site/chat/assets/pet-mosh.json'), 'utf8');
-    return Promise.resolve({ ok: true, json: () => Promise.resolve(JSON.parse(places)) });
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(places) });
   });
   vi.stubGlobal(
     'Image',
@@ -59,12 +68,14 @@ const mosh = (page: Page) => {
     },
   );
   page.doc.canvas = {
-    clearRect: () => {},
-    drawImage: ({ name }: { name: string }) => {
-      if (drawn.at(-1) !== name) drawn.push(name);
+    clearRect: (x: number, y: number, width: number) => {
+      if (width === 520) picture = 'rest';
+    },
+    drawImage: ({ name }: { name: string }, sx: number, sy: number) => {
+      picture = names.get(`${name},${sx},${sy}`) ?? picture;
     },
   };
-  return { asked, drawn };
+  return { asked, picture: () => picture };
 };
 
 describe('the My tasks page', () => {
@@ -1441,7 +1452,7 @@ describe('the My tasks page', () => {
       ['Print the flyers | Superheroes | 20 Dec', []],
       ['Nothing found', []],
       ['No open tasks', []],
-      ['No open tasks', ['0', '1', '2', '3', '4', '5', 'places']],
+      ['No open tasks', ['0', '1', '2', '3', '4', '5', '6', '7', 'places']],
     ]);
 
     // The last open task leaves a list that holds a finished one, and comes back with Undo.
@@ -1468,29 +1479,53 @@ describe('the My tasks page', () => {
     ]);
   });
 
-  it('plays how Mosh is petted once at a press, and a press while it plays changes nothing', async () => {
+  it('has Mosh smile in his sleep after a few breaths, and petted once at a press that changes nothing while it plays', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    // The lowest number: he smiles after four breaths.
+    vi.spyOn(Math, 'random').mockReturnValue(0);
     const page = await chat({ '/api/chat/tasks': () => ok(NO_TASKS) }, true, { reduced: false });
-    const { drawn } = mosh(page);
+    const { picture } = mosh(page);
     await toTasks(page);
     await vi.dynamicImportSettled();
     await flush();
     const button = page.find('.tkpetbtn');
-    const during = (ms: number) => {
-      drawn.length = 0;
-      vi.advanceTimersByTime(ms);
-      return [...new Set(drawn)].sort();
-    };
-    const before = during(1000);
+    /** The next pictures, one for each thirtieth of a second. */
+    const next = (count: number) =>
+      Array.from({ length: count }, () => {
+        vi.advanceTimersToNextTimer();
+        return picture();
+      });
+    const dreaming = (pictures: string[]) => pictures.filter((one) => one.startsWith('dream'));
 
-    fire(button, 'click');
-    const start = during(3000);
-    fire(button, 'click');
-    const rest = during(3200);
-    const after = during(5000);
+    // Four breaths of 72 pictures.
+    const breaths = next(288);
+    const smiling = next(47);
+    const held = next(44);
+    const back = next(47);
+    const asleep = next(72);
+    expect({ name: button.getAttribute('aria-label'), dreamt: dreaming(breaths), breathsEnd: breaths.at(-1), smiling: [smiling[0], smiling.at(-1)], held: [...new Set(held)], back: [back[0], back.at(-2), back.at(-1)], after: [...new Set(asleep)].sort() }).toEqual({
+      name: 'Pet Mosh',
+      dreamt: [],
+      breathsEnd: 'rest',
+      smiling: ['dream 1', 'dream 47'],
+      held: ['dream 47'],
+      back: ['dream 46', 'dream 1', 'rest'],
+      after: ['rest', 'sleep'],
+    });
 
-    expect({ name: button.getAttribute('aria-label'), before, after }).toEqual({ name: 'Pet Mosh', before: ['0'], after: ['0'] });
-    expect([...new Set([...start, ...rest])].sort()).toEqual(['0', '1', '2', '3', '4', '5']);
+    // Three more breaths end the next four, then he smiles again and is pressed.
+    next(3 * 72);
+    next(47);
+    fire(button, 'click');
+    expect(next(18)).toEqual(['dream 44', 'dream 41', 'dream 38', 'dream 35', 'dream 32', 'dream 29', 'dream 26', 'dream 23', 'dream 20', 'dream 17', 'dream 14', 'dream 11', 'dream 8', 'dream 5', 'dream 2', 'rest', 'pet 1', 'pet 2']);
+
+    next(8);
+    fire(button, 'click');
+    expect(next(3)).toEqual(['pet 11', 'pet 12', 'pet 13']);
+    // The rest of the take, then only sleep.
+    const rest = next(166);
+    expect([rest[0], rest.at(-2), rest.at(-1), [...new Set(next(100))].sort()]).toEqual(['pet 14', 'pet 178', 'rest', ['rest', 'sleep']]);
+    vi.restoreAllMocks();
   });
 
   it('says that Linear did not answer, and reads anew on Try again', async () => {

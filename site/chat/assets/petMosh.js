@@ -1,30 +1,35 @@
-// Mosh, asleep above the words of an own task list with no open task. A press plays how he is petted, one take from
-// asleep to asleep; a press while it plays changes nothing. tasks.js imports this only then. His pictures are six sheets
-// and pet-mosh.json, which says where their pieces lie and in which order they come. Thirty pictures a second; nothing
-// of him is kept once he is stopped.
+// Mosh, asleep above the words of an own task list with no open task. After a few breaths he now and then smiles in his
+// sleep. A press plays how he is petted, one take from asleep to asleep; a press while it plays changes nothing. tasks.js
+// imports this only then. His pictures are eight sheets and pet-mosh.json, which says where their pieces lie and in which
+// order they come. Thirty pictures a second; nothing of him is kept once he is stopped.
 
-const PLACES = '/app/assets/pet-mosh.json?v=313bcb7c654a';
+const PLACES = '/app/assets/pet-mosh.json?v=34a6fdef1ffe';
 /** The first holds all of his sleep. */
 const SHEETS = [
-  '/app/assets/pet-mosh-0.webp?v=1f281446a714',
-  '/app/assets/pet-mosh-1.webp?v=d37da7917b8c',
-  '/app/assets/pet-mosh-2.webp?v=39e28931e4e0',
-  '/app/assets/pet-mosh-3.webp?v=41493b42d365',
-  '/app/assets/pet-mosh-4.webp?v=0cfbce9dfb55',
-  '/app/assets/pet-mosh-5.webp?v=d996cfab6bce',
+  '/app/assets/pet-mosh-0.webp?v=fd8ff0b4cbcc',
+  '/app/assets/pet-mosh-1.webp?v=d93b9512af01',
+  '/app/assets/pet-mosh-2.webp?v=5d739cfba7de',
+  '/app/assets/pet-mosh-3.webp?v=4fd07eeb8309',
+  '/app/assets/pet-mosh-4.webp?v=8ca6e5d56a6d',
+  '/app/assets/pet-mosh-5.webp?v=d8cdf61a51ca',
+  '/app/assets/pet-mosh-6.webp?v=236ee33dbb61',
+  '/app/assets/pet-mosh-7.webp?v=01e5279b9072',
 ];
 const PICTURE_MS = 1000 / 30;
-/** Pressed in the middle of a breath, he first ends it, this many pictures at a time. */
+/** Pressed in the middle of a breath or of a smile, he first ends it, this many pictures at a time. */
 const HURRY = 3;
 /** With less motion one smiling picture of the take shows, for this long. */
-const SMILE = 65;
+const SMILE = 100;
 const STILL = 60;
+/** How long the smile in his sleep stays, in pictures. */
+const HOLD = 45;
 
 /**
  * Loads his pictures into `host` and says with `came` whether they are there. `covered()` tells whether a page lies over
- * him. Returns `stop`, which takes him away, and `look`, to be called when a page over him came or went.
+ * him, `random` picks after how many breaths he smiles next. Returns `stop`, which takes him away, and `look`, to be
+ * called when a page over him came or went.
  */
-export function petMosh({ host, reduced, webApp, came, covered }) {
+export function petMosh({ host, reduced, webApp, came, covered, random = Math.random }) {
   let stopped = false;
   let end = () => {};
   let look = () => {};
@@ -66,6 +71,12 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
     let asked = false;
     /** How long the one picture has shown, with less motion. */
     let shown = 0;
+    /** Whole breaths until he smiles in his sleep: four to seven. */
+    const breaths = () => 4 + Math.floor(random() * 4);
+    let left = breaths();
+    /** How long the smile has stayed, and whether it is on its way back. */
+    let held = 0;
+    let back = false;
 
     const show = (name, picture) => {
       movement = name;
@@ -87,7 +98,14 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
     const fallAsleep = () => {
       asked = false;
       shown = 0;
+      left = breaths();
       show('sleep', 0);
+    };
+
+    const dream = () => {
+      held = 0;
+      back = false;
+      show('dream', 0);
     };
 
     /** One picture further. */
@@ -104,8 +122,23 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
         // The last picture of the take is the first of his sleep.
         if (at + 1 < length) show('pet', at + 1);
         else fallAsleep();
-      } else if (!ready || !asked) show('sleep', (at + 1) % length);
-      else if (at === 0) show('pet', 1);
+      } else if (movement === 'dream') {
+        // Pressed, he goes back the way he came and is petted from picture 0, which all movements share.
+        if (asked && at > 0) show('dream', Math.max(0, at - HURRY));
+        else if (asked) show('pet', 1);
+        else if (!back && at + 1 < length) show('dream', at + 1);
+        else if (!back && ++held < HOLD) return;
+        else {
+          back = true;
+          if (at > 1) show('dream', at - 1);
+          else fallAsleep();
+        }
+      } else if (!ready || !asked) {
+        const next = (at + 1) % length;
+        // A smile starts where a breath ends, and only with all his pictures in.
+        if (next === 0 && ready && --left === 0) dream();
+        else show('sleep', next);
+      } else if (at === 0) show('pet', 1);
       else if (at < length / 2) show('sleep', Math.max(0, at - HURRY));
       else show('sleep', at + HURRY < length ? at + HURRY : 0);
     };
@@ -160,7 +193,7 @@ export function petMosh({ host, reduced, webApp, came, covered }) {
     const sheets = [asleep];
     start(described, sheets);
     came(true);
-    // The rest is four times as large. Without it he goes on sleeping.
+    // The rest is many times as large. Without it he goes on sleeping.
     const rest = await Promise.all(others.map(picture)).catch(() => null);
     if (stopped || rest === null) return;
     sheets.push(...rest);
