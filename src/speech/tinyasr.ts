@@ -2,7 +2,7 @@ import { fork, spawn, type ChildProcess } from 'node:child_process';
 import { constants, setPriority } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '../logger';
-import { MAX_VOICE_SECONDS, SttUnavailable, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
+import { MAX_VOICE_SECONDS, SttOtherLanguage, SttOverloaded, SttUnavailable, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
 import { SAMPLE_RATE, type Reading } from './engine';
 import { faststart } from './faststart';
 import { speechFilesReady } from './files';
@@ -41,11 +41,16 @@ export type TinyAsr = Transcriber & {
   stop: () => void;
 };
 
+/** What the child and ffmpeg are started with: what they need to run, never the bot's settings or keys. */
+function bareEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(['PATH', 'LD_LIBRARY_PATH', 'LANG', 'LC_ALL'].flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
+}
+
 /** Decodes any recording to 16 kHz mono samples through pipes; no file is written. */
 function decode(bytes: Uint8Array, ffmpeg: string, signal: AbortSignal): Promise<Float32Array> {
   return new Promise((resolve, reject) => {
     const args = ['-v', 'error', '-nostdin', '-threads', '1', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-vn', '-sn', '-dn', '-t', String(MAX_DECODED_SECONDS), '-f', 'f32le', '-ac', '1', '-ar', String(SAMPLE_RATE), 'pipe:1'];
-    const run = spawn(ffmpeg, args, { stdio: ['pipe', 'pipe', 'ignore'], signal, killSignal: 'SIGKILL' });
+    const run = spawn(ffmpeg, args, { stdio: ['pipe', 'pipe', 'ignore'], env: bareEnv(), signal, killSignal: 'SIGKILL' });
     const out: Buffer[] = [];
     run.stdout.on('data', (chunk: Buffer) => out.push(chunk));
     // ffmpeg may stop reading before the end (the length limit): the broken pipe says nothing.
@@ -63,7 +68,8 @@ function decode(bytes: Uint8Array, ffmpeg: string, signal: AbortSignal): Promise
 /**
  * Speech to text by TinyASR on this server: one recording at a time, up to `MAX_WAITING` behind it, each with 60 s for
  * the work. The child starts with the first recording and ends when idle, when a recording runs over its time and when
- * it fails. Costs nothing. Throws `SttUnavailable` when the engine cannot run (files or ffmpeg missing, a crash).
+ * it fails. Costs nothing. Throws `SttUnavailable` when the engine cannot run (files or ffmpeg missing, a crash),
+ * `SttOverloaded` when the queue is full or the time is up, and `SttOtherLanguage` for a recording it does not read.
  */
 export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
   const { dir, logger } = options;
@@ -83,7 +89,7 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
   };
 
   const start = (): ChildProcess => {
-    const started = fork(childPath, [dir], { serialization: 'advanced', execArgv: ['--max-old-space-size=128'], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    const started = fork(childPath, [dir], { serialization: 'advanced', execArgv: ['--max-old-space-size=128'], stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: bareEnv() });
     // The bot comes first on the two cores.
     if (started.pid !== undefined) {
       try {
@@ -116,12 +122,13 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
         if ('failed' in answer) {
           stop();
           done(() => reject(new SttUnavailable('the speech engine failed')));
-        } else done(() => resolve({ text: answer.text, ...(answer.language === undefined ? {} : { language: answer.language }) }));
+        } else if (answer.other === true) done(() => reject(new SttOtherLanguage()));
+        else done(() => resolve({ text: answer.text, ...(answer.language === undefined ? {} : { language: answer.language }) }));
       };
       const crashed = (): void => done(() => reject(new SttUnavailable('the speech engine stopped')));
       const late = (): void => {
         stop();
-        done(() => reject(new Error('speech-to-text timed out')));
+        done(() => reject(new SttOverloaded('speech-to-text timed out')));
       };
       running.on('message', answered);
       running.on('exit', crashed);
@@ -142,6 +149,9 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
       const pcm = await samplesOf(bytes, clock.signal);
       const { text, language } = await recognize(pcm, clock.signal);
       return { text, engine: 'tinyasr', workMs: Math.round(performance.now() - began), ...(language === undefined ? {} : { language }), ...(pcm.length === 0 ? {} : { seconds: pcm.length / SAMPLE_RATE }) };
+    } catch (error) {
+      // Decoding that the clock cut off fails in ffmpeg's own words.
+      throw clock.signal.aborted ? new SttOverloaded('speech-to-text timed out') : error;
     } finally {
       clearTimeout(limit);
       idle = setTimeout(stop, options.idleMs ?? IDLE_MS);
@@ -151,7 +161,7 @@ export function tinyAsrTranscriber(options: TinyAsrOptions): TinyAsr {
 
   const transcribe = async (audio: Audio): Promise<Transcript> => {
     if (!ready()) throw new SttUnavailable('the speech files are missing');
-    if (jobs > MAX_WAITING) throw new Error('too many recordings are waiting');
+    if (jobs > MAX_WAITING) throw new SttOverloaded('too many recordings are waiting');
     jobs += 1;
     const turn = last.then(() => work(audio));
     last = turn.catch(() => undefined);

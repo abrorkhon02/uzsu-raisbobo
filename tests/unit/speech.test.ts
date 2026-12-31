@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SttUnavailable, type Audio } from '../../src/model/transcribe';
+import { SttOtherLanguage, SttOverloaded, SttUnavailable, type Audio } from '../../src/model/transcribe';
 import { faststart } from '../../src/speech/faststart';
 import { speechFilesReady } from '../../src/speech/files';
-import { betterReading, languagesToRead } from '../../src/speech/language';
+import { betterReading, isOtherLanguage, languagesToRead } from '../../src/speech/language';
 import { uzbekLetters } from '../../src/speech/text';
 import { MAX_WAITING, tinyAsrTranscriber, type TinyAsr, type TinyAsrOptions } from '../../src/speech/tinyasr';
 
@@ -53,7 +53,9 @@ describe('the speech engine in its child process', () => {
     const first = engine(recording(4));
     const second = engine(recording(1));
     const rest = Array.from({ length: MAX_WAITING - 1 }, () => engine(recording(1)));
-    await expect(engine(recording(1))).rejects.toThrow('waiting');
+    const over = engine(recording(1));
+    await expect(over).rejects.toThrow('waiting');
+    await expect(over).rejects.toBeInstanceOf(SttOverloaded);
     await vi.waitFor(() => expect(log()).toContain('got 4'));
     writeFileSync(join(dir, 'go'), '');
     expect((await first).text).toBe('heard 4');
@@ -66,6 +68,7 @@ describe('the speech engine in its child process', () => {
     const { engine, pid } = start({ workMs: 2000 });
     const slow = engine(recording(2));
     await expect(slow).rejects.toThrow('timed out');
+    await expect(slow).rejects.toBeInstanceOf(SttOverloaded);
     const killed = pid();
     await vi.waitFor(() => expect(alive(killed)).toBe(false));
     expect((await engine(recording(1))).text).toBe('heard 1');
@@ -76,6 +79,31 @@ describe('the speech engine in its child process', () => {
     const { engine } = start();
     await expect(engine(recording(3))).rejects.toBeInstanceOf(SttUnavailable);
     expect((await engine(recording(1))).text).toBe('heard 1');
+  });
+
+  it('hands on a recording the child takes for another language', async () => {
+    const { engine } = start();
+    await expect(engine(recording(5))).rejects.toBeInstanceOf(SttOtherLanguage);
+  });
+
+  it('gives the child and ffmpeg none of the settings and keys of the bot', async () => {
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', 'not-a-real-token');
+    vi.stubEnv('ELEVENLABS_API_KEY', 'not-a-real-key');
+    try {
+      const { engine } = start();
+      // Node adds its own two names for the channel to the parent.
+      expect((await engine(recording(6))).text.split(' ').filter((name) => !['LANG', 'LC_ALL', 'LD_LIBRARY_PATH', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE'].includes(name))).toEqual(['PATH']);
+      const dir = mkdtempSync(join(tmpdir(), 'speech-env-'));
+      const ffmpeg = join(dir, 'ffmpeg');
+      writeFileSync(ffmpeg, `#!/bin/sh\nenv > '${join(dir, 'env')}'\nexit 1\n`, { mode: 0o755 });
+      await expect(start({ decode: undefined, ffmpeg }).engine(recording(1))).rejects.toThrow('could not read');
+      const seen = readFileSync(join(dir, 'env'), 'utf8');
+      expect(seen).toContain('PATH=');
+      expect(seen).not.toContain('not-a-real');
+      rmSync(dir, { recursive: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('ends the child after its idle time', async () => {
@@ -112,6 +140,12 @@ describe('what the engine hears', () => {
     expect(languagesToRead({ uz: 0.3, ru: 0.5, de: 0, en: 0.1 }).map((g) => g.language)).toEqual(['ru', 'uz']);
     expect(betterReading({ text: '' }, { text: 'salom' }).text).toBe('salom');
     expect(betterReading({ text: 'salom hamma' }, { text: 'salem hammer now' }).text).toBe('salom hamma');
+  });
+
+  it('takes a recording for another language only when the likeliest is none of the four and they are under half', () => {
+    expect(isOtherLanguage({ uz: 0.1, ru: 0.1, de: 0, en: 0, ar: 0.8 })).toBe(true);
+    expect(isOtherLanguage({ uz: 0.3, ru: 0.21, de: 0, en: 0, tt: 0.4 })).toBe(false);
+    expect(isOtherLanguage({ uz: 0.3, ru: 0, de: 0, en: 0, tt: 0.2, kk: 0.2 })).toBe(false);
   });
 
   const ffmpeg = spawnSync('ffmpeg', ['-version']).status === 0;

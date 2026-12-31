@@ -4,6 +4,19 @@ export type Spoken = (typeof SPOKEN)[number];
 
 /** From this share of the four languages tinylid's first answer is taken alone. */
 export const SURE_SHARE = 0.85;
+/** A recording tinylid takes for a language outside the four is still read here when the four together reach this share. */
+export const OTHER_SHARE = 0.5;
+
+/**
+ * Whether a recording is in none of the languages heard here: the likeliest of all the languages tinylid knows is none
+ * of them, and together they stay under `OTHER_SHARE`. Takes the probabilities before they are limited to the four.
+ */
+export function isOtherLanguage(all: Readonly<Record<string, number>>): boolean {
+  const [likeliest] = Object.entries(all).sort((a, b) => b[1] - a[1]);
+  if (likeliest === undefined || (SPOKEN as readonly string[]).includes(likeliest[0])) return false;
+  return SPOKEN.reduce((sum, language) => sum + (all[language] ?? 0), 0) < OTHER_SHARE;
+}
+
 /** A reading with fewer letters than this share of the other's is taken for the wrong language's. */
 const THIN_SHARE = 0.6;
 

@@ -2,7 +2,7 @@ import { berlinDate, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 
-export const VOICE_OUTAGE_TEXT = '⚠️ Voice messages are not being heard: the speech engine or its credits are gone. People are asked to type. See the logs.';
+export const VOICE_OUTAGE_TEXT = '⚠️ Voice messages: the speech engine failed or could not keep up, or the speech service refused the key or its credits. Some may not be heard. See the logs.';
 
 export interface OutageAlertDeps {
   store: Pick<Store, 'claimJobRun' | 'finishJobRun' | 'failJobRun' | 'retryJobRun'>;
@@ -12,7 +12,7 @@ export interface OutageAlertDeps {
   send: (html: string) => Promise<void>;
 }
 
-/** Tells the operator that voice is not available, at most once a Berlin day, also across restarts. Never throws. */
+/** Tells the operator that voice is in trouble, at most once a Berlin day, also across restarts. Never throws. */
 export function voiceOutageAlert({ store, clock, logger, send }: OutageAlertDeps): () => Promise<void> {
   return async () => {
     try {

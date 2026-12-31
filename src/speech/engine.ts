@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { betterReading, languagesToRead, SPOKEN, type Spoken } from './language';
+import { betterReading, isOtherLanguage, languagesToRead, type Spoken } from './language';
 import { uzbekLetters } from './text';
 
 /** The model file of each language and the code asked of it. */
@@ -24,7 +24,7 @@ const GREEDY_OVER_SAMPLES = 120 * SAMPLE_RATE;
 type Fn = (...args: number[]) => number;
 type Exports = { memory: WebAssembly.Memory } & Record<
   | 'tinyasr_alloc' | 'tinyasr_dealloc' | 'tinyasr_load' | 'tinyasr_file_new' | 'tinyasr_file_push' | 'tinyasr_file_next' | 'tinyasr_file_finish' | 'tinyasr_file_free'
-  | 'tinylid_load' | 'tinylid_set_vad' | 'tinylid_speech' | 'tinylid_predict' | 'tinylid_num_languages' | 'tinylid_language' | 'tinylid_restrict',
+  | 'tinylid_load' | 'tinylid_set_vad' | 'tinylid_speech' | 'tinylid_predict' | 'tinylid_num_languages' | 'tinylid_language',
   Fn
 >;
 
@@ -32,6 +32,8 @@ export interface Reading {
   text: string;
   /** Absent when the recording holds no speech. */
   language?: Spoken;
+  /** The recording is in none of the languages read here: nothing was read. */
+  other?: true;
 }
 
 /** The recognizer and the language ID in one WebAssembly instance; models are loaded when first needed and kept. */
@@ -90,13 +92,13 @@ export function loadEngine(dir: string, codes: Partial<Record<Spoken, string>> =
       }),
     );
 
-  const probabilities = (speech: Float32Array): Record<Spoken, number> =>
+  /** The probability of every language tinylid knows. */
+  const probabilities = (speech: Float32Array): Record<string, number> =>
     samples(speech, (audio, length) =>
       borrow(known.length * 4, (out) => {
         if (x.tinylid_predict(lid, audio, length, SAMPLE_RATE, 0, out) !== 0) throw new Error('tinylid failed');
-        cString(SPOKEN.join(','), (list) => x.tinylid_restrict(lid, out, list, out));
         const all = new Float32Array(x.memory.buffer, out, known.length);
-        return Object.fromEntries(SPOKEN.map((language) => [language, all[known.indexOf(language)] ?? 0])) as Record<Spoken, number>;
+        return Object.fromEntries(known.map((language, i) => [language, all[i] ?? 0]));
       }),
     );
 
@@ -127,7 +129,9 @@ export function loadEngine(dir: string, codes: Partial<Record<Spoken, string>> =
   return (pcm) => {
     const speech = speechOf(pcm);
     if (speech === null) return { text: '' };
-    const [first, second] = languagesToRead(probabilities(speech));
+    const all = probabilities(speech);
+    if (isOtherLanguage(all)) return { text: '', other: true };
+    const [first, second] = languagesToRead(all as Record<Spoken, number>);
     const one = { language: first!.language, text: recognize(pcm, first!.language) };
     return second === undefined ? one : betterReading(one, { language: second.language, text: recognize(pcm, second.language) });
   };

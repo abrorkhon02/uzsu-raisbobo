@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
-import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, reportingOutages, SttError, SttIndeterminate, SttUnavailable, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, reportingOutages, SttError, SttIndeterminate, SttOtherLanguage, SttOverloaded, SttUnavailable, sttCostMicroUsd, withFallback, type Audio, type Transcriber } from '../../src/model/transcribe';
 import { turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -706,6 +706,76 @@ describe('voice messages', () => {
     const logs = h.logs.join('');
     expect(logs).toContain('"engine":"tinyasr","language":"uz","workMs":12');
     expect(logs).not.toContain(SAID);
+  });
+
+  /** A free engine that fails with `failure`, with the paid `fallback` behind it when given; `told` counts the alerts. */
+  function handingOver(failure: () => Error, fallback?: Transcriber) {
+    const told: string[] = [];
+    const tell = (who: string) => () => void told.push(who);
+    const engine = Object.assign(() => Promise.reject(failure()), { free: true as const });
+    return { told, transcribe: withFallback(reportingOutages(engine, tell('engine')), fallback && reportingOutages(fallback, tell('fallback'))) };
+  }
+
+  it('has another language and a failed engine read once by the fallback, booked once and counted once', async () => {
+    let failure: Error = new SttOtherLanguage();
+    const scribe = fakeTranscriber(SAID, 90);
+    const stt = handingOver(() => failure, scribe.transcribe);
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('x', OGG);
+    for (failure of [new SttOtherLanguage(), new SttUnavailable('gone'), new SttOverloaded('full')]) {
+      h.model.script(text('Done.'));
+      await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'x', duration: 90 }));
+    }
+    expect(scribe.heard).toHaveLength(3);
+    expect(await sttUsage(h)).toEqual(Array.from({ length: 3 }, () => ({ pool: 'member', user: TG.member.id, cost: 5000 })));
+    expect(await h.store.memberVoiceUsed(TG.member.id, '2026-11-08')).toBe(3);
+    expect(stt.told).toEqual(['engine', 'engine']);
+    const read = h.logs.map((line) => JSON.parse(line) as { event?: string; handover?: string }).filter(({ event }) => event === 'voice_read');
+    expect(read.map(({ handover }) => handover)).toEqual(['language', 'engine_failed', 'engine_busy']);
+    expect(h.logs.join('')).not.toContain(SAID);
+  });
+
+  const NOT_THAT_LANGUAGE = '🎙 I cannot listen to that language just now. Type it for me, please.';
+  const NOT_AVAILABLE = '🎙 Voice is not available right now. Type it for me, please.';
+
+  it.each([
+    ['another language without a key', new SttOtherLanguage(), undefined, NOT_THAT_LANGUAGE, []],
+    ['another language and a refused key', new SttOtherLanguage(), 401, NOT_THAT_LANGUAGE, ['fallback']],
+    ['another language and spent credits', new SttOtherLanguage(), 402, NOT_THAT_LANGUAGE, ['fallback']],
+    ['another language and a failed call', new SttOtherLanguage(), 400, '⚠️ I could not listen to that voice message. Send it again, or type it.', []],
+    ['a full queue without a key', new SttOverloaded('full'), undefined, '⚠️ I could not listen to that voice message. Send it again, or type it.', ['engine']],
+    ['a failed engine and a refused key', new SttUnavailable('gone'), 401, NOT_AVAILABLE, ['engine', 'fallback']],
+  ])('says what it can of %s', async (_, failure, status, said, told) => {
+    const stt = handingOver(() => failure, status === undefined ? undefined : () => Promise.reject(new SttError(status)));
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('x', OGG);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'x', duration: 4 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(said);
+    expect(stt.told).toEqual(told);
+    expect(await sttUsage(h)).toEqual([]);
+  });
+
+  it.each([
+    ['another language', new SttOtherLanguage(), NOT_THAT_LANGUAGE],
+    ['a failed engine', new SttUnavailable('gone'), NOT_AVAILABLE],
+  ])('does not call the fallback for %s when the budget is spent', async (_, failure, said) => {
+    const scribe = fakeTranscriber();
+    const h = await createHarness({ register, transcribe: handingOver(() => failure, scribe.transcribe).transcribe, memberMonthlyBudgetUsd: 0.00001 });
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+    h.tg.addFile('x', OGG);
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'x', duration: 90 }));
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(said);
+    expect(scribe.heard).toHaveLength(0);
+  });
+
+  it('downloads a recording for the fallback when the engine is known to be down', async () => {
+    const down = Object.assign(() => Promise.reject(new SttUnavailable('no files')), { free: true as const, down: () => true });
+    const scribe = fakeTranscriber();
+    const h = await harness(withFallback(down, scribe.transcribe));
+    h.tg.addFile('x', OGG);
+    h.model.script(text('Done.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'x', duration: 4 }));
+    expect(scribe.heard).toHaveLength(1);
   });
 
   it('refuses a recording when the pool cannot hold its cost, before it is transcribed', async () => {

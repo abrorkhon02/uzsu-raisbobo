@@ -7,12 +7,12 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=cef9bc44d685';
-import { invitePage } from './invitePage.js?v=49d6e31b22af';
-import { inviteSheet } from './inviteSheet.js?v=2facd8cf98ed';
+import { glyph, make } from './formSheet.js?v=c06c213cca98';
+import { invitePage } from './invitePage.js?v=1cf6f779948e';
+import { inviteSheet } from './inviteSheet.js?v=0640c9a02027';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { peopleMap } from './peopleMap.js?v=a1f27aebfa2b';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=2ac2ce9eff8b';
+import { peopleMap } from './peopleMap.js?v=f17b2bf7a4a1';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=821c0d4d9053';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 /** The branches in the order the page names them. */

@@ -3,8 +3,8 @@
 
 import { icon } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
-import { glyph, make, sheetFrame } from './formSheet.js?v=cef9bc44d685';
-import { linkField, passOn } from './inviteSheet.js?v=2facd8cf98ed';
+import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
+import { linkField, passOn } from './inviteSheet.js?v=0640c9a02027';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 

@@ -16,6 +16,8 @@ process.on('message', ({ id, pcm }) => {
   };
   if (what === 2) return; // never answers
   if (what === 3) process.exit(1);
+  if (what === 5) return void process.send({ id, text: '', other: true });
+  if (what === 6) return void process.send({ id, text: Object.keys(process.env).sort().join(' ') });
   if (what === 4) {
     // Held until the test lets it go.
     const waiting = setInterval(() => {

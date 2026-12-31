@@ -128,7 +128,14 @@ export type Transcriber = ((audio: Audio) => Promise<Transcript>) & {
   readonly free?: true;
   /** True when it is known before a call that nothing can be heard. */
   readonly down?: () => boolean;
+  /** Who reads a recording this one cannot: another language, or a failure of this one. */
+  readonly fallback?: Transcriber;
 };
+
+/** `primary`, with `fallback` (when there is one) for what it cannot read. */
+export function withFallback(primary: Transcriber, fallback: Transcriber | undefined): Transcriber {
+  return fallback === undefined ? primary : Object.defineProperty(primary, 'fallback', { value: fallback });
+}
 
 /** The `fetch` the transcriber calls; tests inject a fake so none reaches the network. */
 export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -148,21 +155,31 @@ export class SttIndeterminate extends Error {
 /** The engine cannot hear at all just now: sending the recording again would not help. */
 export class SttUnavailable extends Error {}
 
+/** The engine read nothing because the recording is in none of its languages. */
+export class SttOtherLanguage extends Error {
+  constructor() {
+    super('the recording is in another language');
+  }
+}
+
+/** The engine did not get to the recording in time: its queue is full or the work ran over its limit. */
+export class SttOverloaded extends Error {}
+
 /** Whether a failure means voice is not available: the engine is gone, or the API refuses the key or its credits. */
 export function isSttOutage(error: unknown): boolean {
   return error instanceof SttUnavailable || (error instanceof SttError && (error.status === 401 || error.status === 402 || error.status === 429));
 }
 
 /**
- * Calls `tell` at every failure that means voice is not available. The one who is told keeps count of how often to say
- * so.
+ * Calls `tell` at every failure that means voice is not available or the engine could not keep up. The one who is told
+ * keeps count of how often to say so.
  */
 export function reportingOutages(inner: Transcriber, tell: () => void): Transcriber {
   const transcribe = async (audio: Audio): Promise<Transcript> => {
     try {
       return await inner(audio);
     } catch (error) {
-      if (isSttOutage(error)) tell();
+      if (isSttOutage(error) || error instanceof SttOverloaded) tell();
       throw error;
     }
   };

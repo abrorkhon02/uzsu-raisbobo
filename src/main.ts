@@ -12,7 +12,7 @@ import { loadCalendarConfig } from './calendar/config';
 import type { Meetings } from './calendar/meetings';
 import { ConfigError, parseEnv } from './config';
 import { startWebServer, type WebServer } from './web/server';
-import { buildKeyterms, elevenLabsTranscriber, reportingOutages, type Transcriber } from './model/transcribe';
+import { buildKeyterms, elevenLabsTranscriber, reportingOutages, withFallback } from './model/transcribe';
 import { voiceOutageAlert } from './speech/alert';
 import { speechDir } from './speech/files';
 import { tinyAsrTranscriber } from './speech/tinyasr';
@@ -142,8 +142,13 @@ async function main(): Promise<void> {
   // Set once the bot exists; nothing is heard before.
   let voiceOutage = (): Promise<void> => Promise.resolve();
   const tinyAsr = env.SPEECH_ENGINE === 'tinyasr' ? tinyAsrTranscriber({ dir: speechDir(process.env), logger }) : null;
-  const heardBy: Transcriber | undefined =
-    tinyAsr ?? (env.ELEVENLABS_API_KEY === undefined ? undefined : elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }));
+  const told = (): void => void voiceOutage();
+  const elevenLabs =
+    env.ELEVENLABS_API_KEY === undefined
+      ? undefined
+      : reportingOutages(elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }), told);
+  // With TinyASR, ElevenLabs reads what it cannot: another language, or a recording it failed on.
+  const heardBy = tinyAsr === null ? elevenLabs : withFallback(reportingOutages(tinyAsr, told), elevenLabs);
   const app = createApp({
     stickers,
     departments,
@@ -172,7 +177,7 @@ async function main(): Promise<void> {
     webSearchDailyPerUser: env.WEB_SEARCH_DAILY_PER_USER,
     brief,
     register: files,
-    ...(heardBy === undefined ? {} : { transcribe: reportingOutages(heardBy, () => void voiceOutage()) }),
+    ...(heardBy === undefined ? {} : { transcribe: heardBy }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(reminders === null ? {} : { reminders }),
     ...(calendarConfig.on ? { calendar: { settings: calendarConfig.settings } } : {}),

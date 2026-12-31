@@ -215,6 +215,9 @@ export const lines = {
   voiceUnavailable: [
     '🎙 Voice is not available right now. Type it for me, please.',
   ],
+  voiceOtherLanguage: [
+    '🎙 I cannot listen to that language just now. Type it for me, please.',
+  ],
   voiceFailed: [
     '⚠️ I could not listen to that voice message. Send it again, or type it.',
   ],

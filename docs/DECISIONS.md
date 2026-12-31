@@ -1664,6 +1664,7 @@ Status: both packs are public; the three stickers of Mosh were replaced on 2026-
 ### D-224 2026-12-30 Voice messages can be read by TinyASR on our own server
 
 Decision: `SPEECH_ENGINE=tinyasr` reads voice and video messages with TinyASR (Apache-2.0, pinned commit, WebAssembly in a child process) in Uzbek, Russian, German and English, the language found by `tinylid`. The default stays `elevenlabs`, the way back. The PyPI package `tinyasr` is not used (unknown publisher, GPL).
-Why: the recording then leaves our server for nobody and costs nothing.
+A recording in none of the four languages, or one TinyASR fails on, goes once to ElevenLabs when its key is set, so that no language is lost by the switch.
+Why: a recording in the four languages then leaves our server for nobody and costs nothing.
 Overrules: D-022 where the engine is set to `tinyasr`.
 Status: built; switched on by the server's `.env`.
