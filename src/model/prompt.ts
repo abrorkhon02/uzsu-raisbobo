@@ -506,6 +506,10 @@ export function teamNote(team: string): string {
   return `Tasks: this is a leadership group. A new Linear issue asked for here, also one made from a reply, goes to the team ${team}, unless the person names another team: never ask for the team. Give it the label "leadership" only when the person asks for that label or calls it a leadership task.`;
 }
 
+/** Told when the words of the turn come wholly or partly from a recording the bot has just read. */
+export const SPOKEN_RULE =
+  'This message was spoken and read by speech recognition, so names of people, teams and tasks can be misspelled. When a name matches nobody exactly, look for the one that sounds closest among the people you can look up. Before a card or a change, use that person only if there is one clear match, and say the name you understood; with none or several, ask who is meant. This is only about the person, team or task the card or change is for: a name inside a reminder or a text, and somebody who is new here, stay as heard. Never mention speech recognition otherwise.';
+
 /** The user-side preamble of a member request: the date only, no name. */
 export function memberPreamble(today: string, clockLabel: string, random: () => number = Math.random, officer = false): string {
   return `Today is ${weekday(today)}, ${today}, ${clockLabel} (Europe/Berlin). The person asking is ${officer ? 'a UzSU officer' : 'a member of UzSU'}. ${modelJoke(random)}`;

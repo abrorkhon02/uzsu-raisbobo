@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SttOtherLanguage, SttOverloaded, SttStopped, SttUnavailable, type Audio } from '../../src/model/transcribe';
-import { loadEngine } from '../../src/speech/engine';
+import { SttOtherLanguage, SttOverloaded, SttStopped, SttTooLong, SttUnavailable, type Audio } from '../../src/model/transcribe';
+import { loadEngine, SAMPLE_RATE } from '../../src/speech/engine';
 import { faststart } from '../../src/speech/faststart';
 import { SpeechFilesWrong, speechFilesReady } from '../../src/speech/files';
 import { betterReading, isOtherLanguage, languagesToRead } from '../../src/speech/language';
@@ -132,6 +132,28 @@ describe('the speech engine in its child process', () => {
   it('hands on a recording the child takes for another language', async () => {
     const { engine } = start();
     await expect(engine(recording(5))).rejects.toBeInstanceOf(SttOtherLanguage);
+  });
+
+  it('hands over a decoded recording longer than maxSeconds without asking the child', async () => {
+    const over = new Float32Array(SAMPLE_RATE * 120 + 1);
+    over[0] = 1;
+    const { engine, log } = start({ maxSeconds: 120, decode: () => Promise.resolve(over) });
+    await expect(engine(recording(1))).rejects.toBeInstanceOf(SttTooLong);
+    expect(log()).toEqual([]);
+  });
+
+  it('reads a decoded recording of exactly maxSeconds', async () => {
+    const at = new Float32Array(SAMPLE_RATE * 120);
+    at[0] = 1;
+    const { engine } = start({ maxSeconds: 120, decode: () => Promise.resolve(at) });
+    expect((await engine(recording(1))).text).toBe('heard 1');
+  });
+
+  it('reads a long decoded recording when maxSeconds is not set', async () => {
+    const long = new Float32Array(SAMPLE_RATE * 301);
+    long[0] = 1;
+    const { engine } = start({ decode: () => Promise.resolve(long) });
+    expect((await engine(recording(1))).text).toBe('heard 1');
   });
 
   it('gives the child and ffmpeg none of the settings and keys of the bot', async () => {

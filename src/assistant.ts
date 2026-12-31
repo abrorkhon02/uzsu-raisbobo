@@ -22,7 +22,7 @@ import { withoutOldFaces } from './format/oldFaces';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, sentCardBlock, MANNER_RULE, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, SPOKEN_RULE, STATES_BLOCK, SUMMARY_BLOCK, countryNote, sentCardBlock, MANNER_RULE, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -246,6 +246,8 @@ export interface Question {
   replyContext?: string;
   /** A web chat turn: Rais may react to the person's message. */
   reactions?: true;
+  /** The words of the turn come wholly or partly from a recording read just now. */
+  spoken?: true;
   /** The files sent with the question. */
   files?: AttachedFile[];
   context: ExecToolContext;
@@ -262,6 +264,8 @@ export interface MemberQuestion {
   replyContext?: string;
   /** A web chat turn: Rais may react to the person's message. */
   reactions?: true;
+  /** The words of the turn come wholly or partly from a recording read just now. */
+  spoken?: true;
   /** The files sent with the question. */
   files?: AttachedFile[];
   /** The outcome of the daily request slot when the turn claimed it earlier (a recording is not transcribed without it); absent means answerMember claims it. */
@@ -328,6 +332,8 @@ interface Turn {
   mailNote?: string;
   /** The Linear team for a new task of this chat, sent before the question. */
   teamNote?: string;
+  /** The words of the turn come wholly or partly from a recording read just now. */
+  spoken?: true;
   reactions?: true;
   /** Sent right before the question; kept for every round of the loop. */
   files: AttachedFile[];
@@ -450,6 +456,7 @@ export class Assistant {
       ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
+      ...(question.spoken === true ? { spoken: true as const } : {}),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
       ...(followUp ? {} : await this.mailWord(userId, question.context.chat)),
@@ -573,6 +580,7 @@ export class Assistant {
       ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
+      ...(question.spoken === true ? { spoken: true as const } : {}),
       files: question.files ?? [],
       at: now,
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random, officer),
@@ -731,6 +739,7 @@ export class Assistant {
       ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${citations.withIds('search_knowledge', pages.content)}` }]),
       ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
       ...(turn.teamNote === undefined ? [] : [{ type: 'text' as const, text: turn.teamNote }]),
+      ...(turn.spoken === true ? [{ type: 'text' as const, text: SPOKEN_RULE }] : []),
       ...(this.asksRoutineElsewhere(turn.context, turn.text) ? [{ type: 'text' as const, text: ROUTINE_ELSEWHERE }] : []),
       ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
