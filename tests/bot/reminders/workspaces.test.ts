@@ -345,4 +345,17 @@ describe('the list of Linear users', () => {
     expect(design.callsOf('listUsers')).toHaveLength(1);
     expect([one, two].map((list) => list.map((user) => user.id))).toEqual([['design-amina'], ['design-amina']]);
   });
+
+  it('is used for less than an hour while it cannot be read again', async () => {
+    let now = NINE_BERLIN.getTime();
+    const users = new LinearUsers([design], () => new Date(now));
+    await users.read();
+    design.failNext('listUsers', 2);
+
+    now += 60 * 60 * 1000 - 1;
+    expect((await users.read()).map((user) => user.id)).toEqual(['design-amina']);
+    now += 1;
+    await expect(users.read()).rejects.toThrow();
+    expect((await users.read()).map((user) => user.id)).toEqual(['design-amina']);
+  });
 });

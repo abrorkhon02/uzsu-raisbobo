@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LinearError } from '../../../src/linear/types';
 import { parsePeople } from '../../../src/people';
 import { findRecipient, personByTelegramId, reminderDirectory } from '../../../src/reminders/directory';
 import { EMAIL_WRITER_UNKNOWN, type NewRegisterPerson } from '../../../src/store/types';
@@ -12,10 +13,10 @@ const users = [
 ];
 
 /** Linear as it answers for one account by its id, a suspended one too. */
-const accounts = (...held: { id: string; email: string }[]) => ({
+const accounts = (...held: { id: string; email: string; active?: boolean }[]) => ({
   account: (id: string) => {
     const found = held.find((each) => each.id === id);
-    return Promise.resolve(found === undefined ? null : { ...found, name: 'Someone', active: false, invited: false, inviteOpen: false, app: false, memberships: [] });
+    return Promise.resolve(found === undefined ? null : { active: false, ...found, name: 'Someone', invited: false, inviteOpen: false, app: false, memberships: [] });
   },
 });
 const nobody = accounts();
@@ -93,7 +94,32 @@ describe('who the daily run may write to', () => {
 
     expect((await reminderDirectory(deps)).recipients.map(({ entry }) => entry.telegramId)).toEqual([7001]);
     expect((await findRecipient(deps, 7001))?.assigneeEmail).toBe('amina@example.org');
-    await expect(findRecipient(deps, 8001)).rejects.toThrow('cannot be read');
+    await expect(findRecipient(deps, 8001)).rejects.toEqual(expect.any(LinearError));
+  });
+
+  // The list of users says that UK:u2 has oybek@example.org; it may be minutes old.
+  const [LINKED, BESIDE, UNLINKED] = ['UK:u2', 'DE:old', null];
+  it.each<[string, string | null, number, Parameters<typeof accounts>, string | null]>([
+    ['finds a person whose linked account has the address of the list', LINKED, 9001, [{ id: 'UK:u2', email: 'Oybek@example.org', active: true }], 'oybek@example.org'],
+    ['fails for a person whose linked account has another address by now', LINKED, 9001, [{ id: 'UK:u2', email: 'new@example.org', active: true }], null],
+    ['fails for a person whose linked account is gone by now', LINKED, 9001, [], null],
+    ['fails for a person whose linked account is active under another address and not in the list yet', BESIDE, 9001, [{ id: 'DE:old', email: 'new@example.org', active: true }], null],
+    ['finds a person by address beside a link to a suspended account', BESIDE, 9001, [{ id: 'DE:old', email: 'before@example.org' }], 'oybek@example.org'],
+    ['finds a person by an address of their own word that the linked account has', BESIDE, 8001, [{ id: 'DE:old', email: 'oybek@example.org' }], 'oybek@example.org'],
+    ['finds a person without a link', UNLINKED, 9001, [], 'oybek@example.org'],
+  ])('%s, with at most one read of the account', async (_what, linearId, emailBy, held, expected) => {
+    const store = new MemoryStore();
+    const entry = (await store.insertRegisterPerson({ name: 'Oybek', telegramId: 8001, email: 'oybek@example.org', ...(linearId === null ? {} : { linearId }), source: 'card', now: NOW }))!;
+    store.register.set(entry.id, { ...entry, emailBy });
+    const reads: string[] = [];
+    const linear = { account: (id: string) => (reads.push(id), accounts(...held).account(id)) };
+
+    const found = findRecipient({ store, people, users, linear }, 8001);
+
+    // A LinearError that wrote nothing: an undo that meets it can be pressed again.
+    if (expected === null) await expect(found).rejects.toEqual(expect.any(LinearError));
+    else expect((await found)?.assigneeEmail).toBe(expected);
+    expect(reads).toEqual(linearId === null ? [] : [linearId]);
   });
 
   it('keeps a people.json person the register does not hold', async () => {

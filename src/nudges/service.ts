@@ -302,6 +302,27 @@ export class Nudges {
     }
   }
 
+  /**
+   * Whether the title on the card of these reminders is open to the asker now. It may be that of the main task, which is
+   * open to whoever reaches it or has the part; what cannot be read is not.
+   */
+  private async isTitleOpen(askerId: number, rows: readonly Nudge[]): Promise<boolean> {
+    const { store, linear, teamAccess, logger } = this.deps;
+    try {
+      for (const issueId of new Set(rows.map((row) => row.issueId))) {
+        const part = await linear.getIssueOrRemoved(issueId);
+        const mainId = part?.parentId;
+        if (part !== null && (mainId == null || (await store.getSharedTask(mainId)) === null)) continue;
+        if (await teamAccess.mayChange(askerId, askerId, { issueId: mainId ?? issueId })) continue;
+        if (part === null || (await teamAccess.mainOf(askerId, askerId, part)) === null) return false;
+      }
+      return true;
+    } catch (error) {
+      logError(logger, error, 'nudge_task_unread');
+      return false;
+    }
+  }
+
   private async drop(row: Nudge, reason: NudgeDropReason): Promise<true> {
     const { store, api, logger } = this.deps;
     // Taken back meanwhile: nothing was lost, so nothing is said.
@@ -407,8 +428,9 @@ export class Nudges {
     const messageId = rows[0]?.cardMessageId;
     if (messageId == null) return;
     const keyboard = rows.some((row) => row.state === 'waiting') ? { reply_markup: takeBackKeyboard(batch) } : {};
-    // One that went was judged right before it was sent.
-    const named = rows.every((row) => row.state === 'sent' || row.state === 'claimed') || (await this.areOpen(askerId, rows));
+    // One that went was judged right before it was sent, its title was not.
+    const judged = rows.every((row) => row.state === 'sent' || row.state === 'claimed') || (await this.areOpen(askerId, rows));
+    const named = judged && (await this.isTitleOpen(askerId, rows));
     await api
       .editMessageText(askerId, messageId, named ? nudgeCard(rows) : unnamedCard(rows), { ...HTML_OPTIONS, ...keyboard })
       .catch((error: unknown) => logError(logger, error, 'card_edit_failed'));
