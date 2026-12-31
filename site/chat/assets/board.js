@@ -1,0 +1,1038 @@
+// A team's board in Tasks: its columns or its list, the line under its name, the search and Mine, and what is done from a
+// card: opening, taking, moving, the menu, a new task, several at once. The calls are `board` and `task_create` beside
+// those of one task. What is changed shows at once over the last answer (taskActions.js), and the task opens in a drawer
+// (taskDrawer.js) with the app's own task page. The last board seen is kept on the device for one person (boardData.js).
+
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { movement } from './feedbackShared.js?v=301175e102a2';
+import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
+import { mount } from './markdown.js?v=2406815bce6b';
+import { boardDrag } from './boardDrag.js?v=e6b60994db5d';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusWords } from './boardData.js?v=d774f4ca85e6';
+import { boardKeys } from './boardKeys.js?v=a015d6ad7428';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=2d2c9b505b96';
+import { taskDrawer } from './taskDrawer.js?v=9cd79891a757';
+import { LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
+import { MIXED } from './taskSurface.js?v=3b66b507d2fc';
+
+/** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
+const IN_COLUMN = 20;
+const IN_GROUP = 8;
+const SHOWN_MORE = 20;
+/** A window this wide shows the columns side by side. */
+const DESK_PX = 600;
+const NOT_LINKED = 'Tasks come from Linear, and your account is not linked to it yet.';
+const LINK_ASK = 'Please link my Telegram to my Linear account.';
+const DOWN = 'Linear did not answer';
+
+/** The box that asks Rais to link the account, the one step that helps somebody who has none. */
+export function linkStep({ root, reduced, webApp, tellRais, moved }) {
+  const box = make('div', { class: 'bd-empty bd-nolink' }, make('p', {}, NOT_LINKED), primary('Ask to be linked', 'link'));
+  let sheet = null;
+  const close = ({ exit } = {}) => {
+    if (sheet === null) return;
+    const was = sheet;
+    sheet = null;
+    was.under.inert = false;
+    was.frame.leave(exit);
+    moved();
+  };
+  box.addEventListener('click', (event) => {
+    if (event.target.closest('[data-do="link"]') === null) return;
+    event.stopPropagation();
+    const send = make('button', { type: 'button', class: 'sk-save' }, 'Send to Rais');
+    const form = make('div', { class: 'ta-form' }, make('p', { class: 'bd-said' }, LINK_ASK), make('div', { class: 'ta-actions' }, send));
+    const frame = sheetFrame({ root, title: 'Ask to be linked', content: form, reduced, webApp, cls: 'choice ta-dialog', close: (exit) => close({ exit }) });
+    const under = box.closest('.rtpage');
+    under.inert = true;
+    sheet = { frame, under };
+    send.addEventListener('click', () => {
+      close();
+      tellRais(LINK_ASK);
+    });
+    moved();
+    frame.sheet.focus({ preventScroll: true });
+  });
+  return { node: box, close, isOpen: () => sheet !== null, stops: () => sheet?.frame.stops() ?? null };
+}
+
+/**
+ * `teams()` lists the teams a new task may be made in, `person` is the reader's Telegram id and `me()` their name.
+ * `switcher(anchor)` offers the other teams, `leave()` goes back to the chat, `lost(team)` follows a team the server no
+ * longer gives, `segments()` are the two buttons for somebody with one team, and `detail` is the app's task page.
+ */
+export function boardPage({ root, behind, api, reduced, webApp, person, me, actions, surface, forms, filtersOpen, toast, say, uuid, detail, teams, switcher, segments, leave, lost, moved }) {
+  const html = (tree) => mount(document, tree);
+  const { slide } = movement({ behind, reduced });
+  const { engine } = actions;
+  const place = boardPlace();
+  const copy = boardCopy(person);
+  const desk = () => (globalThis.innerWidth ?? 0) >= DESK_PX;
+
+  const page = make('section', { class: 'rtpage bdpage', 'aria-label': 'Team board' });
+  page.hidden = true;
+  const back = html(el('button', { class: 'mback', type: 'button', 'aria-label': 'Chat' }, icon('back'), el('span', null, 'Chat')));
+  back.setAttribute('data-do', 'chat');
+  const views = make('div', { class: 'bd-views', role: 'group', 'aria-label': 'View' }, press('', 'view', { 'data-view': 'board', 'aria-label': 'Board', title: 'Board' }, glyph('board', 20)), press('', 'view', { 'data-view': 'list', 'aria-label': 'List', title: 'List' }, glyph('list', 20)));
+  const by = make('div', { class: 'bd-views bd-by', role: 'group', 'aria-label': 'Group by' }, press('w', 'by', { 'data-by': 'status' }, 'Status'), press('w', 'by', { 'data-by': 'person' }, 'Person'));
+  const title = make('div', { class: 'bd-title' });
+  const status = make('div', { class: 'bd-status', role: 'status' });
+  const name = make('div', { class: 'bd-name-box' }, title, status);
+  const field = document.createElement('input');
+  for (const [key, value] of Object.entries({ type: 'search', placeholder: 'Search', 'aria-label': 'Search', maxlength: '100', autocomplete: 'off' })) field.setAttribute(key, value);
+  const search = make('label', { class: 'bd-search' }, glyph('search', 18), field);
+  const mineButton = press('bd-tool wide', 'mine', { 'aria-pressed': 'false' }, glyph('person', 20), make('span', {}, 'Mine'));
+  const newButton = press('bd-tool', 'new', { 'aria-label': 'New task', title: 'New task', 'aria-haspopup': 'dialog' }, glyph('plus', 20));
+  const tools = make('div', { class: 'bd-tools' }, search, mineButton, newButton);
+  const top = make('div', { class: 'bd-top' }, back);
+  const head = make('header', { class: 'bd-head' });
+  const body = make('div', { class: 'bd-body' });
+  page.append(top, head, body);
+  root.append(page);
+
+  /** Puts the parts of the head where the width of the window has them. */
+  let arranged = null;
+  const arrange = () => {
+    if (arranged === desk()) return;
+    arranged = desk();
+    page.classList.toggle('desk', arranged);
+    if (arranged) {
+      top.hidden = true;
+      head.replaceChildren(back, name, tools, by, views);
+    } else {
+      top.hidden = false;
+      top.replaceChildren(back, views);
+      head.replaceChildren(name, tools);
+    }
+  };
+
+  let open = false;
+  let team = null;
+  /** The last answer about the team, the mark of its read and when it was read. */
+  let data = null;
+  let dataMark = 0;
+  let seenAt = null;
+  let failed = false;
+  let pending = null;
+  let stale = false;
+  const choice = { query: '', mine: false };
+  const limits = new Map();
+  /** The groups that held a task since the board was opened, which stay so that a change never reshuffles it. */
+  const met = new Set();
+  let showEmpty = false;
+  const selected = new Set();
+  let lastSelected = null;
+  /** Tasks just made that no read has yet. */
+  let added = [];
+  /** The column a new task is being written in, and what is written. */
+  let composing = null;
+  /** The address and the right to delete of a task, read as its menu opens. */
+  const full = new Map();
+  /** The card the last drawer or menu was opened from. */
+  let from = null;
+  let drawn = '';
+
+  const key = (group) => `${team.id}|${group.id}`;
+  const rawOf = (id) => data?.tasks.find((task) => task.id === id) ?? added.find((task) => task.id === id);
+  const tasks = () => (data === null ? [] : boardTasks(data, { overrides: engine.overrides, mark: dataMark, now: today(), extra: added }));
+  const taskOf = (id) => tasks().find((task) => task.id === id);
+  const groups = (all = tasks()) => {
+    if (data === null) return [];
+    const by_ = desk() ? place.by : 'status';
+    return groupsOf(data, all, by_).map((group) => ({ ...group, drop: group.person === undefined || group.person !== null }));
+  };
+  const shownGroups = () => {
+    const all = groups();
+    for (const group of all) if (group.tasks.length > 0) met.add(key(group));
+    return all.map((group) => ({ ...group, all: group.tasks, tasks: group.tasks.filter(matching(choice)) }));
+  };
+  const folded = (group) => place.fold[key(group)] ?? !met.has(key(group));
+  const listed = () => !desk() || place.view === 'list';
+  const bare = () => data === null || (tasks().length === 0 && added.length === 0);
+  const mayCreate = () => teams().some((each) => each.id === team?.id);
+  const shownOf = (group, start) => limits.get(`${place.view}|${key(group)}`) ?? start;
+
+  /* ---- what a card is drawn with ---- */
+  const context = () => ({ me: data.me, now: today(), canTake: data.me !== null });
+  const flags = (task) => ({ selected: selected.has(task.id), current: drawer.isOpen() && desk() && detail.current() === task.id });
+
+  /* ---- the drawer ---- */
+  const orderOf = (id) => {
+    const lane = lanes().find((ids) => ids.includes(id)) ?? [];
+    return { list: lane, at: lane.indexOf(id), of: lane.length };
+  };
+  const drawer = taskDrawer({
+    root,
+    reduced,
+    webApp,
+    place,
+    close: () => closeTask(),
+    step: (by_) => {
+      const { list, at } = orderOf(detail.current());
+      if (list[at + by_] !== undefined) openTask(list[at + by_]);
+    },
+    resized: () => {
+      makeRoom();
+    },
+  });
+  const labelDrawer = () => {
+    const id = detail.current();
+    if (!drawer.isOpen() || id === null) return;
+    const one = rawOf(id);
+    const { at, of } = orderOf(id);
+    drawer.label({ words: one === undefined ? (data?.team.name ?? '') : `${data.team.name}, ${one.ref}`, at, of });
+  };
+
+  const openTask = (id, byKey = false) => {
+    const one = taskOf(id);
+    if (one === undefined || one.sending === true) return;
+    from = id;
+    detail.open({ id, title: one.title, team: data.team.name, ref: one.ref, board: true, meId: data.me, mine: one.mine, stuck: one.stuck }, 'Board', drawer);
+    // Under the phone's drawer the board takes no tap; beside the wide one it stays in use.
+    page.inert = !desk();
+    labelDrawer();
+    render();
+    if (desk()) {
+      reveal(id);
+      if (!byKey) cardButton(id)?.focus({ preventScroll: true });
+    }
+    moved();
+  };
+
+  const closeTask = () => {
+    if (!drawer.isOpen()) return;
+    surface.close({ back: false });
+    forms.close({ refocus: false });
+    detail.close();
+    page.inert = false;
+    render();
+    cardButton(from)?.focus({ preventScroll: true });
+    moved();
+  };
+
+  /* ---- changes ---- */
+  const stateList = () => data.columns.map((column) => ({ id: column.id, name: column.name, key: markOf(column) }));
+  /** A task as the app's menu and chips take it: the card as read, with what the menu has read about it. */
+  const subjectOf = (id) => {
+    let known = rawOf(id);
+    const read = () => {
+      known = rawOf(id) ?? known;
+      const column = data.columns.find((each) => each.id === known.stateId) ?? data.columns[0];
+      return {
+        id,
+        title: known.title,
+        status: markOf(column),
+        stateId: known.stateId,
+        due: known.due,
+        priority: known.priority,
+        urgent: known.priority === 1,
+        labels: known.labels,
+        assignee: known.assignee?.name ?? null,
+        assigneeId: known.assignee?.id ?? null,
+        mine: known.assignee !== null && known.assignee?.id === data.me,
+        meId: data.me,
+        states: stateList(),
+        mark: dataMark,
+        ...full.get(id),
+      };
+    };
+    const subject = actions.subject(id, read);
+    return {
+      ...subject,
+      keys: desk(),
+      first: () => {
+        const one = taskOf(id);
+        return one === undefined || one.mine || data.me === null ? [] : [{ icon: 'plus', name: 'Take it', key: 'M', run: () => take([id]) }];
+      },
+    };
+  };
+
+  /** Several tasks as one: what they share stands, and a pick goes to each. */
+  const together = (ids) => {
+    const subjects = ids.map(subjectOf);
+    const value = (kind) => {
+      const values = subjects.map((subject) => subject.value(kind));
+      if (kind === 'labels') return (values[0] ?? []).filter((label) => values.every((each) => (each ?? []).some((one) => one.id === label.id)));
+      const same = (a, b) => (a?.id !== undefined || b?.id !== undefined ? a?.id === b?.id : a === b);
+      return values.every((each) => same(each, values[0])) ? values[0] : MIXED;
+    };
+    return {
+      id: ids[0],
+      keys: desk(),
+      title: () => `${ids.length} tasks`,
+      value,
+      choices: subjects[0].choices,
+      load: subjects[0].load,
+      late: () => false,
+      reminds: () => false,
+      mayRemind: () => false,
+      readOnly: () => false,
+      first: () => (data.me === null ? [] : [{ icon: 'plus', name: 'Take them', key: 'M', run: () => take(ids) }]),
+      extras: () => [],
+      pick: (kind, picked, keyboard) => {
+        actions.together(ids, kind);
+        if (kind !== 'labels') return subjects.forEach((subject) => subject.pick(kind, picked, keyboard));
+        // The list picked is what all of them share; each task gets what was added to it and loses what was taken off.
+        const before = value('labels').map((label) => label.id);
+        const added_ = picked.filter((label) => !before.includes(label.id));
+        const removed = before.filter((id) => !picked.some((label) => label.id === id));
+        for (const subject of subjects) {
+          const now = subject.value('labels') ?? [];
+          subject.pick('labels', [...now.filter((label) => !removed.includes(label.id) && !added_.some((one) => one.id === label.id)), ...added_]);
+        }
+        return undefined;
+      },
+    };
+  };
+
+  /** Gives tasks to a person of the team, who is the reader for Take. */
+  const give = (ids, to) => {
+    if (ids.length > 1) actions.together(ids, 'assignee');
+    for (const id of ids) {
+      const subject = subjectOf(id);
+      engine.pick(id, 'assignee', { id: to.id, name: to.name, me: to.id === data.me, mine: data.me }, subject.value('assignee'));
+    }
+  };
+  const take = (ids) => data.me !== null && give(ids, { id: data.me, name: me() });
+
+  const moveTo = (ids, groupId) => {
+    const group = groups().find((each) => each.id === groupId);
+    if (group === undefined) return;
+    selected.clear();
+    place.fold[key(group)] = false;
+    if (group.person !== undefined) {
+      if (group.person !== null) give(ids, { id: group.person.id, name: group.person.name });
+      else render();
+      return;
+    }
+    const moving = ids.filter((id) => taskOf(id)?.stateId !== groupId);
+    if (moving.length === 0) return render();
+    if (moving.length > 1) actions.together(moving, 'state');
+    for (const id of moving) subjectOf(id).pick('state', groupId);
+    return undefined;
+  };
+
+  /** Reads what a card does not carry, for the menu: where the task is in Linear and whether it may be deleted. */
+  const readFull = async (id) => {
+    const reply = await api.routine('task', { id });
+    if (reply.status !== 200 || reply.body?.state !== 'ok') return;
+    const { url, mayDelete } = reply.body.task;
+    full.set(id, { url, ...(mayDelete === true ? { mayDelete } : {}) });
+    surface.redraw();
+  };
+
+  /* ---- menus ---- */
+  const cardNode = (id) => [...body.querySelectorAll('[data-card]')].find((node) => node.dataset.card === id) ?? null;
+  const cardButton = (id) => cardNode(id)?.querySelector('.bd-open') ?? null;
+  const back_ = (id) => () => (cardButton(id) ?? (drawer.isOpen() ? detail.node.querySelector('.tdtitle') : title.querySelector('button')))?.focus({ preventScroll: true });
+
+  const openMenu = (ids, point, keyboard = false, id = ids[0]) => {
+    const subject = ids.length > 1 ? together(ids) : subjectOf(id);
+    actions.load(id);
+    if (ids.length === 1) void readFull(id);
+    surface.open({ subject, point, under: page, keyboard, back: back_(id) });
+    moved();
+  };
+
+  /** One choice of a task, at what was pressed for it. */
+  const openChoice = (ids, kind, anchor, keyboard = false) => {
+    const subject = ids.length > 1 ? together(ids) : subjectOf(ids[0]);
+    actions.load(ids[0]);
+    surface.open({ subject, kind, anchor, keyboard, under: page, back: back_(ids[0]) });
+    moved();
+  };
+
+  /* ---- a new task ---- */
+  const composer = () => {
+    const box = make('textarea', { 'aria-label': 'New task', placeholder: 'What needs to be done?', maxlength: '200', rows: '2' });
+    const create = make('button', { type: 'submit', class: 'bd-btn pri' }, 'Create');
+    const form = make('form', { class: 'bd-new' }, box, make('div', {}, press('bd-btn', 'noadd', {}, 'Cancel'), create));
+    const send = () => void submit();
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      send();
+    });
+    box.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      send();
+    });
+    return { form, box, create };
+  };
+
+  const submit = async () => {
+    const draft = composing;
+    const words = draft?.node.box.value.trim() ?? '';
+    if (draft === null || words === '') return void draft?.node.box.focus();
+    if (draft.sending) return;
+    draft.sending = true;
+    // The same words go out under the same id, so that a retry makes one task.
+    if (draft.words !== words) Object.assign(draft, { words, id: uuid() });
+    const at = team.id;
+    const group = groups().find((each) => each.id === draft.group);
+    const column = group?.person === undefined ? group : (data.columns.find((each) => each.type === 'unstarted') ?? data.columns[0]);
+    const to = group?.person;
+    const temp = { id: draft.id, ref: '', title: words, stateId: column.id, assignee: to === undefined ? null : to, due: null, priority: 0, labels: [], updatedAt: new Date().toISOString(), sending: true };
+    added = [...added.filter((each) => each.id !== temp.id), temp];
+    draft.node.box.value = '';
+    draft.node.create.disabled = true;
+    render();
+    const reply = await api.routine('task_create', { id: draft.id, team: at, title: words, ...(group?.person === undefined ? { stateId: column.id } : { assignee: to?.id ?? null }) });
+    draft.sending = false;
+    draft.node.create.disabled = false;
+    if (team?.id !== at) return;
+    const answer = reply.status === 200 ? reply.body?.state : null;
+    if (answer === 'ok' || answer === 'exists') {
+      added = added.map((each) => (each.id === temp.id ? { ...temp, id: reply.body.id, sending: false } : each));
+      draft.words = '';
+      say('Task created');
+      toast.tell(answer === 'ok' ? `Created in ${column.name}` : 'Already created', { done: true });
+      render();
+      return void reread({ fresh: true });
+    }
+    added = added.filter((each) => each.id !== temp.id);
+    if (draft.node.box.value === '') draft.node.box.value = words;
+    toast.tell(reply.status === 403 ? 'Not allowed' : reply.status === 429 ? LIMIT_LINE : reply.body?.state === 'day_limit' ? 'Daily limit reached' : reply.body?.state === 'unsure' || reply.status === 0 ? 'Couldn’t confirm the task' : DOWN);
+    render();
+    return undefined;
+  };
+
+  const addIn = (groupId) => {
+    composing = { group: groupId, node: composer(), words: '', sending: false };
+    const group = groups().find((each) => each.id === groupId);
+    place.fold[key(group)] = false;
+    render();
+    const scroller = composing.node.form.parentNode;
+    if (scroller) scroller.scrollTop = 0;
+    composing.node.box.focus();
+    moved();
+  };
+  const stopAdding = () => {
+    if (composing === null) return;
+    const { group } = composing;
+    composing = null;
+    render();
+    [...body.querySelectorAll('[data-do="add"]')].find((node) => node.dataset.col === group)?.focus({ preventScroll: true });
+    moved();
+  };
+
+  const newSheet = () => {
+    const current = !listed() && !desk() ? currentGroup(shownGroups()) : undefined;
+    forms.create({ teams: teams(), under: page, preset: { team: team.id, state: current?.person === undefined ? current?.id : undefined }, back: () => (newButton.hidden ? title.querySelector('button') : newButton)?.focus({ preventScroll: true }) });
+  };
+
+  /* ---- drawing ---- */
+  const lanes = () =>
+    place.view === 'list'
+      ? [[...body.querySelectorAll('.bd-row')].map((node) => node.dataset.card)]
+      : [...body.querySelectorAll('.bd-col')].map((column) => [...column.querySelectorAll('[data-card]')].map((node) => node.dataset.card));
+
+  const empties = (group) => (choice.query !== '' ? 'Nothing found here' : choice.mine ? 'Nothing of yours here' : group.person !== undefined ? 'No open tasks' : `Nothing in ${group.name}`);
+
+  /** In one column of a phone, a search with no hit says where the hits are. */
+  const elsewhere = (group, all) => {
+    if (!narrowedBy(choice) || desk()) return [];
+    const other = all.find((each) => each.id !== group.id && each.tasks.length > 0);
+    return other === undefined ? [] : [press('bd-btn', 'go', { 'data-col': other.id }, `${other.tasks.length} in ${other.name}`)];
+  };
+
+  const columnBody = (group, all) => {
+    const shown = shownOf(group, IN_COLUMN);
+    const ctx = context();
+    const nodes = [];
+    if (composing?.group === group.id) nodes.push(composing.node.form);
+    if (group.tasks.length > 0) {
+      if (group.type === 'completed') nodes.push(make('p', { class: 'bd-since' }, 'Last two weeks'));
+      nodes.push(...group.tasks.slice(0, shown).map((task) => card(task, { ...ctx, marked: !desk() || group.person !== undefined, flags: flags(task) })));
+      nodes.push(...more(group.id, group.tasks.length, shown));
+    } else if (composing?.group !== group.id) nodes.push(empty(empties(group), ...elsewhere(group, all)));
+    return nodes;
+  };
+
+  const currentGroup = (all) => {
+    const shown = all.filter((group) => showEmpty || met.has(key(group)));
+    return shown.find((group) => group.id === place.col[team.id]) ?? shown.find((group) => group.mark === 'progress') ?? shown.find((group) => group.mark === 'review') ?? shown[0];
+  };
+
+  const phoneBoard = (all) => {
+    const columns = all.filter((group) => showEmpty || met.has(key(group)));
+    const now = currentGroup(all);
+    const hidden_ = all.filter((group) => !met.has(key(group))).length;
+    const pager = make(
+      'div',
+      { class: 'bd-pager', 'data-scroll': 'pager' },
+      ...columns.map((group) => {
+        const section = make('section', { class: 'bd-page', 'data-scroll': group.id, 'data-page': group.id, 'data-drop': group.id, 'aria-label': group.name }, ...columnBody(group, all));
+        section.inert = group.id !== now?.id;
+        return section;
+      }),
+    );
+    const tabs = columns.map((group) => press('bd-tab', 'go', { role: 'tab', 'aria-selected': String(group.id === now?.id), 'data-col': group.id }, mark(group.mark), make('span', {}, group.name), make('b', {}, String(group.tasks.length))));
+    const fold = hidden_ > 0 ? [press('bd-tab empties', 'empties', { 'aria-expanded': String(showEmpty) }, showEmpty ? 'Hide empty' : `${hidden_} empty`)] : [];
+    const strip = make('div', { class: 'bd-strip', role: 'tablist', 'aria-label': 'Columns', 'data-scroll': 'strip' }, make('i', { class: 'bd-pill' }), ...tabs, ...fold);
+    pager.addEventListener('scroll', onSwipe, { passive: true });
+    return [pager, make('div', { class: 'bd-stripw' }, strip)];
+  };
+
+  const deskColumn = (group, all) =>
+    make(
+      'section',
+      { class: 'bd-col', 'data-drop': group.id, 'aria-label': group.name },
+      make(
+        'h2',
+        {},
+        groupMark(group),
+        make('span', { class: 't' }, group.name),
+        make('span', { class: 'n' }, String(group.tasks.length)),
+        ...(mayCreate() ? [press('bd-ib', 'add', { 'data-col': group.id, 'aria-label': `New task in ${group.name}`, title: 'New task here' }, glyph('plus', 18))] : []),
+        press('bd-ib', 'foldcol', { 'data-col': group.id, 'aria-label': `Fold ${group.name}`, title: 'Fold' }, glyph('fold', 18)),
+      ),
+      make('div', { class: 'bd-scroll', 'data-scroll': group.id }, ...columnBody(group, all)),
+    );
+
+  const deskBoard = (all) => {
+    const columns = make(
+      'div',
+      { class: 'bd-cols', 'data-scroll': 'cols' },
+      ...all.map((group) =>
+        folded(group)
+          ? press(
+              'bd-strip-col',
+              'unfold',
+              { 'data-drop': group.id, 'data-col': group.id, 'aria-expanded': 'false', 'aria-label': `Open ${group.name}, ${group.tasks.length}`, title: group.name },
+              groupMark(group),
+              ...(group.tasks.length > 0 ? [make('span', { class: 'n' }, String(group.tasks.length))] : []),
+              make('span', { class: 't' }, group.name),
+            )
+          : deskColumn(group, all),
+      ),
+    );
+    columns.addEventListener('scroll', () => fade(columns), { passive: true });
+    return [columns];
+  };
+
+  const listView = (all) => {
+    const shownNow = all.filter((group) => group.tasks.length > 0);
+    const inner = make('div', { class: 'bd-wrap' });
+    if (shownNow.length === 0) inner.append(empty('Nothing found', press('bd-btn', 'clear', {}, 'Clear')));
+    const ctx = context();
+    for (const group of shownNow) {
+      const shown = shownOf(group, IN_GROUP);
+      inner.append(
+        make('h2', { class: 'bd-lhead' }, groupMark(group), group.name, make('span', { class: 'n' }, String(group.tasks.length))),
+        make('div', { class: 'bd-group' }, ...group.tasks.slice(0, shown).map((task) => row(task, { ...ctx, flags: flags(task) }))),
+        ...more(group.id, group.tasks.length, shown),
+      );
+    }
+    return [make('div', { class: 'bd-list', 'data-scroll': 'list' }, inner)];
+  };
+
+  const selectionBar = () => {
+    if (!desk() || selected.size === 0) return [];
+    const buttons = ['state', 'assignee', 'priority', 'due', 'labels'].map((kind) => press('', 'bulk', { 'data-kind': kind, 'aria-haspopup': 'menu' }, { state: 'Status', assignee: 'Person', priority: 'Priority', due: 'Deadline', labels: 'Labels' }[kind]));
+    return [make('div', { class: 'bd-selbar', role: 'toolbar', 'aria-label': 'Selected tasks' }, make('span', { class: 'c' }, `${selected.size} selected`), ...buttons, press('bd-ib', 'nosel', { 'aria-label': 'Clear the selection' }, glyph('close', 18)))];
+  };
+
+  const fade = (node) => {
+    node.classList.toggle('bd-fr', node.scrollLeft + node.clientWidth < node.scrollWidth - 2);
+    node.classList.toggle('bd-fl', node.scrollLeft > 2);
+  };
+
+  const slidePill = () => {
+    const pager = body.querySelector('.bd-pager');
+    const pill = body.querySelector('.bd-pill');
+    const tabs = [...body.querySelectorAll('.bd-tab')].filter((node) => node.dataset.col !== undefined);
+    if (pager === null || pill === null || tabs.length === 0 || !pager.clientWidth) return;
+    const at = Math.max(0, Math.min(tabs.length - 1, pager.scrollLeft / pager.clientWidth));
+    const a = tabs[Math.floor(at)];
+    const b = tabs[Math.ceil(at)];
+    const part = at - Math.floor(at);
+    pill.style.width = `${a.offsetWidth + (b.offsetWidth - a.offsetWidth) * part}px`;
+    pill.style.transform = `translateX(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * part}px)`;
+  };
+  const showTab = () => {
+    const strip = body.querySelector('.bd-strip');
+    const tab = [...body.querySelectorAll('.bd-tab')].find((node) => node.getAttribute('aria-selected') === 'true');
+    if (strip === null || tab === undefined) return;
+    if (tab.offsetLeft - 44 < strip.scrollLeft) strip.scrollLeft = Math.max(0, tab.offsetLeft - 44);
+    else if (tab.offsetLeft + tab.offsetWidth + 44 > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = tab.offsetLeft + tab.offsetWidth + 44 - strip.clientWidth;
+    fade(strip);
+  };
+  const landOn = (id) => {
+    place.col[team.id] = id;
+    for (const node of body.querySelectorAll('.bd-page')) node.inert = node.dataset.page !== id;
+    for (const node of body.querySelectorAll('.bd-tab')) if (node.dataset.col !== undefined) node.setAttribute('aria-selected', String(node.dataset.col === id));
+    showTab();
+    place.save();
+  };
+  let swipe = null;
+  function onSwipe(event) {
+    const pager = event.currentTarget ?? event.target;
+    slidePill();
+    window.clearTimeout(swipe);
+    swipe = window.setTimeout(() => {
+      const pages = [...pager.querySelectorAll('.bd-page')];
+      const here = pager.isConnected && pager.clientWidth ? pages[Math.round(pager.scrollLeft / pager.clientWidth)] : null;
+      if (here) landOn(here.dataset.page);
+    }, 60);
+  }
+
+  /** Where the board has to be scrolled to for each column to stand whole at the left edge. */
+  const columnStarts = (columns) => {
+    const start = columns.getBoundingClientRect().left - columns.scrollLeft + 24;
+    return [...columns.children].map((node) => node.getBoundingClientRect().left - start);
+  };
+  /** Room for the drawer behind the last column, so much that the end of the board is the start of a column too. */
+  function makeRoom() {
+    const columns = body.querySelector('.bd-cols');
+    if (columns === null) {
+      const list = body.querySelector('.bd-list');
+      if (list !== null) list.style.paddingRight = drawer.width() > 0 ? `${drawer.width() + 24}px` : '';
+      return;
+    }
+    const wide = drawer.width();
+    if (wide === 0) return;
+    const end = columns.scrollWidth - columns.clientWidth - (parseFloat(columns.style.getPropertyValue('--room')) || 0);
+    const at = columnStarts(columns).find((start) => start >= end + wide);
+    columns.style.setProperty('--room', `${at === undefined ? wide : at - end}px`);
+  }
+  /** Brings a card out whole: clear of the drawer, with a whole column at the left edge. */
+  function reveal(id) {
+    const node = cardNode(id);
+    if (node === null) return;
+    const box = node.closest('.bd-scroll');
+    if (box) {
+      const c = node.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      if (c.top < b.top + 4) box.scrollTop -= b.top + 4 - c.top;
+      else if (c.bottom > b.bottom - 8) box.scrollTop += Math.min(c.bottom - b.bottom + 8, c.top - b.top - 4);
+    }
+    const columns = node.closest('.bd-cols');
+    if (!columns) return;
+    makeRoom();
+    const all = columns.getBoundingClientRect();
+    const c = node.getBoundingClientRect();
+    const clear = all.width - drawer.width();
+    if (c.left >= all.left && c.right <= all.left + clear - 8) return;
+    const starts = columnStarts(columns);
+    const left = c.left - all.left + columns.scrollLeft;
+    const need = left + c.width + 8 - clear;
+    columns.scrollLeft = c.left < all.left ? Math.max(0, ...starts.filter((at) => at <= left - 24)) : (starts.find((at) => at >= need) ?? need);
+  }
+
+  /** What is focused in the body, to give the keys back after it is drawn anew. */
+  const focusMark = () => {
+    const at = document.activeElement;
+    if (at === null || !body.contains(at)) return null;
+    return { act: at.dataset.do, id: at.dataset.id, col: at.dataset.col, key: at.dataset.key, kind: at.dataset.kind };
+  };
+  const focusBack = (held) => {
+    if (held === null) return;
+    const node = [...body.querySelectorAll('[data-do]')].find((each) => each.dataset.do === held.act && each.dataset.id === held.id && each.dataset.col === held.col && each.dataset.key === held.key && each.dataset.kind === held.kind);
+    node?.focus({ preventScroll: true });
+  };
+
+  const drawHead = (all, what) => {
+    const one = segments();
+    title.replaceChildren(
+      ...(one === null
+        ? [press('bd-titlebtn', 'teams', { 'aria-haspopup': 'menu', 'aria-label': `${team.name}, change team` }, make('h1', {}, team.name), glyph('chevron-down', 24))]
+        : [make('h1', { class: 'vh' }, 'Tasks'), one]),
+    );
+    const usable = what === 'board';
+    tools.hidden = !usable;
+    views.hidden = !usable;
+    by.hidden = !usable;
+    mineButton.hidden = data?.me === null;
+    newButton.hidden = !mayCreate();
+    mineButton.setAttribute('aria-pressed', String(choice.mine));
+    for (const node of views.children) node.setAttribute('aria-pressed', String(node.dataset.view === place.view));
+    for (const node of by.children) node.setAttribute('aria-pressed', String(node.dataset.by === place.by));
+    status.classList.toggle('down', failed && data !== null);
+    if (what === 'loading') status.replaceChildren(make('span', { class: 'bd-sk bd-sk-line' }));
+    else if (failed && data !== null) {
+      const at = new Date(seenAt);
+      status.replaceChildren(
+        glyph('clock', 16),
+        make('span', {}, failed === LIMIT_LINE ? LIMIT_LINE : `Linear is silent. Copy from ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`),
+        press('bd-retry', 'retry', {}, 'Try again'),
+      );
+    } else status.replaceChildren(...(usable ? [make('span', {}, statusWords(all, choice, data.cut === true))] : []));
+  };
+
+  const view = () => (data === null ? (failed ? 'failed' : 'loading') : bare() && composing === null ? 'empty' : 'board');
+
+  const render = () => {
+    if (!open || team === null) return;
+    arrange();
+    const what = view();
+    const all = tasks();
+    for (const id of [...selected]) if (!all.some((task) => task.id === id)) selected.delete(id);
+    drawHead(all, what);
+    const listing = what === 'board' && place.view === 'list';
+    const held = focusMark();
+    const key_ = `${team.id}|${place.view}|${place.by}|${desk()}`;
+    const scrolls = new Map();
+    if (key_ === drawn) for (const node of body.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, [node.scrollLeft, node.scrollTop]);
+    drawn = key_;
+    const typing = composing !== null && document.activeElement === composing.node.box;
+    let nodes;
+    if (what === 'loading') nodes = [loading(desk())];
+    else if (what === 'failed') {
+      const again = html(reloadButton());
+      again.setAttribute('data-do', 'retry');
+      nodes = [make('div', { class: 'mcenter', role: 'alert' }, make('p', {}, failed), again)];
+    }
+    else if (what === 'empty') nodes = [empty(`No tasks in ${team.name} yet`, ...(mayCreate() ? [primary('New task', 'new')] : []))];
+    else if (listing) nodes = listView(shownGroups());
+    else nodes = desk() ? deskBoard(shownGroups()) : phoneBoard(shownGroups());
+    body.replaceChildren(...nodes, ...selectionBar());
+    const pager = body.querySelector('.bd-pager');
+    if (pager !== null && data !== null) {
+      const pages = [...pager.querySelectorAll('.bd-page')];
+      pager.scrollLeft = Math.max(0, pages.findIndex((node) => !node.inert)) * pager.clientWidth;
+    }
+    const room = scrolls.get('cols');
+    const columns = body.querySelector('.bd-cols');
+    if (columns !== null && room !== undefined && drawer.width() === 0) columns.style.setProperty('--room', `${Math.max(0, room[0] + columns.clientWidth - columns.scrollWidth)}px`);
+    makeRoom();
+    for (const node of body.querySelectorAll('[data-scroll]')) {
+      const at = scrolls.get(node.dataset.scroll);
+      if (at === undefined || node === pager) continue;
+      [node.scrollLeft, node.scrollTop] = at;
+    }
+    if (columns !== null) fade(columns);
+    slidePill();
+    showTab();
+    if (typing) composing.node.box.focus({ preventScroll: true });
+    else focusBack(held);
+    labelDrawer();
+  };
+
+  /* ---- reading ---- */
+  const read = ({ fresh = false } = {}) => {
+    const at = team;
+    if (pending?.team === at.id) return pending.done;
+    const since = engine.mark();
+    const done = api.routine('board', { teamId: at.id, ...(fresh ? { fresh: true } : {}) }).then((reply) => {
+      if (pending?.team === at.id) pending = null;
+      // Refused says the team is not theirs, and nothing of it is kept.
+      if (reply.status === 403) {
+        copy.drop(at.id);
+        if (team?.id === at.id) {
+          data = null;
+          lost(at);
+        }
+        return;
+      }
+      if (team?.id !== at.id) return;
+      if (reply.status === 200 && reply.body?.state === 'ok') {
+        data = reply.body;
+        dataMark = since;
+        seenAt = Date.now();
+        failed = false;
+        added = added.filter((task) => task.sending === true || !data.tasks.some((each) => each.id === task.id));
+        copy.save(at.id, data, seenAt);
+      } else failed = reply.status === 429 ? LIMIT_LINE : DOWN;
+      render();
+      surface.redraw();
+      moved();
+      if (stale) {
+        stale = false;
+        void read();
+      }
+    });
+    pending = { team: at.id, done };
+    return done;
+  };
+  const reread = (options) => {
+    if (team === null || !open) return undefined;
+    if (pending === null) return read(options);
+    stale = true;
+    return pending.done;
+  };
+
+  const retry = (button) => {
+    if (data === null) {
+      failed = false;
+      render();
+    }
+    return reloading(button, () => read({ fresh: true }), () => title.querySelector('button')?.focus({ preventScroll: true }));
+  };
+
+  /* ---- keys and the look inside ---- */
+  const keys = boardKeys({
+    root,
+    page,
+    reduced,
+    webApp,
+    api,
+    enabled: () => open && desk() && !surface.isOpen() && !forms.isOpen() && !filtersOpen() && !drag.held() && view() === 'board',
+    lanes,
+    cardNode,
+    cardButton,
+    taskOf,
+    me: () => data?.me ?? null,
+    drawer: () => (drawer.isOpen() ? detail.current() : null),
+    selected,
+    reveal: (id) => reveal(id),
+    moved,
+    openTask: (id) => openTask(id, true),
+    showTask: (id) => openTask(id),
+    select: (id, range) => select(id, range),
+    act: (name, ids) => {
+      const one = taskOf(ids[0]);
+      if (one === undefined) return;
+      if (name === 'take') return take(ids);
+      if (name === 'new') return mayCreate() ? (place.view === 'board' ? addIn(cardNode(ids[0])?.closest('.bd-col')?.dataset.drop ?? currentGroup(shownGroups())?.id) : newSheet()) : undefined;
+      if (['state', 'assignee', 'priority', 'due', 'labels'].includes(name)) return openChoice(ids, name, cardNode(ids[0]) ?? title, true);
+      if (ids.length > 1) return undefined;
+      const subject = subjectOf(ids[0]);
+      // These need what the menu reads first.
+      return void Promise.all([actions.load(ids[0]), readFull(ids[0])]).then(() => {
+        const extra = subject.extras().find((each) => each.icon === name);
+        if (extra !== undefined) extra.run();
+      });
+    },
+    search: () => {
+      field.focus();
+      field.select?.();
+    },
+    undo: () => toast.undo(),
+  });
+
+  const select = (id, range) => {
+    const lane = lanes().find((ids) => ids.includes(id)) ?? [];
+    if (range && lastSelected !== null && lane.includes(lastSelected)) {
+      const [a, b] = [lane.indexOf(lastSelected), lane.indexOf(id)].sort((x, y) => x - y);
+      for (const each of lane.slice(a, b + 1)) selected.add(each);
+    } else if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    lastSelected = id;
+    render();
+    moved();
+  };
+
+  const drag = boardDrag({
+    root,
+    page,
+    reduced,
+    webApp,
+    desk,
+    task: taskOf,
+    groups: () => shownGroups(),
+    picked: (id) => (selected.has(id) ? [...selected] : [id]),
+    drop: (ids, group) => moveTo(ids, group),
+    menu: (ids, point, id) => openMenu(ids, point, false, id),
+    lifted: () => keys.shut(),
+    redraw: () => render(),
+    covered: () => drawer.width(),
+    unfold: (id) => {
+      const group = shownGroups().find((each) => each.id === id);
+      const node = [...body.querySelectorAll('.bd-strip-col')].find((each) => each.dataset.drop === id);
+      if (group === undefined || node === undefined) return null;
+      const column = deskColumn(group, shownGroups());
+      node.parentNode.insertBefore(column, node);
+      node.remove();
+      return column;
+    },
+    enabled: () => open && view() === 'board' && !surface.isOpen(),
+  });
+
+  /* ---- taps ---- */
+  const pointOf = (node) => {
+    const box = node.getBoundingClientRect();
+    return { x: box.right - 256, y: box.bottom + 4 };
+  };
+  page.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const target = event.target.closest('[data-do]');
+    keys.clicked(event);
+    if (target === null || target.disabled) {
+      // A click on the bare board puts the drawer away.
+      if (target === null && desk() && drawer.isOpen() && event.target.closest('.bd-cols, .bd-list') !== null && event.target.closest('[data-card], .bd-new') === null) closeTask();
+      return;
+    }
+    const { do: action, id, col, kind } = target.dataset;
+    const keyboard = event.detail === 0;
+    if (action === 'chat') leave();
+    else if (action === 'teams') switcher(target, page);
+    else if (action === 'team') segments.press(target);
+    else if (action === 'view') {
+      place.view = target.dataset.view;
+      place.save();
+      render();
+    } else if (action === 'by') {
+      place.by = target.dataset.by;
+      composing = null;
+      place.save();
+      render();
+    } else if (action === 'mine') {
+      choice.mine = !choice.mine;
+      render();
+    } else if (action === 'clear') {
+      choice.mine = false;
+      choice.query = field.value = '';
+      render();
+      field.focus({ preventScroll: true });
+    } else if (action === 'new') newSheet();
+    else if (action === 'retry') void retry(target);
+    else if (action === 'open') {
+      if (desk() && (event.shiftKey || event.metaKey || event.ctrlKey)) select(id, event.shiftKey);
+      else openTask(id, keyboard);
+    } else if (action === 'status') openChoice([id], 'state', target, keyboard);
+    else if (action === 'take') take([id]);
+    else if (action === 'bulk') openChoice([...selected], kind, target, keyboard);
+    else if (action === 'nosel') {
+      selected.clear();
+      render();
+      moved();
+    } else if (action === 'more') {
+      const group = shownGroups().find((each) => each.id === target.dataset.key);
+      const at = `${place.view}|${key(group)}`;
+      limits.set(at, (limits.get(at) ?? (place.view === 'list' ? IN_GROUP : IN_COLUMN)) + SHOWN_MORE);
+      render();
+    } else if (action === 'go') {
+      const pager = body.querySelector('.bd-pager');
+      const at = [...pager.querySelectorAll('.bd-page')].findIndex((node) => node.dataset.page === col);
+      landOn(col);
+      pager.scrollTo?.({ left: at * pager.clientWidth, behavior: reduced() ? 'auto' : 'smooth' });
+    } else if (action === 'empties') {
+      showEmpty = !showEmpty;
+      render();
+    } else if (action === 'add') addIn(col);
+    else if (action === 'noadd') stopAdding();
+    else if (action === 'foldcol' || action === 'unfold') {
+      const group = groups().find((each) => each.id === col);
+      place.fold[key(group)] = action === 'foldcol';
+      if (composing?.group === col) composing = null;
+      place.save();
+      render();
+      [...body.querySelectorAll(`[data-do="${action === 'foldcol' ? 'unfold' : 'foldcol'}"]`)].find((node) => node.dataset.col === col)?.focus({ preventScroll: true });
+    }
+  });
+  page.addEventListener('contextmenu', (event) => {
+    const node = event.target.closest('[data-card]');
+    if (node === null) return;
+    event.preventDefault();
+    // A finger says so by its own long press.
+    if (!desk() || drag.touching()) return;
+    const id = node.dataset.card;
+    keys.shut();
+    if (!selected.has(id) && selected.size > 0) {
+      selected.clear();
+      render();
+    }
+    const box = node.getBoundingClientRect();
+    const pointer = event.clientX || event.clientY;
+    openMenu(selected.has(id) ? [...selected] : [id], pointer ? { x: event.clientX + 2, y: event.clientY + 2 } : { x: box.left + 24, y: box.top + 32 }, !pointer, id);
+  });
+  page.addEventListener('keydown', (event) => {
+    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+    const node = event.target.closest('[data-card]');
+    if (node === null) return;
+    event.preventDefault();
+    openMenu([node.dataset.card], pointOf(node), true);
+  });
+  field.addEventListener('input', (event) => {
+    event.stopPropagation();
+    choice.query = field.value;
+    render();
+  });
+
+  // The app is back with the board on screen: what happened in Linear meanwhile is read. Nothing is read while hidden.
+  const shownAgain = () => {
+    if (open && document.visibilityState !== 'hidden' && webApp?.isActive !== false) void read();
+  };
+  document.addEventListener('visibilitychange', shownAgain);
+  webApp?.onEvent?.('activated', shownAgain);
+  globalThis.addEventListener?.('resize', () => {
+    if (!open) return;
+    // A keyboard shortens the window: the page is not drawn anew under the field being typed in.
+    if (arranged === desk() && document.activeElement?.matches?.('textarea, input') === true) return;
+    if (arranged !== desk()) closeTask();
+    render();
+    if (desk() && drawer.isOpen()) reveal(detail.current());
+  });
+
+  const show = (next) => {
+    const changed = team?.id !== next.id;
+    if (changed) {
+      team = next;
+      const held = copy.of(next.id);
+      data = held?.board ?? null;
+      dataMark = 0;
+      seenAt = held?.seen ?? null;
+      failed = false;
+      added = [];
+      composing = null;
+      selected.clear();
+      met.clear();
+      limits.clear();
+      full.clear();
+      showEmpty = false;
+      choice.mine = false;
+      choice.query = field.value = '';
+      drawn = '';
+    }
+    team = next;
+    place.team = next.id;
+    place.save();
+    open = true;
+    page.hidden = false;
+    page.inert = false;
+    render();
+    moved();
+    title.querySelector('button')?.focus({ preventScroll: true });
+    void read();
+  };
+
+  /** Takes the board away for My tasks (`still`), or slides it out with the whole of Tasks. */
+  const hide = ({ still = true } = {}) => {
+    if (!open) return;
+    keys.shut();
+    drag.cancel();
+    if (drawer.isOpen()) {
+      surface.close({ back: false });
+      forms.close({ refocus: false });
+      detail.close({ still });
+      page.inert = false;
+    }
+    open = false;
+    composing = null;
+    selected.clear();
+    if (still) Object.assign(page, { hidden: true, inert: true });
+    else slide(page, false);
+  };
+
+  return {
+    open: show,
+    hide,
+    isOpen: () => open,
+    team: () => (open ? team : null),
+    node: page,
+    /** Draws anew with what was changed. */
+    redraw: render,
+    reread,
+    closeTask,
+    take: (id) => take([id]),
+    titleOf: (id) => taskOf(id)?.title,
+    /** A task made in the sheet: it is read, and said where it went. */
+    made: ({ state, assignee }) => {
+      const column = data?.columns.find((each) => each.id === state?.id);
+      toast.tell(assignee?.me === false && assignee !== null ? `Task created for ${assignee.name}` : column === undefined ? 'Task created' : `Created in ${column.name}`, { done: true });
+      newButton.focus({ preventScroll: true });
+      void reread({ fresh: true });
+    },
+    /** For Telegram's Back and Escape, below the menu and the forms: the look inside, a new card, the selection. */
+    layers: [
+      { open: drag.held, close: drag.cancel },
+      { open: keys.looking, close: keys.shut },
+      { open: keys.sheetOpen, close: keys.closeSheet },
+      { open: () => open && composing !== null, close: stopAdding },
+      { open: (byKey) => byKey === true && open && field.value !== '' && document.activeElement === field, close: () => { choice.query = field.value = ''; render(); } },
+      { open: () => open && selected.size > 0, close: () => { selected.clear(); render(); moved(); } },
+    ],
+    stops: () => keys.stops(),
+  };
+}

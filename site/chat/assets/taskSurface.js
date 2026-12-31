@@ -12,7 +12,11 @@ import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
 import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=100ac097b8ad';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
+const LETTER_OF = { state: 'S', priority: 'P', assignee: 'A', due: 'D', labels: 'L' };
+const ICON_LETTER = { edit: 'R', chat: 'I', link: 'Y', external: 'O', trash: '⌫' };
 export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team', people: 'People', remind: 'Remind' };
+/** What several tasks picked together hold of a kind where they differ. */
+export const MIXED = Symbol('mixed');
 /** A list of people or labels has a search field from this many on. */
 const FIND_FROM = 8;
 /** What of the choices each kind lists. */
@@ -35,6 +39,7 @@ const face = (name) => make('span', { class: 'ta-av', 'aria-hidden': 'true' }, i
 /** The words and the mark of what a task has now, as the menu and the chips show it. */
 export function presentOf(kind, subject) {
   const value = subject.value(kind);
+  if (value === MIXED) return { words: 'Mixed', mark: () => glyph({ state: 'tasks', priority: 'flag', due: 'cal', assignee: 'person' }[kind] ?? 'tag', 17) };
   if (kind === 'state') return { words: value?.name ?? '', mark: () => tree(statusMark(value?.key ?? 'todo', 17)) };
   if (kind === 'remind') return { words: value === true ? 'Set' : '', mark: () => glyph('clock', 17) };
   if (kind === 'priority') return { words: PRIORITY_NAMES[value], unset: value === 0, mark: () => tree(priorityMark(value)) };
@@ -104,16 +109,17 @@ export function taskSurface({ root, reduced, webApp, moved }) {
 
   const dueOptions = (subject) => {
     const now = today();
-    const due = subject.value('due');
+    const held = subject.value('due');
+    const due = held === MIXED ? undefined : held;
     const days = [
       ['sun', 'Today', now, `${weekday(now)} ${dayOf(now)}`],
       ['clock', 'Tomorrow', addDays(now, 1), `${weekday(addDays(now, 1))} ${dayOf(addDays(now, 1))}`],
       ['next-week', 'Next Monday', nextMonday(now), dayOf(nextMonday(now))],
     ];
-    const own = due !== null && !days.some(([, , day]) => day === due);
+    const own = Boolean(due) && !days.some(([, , day]) => day === due);
     const pick = option('pick', { mark: glyph('cal', 19), name: 'Pick a date', second: own ? dayOf(due) : '', on: own, late: own && subject.late?.(due) === true });
     // The field of the date lies over its row, so that a tap lands in the field and brings the phone's own calendar.
-    const field = make('input', { type: 'date', class: 'ta-date', 'aria-label': 'Pick a date', ...(due === null ? {} : { value: due }) });
+    const field = make('input', { type: 'date', class: 'ta-date', 'aria-label': 'Pick a date', ...(due ? { value: due } : {}) });
     const row = make('div', { class: 'ta-daterow', 'data-due': due ?? '' }, pick, field);
     pick.setAttribute('tabindex', '-1');
     field.addEventListener('click', () => {
@@ -282,18 +288,22 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       span('ta-ico', mark()),
       span('ta-name', KIND_NAMES[kind]),
       span(late ? 'ta-val late' : 'ta-val', words),
+      ...hint(LETTER_OF[kind]),
       tree({ tag: 'svg', attrs: { class: 'ta-go', width: '14', height: '14', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, children: [{ tag: 'use', attrs: { href: '#i-chevron' } }] }),
     );
   };
 
-  const extra = ({ icon, name, danger }, at) => make('button', { type: 'button', class: danger ? 'ta-item del' : 'ta-item', role: 'menuitem', 'data-run': String(at), 'data-shows': `${icon} ${name}` }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name));
+  /** The letter that picks an entry, shown where the menu of a board stands beside its card. */
+  const hint = (letter) => (open.subject.keys === true && open.mode === 'pop' && letter !== undefined ? [make('kbd', { class: 'ta-kbd', 'aria-hidden': 'true' }, letter)] : []);
+  const extra = ({ icon, name, danger, key }, at) => make('button', { type: 'button', class: danger ? 'ta-item del' : 'ta-item', role: 'menuitem', 'data-run': String(at), 'data-shows': `${icon} ${name}` }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name), ...hint(key ?? ICON_LETTER[icon]));
 
   // What cannot be taken for granted stands apart, behind a line of its own.
   const menuNodes = () => {
     // Beside a window the menu of a task that is gone says so itself, with nothing left to pick.
     if (open.mode === 'pop' && open.subject.choices()?.gone === true) return failure({ gone: true });
     const facts = [...(open.subject.readOnly?.() === true ? [] : [...KINDS.map(entry), separator()]), ...(open.subject.reminds?.() === true ? [entry('remind')] : [])];
-    return [...facts, ...open.subject.extras().flatMap((one, at) => (one.danger && facts.length + at > 0 ? [separator(), extra(one, at)] : [extra(one, at)]))];
+    const before = (open.subject.first?.() ?? []).map((one, at) => extra(one, `first-${at}`));
+    return [...before, ...facts, ...open.subject.extras().flatMap((one, at) => (one.danger && facts.length + at > 0 ? [separator(), extra(one, at)] : [extra(one, at)]))];
   };
 
   /** The menu beside a window keeps its entries: only one that shows something new takes the place of its old self. */
@@ -499,7 +509,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     }
     const { kind, value, run } = button.dataset;
     if (run !== undefined) {
-      const chosen = open.subject.extras()[Number(run)];
+      const chosen = run.startsWith('first-') ? open.subject.first()[Number(run.slice(6))] : open.subject.extras()[Number(run)];
       close({ back: chosen.returns !== false });
       chosen.run();
       return;
@@ -578,6 +588,21 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : from < 0 ? (step > 0 ? 0 : items.length - 1) : (from + step + items.length) % items.length;
       items[next]?.focus({ preventScroll: true });
       if (items[next] !== undefined) markMatch(panel, items[next].getAttribute('type') === 'search');
+    } else if (open.subject.keys === true && !sheet && !inSub && !typing && !event.metaKey && !event.ctrlKey) {
+      // In the menu of a board a letter picks its entry, as on the card under the menu.
+      const letter = event.key === 'Backspace' || event.key === 'Delete' ? '⌫' : /^[a-z]$/i.test(event.key) ? event.key.toUpperCase() : /^Key[A-Z]$/.test(event.code ?? '') ? event.code.slice(3) : null;
+      const entry_ = letter === null ? undefined : [...panel.querySelectorAll('.ta-item')].find((node) => node.querySelector('.ta-kbd')?.textContent === letter);
+      if (entry_ !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        entry_.click();
+        return;
+      }
+      if (event.key === 'ArrowRight' && at?.dataset?.kind !== undefined) {
+        event.preventDefault();
+        beside(at.dataset.kind);
+        enter(open.panel);
+      }
     } else if (event.key === 'ArrowRight' && !sheet && !inSub && at?.dataset?.kind !== undefined) {
       event.preventDefault();
       beside(at.dataset.kind);

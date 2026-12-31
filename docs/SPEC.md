@@ -2233,6 +2233,16 @@ copy, and a read it overtook is never kept, so the next `board` shows it. Whose 
 every call, with its teams of the last ten minutes. A read is two requests to Linear for up to 100 open tasks and one more for each further
 100 (`LinearClient.teamBoard`).
 
+**The board on the page.** Tasks opens on My tasks. Its title leads to a team's board and back; for one team the two stand as
+buttons, for none nothing changes. A phone shows one column at a time over a strip of their names, a window from 600 px shows
+them side by side; both have a list instead. A task opens in a drawer with the page of one task (`taskDrawer.js`): from below
+in two heights on a phone, over the board from the right on a wide window. A card is taken, moved and changed from itself, by
+dragging, from its menu and on a wide window by keys; a change shows at once through the same code as on My tasks, and offers
+Undo. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is
+deleted when another person signs in, when `board_teams` no longer names the team and when `board` refuses it. The last team,
+view, grouping, folded columns and drawer width are kept there too. A board is read when it is opened, after a new task and
+when the app is shown again; nothing reads it on a timer.
+
 **The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
 the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through
 `openTask` (`src/web/openTask.ts`): the person's own, wherever it lies, or one of a team `TeamAccess` gives them, read past the

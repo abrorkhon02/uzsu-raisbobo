@@ -27,21 +27,21 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=7895797ed0c4';
 import { settingsPage } from './settings.js?v=f431bafd0c69';
 import { pagesPage } from './pages.js?v=5d6a90c85f46';
-import { tasksPage } from './tasks.js?v=f24ad5c3a7f2';
+import { tasksPage } from './tasks.js?v=97882d9274a5';
 import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
 import { examplesPage, skillsPage } from './skills.js?v=e3410df6a7f4';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=50c3dee832a3';
 import { briefBlocks, isBrief } from './brief.js?v=a46a60f59619';
 import { feedbackForm } from './feedbackForm.js?v=e14c83dd9228';
 import { feedbackCases } from './feedbackCases.js?v=33b0729dc241';
-import { questionCards } from './questionCard.js?v=bbc0eaefd3a4';
-import { questionsPage } from './questions.js?v=3bf84ef1e1ac';
+import { questionCards } from './questionCard.js?v=3925ba671257';
+import { questionsPage } from './questions.js?v=d9bc8f6f2e36';
 import { peoplePage } from './people.js?v=f1d3f63284dd';
 import { chatCalls, conversationStore } from './conversations.js?v=a8f0a30c18d5';
 import { threadViews } from './thread.js?v=2c7a054e8180';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=2dde3f971b67';
 import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
-import { DELETE_FAILED, navigation } from './menu.js?v=2349e1042ec1';
+import { DELETE_FAILED, navigation } from './menu.js?v=57ba8272573d';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c07ed2e1134';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -4960,11 +4960,21 @@ function boot() {
       unsay: (lines) => menu?.unsay(lines),
       offer: (offer, keyboard) => menu?.offer(offer, keyboard),
       layer: { open: (byKey) => menu?.layers.offer.open(byKey) === true, close: (byKey) => menu?.layers.offer.close(byKey) },
+      undo: () => menu?.undoNow() === true,
     },
     say,
     uuid,
     avatar: AVATAR_SRC,
     ask: ({ id, title, url }) => askAbout({ kind: 'task', id, name: title, url }),
+    // Words the app itself puts to Rais: sent at once where the chat can take them, else left at the field.
+    tellRais: (words) => {
+      clear(null);
+      void show(store.main);
+      if (store.main.chat.askFrom(words, {}).refused === undefined) return undefined;
+      text.value = words;
+      text.dispatchEvent?.(new globalThis.Event('input', { bubbles: true }));
+      return undefined;
+    },
     changed: () => {
       menu?.draw();
       linksInApp?.forget();

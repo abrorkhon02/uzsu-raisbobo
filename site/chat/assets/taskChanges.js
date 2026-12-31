@@ -21,7 +21,8 @@ const ids = (labels) => (labels ?? []).map((label) => label.id).sort().join();
 function same(kind, a, b) {
   if (a === undefined || b === undefined) return false;
   if (kind === 'labels') return ids(a) === ids(b);
-  if (kind === 'state' || kind === 'assignee') return a.id === b.id;
+  // A task nobody has is assigned to null.
+  if (kind === 'state' || kind === 'assignee') return a?.id === b?.id;
   return a === b;
 }
 
@@ -30,7 +31,7 @@ function bodyOf(kind, value, base) {
   if (kind === 'state') return { stateId: value.id };
   if (kind === 'priority') return { priority: value };
   if (kind === 'due') return { due: value };
-  if (kind === 'assignee') return { assignee: value.id };
+  if (kind === 'assignee') return { assignee: value?.id ?? null };
   if (kind === 'text') return { title: value.title, text: value.text, version: value.version };
   if (kind === 'deleted') return { subTasks: value.subTasks };
   const had = new Set((base ?? []).map((label) => label.id));
@@ -69,6 +70,7 @@ export function taskChanges({ api, changed, told }) {
       const reply = await api.routine(kind === 'deleted' ? 'task_delete' : 'task_change', { id, ...bodyOf(kind, value, record.base[kind]) });
       record.flight = null;
       const outcome = outcomeOf(reply);
+      const before = record.base[kind];
       // A task somebody else deleted is as gone as one deleted here.
       if (outcome === 'ok' || outcome === 'gone') {
         const former = record.base[kind];
@@ -84,7 +86,7 @@ export function taskChanges({ api, changed, told }) {
         if (record.want.get(kind) === value || (outcome === 'unsure' && kind === 'labels')) record.want.delete(kind);
       }
       changed();
-      told(id, kind, value, outcome, reply.body);
+      told(id, kind, value, outcome, reply.body, before);
       if (kind === 'text') value.settle(outcome);
     }
     record.busy = false;
