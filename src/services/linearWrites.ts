@@ -137,12 +137,12 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
   try {
     if (role === 'officer') {
       if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(change.kind) || targets.length === 0) return 'team';
-      if ((await officers.forTelegram(row.telegramUserId, { fresh: true })) === null) return 'unlinked';
+      if ((await officers.forTelegram(row.telegramUserId, { fresh: true })) === null) return await noAccount(deps, row);
       if ((await officerChangesToday(store, clock, row.telegramUserId, { excludeId: row.id, countRunning: false })) >= OFFICER_DAILY_CHANGES) return 'limit';
     }
     for (const target of targets) {
       if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target)) continue;
-      return (await teamAccess.hasAccount(row.telegramUserId)) ? 'team' : 'unlinked';
+      return (await teamAccess.hasAccount(row.telegramUserId)) ? 'team' : await noAccount(deps, row);
     }
     return role === 'officer' ? await assigneeRefusal(deps, change) : null;
   } catch (error) {
@@ -150,6 +150,9 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
     return 'unchecked';
   }
 }
+
+/** What is said to somebody without a Linear account: whether theirs is gone, or none is linked to them. */
+const noAccount = async ({ teamAccess }: WriteGateDeps, row: WriteRow): Promise<LinearNote> => ((await teamAccess.accountGone(row.telegramUserId)) ? 'account_gone' : 'unlinked');
 
 /** An officer gives a task only to a member of its team. */
 async function assigneeRefusal({ linear }: WriteGateDeps, change: ActionPayload): Promise<LinearNote | null> {

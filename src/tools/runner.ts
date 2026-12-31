@@ -1711,13 +1711,11 @@ export class ToolRunner {
     }
   }
 
-  /** The account "me" stands for: the one whose tasks are the asker's own everywhere (`TeamAccess`). */
+  /** The account "me" stands for: the one linked to the asker (`TeamAccess`). */
   private async ownAccount(askerId: number): Promise<string> {
     const account = await this.options.teamAccess.accountOf(askerId);
     if (account === null) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
-    const user = await this.options.linear.findUserByEmail(account.email);
-    if (user === null) throw new ToolInputError('That person has no active Linear account.');
-    return user.id;
+    return account.id;
   }
 
   private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null) {

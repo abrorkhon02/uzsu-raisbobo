@@ -78,10 +78,15 @@ export class TeamAccess {
     return { linear: withinTeams(linear, reach), teamIds: reach.teamIds, note: reachNote(reach) };
   }
 
-  /** The account whose tasks are this person's own, the owner's too; null when none is known. */
+  /** The Linear account linked to this person, the owner's too, under the id their own tasks are listed by; null without one, whatever address the register has. */
   async accountOf(userId: number): Promise<{ id: string; email: string } | null> {
     const scope = await this.scopeOf(userId, {});
-    return scope === null ? this.assigneeAccount(userId) : { id: scope.userId, email: scope.email };
+    return scope === null ? null : { id: scope.userId, email: scope.email };
+  }
+
+  /** Whether the register links this person to a Linear account that is gone now. */
+  async accountGone(userId: number): Promise<boolean> {
+    return (await this.deps.officers.linked(userId)) && !(await this.hasAccount(userId));
   }
 
   /**

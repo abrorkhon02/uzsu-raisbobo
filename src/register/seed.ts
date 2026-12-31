@@ -2,6 +2,7 @@ import { berlinDate, type Clock } from '../clock';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
+import { isOwnWord } from '../reminders/directory';
 import type { Store } from '../store/types';
 import { isUniqueViolation } from '../store/uniqueViolation';
 import { isValidName, MAX_NAME, normalizeEmail, normalizeUsername } from './fields';
@@ -121,9 +122,8 @@ export async function syncRegisterFromLinear(options: LinearRosterOptions): Prom
             continue;
           }
           if (byEmail.linearId !== null) continue;
-          // An address the person gave themselves proves no account and so opens no team (TeamAccess). What does prove one is
-          // the link of a confirmed position, which writes the Linear id itself, and config/people.json, which needs none.
-          if (byEmail.telegramId !== null && byEmail.emailBy === byEmail.telegramId) unproven += 1;
+          // It would open teams (TeamAccess) on the person's own word.
+          if (isOwnWord(byEmail)) unproven += 1;
           else await store.fillRegisterPerson(byEmail.id, { linearId: user.id, expectEmail: email }, now);
           continue;
         }

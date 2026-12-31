@@ -15,7 +15,7 @@ export interface Recipient {
 
 export interface Directory {
   recipients: Recipient[];
-  /** People left out because two of them match one Linear user, or because only a username ties the Telegram id to the entry. */
+  /** People left out because two of them match one Linear user, or because nothing proves the Telegram id or the address of the entry. */
   unproven: number;
   /** Register people without an email whose Linear user has no other recipient: nothing can be stored for them, so nothing is sent. */
   noEmail: { id: string; name: string; telegramId: number; assigneeEmail: string }[];
@@ -83,7 +83,7 @@ export async function findRecipient(deps: Parameters<typeof reminderDirectory>[0
 
 /**
  * Everyone who may have reminders, without a look at Linear: the register's
- * people with a Telegram id that proves who they are, and those of
+ * people whose Telegram id and address are proven, and those of
  * config/people.json it does not hold.
  */
 async function registeredPeople(store: Pick<Store, 'findRegisterPeople'>, people: People): Promise<Person[]> {
@@ -114,9 +114,18 @@ export async function stateNames(deps: { store: Pick<Store, 'findRegisterPeople'
   return entries.filter((entry) => wanted.has(entry.linearEmail.toLowerCase())).map((entry) => entry.name).sort((a, b) => a.localeCompare(b, 'en'));
 }
 
-/** Only a username ties the Telegram id to the entry, and config/people.json does not confirm it. */
+/**
+ * Whether nothing but the person's own word says that the address of their register entry is theirs. Such an address
+ * stands for no Linear account. A Linear link proves one, and so does the link of a confirmed position, which writes the
+ * person as the writer of the address and the Linear id with it. An address of an unknown writer counts as before.
+ */
+export function isOwnWord(person: Pick<RegisterPerson, 'telegramId' | 'email' | 'emailBy' | 'linearId'>): boolean {
+  return person.telegramId !== null && person.email !== null && person.emailBy === person.telegramId && person.linearId === null;
+}
+
+/** Only a username ties the Telegram id to the entry, or only the person's own word the address, and config/people.json does not confirm it. */
 function isUnproven(person: RegisterPerson, people: People): boolean {
-  return person.telegramIdByUsername && person.telegramId !== null && people.byTelegramId(person.telegramId) === undefined;
+  return person.telegramId !== null && (person.telegramIdByUsername || isOwnWord(person)) && people.byTelegramId(person.telegramId) === undefined;
 }
 
 /** The register entry as a person; config/people.json keeps the state key of those it lists. Null without a Telegram id or an email. */

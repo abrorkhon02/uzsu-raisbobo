@@ -1,12 +1,14 @@
 import { expect, it } from 'vitest';
 import { teamAccessCounts } from '../../scripts/team-access-count';
 import { linkOf } from '../../src/linear/officerScope';
+import { parsePeople } from '../../src/people';
+import { isOwnWord } from '../../src/reminders/directory';
 import type { RegisterPerson } from '../../src/store/types';
 
 const EXECS = -1001000000900;
 const MEMBERS = -1001000000901;
 
-const entry = (telegramId: number | null, fields: Partial<RegisterPerson>): RegisterPerson => ({ telegramId, email: 'someone@example.org', linearId: null, telegramIdByUsername: false, ...fields }) as RegisterPerson;
+const entry = (telegramId: number | null, fields: Partial<RegisterPerson>): RegisterPerson => ({ telegramId, email: 'someone@example.org', linearId: null, emailBy: null, telegramIdByUsername: false, ...fields }) as RegisterPerson;
 
 it('counts everybody who holds a rank once at their highest, by whether Linear teams are open to them, and the register entries without a link', async () => {
   const teams: Record<number, string[]> = { 2: ['a'], 3: [], 5: ['a', 'b'] };
@@ -38,8 +40,14 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
         entry(8, { linearId: 'lu-eight', telegramIdByUsername: true }),
         entry(10, { email: null }),
         entry(null, {}),
+        entry(11, { emailBy: 11 }),
+        entry(12, { emailBy: 12 }),
+        entry(13, { emailBy: 13, linearId: 'lu-thirteen' }),
+        entry(14, { emailBy: 11 }),
       ],
+      people: parsePeople(JSON.stringify([{ name: 'Listed Person', telegramId: 12, linearEmail: 'listed@example.org' }])),
       linkOf,
+      isOwnWord,
     },
     access,
   );
@@ -50,6 +58,7 @@ it('counts everybody who holds a rank once at their highest, by whether Linear t
     'leadership: every team 0, member of teams 1, member of none 0, no linked account 0, not read 0',
     'executive: every team 0, member of teams 0, member of none 1, no linked account 1, not read 0',
     'officer: every team 0, member of teams 0, member of none 0, no linked account 0, not read 1',
-    'register entries with a Telegram id and an address but no usable link, members included: 2',
+    'register entries with a Telegram id and an address but no usable link, members included: 5',
+    'register entries whose address nothing but their own word proves, members included: 1',
   ]);
 });

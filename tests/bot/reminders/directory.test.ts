@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parsePeople } from '../../../src/people';
-import { reminderDirectory } from '../../../src/reminders/directory';
-import type { NewRegisterPerson } from '../../../src/store/types';
+import { personByTelegramId, reminderDirectory } from '../../../src/reminders/directory';
+import { EMAIL_WRITER_UNKNOWN, type NewRegisterPerson } from '../../../src/store/types';
 import { MemoryStore } from '../../helpers/memoryStore';
 
 const NOW = new Date('2026-10-28T08:00:00.000Z');
@@ -37,6 +37,25 @@ describe('who the daily run may write to', () => {
 
   it('leaves both out when two people match one Linear user equally', async () => {
     expect(await recipientsOf({ name: 'Other', telegramId: 8003, email: 'amina@example.org' })).toEqual({ got: [], unproven: 2 });
+  });
+
+  // Amina (7001) is in people.json, Oybek (8001) is not.
+  it.each<[string, { telegramId: number; email: string; linearId?: string; emailBy: number }, string | null]>([
+    ['leaves out an address that the person alone wrote', { telegramId: 8001, email: 'oybek@example.org', emailBy: 8001 }, null],
+    ['keeps an address the person wrote beside a Linear link', { telegramId: 8001, email: 'oybek@example.org', linearId: 'UK:u2', emailBy: 8001 }, 'oybek@example.org'],
+    ['keeps a people.json person who wrote another address, by that of people.json', { telegramId: 7001, email: 'oybek@example.org', emailBy: 7001 }, 'amina@example.org'],
+    ['keeps an address somebody else wrote', { telegramId: 8001, email: 'oybek@example.org', emailBy: 9001 }, 'oybek@example.org'],
+    ['keeps an address of an unknown writer', { telegramId: 8001, email: 'oybek@example.org', emailBy: EMAIL_WRITER_UNKNOWN }, 'oybek@example.org'],
+  ])('%s', async (_what, { emailBy, ...fields }, expected) => {
+    const store = new MemoryStore();
+    const entry = (await store.insertRegisterPerson({ name: 'Someone', ...fields, source: 'card', now: NOW }))!;
+    store.register.set(entry.id, { ...entry, emailBy });
+
+    const { recipients } = await reminderDirectory({ store, people, users });
+
+    expect(recipients.find((recipient) => recipient.entry.telegramId === fields.telegramId)?.assigneeEmail ?? null).toBe(expected);
+    // The commands and buttons of the reminders know the same people.
+    expect((await personByTelegramId({ store, people }, fields.telegramId)) !== null).toBe(expected !== null);
   });
 
   it('keeps a people.json person the register does not hold', async () => {

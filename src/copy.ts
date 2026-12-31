@@ -326,6 +326,7 @@ export const linearStatus = {
     assignee: "⚠️ Not changed: the new assignee is not a member of the issue's team.",
     limit: '⚠️ Not changed: daily limit of 20 Linear changes reached.',
     unlinked: `⚠️ Not changed: ${NO_LINEAR_ACCOUNT}`,
+    account_gone: '⚠️ Not changed: your account is no longer linked to Linear.',
     unchecked: '⚠️ Not changed: your Linear teams could not be checked. Try again later.',
   },
 } as const;

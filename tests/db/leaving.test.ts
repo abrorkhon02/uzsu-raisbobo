@@ -271,8 +271,9 @@ describe('leaving', () => {
     expect([w.de.inactive, w.uk.inactive, await stateOf(w.h, id)]).toEqual([['lu-farida'], [], { state: 'left', stopped: null }]);
   });
 
-  it('touches no Linear account that nobody has proven to be theirs', async () => {
+  it.each([['without an address', false], ['whose address they wrote themselves', true]])('touches no Linear account that nobody has proven to be theirs, of a person %s', async (_name, own) => {
     const { h, de } = await world();
+    if (own) await addressed(h, MALIKA, 'malika@uzsu.example', MALIKA);
     // Linear lets the owner suspend any account, so only the missing proof holds this one.
     const id = await gone(h, OWNER, MALIKA);
     expect((await h.rawStore.departures.find(id))!.steps.linear).toMatchObject({ state: 'done', places: [{ workspace: 'DE_IT', outcome: 'by_hand' }] });

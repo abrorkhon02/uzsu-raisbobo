@@ -6,7 +6,8 @@ import { FakeLinear, STATES, type FakeLinearOptions } from '../helpers/fakeLinea
 import { text, tool } from '../helpers/fakeModel';
 import { routineRunner } from '../../src/skills/schedule';
 import { SCHEDULED_TURN_REFUSAL } from '../../src/tools/runner';
-import { createHarness, GROUP_ID, TG } from '../helpers/harness';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
+import type { MemoryStore } from '../helpers/memoryStore';
 import { BOT_INFO, BOT_MENTION, groupText, privateText, type ShownMessage } from '../helpers/telegram';
 import { AMINA, BEK, call, MEMBER, MEMBERS, outcome, REFUSED, register, start } from '../helpers/webConversations';
 import { OPERATIONS, IT, amina, bek, lola, urlOf, task, workspaces } from '../helpers/webTasks';
@@ -70,6 +71,21 @@ describe('the tasks of the My tasks page', () => {
     expect(await rawStore.findRegisterPeople({ limit: 5 })).toMatchObject([{ email: 'lola@uzsu.example', telegramId: MEMBER, telegramIdByUsername: true }]);
     expect(await tasks(server, MEMBER)).toEqual([200, { state: 'none' }]);
     expect(await taskOf(server, 'DE:issue-1', MEMBER)).toEqual(REFUSED);
+  });
+
+  it.each([
+    ['are none of an address that the person alone wrote', MEMBER, [200, { state: 'none' }], REFUSED],
+    ['are those of an address that somebody else wrote', AMINA, [200, expect.objectContaining({ state: 'ok', first: 'DE:issue-1' })], [200, expect.objectContaining({ state: 'ok' })]],
+  ])('%s', async (_what, writer, listed, shown) => {
+    const { linearClient } = workspaces([task(1, 'Pack the boxes', lola, '2026-11-08')]);
+    const server = await start({ linearClient });
+    const { rawStore, now } = server.h;
+    const entry = (await rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, source: 'card', now: now.value }))!;
+    if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { emailBy: BigInt(writer) } });
+    else (rawStore as MemoryStore).register.set(entry.id, { ...entry, emailBy: writer });
+
+    expect(await tasks(server, MEMBER)).toEqual(listed);
+    expect(await taskOf(server, 'DE:issue-1', MEMBER)).toEqual(shown);
   });
 
   it('go to a member who is known in Linear, as to anyone else', async () => {

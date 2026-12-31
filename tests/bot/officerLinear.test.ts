@@ -9,6 +9,7 @@ import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, STATES, TEAMS, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import type { MemoryStore } from '../helpers/memoryStore';
 import { BOT_MENTION, groupChat, groupText, privateText, topicText } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -459,6 +460,13 @@ async function rankHarness(rank: Rank, inTeam: boolean, users: LinearUser[] = [.
   return { h, linear };
 }
 
+/** Takes the Linear link off the register entry. */
+async function unlink(h: Harness, telegramId: number): Promise<void> {
+  const entry = (await h.rawStore.findRegisterPersonByContact({ telegramId }))!;
+  if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { linearId: null } });
+  else (h.rawStore as MemoryStore).register.set(entry.id, { ...entry, linearId: null });
+}
+
 /** What a tool answers Bek, in the private chat unless a group is named. */
 async function answerTo(h: Harness, name: string, input: unknown, chatId: number = TG.bek.id): Promise<string> {
   h.model.script(tool(name, input), text('Done.'));
@@ -517,16 +525,17 @@ describe('whose boards and tasks somebody reaches', () => {
     );
   });
 
-  it('lists as their own the tasks of the address in the register, for an executive without a linked account', async () => {
+  it('refuses "me" to an executive without a linked account, and lists the tasks of their register address by name', async () => {
     const linear = new FakeLinear({ users: [...USERS, OFFICER_USER], members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': [] } });
     Object.assign(linear.issues.find(({ identifier }) => identifier === 'OPS-13')!, { assigneeId: OFFICER_USER.id, assigneeName: OFFICER_USER.name, assigneeEmail: OFFICER_USER.email });
     const h = await createHarness({ linearClient: new WorkspaceLinearClient([{ label: 'DE', client: linear }]), register: { ...register(), exec: [TG.amina.id, OFFICER.id] } });
     await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, email: OFFICER_USER.email, source: 'card', now: h.now.value });
-    h.model.script(tool('list_issues', { assignee: 'me' }), text('Done.'));
+    h.model.script(tool('list_issues', { assignee: 'me' }), tool('list_issues', { assignee: 'Olim' }), text('Done.'));
 
     await h.send(privateText(OFFICER, 'my tasks'));
 
-    expect((result(h, 1) as { issues: { identifier: string }[] }).issues.map(({ identifier }) => identifier)).toEqual(['OPS-13']);
+    expect(result(h, 1)).toEqual({ error: 'No person for you in the people register; give a person name, "unassigned", or leave assignee out.' });
+    expect((JSON.parse(h.model.toolResults(2).at(-1)!.content as string) as { issues: { identifier: string }[] }).issues.map(({ identifier }) => identifier)).toEqual(['OPS-13']);
   });
 
   it.each(['executive', 'officer'] as const)('refuses an %s whose membership cannot be read, to see and at the press', async (rank) => {
@@ -643,15 +652,21 @@ describe('a card made while still in the team', () => {
     expect(h.tg.cardsIn(TG.bek.id)).toHaveLength(1);
   });
 
-  it.each(['executive', 'officer'] as const)('says to an %s at the press that no Linear account is linked to them any more', async (rank) => {
+  it.each([
+    ['executive', 'no Linear account is linked to them', 'link', '⚠️ Not changed: no Linear account is linked to you now. Leadership can connect it in the people register.'],
+    ['officer', 'no Linear account is linked to them', 'link', '⚠️ Not changed: no Linear account is linked to you now. Leadership can connect it in the people register.'],
+    ['executive', 'their linked account is gone', 'account', '⚠️ Not changed: your account is no longer linked to Linear.'],
+  ] as const)('says to an %s at the press that %s', async (rank, _what, missing, said) => {
     const { h, linear } = await rankHarness(rank, true);
     await answerTo(h, 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     const card = h.tg.cardsIn(TG.bek.id).at(-1)!;
+    // Gone from Linear, so that people.json names no account either.
     linear.users.splice(linear.users.indexOf(BEK_USER), 1);
+    if (missing === 'link') await unlink(h, TG.bek.id);
 
     await h.press(TG.bek, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(TG.bek.id, card.messageId).text).toContain('⚠️ Not changed: no Linear account is linked to you now. Leadership can connect it in the people register.');
+    expect(h.tg.message(TG.bek.id, card.messageId).text).toContain(said);
   });
 });

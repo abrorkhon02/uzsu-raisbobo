@@ -3,6 +3,7 @@ import type { RightsRegister } from '../accessRegister';
 import { workspaceCountry } from '../linear/country';
 import { linkOf } from '../linear/officerScope';
 import { isTheirs } from '../linear/peopleFacts';
+import { isOwnWord } from '../reminders/directory';
 import type { TeamAccess } from '../linear/teamAccess';
 import type { LinearAccount, LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
@@ -299,13 +300,16 @@ export class LeavingLinear {
     return isTheirs(this.deps, actor, userId, account);
   }
 
-  /** The addresses that may stand for this Telegram account in people.json, or in the entry it is proven for with a writer who is known. */
+  /**
+   * The addresses that may stand for this Telegram account: in people.json, or in the entry it is proven for with a writer who
+   * is known. One the person alone wrote is nobody's word but theirs, and the account behind it is left for somebody by hand.
+   */
   async addresses(userId: number): Promise<{ emails: string[]; name: string; linked: string | null }> {
     const { people, store } = this.deps;
     const listed = people.byTelegramId(userId);
     const entry = await store.findRegisterPersonByContact({ telegramId: userId });
     const own = entry !== null && entry.telegramId === userId && !entry.telegramIdByUsername ? entry : null;
-    const written = own?.email != null && own.emailBy !== EMAIL_WRITER_UNKNOWN ? [own.email] : [];
+    const written = own?.email != null && own.emailBy !== EMAIL_WRITER_UNKNOWN && !isOwnWord(own) ? [own.email] : [];
     const emails = [...new Set([...(listed === undefined ? [] : [listed.linearEmail]), ...written].map((email) => email.toLowerCase()))];
     return { emails, name: own?.name ?? listed?.name ?? emails[0] ?? '', linked: linkOf(own, userId) };
   }
