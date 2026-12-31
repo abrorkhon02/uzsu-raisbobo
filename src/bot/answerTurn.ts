@@ -288,7 +288,7 @@ export type AnswerTurnResult =
       dropped?: number[];
       answer: AnswerTurnAnswer | null;
       /** What the turn did before a summary or a code answer: a row of its own ahead of the answer's, which may hold a neutral line or nothing. */
-      told?: { id: number; at: Date; markdown: string };
+      told?: { id: number; at: Date; markdown: string; unsaved?: true };
       /** Whether the cards the turn read are open to the person now, read fresh: asked before the answer is given again. Absent when none was drawn from other chats. */
       cardsNow?: () => Promise<PageVerdict>;
       /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */

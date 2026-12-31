@@ -369,8 +369,7 @@ export class ChatMemory {
     if (message.text.trim() === '') return;
     if (!(await this.policy.storable(message.chatId))) return;
     const { store } = this.options;
-    await store.recordChatMessage(message, shownText);
-    stored?.();
+    if (await store.recordChatMessage(message, shownText)) stored?.();
     if (message.conversationId !== null) await store.touchConversation(message.chatId, message.conversationId, message.date);
   }
 

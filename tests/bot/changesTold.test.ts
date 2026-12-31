@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { NO_CHANGE } from '../../src/assistant';
+import type { AnswerTurnResult } from '../../src/bot/answerTurn';
 import { BURST_QUIET_MS } from '../../src/bot/bursts';
 import { MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
 import type { CodeSource } from '../../src/github/code';
@@ -209,7 +210,8 @@ describe('a change before a reply that ends the turn from inside a tool', () => 
 
     const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'remind me on Friday about receipts and summarise DE Infocom');
 
-    expect((JSON.parse(body) as { told: object }).told).toMatchObject({ markdown: ALREADY, unsaved: true });
+    const { told: row } = JSON.parse(body) as { told: Extract<AnswerTurnResult, { kind: 'answered' }>['told'] };
+    expect([row?.markdown, row?.unsaved]).toEqual([ALREADY, true]);
   });
 });
 
