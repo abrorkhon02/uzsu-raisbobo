@@ -591,6 +591,10 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : from < 0 ? (step > 0 ? 0 : items.length - 1) : (from + step + items.length) % items.length;
       items[next]?.focus({ preventScroll: true });
       if (items[next] !== undefined) markMatch(panel, items[next].getAttribute('type') === 'search');
+    } else if (event.key === 'ArrowRight' && !sheet && !inSub && at?.dataset?.kind !== undefined) {
+      event.preventDefault();
+      beside(at.dataset.kind);
+      enter(open.panel);
     } else if (open.subject.keys === true && !sheet && !inSub && !typing && !event.metaKey && !event.ctrlKey) {
       // In the menu of a board a letter picks its entry, as on the card under the menu.
       const letter = event.key === 'Backspace' || event.key === 'Delete' ? '⌫' : /^[a-z]$/i.test(event.key) ? event.key.toUpperCase() : /^Key[A-Z]$/.test(event.code ?? '') ? event.code.slice(3) : null;
@@ -601,15 +605,6 @@ export function taskSurface({ root, reduced, webApp, moved }) {
         entry_.click();
         return;
       }
-      if (event.key === 'ArrowRight' && at?.dataset?.kind !== undefined) {
-        event.preventDefault();
-        beside(at.dataset.kind);
-        enter(open.panel);
-      }
-    } else if (event.key === 'ArrowRight' && !sheet && !inSub && at?.dataset?.kind !== undefined) {
-      event.preventDefault();
-      beside(at.dataset.kind);
-      enter(open.panel);
     } else if (event.key === 'ArrowLeft' && inSub && !open.direct && (!typing || at.selectionStart === 0)) {
       event.preventDefault();
       back();

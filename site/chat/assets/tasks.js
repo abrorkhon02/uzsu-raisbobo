@@ -8,15 +8,15 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=0e83a8afbd82';
-import { boardCopy } from './boardData.js?v=136fa391562b';
+import { boardPage, linkStep } from './board.js?v=0e4f6559cdea';
+import { boardCopy } from './boardData.js?v=766f97c310f1';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
-import { taskPage } from './task.js?v=1a4df6f4390a';
-import { taskActions } from './taskActions.js?v=4ffa2a1e4bde';
+import { taskPage } from './task.js?v=a7c8e9bd3340';
+import { taskActions } from './taskActions.js?v=181d7d183f89';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=4d928cf757a9';
+import { taskForms } from './taskForms.js?v=9ce0a2350f94';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=8b1c779a0128';
+import { taskSurface } from './taskSurface.js?v=c13e4b167faf';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

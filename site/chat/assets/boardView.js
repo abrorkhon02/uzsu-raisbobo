@@ -3,7 +3,7 @@
 
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { dueWords, firstName, longDay } from './boardData.js?v=136fa391562b';
+import { dueWords, firstName, longDay } from './boardData.js?v=766f97c310f1';
 import { initials, PRIORITY_NAMES, priorityMark, statusMark } from './taskParts.js?v=100ac097b8ad';
 
 const tree = (node) => mount(document, node);

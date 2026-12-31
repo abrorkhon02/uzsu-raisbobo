@@ -2259,30 +2259,35 @@ buttons, for none nothing changes. A phone shows one column at a time over a str
 them side by side; both have a list instead. A task opens in a drawer with the page of one task (`taskDrawer.js`): from below
 in two heights on a phone, over the board from the right on a wide window. A card is assigned, moved and changed from itself,
 by dragging, from its menu and on a wide window by keys; a change shows at once through the same code as on My tasks, and offers
-Undo. On a card or a row that nobody has, "Assign" opens the list of people with the reader first, marked "Me". The menu and the
+Undo. An Undo pressed while a newer change of the same field of that task waits or is on its way leaves the newer one and asks nothing. On a card or a row that nobody has, "Assign" opens the list of people with the reader first, marked "Me". The menu and the
 open task have "Assign to me" (for several tasks "Assign them to me"), as does the key M, and the note after it reads
 "Assigned to you". Several tasks changed by one press travel as one batch (`batchOf` in `taskActions.js`): one note once each of them
 has its answer, which counts what was refused ("Given to Aziz, 2 tasks, 1 refused"), and its Undo takes back these tasks and no
-later change of theirs. A card shows five labels; the choices of a task know all of them. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is
-deleted when another person signs in, when `board_teams` no longer names the team and when `board` refuses it. The last team,
-view, grouping, folded columns and drawer width are kept there too. Where the head of the board has no room, the search gives way
+later change of theirs. A status picked for several is taken from
+the list shown, also Canceled, and a label of a group that takes one replaces each task's own of that group. Only tasks in
+sight stay chosen: what the search, "Mine", another grouping or a folded column takes away leaves the choice, cards behind
+"Show more" stay, and a phone keeps none. The keys and a drag act on no task out of sight. A card shows five labels; the choices of a task know all of them. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is deleted as the app starts for another person, when `board_teams` no longer names the team and when `board` refuses it. The last view, grouping, folded columns and drawer width are kept there too. Where the head of the board has no room, the search gives way
 first, then "Mine" and the switch between status and person show their signs for their words, and then the team's name is cut.
 The bar over several chosen tasks stands over what the drawer leaves of the board, on two or more lines where it must, and the
 drawer is pulled no further than leaves 240 px of it. The age of a board is the `at` of its answer: a copy
 older than five minutes says "Copy from 14:32" beside the line under the team's name, and after a `down` the board keeps the
 last copy with that line and "Try again", in the grey of the other lines. An answer with the same `at` as the one on screen
 does not take back what was changed here since it was first read. A board is read when it is opened, after a new task and
-when the app is shown again; nothing reads it on a timer. The open task is read with it. Changing the team, losing it and leaving
+when the app is shown again; nothing reads it on a timer. An answer older than the last read asked for its team changes
+nothing, and what is asked while a read is out is read once more after it. The open task is read with it. Changing the team, losing it and leaving
 the board close the open task and all that stands over the board. The keys act on the card under the pointer
 when the pointer was moved or pressed last, and on the card in focus after the keyboard moved the focus; "Copy link", "Open in Linear" and "Delete" by key wait for a read of the task only
 while its address is not known, and any other press meanwhile takes the place of the one that waits. A new task stands as a card in
 its column from the first moment (`boardNew.js`). One that was refused or not confirmed stays there as "Not sent" with "Send again",
 under the same id, and "Discard", for as long as the app is open. Until the next visit of the board a task made here stands at the
-top of its column, the newest first, and a search or "Mine" that would hide it is cleared as it is made. In Triage the page offers no new task and no move to it; a
+top of its column, the newest first, and a search or "Mine" that would hide it is cleared as it is made. The plus of a phone's
+board sets the new task to the column in sight, except Triage. Changing to the list closes an empty field; words typed in
+one are kept, also over a change of the grouping. The search compares as the one of My tasks does. In Triage the page offers no new task and no move to it; a
 task there says "Triage" on the card, in its menu and in the open task. While a card is held nothing is drawn anew: an answer that
 comes meanwhile waits until it is let go. The landing place follows what lies under the pointer, also while the board scrolls on under
 a card held still, and only the pointer that began a drag moves or ends it. A finger that holds a card and lifts without moving opens
-its menu at every width. A choice in a menu, a list or a chip for a task that a newer read no longer has sends nothing and says "This task is not there any
+its menu at every width; while it holds one, Telegram's own swipe down is off. A mouse button let go outside the window
+ends a drag and moves nothing. A choice in a menu, a list or a chip for a task that a newer read no longer has sends nothing and says "This task is not there any
 more."; the menu closes when a read takes its task away, and of several chosen tasks the others still change. After Undo, and
 after the forms of Edit and Delete, the focus is on the card of the task, or on the next one where
 the card left. The reader goes by one name on the page, the one Telegram gives.

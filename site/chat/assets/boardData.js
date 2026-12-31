@@ -2,6 +2,7 @@
 // read, the columns they stand in, the words of a deadline and of the line under the team's name, and what the device
 // keeps. The one thing kept of a board is its last answer, for one person and one team.
 
+import { plain } from './taskFilter.js?v=a2648cde9937';
 import { addDays, lateDays } from './taskParts.js?v=100ac097b8ad';
 
 /** How many days without a change make a task in work a stuck one. */
@@ -94,14 +95,6 @@ export function groupsOf(board, tasks, by, meName) {
   ];
 }
 
-/** Without accents and the apostrophes Uzbek is written with, so that either way of typing finds. */
-const plain = (words) =>
-  words
-    .replace(/['’‘ʻ]/g, '')
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase();
-
 export const narrowedBy = ({ query, mine }) => mine || query.trim() !== '';
 export const matching = ({ query, mine }) => {
   const sought = plain(query.trim());
@@ -147,8 +140,8 @@ const write = (key, value) => {
 };
 
 /**
- * The last board seen, for one person and one team. Asked for by somebody else it is deleted and not given; `keep(teams)`
- * deletes one whose team the server no longer names for this person.
+ * The last board seen, for one person and one team. One kept for somebody else is deleted at once, as the app starts, and
+ * never given; `keep(teams)` deletes one whose team the server no longer names for this person.
  */
 export function boardCopy(person) {
   const own = () => {
@@ -158,6 +151,7 @@ export function boardCopy(person) {
     write(COPY_KEY, null);
     return null;
   };
+  own();
   return {
     of: (team) => {
       const held = own();
@@ -176,14 +170,14 @@ export function boardCopy(person) {
   };
 }
 
-/** Where the person was: the last team and view, how the columns are grouped, what is folded and how wide a task is. */
+/** Where the person was: the last view, how the columns are grouped, what is folded and how wide a task is. */
 export function boardPlace() {
-  const held = { team: null, view: 'board', by: 'status', col: {}, fold: {}, width: null, ...read(PLACE_KEY) };
+  const held = { view: 'board', by: 'status', col: {}, fold: {}, width: null, ...read(PLACE_KEY) };
   return {
     ...held,
     save() {
-      const { team, view, by, col, fold, width } = this;
-      write(PLACE_KEY, { team, view, by, col, fold, width });
+      const { view, by, col, fold, width } = this;
+      write(PLACE_KEY, { view, by, col, fold, width });
     },
   };
 }
