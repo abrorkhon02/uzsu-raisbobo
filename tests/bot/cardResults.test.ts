@@ -384,9 +384,10 @@ describe('results that cannot be built', () => {
   ])('cost the card its results and not its end: %s', async (_, payload) => {
     const s = await start();
     const id = await stored(s, payload);
-    // Linear answers with a key that is no text, which no result can name.
+    // For the last task Linear answers with a key that is no text, which no result can name and no row can hold: a row that is missing earlier stops the list.
     const createIssue = s.h.linear.createIssue.bind(s.h.linear);
-    s.h.linear.createIssue = async (...args) => ({ ...(await createIssue(...args)), identifier: 4711 as unknown as string });
+    let left = 'steps' in payload ? payload.steps.length : 1;
+    s.h.linear.createIssue = async (...args) => ({ ...(await createIssue(...args)), ...((left -= 1) === 0 ? { identifier: 4711 as unknown as string } : {}) });
 
     expect(outcome(await call(s, 'confirm', { own: id }))).toEqual([200, { cards: [{ id, state: 'done' }] }]);
 
