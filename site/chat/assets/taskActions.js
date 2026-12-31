@@ -71,7 +71,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
   /** The words of the note with Undo: what was changed, as it is now. */
   const doneWords = (kind, value, before) => {
     if (kind === 'state') return value.key === 'canceled' ? 'Task canceled' : `Moved to ${value.name}`;
-    if (kind === 'assignee') return value === null ? 'Nobody has it' : value.id === value.mine ? 'Yours now' : `Given to ${value.name}`;
+    if (kind === 'assignee') return value === null ? 'Nobody has it' : value.id === value.mine ? 'Assigned to you' : `Given to ${value.name}`;
     if (kind === 'priority') return PRIORITY_DONE[value];
     if (kind === 'due') return value === null ? 'No deadline' : `Due ${dayOf(value)}`;
     if (kind === 'labels') {
@@ -110,14 +110,16 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
     const held = { id, kind, token: body.undo, until: Date.now() + UNDO_HELD_MS };
     if (batch === undefined) return offer(held, doneWords(kind, value, before), { keyboard: value?.keyboard });
     batch.held.push(held);
-    offer(held, `${doneWords(kind, value, before)}, ${batch.held.length} tasks`, { rest: batch.held });
+    // One note for all of them: each answer takes the place of the one before.
+    batch.key ??= `${id}:${kind}`;
+    offer(held, `${doneWords(kind, value, before)}, ${batch.held.length} tasks`, { rest: batch.held, key: batch.key });
   }
 
   /**
    * The note with Undo. `failed` offers it again after an undo that did not go through, with the line that says so;
    * `keyboard` says that the choice was made with it, and puts the focus on Undo.
    */
-  const offer = (held, words, { failed = false, keyboard = false, rest } = {}) => {
+  const offer = (held, words, { failed = false, keyboard = false, rest, key } = {}) => {
     const { id, kind, token, until } = held;
     toast.offer(
       {
@@ -126,7 +128,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
         until,
         // A line about something that failed, or a newer note with Undo, takes its place only for a while.
         yields: true,
-        key: `${id}:${kind}`,
+        key: key ?? `${id}:${kind}`,
         ...(failed ? { alert: true } : {}),
         after: () => instead(id),
         undo: async (keyboard) => {
@@ -243,7 +245,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
       if (kind === 'due') return merged().due;
       if (kind === 'priority') return merged().priority ?? 0;
       // A row of the list has no labels: they are the ones of the choices, with what was changed since those were read.
-      if (kind === 'labels') return task.labels === undefined ? (engine.overrides(id, read.get(id)?.mark).labels ?? known?.present.labels ?? null) : merged().labels;
+      if (kind === 'labels') return task.labels === undefined || (task.labelsCut === true && known?.present.labels !== undefined) ? (engine.overrides(id, read.get(id)?.mark).labels ?? known?.present.labels ?? null) : merged().labels;
       if (over[kind] !== undefined) return over[kind];
       if (kind === 'assignee') {
         // A task of a colleague, or of nobody, comes from a board and says so.

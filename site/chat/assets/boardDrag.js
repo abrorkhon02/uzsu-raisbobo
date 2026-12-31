@@ -3,7 +3,7 @@
 // let go without one, it opens the card's menu. A row of the list is only held, which opens its menu.
 
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { face, free, groupMark } from './boardView.js?v=2d2c9b505b96';
+import { face, free, groupMark } from './boardView.js?v=64232e4b056c';
 
 /** A finger held this long lifts a card. */
 const HOLD_MS = 380;

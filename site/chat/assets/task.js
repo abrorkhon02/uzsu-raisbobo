@@ -14,7 +14,7 @@ import { linkOf, openLink } from './links.js?v=32f0c3e17614';
 import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=2406815bce6b';
 import { outcomeOf } from './taskChanges.js?v=7a34c319ff1d';
 import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
-import { chipNode, presentOf } from './taskSurface.js?v=3b66b507d2fc';
+import { chipNode, presentOf } from './taskSurface.js?v=42851bc95d2c';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -186,7 +186,8 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     // Whose task it is was said by the board it was opened from.
     const full = () => ({ ...task, mark, ...(row.board ? { meId: row.meId } : {}) });
     let known = full();
-    return actions.subject(at, () => (at === id && task !== null ? (known = full()) : known));
+    const subject = actions.subject(at, () => (at === id && task !== null ? (known = full()) : known));
+    return row.board ? { ...subject, meId: row.meId } : subject;
   };
   const titled = () => actions.engine.overrides(id, mark).title ?? (task ?? row).title;
 
@@ -221,8 +222,8 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     if (task === null) return [];
     const subject = subjectOf(id);
     const set = task.readOnly === true ? facts(subject) : chips(subject);
-    // On a board anybody of the team takes a task nobody has, and sees one that has stood still.
-    if (row.board && row.meId !== null && task.readOnly !== true && subject.value('assignee') === null) set.append(make('button', { type: 'button', class: 'ta-chip take', 'data-action': 'td-take' }, make('span', { class: 'ta-grow' }, 'Take it')));
+    // On a board anybody of the team assigns themselves a task nobody has, and sees one that has stood still.
+    if (row.board && row.meId !== null && task.readOnly !== true && subject.value('assignee') === null) set.append(make('button', { type: 'button', class: 'ta-chip take', 'data-action': 'td-take' }, make('span', { class: 'ta-grow' }, 'Assign to me')));
     return [
       ...(task.askedBy === undefined ? [] : [make('p', { class: 'tdby' }, `Asked by ${task.askedBy}`)]),
       set,
@@ -393,7 +394,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
       return;
     }
     const chip = event.target.closest('.ta-chip');
-    if (chip !== null) return chip.dataset.kind === undefined ? undefined : pick(chip, chip.dataset.kind, event.detail === 0);
+    if (chip?.dataset.kind !== undefined) return pick(chip, chip.dataset.kind, event.detail === 0);
     const target = event.target.closest('[data-action]');
     const action = target?.dataset.action;
     if (action === 'td-back') back();

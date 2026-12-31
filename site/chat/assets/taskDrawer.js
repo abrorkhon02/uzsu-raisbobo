@@ -17,6 +17,9 @@ const SLOP = 8;
 const MID = 0.66;
 export const NARROWEST = 420;
 const WIDEST = 720;
+/** How wide a task is until it is pulled, and the window that holds the side menu, a column and the narrowest drawer (board.css). */
+const FIRST = 480;
+const ROOMY = 1044;
 /** A column of the board and its place: what stays clear beside the drawer where the window allows. */
 const CLEAR = 312;
 
@@ -36,7 +39,8 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
     const room = root.getBoundingClientRect().width || 0;
     const most = Math.max(NARROWEST, Math.min(WIDEST, room - 320));
     const least = room === 0 ? NARROWEST : Math.max(360, Math.min(NARROWEST, room - CLEAR));
-    return Math.round(Math.max(least, Math.min(place.width, most)));
+    const wanted = place.width ?? (room < ROOMY ? NARROWEST : FIRST);
+    return Math.round(Math.max(least, Math.min(wanted, most)));
   };
   const midOff = () => Math.max(0, open.page.offsetHeight - Math.round((root.clientHeight || 0) * MID));
   const currentY = (node) => {

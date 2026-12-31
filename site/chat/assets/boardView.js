@@ -3,7 +3,7 @@
 
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { dueWords, firstName, longDay } from './boardData.js?v=d774f4ca85e6';
+import { dueWords, firstName, longDay } from './boardData.js?v=85daa563800d';
 import { initials, PRIORITY_NAMES, priorityMark, statusMark } from './taskParts.js?v=100ac097b8ad';
 
 const tree = (node) => mount(document, node);
@@ -47,7 +47,8 @@ const statusButton = (task) =>
 
 const openButton = (task) => press('bd-open', 'open', { 'data-id': task.id }, make('span', { class: 'bd-name' }, task.title));
 
-const takeButton = (task, cls, ...children) => press(cls, 'take', { 'data-id': task.id, 'aria-label': `Take ${task.title}`, title: 'Take it' }, ...children);
+/** On a task nobody has: opens the list of people. */
+const assignButton = (task, cls, ...children) => press(cls, 'assign', { 'data-id': task.id, 'aria-label': `Assign ${task.title}`, 'aria-haspopup': 'menu', title: 'Assign' }, ...children);
 
 const tick = (selected) => (selected ? [make('span', { class: 'bd-tick' }, glyph('tick', 14), hidden('Selected'))] : []);
 
@@ -58,10 +59,10 @@ export function card(task, { me, now, canTake, marked, flags }) {
   const who =
     task.assignee === null
       ? canTake
-        ? [takeButton(task, 'bd-take', free(28), make('span', {}, 'Take'))]
+        ? [assignButton(task, 'bd-take', free(28), make('span', {}, 'Assign'))]
         : [make('span', { class: 'bd-nm' }, 'Nobody')]
       : [face(task.assignee.name, 28, task.mine), make('span', { class: 'bd-nm' }, firstName(task.assignee, me))];
-  const labs = [...stuck(task), ...task.labels.map(label), ...talk(task)];
+  const labs = [...stuck(task), ...task.labels.slice(0, 5).map(label), ...talk(task)];
   const parts = task.parts === undefined ? [] : [make('div', { class: 'bd-seg', title: 'Sub-tasks' }, ...Array.from({ length: Math.min(task.parts.total, 12) }, (_, at) => make('i', at < Math.round((task.parts.done / task.parts.total) * Math.min(task.parts.total, 12)) ? { class: 'on' } : {})), make('b', {}, hidden('Sub-tasks '), `${task.parts.done}/${task.parts.total}`))];
   return make(
     'div',
@@ -82,7 +83,7 @@ export function row(task, { me, now, canTake, flags }) {
     : task.assignee !== null
       ? [face(task.assignee.name, 28, task.mine)]
       : canTake
-        ? [takeButton(task, 'bd-takefree', free(28))]
+        ? [assignButton(task, 'bd-takefree', free(28))]
         : [];
   return make(
     'div',

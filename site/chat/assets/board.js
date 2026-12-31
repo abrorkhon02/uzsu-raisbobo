@@ -7,13 +7,13 @@ import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardDrag } from './boardDrag.js?v=e6b60994db5d';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusWords } from './boardData.js?v=d774f4ca85e6';
-import { boardKeys } from './boardKeys.js?v=a015d6ad7428';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=2d2c9b505b96';
-import { taskDrawer } from './taskDrawer.js?v=9cd79891a757';
+import { boardDrag } from './boardDrag.js?v=7ca9021c7897';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusWords } from './boardData.js?v=85daa563800d';
+import { boardKeys } from './boardKeys.js?v=0f33014659b7';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=64232e4b056c';
+import { taskDrawer } from './taskDrawer.js?v=65872c7cc58b';
 import { LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
-import { MIXED } from './taskSurface.js?v=3b66b507d2fc';
+import { MIXED } from './taskSurface.js?v=42851bc95d2c';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;
@@ -24,6 +24,16 @@ const DESK_PX = 600;
 const NOT_LINKED = 'Tasks come from Linear, and your account is not linked to it yet.';
 const LINK_ASK = 'Please link my Telegram to my Linear account.';
 const DOWN = 'Linear did not answer';
+/** A copy older than this is told its age; one read of the largest board serves under four minutes. */
+const OLD_MS = 5 * 60_000;
+
+/** When the board on screen was read, with the day when that was not today. */
+const copyFrom = (at) => {
+  const date = new Date(at);
+  const two = (part) => String(part).padStart(2, '0');
+  const day = date.toDateString() === new Date().toDateString() ? '' : `${date.getDate()} ${date.toLocaleString('en-GB', { month: 'short' })}, `;
+  return `Copy from ${day}${two(date.getHours())}:${two(date.getMinutes())}`;
+};
 
 /** The box that asks Rais to link the account, the one step that helps somebody who has none. */
 export function linkStep({ root, reduced, webApp, tellRais, moved }) {
@@ -113,6 +123,10 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   let dataMark = 0;
   let seenAt = null;
   let failed = false;
+  /** The server answered that it has no read, as when the boards took their share of the hour: said calmly. */
+  let down = false;
+  /** The server answered with a copy it read long before. */
+  let old = false;
   let pending = null;
   let stale = false;
   const choice = { query: '', mine: false };
@@ -227,6 +241,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         priority: known.priority,
         urgent: known.priority === 1,
         labels: known.labels,
+        // A card carries five labels at most; the choices know all of them.
+        labelsCut: known.labels.length >= 5,
         assignee: known.assignee?.name ?? null,
         assigneeId: known.assignee?.id ?? null,
         mine: known.assignee !== null && known.assignee?.id === data.me,
@@ -240,9 +256,10 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     return {
       ...subject,
       keys: desk(),
+      meId: data.me,
       first: () => {
         const one = taskOf(id);
-        return one === undefined || one.mine || data.me === null ? [] : [{ icon: 'plus', name: 'Take it', key: 'M', run: () => take([id]) }];
+        return one === undefined || one.mine || data.me === null ? [] : [{ icon: 'plus', name: 'Assign to me', key: 'M', run: () => take([id]) }];
       },
     };
   };
@@ -259,6 +276,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     return {
       id: ids[0],
       keys: desk(),
+      meId: data.me,
       title: () => `${ids.length} tasks`,
       value,
       choices: subjects[0].choices,
@@ -267,7 +285,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       reminds: () => false,
       mayRemind: () => false,
       readOnly: () => false,
-      first: () => (data.me === null ? [] : [{ icon: 'plus', name: 'Take them', key: 'M', run: () => take(ids) }]),
+      first: () => (data.me === null ? [] : [{ icon: 'plus', name: 'Assign them to me', key: 'M', run: () => take(ids) }]),
       extras: () => [],
       pick: (kind, picked, keyboard) => {
         actions.together(ids, kind);
@@ -285,10 +303,12 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     };
   };
 
-  /** Gives tasks to a person of the team, who is the reader for Take. */
+  /** Gives tasks to a person of the team, who is the reader for Assign to me. */
   const give = (ids, to) => {
-    if (ids.length > 1) actions.together(ids, 'assignee');
-    for (const id of ids) {
+    // One who has it already is left out, so that the note counts what changed.
+    const moving = ids.filter((id) => taskOf(id)?.assignee?.id !== to.id);
+    if (moving.length > 1) actions.together(moving, 'assignee');
+    for (const id of moving) {
       const subject = subjectOf(id);
       engine.pick(id, 'assignee', { id: to.id, name: to.name, me: to.id === data.me, mine: data.me }, subject.value('assignee'));
     }
@@ -648,16 +668,15 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     mineButton.setAttribute('aria-pressed', String(choice.mine));
     for (const node of views.children) node.setAttribute('aria-pressed', String(node.dataset.view === place.view));
     for (const node of by.children) node.setAttribute('aria-pressed', String(node.dataset.by === place.by));
-    status.classList.toggle('down', failed && data !== null);
+    status.classList.toggle('down', failed !== false && !down && data !== null);
     if (what === 'loading') status.replaceChildren(make('span', { class: 'bd-sk bd-sk-line' }));
     else if (failed && data !== null) {
-      const at = new Date(seenAt);
       status.replaceChildren(
         glyph('clock', 16),
-        make('span', {}, failed === LIMIT_LINE ? LIMIT_LINE : `Linear is silent. Copy from ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`),
+        make('span', {}, failed === LIMIT_LINE ? LIMIT_LINE : down ? copyFrom(seenAt) : `Linear is silent. ${copyFrom(seenAt)}`),
         press('bd-retry', 'retry', {}, 'Try again'),
       );
-    } else status.replaceChildren(...(usable ? [make('span', {}, statusWords(all, choice, data.cut === true))] : []));
+    } else status.replaceChildren(...(usable ? [make('span', {}, statusWords(all, choice, data.cut === true)), ...(old ? [make('span', { class: 'bd-age' }, glyph('clock', 16), copyFrom(seenAt))] : [])] : []));
   };
 
   const view = () => (data === null ? (failed ? 'failed' : 'loading') : bare() && composing === null ? 'empty' : 'board');
@@ -727,13 +746,18 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       }
       if (team?.id !== at.id) return;
       if (reply.status === 200 && reply.body?.state === 'ok') {
+        // The same copy once more knows nothing of what was changed since it was first read.
+        if (data === null || reply.body.at !== data.at) dataMark = since;
         data = reply.body;
-        dataMark = since;
-        seenAt = Date.now();
+        seenAt = Date.parse(data.at);
+        old = Date.now() - seenAt > OLD_MS;
         failed = false;
         added = added.filter((task) => task.sending === true || !data.tasks.some((each) => each.id === task.id));
         copy.save(at.id, data, seenAt);
-      } else failed = reply.status === 429 ? LIMIT_LINE : DOWN;
+      } else {
+        failed = reply.status === 429 ? LIMIT_LINE : DOWN;
+        down = reply.status === 200 && reply.body?.state === 'down';
+      }
       render();
       surface.redraw();
       moved();
@@ -881,7 +905,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       if (desk() && (event.shiftKey || event.metaKey || event.ctrlKey)) select(id, event.shiftKey);
       else openTask(id, keyboard);
     } else if (action === 'status') openChoice([id], 'state', target, keyboard);
-    else if (action === 'take') take([id]);
+    else if (action === 'assign') openChoice([id], 'assignee', target, keyboard);
     else if (action === 'bulk') openChoice([...selected], kind, target, keyboard);
     else if (action === 'nosel') {
       selected.clear();
@@ -964,6 +988,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       dataMark = 0;
       seenAt = held?.seen ?? null;
       failed = false;
+      old = false;
       added = [];
       composing = null;
       selected.clear();

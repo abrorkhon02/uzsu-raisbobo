@@ -2191,8 +2191,9 @@ that fails the list stands without the counts. The main task is never a row.
 
 **The rows of the side menu.** The app's menu has "Notion pages" and below it "My tasks" with the number of open tasks. The
 answer of `conversations` carries `pages: true` for a person who reads Notion pages and `tasks: true` for one `taskOwner`
-finds in Linear, from the cached list of Linear users; either is left out otherwise, also when Linear is silent. Settings has
-no row for My tasks. `none` is a person
+finds in Linear, from the cached list of Linear users, and for one with no linked Linear account, who reaches "Ask to be
+linked" there (the same rule as `nolink` of `board_teams`); either is left out otherwise, also when Linear is silent.
+Somebody without access to Rais gets no list at all. Settings has no row for My tasks. `none` is a person
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
 line has the number of open tasks only.
 
@@ -2256,11 +2257,16 @@ every call, with its teams of the last ten minutes. A read is one request to Lin
 **The board on the page.** Tasks opens on My tasks. Its title leads to a team's board and back; for one team the two stand as
 buttons, for none nothing changes. A phone shows one column at a time over a strip of their names, a window from 600 px shows
 them side by side; both have a list instead. A task opens in a drawer with the page of one task (`taskDrawer.js`): from below
-in two heights on a phone, over the board from the right on a wide window. A card is taken, moved and changed from itself, by
-dragging, from its menu and on a wide window by keys; a change shows at once through the same code as on My tasks, and offers
-Undo. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is
+in two heights on a phone, over the board from the right on a wide window. A card is assigned, moved and changed from itself,
+by dragging, from its menu and on a wide window by keys; a change shows at once through the same code as on My tasks, and offers
+Undo. On a card or a row that nobody has, "Assign" opens the list of people with the reader first, marked "Me". The menu and the
+open task have "Assign to me" (for several tasks "Assign them to me"), as does the key M, and the note after it reads
+"Assigned to you". A card shows five labels; the choices of a task know all of them. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is
 deleted when another person signs in, when `board_teams` no longer names the team and when `board` refuses it. The last team,
-view, grouping, folded columns and drawer width are kept there too. A board is read when it is opened, after a new task and
+view, grouping, folded columns and drawer width are kept there too. The age of a board is the `at` of its answer: a copy
+older than five minutes says "Copy from 14:32" beside the line under the team's name, and after a `down` the board keeps the
+last copy with that line and "Try again", in the grey of the other lines. An answer with the same `at` as the one on screen
+does not take back what was changed here since it was first read. A board is read when it is opened, after a new task and
 when the app is shown again; nothing reads it on a timer.
 
 **The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and

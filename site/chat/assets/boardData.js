@@ -178,7 +178,7 @@ export function boardCopy(person) {
 
 /** Where the person was: the last team and view, how the columns are grouped, what is folded and how wide a task is. */
 export function boardPlace() {
-  const held = { team: null, view: 'board', by: 'status', col: {}, fold: {}, width: 480, ...read(PLACE_KEY) };
+  const held = { team: null, view: 'board', by: 'status', col: {}, fold: {}, width: null, ...read(PLACE_KEY) };
   return {
     ...held,
     save() {

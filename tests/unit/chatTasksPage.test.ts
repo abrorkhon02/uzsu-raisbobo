@@ -1780,6 +1780,43 @@ describe('a team’s board in Tasks', () => {
     expect({ once, moved, back: column(), said: page.find('#toastw').textContent }).toEqual({ once: [['DE:7', 'DE:s2']], moved: 'In Progress', back: 'Done', said: 'Couldn’t move the task' });
   });
 
+  it('assigns a free task from the open task in one press, and from its card out of a list with the reader first', async () => {
+    device();
+    const read = taskRead(null);
+    const choices = { state: 'ok', states: [], labels: [], members: [{ id: 'u-aziz', name: 'Aziz' }, { id: 'u-lena', name: 'Lena' }], present: { stateId: 'DE:s1', priority: 0, due: null, assigneeId: null, labels: [] } };
+    const page = await toBoard(
+      await chat(serve({ '/api/chat/task': () => ok({ ...read, task: { ...read.task, id: 'DE:7', mine: false, assignee: null } }), '/api/chat/task_choices': () => ok(choices), '/api/chat/task_change': () => ok({ state: 'ok', undo: 'u1' }), '/api/chat/task_undo': () => ok({ state: 'ok' }) })),
+    );
+    const sent = () => (asked(page, 'task_change') as Array<{ id: string; assignee: string }>).map(({ id, assignee }) => [id, assignee]);
+
+    await page.click(page.find('.bd-open', page.find('.bdpage')));
+    await page.click(page.find('.take'));
+    const fromTask = { sent: sent(), said: page.find('#toastw').textContent };
+    await page.click(page.find('.undo', page.find('#toastw')));
+    const card = page.find('.bd-take', page.find('.bdpage'));
+    const named = card.getAttribute('aria-label');
+    await page.click(card);
+    const people = page.doc.body.querySelectorAll('.ta-item').filter((node) => node.getAttribute('data-value') !== null).map((node) => node.getAttribute('title') + (node.textContent.endsWith('Me') ? ', Me' : ''));
+
+    expect({ fromTask, named, people, sent: sent().length }).toEqual({ fromTask: { sent: [['DE:7', 'u-lena']], said: 'Assigned to you' }, named: 'Assign Scan the hall keys', people: ['Lena, Me', 'Aziz'], sent: 1 });
+  });
+
+  it('keeps a change over the same copy read again, and shows the copy calmly with its age when the server has no read', async () => {
+    device();
+    let answer: unknown = BOARD;
+    const page = await toBoard(await chat(serve({ '/api/chat/board': () => ok(answer), '/api/chat/task_change': () => ok({ state: 'ok' }) })));
+    const column = () => page.find('.bdpage').querySelectorAll('.bd-page').find((node) => node.querySelector('.bd-card') !== null)?.getAttribute('aria-label');
+    await page.click(page.find('.bd-st', page.find('.bdpage')));
+    await page.click(page.doc.body.querySelectorAll('.ta-item').filter((node) => node.textContent === 'Done').at(-1)!);
+    await page.telegram('activated');
+    const readAgain = column();
+    answer = { state: 'down' };
+    await page.telegram('activated');
+    const line = page.find('.bd-status', page.find('.bdpage'));
+
+    expect({ readAgain, after: column(), line: /^Copy from 30 Dec, \d\d:\d\dTry again$/.test(line.textContent), red: line.classList.contains('down') }).toEqual({ readAgain: 'Done', after: 'Done', line: true, red: false });
+  });
+
   it('closes on Back one layer at a time: the menu, the task, then Tasks', async () => {
     device();
     const page = await toBoard(await chat(serve({ '/api/chat/task': () => ok(taskRead(null)) })));

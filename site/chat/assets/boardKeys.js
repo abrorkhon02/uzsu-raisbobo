@@ -3,16 +3,16 @@
 
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { dueWords, firstName } from './boardData.js?v=d774f4ca85e6';
-import { face, free, hidden, mark, press } from './boardView.js?v=2d2c9b505b96';
-import { textTrees } from './task.js?v=e19a3c230a5b';
+import { dueWords, firstName } from './boardData.js?v=85daa563800d';
+import { face, free, hidden, mark, press } from './boardView.js?v=64232e4b056c';
+import { textTrees } from './task.js?v=59be23f0fa8e';
 import { PRIORITY_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** A space held longer than this looks only while it is held. */
 const HELD_MS = 260;
 const LOOK_WIDE = 440;
 
-const KEYS = [['Move between tasks', '← ↑ ↓ →'], ['Open', 'Enter'], ['Look, hold or press', 'Space'], ['Take it', 'M'], ['Status', 'S'], ['Person', 'A'], ['Priority', 'P'], ['Deadline', 'D'], ['Labels', 'L'], ['Edit title', 'R'], ['New task here', 'C'], ['Select', 'X'], ['Search', '/'], ['Undo', '⌘ Z'], ['Copy link', 'Y'], ['Open in Linear', 'O'], ['Ask Rais', 'I'], ['Delete', '⌫']];
+const KEYS = [['Move between tasks', '← ↑ ↓ →'], ['Open', 'Enter'], ['Look, hold or press', 'Space'], ['Assign to me', 'M'], ['Status', 'S'], ['Person', 'A'], ['Priority', 'P'], ['Deadline', 'D'], ['Labels', 'L'], ['Edit title', 'R'], ['New task here', 'C'], ['Select', 'X'], ['Search', '/'], ['Undo', '⌘ Z'], ['Copy link', 'Y'], ['Open in Linear', 'O'], ['Ask Rais', 'I'], ['Delete', '⌫']];
 const LETTERS = { m: 'take', s: 'state', a: 'assignee', p: 'priority', d: 'due', l: 'labels', r: 'edit', i: 'chat', y: 'link', o: 'external' };
 
 /** The letter on the key, also where the keyboard is set to Russian. */

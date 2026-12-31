@@ -202,7 +202,10 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     }
     if (kind === 'assignee') {
       const now = subject.value('assignee');
-      return choices.members.filter(({ name }) => found(name)).map((member) => option(member.id, { mark: face(member.name), name: member.name, on: member.id === now?.id }));
+      // Where the subject says who reads, as on a board, that person stands first.
+      const me = (member) => member.id === subject.meId;
+      const listed = choices.members.filter(({ name }) => found(name)).sort((a, b) => Number(me(b)) - Number(me(a)));
+      return listed.map((member) => option(member.id, { mark: face(member.name), name: member.name, ...(me(member) ? { second: 'Me' } : {}), on: member.id === now?.id }));
     }
     const chosen = new Set((subject.value('labels') ?? []).map((label) => label.id));
     const shown = choices.labels.filter(({ name }) => found(name));

@@ -26,6 +26,7 @@ html[data-scheme="dark"] .ui .bd-views button[aria-pressed="true"]{background:#3
 .bd-status{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:8px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
 .bd-status span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bd-status.down{color:var(--danger)}
+.bd-status .bd-age{display:flex;flex:none;align-items:center;gap:4px;margin-left:auto}
 .ui .bd-retry{position:relative;flex:none;height:28px;margin-left:auto;padding:0 12px;border:0;border-radius:14px;background:var(--box);color:var(--text);font:600 14px/20px var(--sans);cursor:pointer}
 .bd-retry::after{content:"";position:absolute;inset:-8px 0}
 .bd-tools{display:flex;gap:8px;padding-bottom:12px}
@@ -169,6 +170,14 @@ html[data-scheme="dark"] .bd-pill{background:#2a2a2c}
 .ui .bdpage.desk .mback{justify-content:center;padding:0}
 .bdpage.desk .mback span{display:none}
 .ui[data-side="closed"] .bdpage.desk .mback{margin-left:96px}
+/* The note with Undo stands over the task, not under it. */
+.ui:has(>.bdpage:not([hidden]))>.toastw{z-index:7}
+/* The board has the room first: where the side menu, a column and a task of 420 px do not fit, it lies over the menu. */
+@media (max-width:1043px){
+  .ui[data-side="open"]>.rtpage.bdpage{left:0}
+  .ui[data-side="open"]:has(>.bdpage:not([hidden]))>:is(.ib,.drawer){visibility:hidden}
+  .ui[data-side="open"]:has(>.bdpage:not([hidden]))>.toastw{left:0}
+}
 .bdpage.desk .bd-name-box{flex:1 0 auto;max-width:46%;min-width:0}
 .bdpage.desk .bd-titlebtn{min-height:32px}
 .ui .bdpage.desk h1{font-size:24px;line-height:30px}
