@@ -2,7 +2,7 @@
 // used by press or by keys. One is open at a time.
 
 import { el, icon } from './common.js?v=4c34d4c7f64a';
-import { mount } from './markdown.js?v=effb0055a0a2';
+import { mount } from './markdown.js?v=2406815bce6b';
 
 /**
  * `box` is what the list floats in, `menu` the element of the list and `fields` the button of each choice by its name,

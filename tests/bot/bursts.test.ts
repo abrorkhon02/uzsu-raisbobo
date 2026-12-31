@@ -479,6 +479,18 @@ describe('a follow-up while the earlier turn runs', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['The ladder is in the cellar.', 'Blue and heavy, noted.']);
   });
 
+  it('says how many files the merged follow-ups left unread', async () => {
+    const { h, release } = await busy(text('Five of them.'));
+    const chat = privateChat(TG.amina);
+    for (const album of ['a', 'b']) {
+      for (let i = 0; i < 3; i += 1) await h.deliver(dated(h, photoMessage(TG.amina, chat, [{ id: 'p1', size: JPEG.length, width: 90 }], undefined, { media_group_id: album })));
+      await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    }
+    release();
+    await h.app.idle();
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The ladder is in the cellar.', '📎 1 file was left out: one message takes at most 5.', 'Five of them.']);
+  });
+
   it('counts a silent follow-up as one request of a member\'s day', async () => {
     const h = await harness();
     let release: () => void = () => undefined;

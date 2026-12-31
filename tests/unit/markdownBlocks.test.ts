@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { titleOf } from '../../site/chat/assets/chat.js';
 import { readBlocks, type TreeNode } from '../../site/chat/assets/markdown.js';
 
 const wordsOf = (node: TreeNode | string): string => (typeof node === 'string' ? node : node.tag === 'br' ? '\n' : (node.children ?? []).map(wordsOf).join(''));
@@ -49,4 +50,21 @@ it('takes the indent of a block in a list off each of its lines, as far as the l
   const [, block] = nodesOf('- Send this:\n\n   ```text\n   Hello Aziza,\n     see you soon.\n Best\n   ```');
 
   expect(wordsOf(block!)).toBe('Hello Aziza,\n  see you soon.\nBest');
+});
+
+it('draws lines that start with ">" as a quote, without the sign and with no HTML from the text', () => {
+  const [said, quote, after] = nodesOf('They wrote:\n> <img src=x onerror=alert(1)>\n> - bring chairs\n\nThat is all.');
+
+  expect([wordsOf(said!), after!.tag]).toEqual(['They wrote:', 'p']);
+  expect(quote).toEqual({
+    tag: 'blockquote',
+    children: [
+      { tag: 'p', children: ['<img src=x onerror=alert(1)>'] },
+      { tag: 'ul', children: [{ tag: 'li', children: ['bring chairs'] }] },
+    ],
+  });
+});
+
+it('keeps the lines of a quote apart in the title made from it', () => {
+  expect(titleOf('> First line\n>\n> Second line')).toBe('First line Second line');
 });

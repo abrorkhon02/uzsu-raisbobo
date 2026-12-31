@@ -160,6 +160,25 @@ describe('Tomorrow', () => {
     expect(ops()).toHaveLength(1);
   });
 
+  it('keeps a snooze set on the post that went out, after the day half failed, and sends it once', async () => {
+    assign({ id: 'a1', identifier: 'OPS-1', title: 'Order the chairs', dueDate: '2026-10-31' });
+    assign({ id: 'b1', identifier: 'OPS-2', title: 'Print the flyers', dueDate: '2026-10-31' });
+    // One post is refused and the private chat is shut: the day stays open, with the other post out.
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', GROUP.chatId);
+    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was blocked by the user', TG.amina.id);
+    await h.app.reminders.runIfDue();
+    const posted = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic).find((sent) => h.tg.message(GROUP.chatId, sent.messageId!).text.includes('OPS-2'))!;
+    await press(h, TG.amina, h.tg.message(GROUP.chatId, posted.messageId!), `z:${qid('b1')}`);
+    h.tg.reset();
+
+    nextDay();
+    await h.app.reminders.runIfDue();
+    await h.app.reminders.runIfDue();
+
+    expect(ops().filter((post) => post.includes('OPS-2'))).toEqual(['🕵️ Psst. Snoozed from yesterday:\nAmina\nOPS-2 Print the flyers\nTeam: Operations · Due: 31 Oct']);
+    expect(await snoozes()).toEqual([]);
+  });
+
   it('collapses with a reminder the task has the same day: only that one is sent', async () => {
     // A new task due tomorrow: snoozed today, due tomorrow.
     assign({ id: 'old', identifier: 'OPS-1', title: 'Existing' });

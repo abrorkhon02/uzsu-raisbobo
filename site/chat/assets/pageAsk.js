@@ -3,7 +3,7 @@
 
 import { el, icon } from './common.js?v=4c34d4c7f64a';
 import { farewell } from './motion.js?v=ffc0f527e727';
-import { quotedIn, quoteOf, selectionPop } from './quote.js?v=87cea95c4638';
+import { quotedIn, quoteOf, selectionPop } from './quote.js?v=9ded935aea18';
 
 /** How long "Sent to Rais" stands before Ask Rais returns. */
 const SENT_MS = 4000;

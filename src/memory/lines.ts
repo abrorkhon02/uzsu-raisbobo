@@ -50,6 +50,12 @@ export function contextLine(line: ContextLine, askerId?: number): string {
 }
 
 /**
+ * A register name that could pass for the bot, for someone unregistered or for the end of a line's bracket. An entry
+ * made from a Telegram profile carries the name its owner typed.
+ */
+export const FORGED_NAME = /^\s*(?:unregistered|raisbobo)\b|["[\]]/iu;
+
+/**
  * The one label models read for a sender, in transcripts and recall hits. Its first token decides provenance and no
  * display name can produce it: the bot's own rows (the stored bot flag, never a name) read BOT_LABEL; a sender
  * registered by Telegram id reads as the register name, plus `, Telegram name "<display>"` when the display name

@@ -40,6 +40,8 @@ export interface Turn {
   files: ChatTurnFiles | undefined;
   /** The recordings the question carries or replies to, before they are downloaded. */
   voices: VoiceItem[];
+  /** The files and recordings left out because one request takes BURST_MAX_FILES. */
+  filesNotRead: number;
   /** The forwarded texts of the burst, labelled as data. */
   forwarded: string[];
   /** The burst began while an earlier turn of this person was running. */

@@ -6,7 +6,7 @@ import { MAX_MESSAGE_CHARS, NO_CHANGE, type Assistant, type Reply } from '../ass
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { allSkills, assistantHelp, casesHint, line, whatsNewPageFor } from '../copy';
+import { allSkills, assistantHelp, casesHint, line, whatsNewPageFor, filesNotReadLine } from '../copy';
 import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { tookSpoken } from '../feedback/chat';
@@ -487,6 +487,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       candidates,
       files,
       voices,
+      filesNotRead: launch.filesNotRead,
       forwarded,
       followUp: launch.followUp,
       exchanges: store,
@@ -571,7 +572,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const forwarded: string[] = [];
     let forwardedChars = 0;
     let forwardsDropped = 0;
-    let mediaDropped = false;
+    let filesNotRead = 0;
     for (const part of parts) {
       const from = isForwarded(part.message) ? forwardLabel(part.message) : undefined;
       const recording = voiceOf(part.message);
@@ -595,7 +596,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
         }
       }
       if (candidates.length + voices.length >= BURST_MAX_FILES) {
-        if (recording !== null || file !== null) mediaDropped = true;
+        if (recording !== null || file !== null) filesNotRead += 1;
         continue;
       }
       if (recording !== null) voices.push({ candidate: recording, message: part.message, ctx: part.ctx, words: part.words, ...(from === undefined ? {} : { from }) });
@@ -632,7 +633,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const inviteEligible =
       under?.own === true
         ? anchor.message.quote === undefined && inviteSource(anchor.message.reply_to_message!, anchor.ctx.me.id)
-        : !mediaDropped && parts.every((part) => inviteSource(part.message, part.ctx.me.id));
+        : filesNotRead === 0 && parts.every((part) => inviteSource(part.message, part.ctx.me.id));
     return startTurn({
       ctx: anchor.ctx,
       message: anchor.message,
@@ -645,6 +646,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       siblingIds: ids,
       followUp: burst.followUp,
       inviteEligible,
+      filesNotRead,
       othersWords: parts.some((part) => bringsOthersWords(part.message, part.ctx.me.id)),
       ...(under === null ? {} : { pointed: under.own ? ('own' as const) : ('others' as const) }),
     });
@@ -738,7 +740,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
   const allVoices = launches.flatMap((launch) => launch.voices);
   const candidates = allCandidates.slice(0, BURST_MAX_FILES);
   const voices = allVoices.slice(0, Math.max(0, BURST_MAX_FILES - candidates.length));
-  const mediaDropped = candidates.length + voices.length < allCandidates.length + allVoices.length;
+  const overCap = allCandidates.length + allVoices.length - candidates.length - voices.length;
   const ids = new Set(launches.flatMap((launch) => [launch.message.message_id, ...launch.siblingIds]));
   ids.delete(last.message.message_id);
   return {
@@ -751,7 +753,8 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     forwarded: [],
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
-    inviteEligible: !mediaDropped && launches.every((launch) => launch.inviteEligible),
+    inviteEligible: overCap === 0 && launches.every((launch) => launch.inviteEligible),
+    filesNotRead: launches.reduce((sum, launch) => sum + launch.filesNotRead, overCap),
     othersWords: launches.some((launch) => launch.othersWords),
   };
 }
@@ -849,6 +852,8 @@ interface Launch {
   inviteEligible: boolean;
   /** A message of the turn replies to words the asker did not write. */
   othersWords: boolean;
+  /** The files and recordings left out because one request takes BURST_MAX_FILES. */
+  filesNotRead: number;
   /** Nothing was typed beyond the bot's name: the replied message is what the asker means, their own or somebody else's. */
   pointed?: 'own' | 'others';
 }
@@ -1272,6 +1277,7 @@ async function handle(turn: Turn, person: NamedPerson): Promise<void> {
   if (heard === null) return;
   heardOwnWords(turn, typed, heard);
   if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0 && !taggedUnder(turn)) return sender(turn, !deep)(line('emptyMention', options.pick));
+  await sayFilesNotRead(turn);
   const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
   const framed = followUpFrame(turn, question, replyContext);
@@ -1322,6 +1328,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const slot = claim.outcome;
   const slotRefused = slot !== undefined && slot !== 'counted';
   if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0 && !taggedUnder(turn) && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
+  if (!capped && !slotRefused) await sayFilesNotRead(turn);
   const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
@@ -1341,6 +1348,12 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const delivered = await replySender(turn, 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
   if (delivered) await noteMissingDetails(turn, command);
+}
+
+/** Says how many files were left out, once the files of the turn are accepted. A send that fails costs the line, not the answer. */
+async function sayFilesNotRead(turn: Turn): Promise<void> {
+  if (turn.filesNotRead === 0) return;
+  await sender(turn, false)(filesNotReadLine(BURST_MAX_FILES, turn.filesNotRead)).catch((error: unknown) => logError(turn.options.logger, error, 'files_not_read_line_failed'));
 }
 
 /**

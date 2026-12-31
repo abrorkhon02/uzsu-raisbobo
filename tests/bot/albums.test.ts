@@ -104,7 +104,64 @@ describe('albums', () => {
     await h.app.idle();
     expect(h.model.requests).toHaveLength(1);
     expect(imageBlocks(h)).toHaveLength(BURST_MAX_FILES);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Seven.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 2 files were left out: one message takes at most 5.', 'Seven.']);
+  });
+
+  it('still answers a larger album when the line about the files left out cannot be sent', async () => {
+    const h = await withFiles(7);
+    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    h.model.script(text('Seven.'));
+    const chat = privateChat(TG.amina);
+    for (let i = 1; i <= 7; i++) await h.deliver(part(TG.amina, chat, `p${i}`));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Seven.');
+  });
+
+  it.each([
+    ['its caption is too long', 'x'.repeat(4001), 'p1', 1],
+    ['one of the first five files is refused', 'read', 'zip', 1],
+    ['the caption is /brief and the brief is off', '/brief', 'p1', 0],
+  ])('says nothing about the files left out of a larger album when %s', async (_name, caption, second, sent) => {
+    const h = await withFiles(7);
+    const chat = privateChat(TG.amina);
+    await h.deliver(part(TG.amina, chat, 'p1', caption));
+    if (second === 'zip') await h.deliver(documentMessage(TG.amina, chat, { id: 'z1', name: 'a.zip', mime: 'application/zip', size: 100 }, undefined, { media_group_id: 'album-1' }));
+    for (let i = 2; i <= 7; i++) await h.deliver(part(TG.amina, chat, `p${i}`));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(sent);
+    expect(h.tg.textsTo(TG.amina.id).join()).not.toContain('left out');
+  });
+
+  it('says nothing about the files left out to a member over the daily cap', async () => {
+    const register: AccessRegister = {
+      on: true,
+      groups: [{ key: 'de-members', chatId: MEMBER_GROUP_ID, country: 'DE', kind: 'members' }],
+      exec: [TG.amina.id],
+      brief: [],
+      mail: new Map(),
+      owner: TG.amina.id,
+      members: { dailyRequests: 1, maxAnswerTokens: 400 },
+    };
+    const h = await createDoor({ register });
+    for (let i = 1; i <= 7; i++) h.tg.addFile(`p${i}`, JPEG);
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');
+    h.model.script(text('The one of today.'));
+    await h.send(groupText(TG.member, MEMBER_GROUP_ID, `${BOT_MENTION} hello`));
+    const chat = groupChat(MEMBER_GROUP_ID);
+    const album = async (id: string): Promise<void> => {
+      for (let i = 1; i <= 7; i++) await h.deliver(dated(h, part(TG.member, chat, `p${i}`, i === 1 ? `${BOT_MENTION} these?` : undefined, id)));
+      await vi.advanceTimersByTimeAsync(1500);
+      await h.app.idle();
+    };
+    // The first one over the cap gets the cap line, every later one nothing.
+    await album('over-1');
+    await album('over-2');
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID)).toHaveLength(2);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID).join()).not.toContain('left out');
   });
 
   it('stays silent on an album in a group that is not addressed to the bot', async () => {
