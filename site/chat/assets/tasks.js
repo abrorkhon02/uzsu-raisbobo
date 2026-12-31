@@ -8,15 +8,15 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=606f55344a8e';
+import { boardPage, linkStep } from './board.js?v=d847a682ff71';
 import { boardCopy } from './boardData.js?v=136fa391562b';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
-import { taskPage } from './task.js?v=1b9e1544e41c';
-import { taskActions } from './taskActions.js?v=637135115f9f';
+import { taskPage } from './task.js?v=1a4df6f4390a';
+import { taskActions } from './taskActions.js?v=4ffa2a1e4bde';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=bec7b9252a69';
+import { taskForms } from './taskForms.js?v=4d928cf757a9';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=9848a19f7c0c';
+import { taskSurface } from './taskSurface.js?v=8b1c779a0128';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -264,6 +264,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     say,
     ask,
     me: myName,
+    gone: (id) => board.isOpen() && board.left(id),
     changed: () => redrawAll(),
     reread: (id) => {
       const list = reread();

@@ -681,6 +681,8 @@ export function taskSurface({ root, reduced, webApp, moved }) {
   });
 
   return {
+    /** The ids of the tasks the menu or the choice that is up is about; none while nothing is up. */
+    about: () => (open === null ? [] : (open.subject.ids ?? [open.subject.id]).filter((id) => id !== undefined)),
     open: show,
     close,
     back,

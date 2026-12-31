@@ -4,7 +4,7 @@
 import { dayOf } from './feedbackShared.js?v=301175e102a2';
 import { openLink } from './links.js?v=32f0c3e17614';
 import { taskChanges } from './taskChanges.js?v=197c9111e6f1';
-import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=100ac097b8ad';
+import { GONE_LINE, isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
@@ -28,7 +28,7 @@ const partsLine = (verb, names) => `Couldn’t ${verb} the part of ${names.join(
  * false where the person has moved on. `returned(id, keyboard)` puts the focus on the row of a task that is back, and `instead(id)`
  * gives the row that stands where that one did.
  */
-export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, reread, leaving, edit, remove, deleted, askAgain, redraw, returned, instead }) {
+export function taskActions({ api, uuid, webApp, toast, say, ask, me, gone = () => false, changed, reread, leaving, edit, remove, deleted, askAgain, redraw, returned, instead }) {
   const engine = taskChanges({ api, changed, told });
   /** The choices last read of each task, the number of the last read, and whether it is under way or was `limited`. */
   const read = new Map();
@@ -83,8 +83,11 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
     return value.titled === false ? 'Text changed' : 'Title changed';
   };
 
-  /** Several tasks changed by one press, which travel through the engine as one: what became of each, for the one note. */
-  const batchOf = (ids) => ({ key: uuid(), left: new Set(ids), done: 0, refused: [], held: [], words: '' });
+  /**
+   * Several tasks changed by one press, which travel through the engine as one: what became of each, for the one note.
+   * `lost` says that one of those chosen was not there any more, which is said after the note.
+   */
+  const batchOf = (ids, lost = false) => ({ key: uuid(), left: new Set(ids), lost, done: 0, refused: [], held: [], words: '' });
 
   /** What Linear holds is not known after this. */
   const unsureOf = (id) => {
@@ -122,7 +125,11 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
   }
 
   function told(id, kind, value, outcome, body, before, batch) {
-    if (batch !== undefined) return toldBatch(batch, id, kind, value, outcome, body, before);
+    if (batch !== undefined) {
+      toldBatch(batch, id, kind, value, outcome, body, before);
+      if (batch.lost && batch.left.size === 0) toast.tell(GONE_LINE);
+      return undefined;
+    }
     if (kind === 'deleted') return toldDelete(id, value, outcome, body);
     if (kind === 'text') {
       if (outcome === 'unsure') reread(id);
@@ -180,8 +187,9 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
           if (result.outcome === 'ok') say('Restored');
           else if (again.length > 0 && Date.now() < until) offer(again, line, { failed: true, keyboard, key });
           else toast.tell(line);
-          // At the limit a read would be refused too.
-          if (!result.shown && result.outcome !== 'limited') reread();
+          // A read since the change may have taken the task off the page, so only a new one shows it again. At the limit
+          // a read would be refused too.
+          if ((!result.shown || held.some((one) => gone(one.id))) && result.outcome !== 'limited') reread();
         },
       },
       keyboard,
@@ -291,6 +299,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
       reminds: () => data().mayRemind === true || data().remindWaiting === true,
       mayRemind: () => data().mayRemind === true,
       pick: (kind, picked, keyboard, batch) => {
+        if (gone(id)) return void toast.tell(GONE_LINE);
         if (kind === 'remind') return void remind(id, picked);
         const known = ready();
         const mine = data().meId;
@@ -313,10 +322,11 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
         const { url, mayDelete, readOnly } = data();
         // Not offered again while one is on its way.
         const removable = mayDelete === true && !('deleted' in engine.overrides(id, data().mark));
-        const deleting = removable ? [{ icon: 'trash', name: 'Delete', returns: false, danger: true, run: () => remove(id, merged().title) }] : [];
+        const there = (run) => () => (gone(id) ? toast.tell(GONE_LINE) : run());
+        const deleting = removable ? [{ icon: 'trash', name: 'Delete', returns: false, danger: true, run: there(() => remove(id, merged().title)) }] : [];
         if (readOnly === true) return deleting;
         return [
-          { icon: 'edit', name: 'Edit', returns: false, run: () => edit(id) },
+          { icon: 'edit', name: 'Edit', returns: false, run: there(() => edit(id)) },
           ...(ask === undefined ? [] : [{ icon: 'chat', name: 'Ask Rais', returns: false, run: () => ask({ id, title: data().title, url }) }]),
           ...(url === undefined
             ? []

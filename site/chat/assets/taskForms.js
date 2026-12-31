@@ -6,7 +6,7 @@ import { make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { outcomeOf } from './taskChanges.js?v=197c9111e6f1';
 import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
-import { chipNode } from './taskSurface.js?v=9848a19f7c0c';
+import { chipNode } from './taskSurface.js?v=8b1c779a0128';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;

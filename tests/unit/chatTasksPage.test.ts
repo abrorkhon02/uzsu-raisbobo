@@ -1860,6 +1860,41 @@ describe('a team’s board in Tasks', () => {
     await again.click(again.find('.take'));
 
     expect({ changed, before, lost, said: again.find('#toastw').textContent, sent: asked(again, 'task_change') }).toEqual({ changed: [false, false], before: [true, true], lost: [false, false, true], said: 'This task is not there any more.', sent: [] });
+
+    // Somebody else takes tasks away while a menu, a list or a chip of them is up.
+    wide();
+    let read = 0;
+    let board: unknown = THREE;
+    const later = async (of: Page, ...ids: string[]) => {
+      read += 1;
+      board = { ...THREE, at: `2026-12-30T11:0${read}:00.000Z`, tasks: THREE.tasks.filter((task) => !ids.includes(task.id)) };
+      await of.telegram('activated');
+    };
+    const states = { ...PEOPLE, states: [{ id: 'DE:s1', name: 'In Progress', key: 'progress' }, { id: 'DE:s2', name: 'Done', key: 'done' }] };
+    const fresh = await toBoard(await chat(serve({ '/api/chat/board': () => ok(board), '/api/chat/task_choices': () => ok(states), '/api/chat/task_change': () => ok({ state: 'ok' }), '/api/chat/task': () => ok({ ...taskRead(null), task: { ...taskRead(null).task, id: 'DE:9' } }) })));
+    const line = () => fresh.find('#toastw').textContent;
+    const pick = (value: string) => fresh.click(fresh.doc.body.querySelectorAll('.ta-item').filter((node) => node.getAttribute('data-value') === value).at(-1)!);
+    fire(nodeOf(fresh, 'DE:7'), 'contextmenu', { clientX: 5, clientY: 5 });
+    await flush();
+    await later(fresh, 'DE:7');
+    const menu = { up: standing(fresh, '.ta-menu, .ta-sheet, .ta-layer'), said: line() };
+    for (const id of ['DE:8', 'DE:9']) fire(nodeOf(fresh, id), 'click', { ctrlKey: true } as never);
+    await fresh.click(fresh.find('[data-do="bulk"][data-kind="state"]'));
+    await later(fresh, 'DE:7', 'DE:8');
+    await pick('DE:s2');
+    const several = { said: line(), sent: (asked(fresh, 'task_change') as Array<{ id: string }>).map(({ id }) => id) };
+    await fresh.click(fresh.find('[data-do="nosel"]'));
+    await fresh.click(nodeOf(fresh, 'DE:9'));
+    await later(fresh, 'DE:7', 'DE:8', 'DE:9');
+    await fresh.click(fresh.find('.ta-chip[data-kind="priority"]'));
+    await pick('1');
+
+    expect({ menu, several, chip: line(), sent: asked(fresh, 'task_change').length }).toEqual({
+      menu: { up: false, said: 'This task is not there any more.' },
+      several: { said: 'This task is not there any more.', sent: ['DE:9'] },
+      chip: 'This task is not there any more.',
+      sent: 1,
+    });
   });
 
   it('acts by key on the card under the pointer, and on the focused one only after the keyboard moved the focus', async () => {

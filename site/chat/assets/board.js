@@ -10,11 +10,11 @@ import { mount } from './markdown.js?v=2406815bce6b';
 import { boardDrag } from './boardDrag.js?v=e114014e15e7';
 import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=136fa391562b';
 import { boardNew } from './boardNew.js?v=aee421cdf46b';
-import { boardKeys } from './boardKeys.js?v=f9bb9ac3e123';
+import { boardKeys } from './boardKeys.js?v=12d20088e1af';
 import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=3feb207e376f';
 import { taskDrawer } from './taskDrawer.js?v=f8e9c29a756f';
 import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
-import { MIXED } from './taskSurface.js?v=9848a19f7c0c';
+import { MIXED } from './taskSurface.js?v=8b1c779a0128';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;
@@ -151,10 +151,12 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
   const rawOf = (id) => data?.tasks.find((task) => task.id === id) ?? making.cards().find((task) => task.id === id);
   const tasks = () => (data === null ? [] : boardTasks(data, { overrides: engine.overrides, mark: dataMark, meName: me(), now: today(), extra: making.cards() }));
   const taskOf = (id) => tasks().find((task) => task.id === id);
+  /** Whether a read of the board no longer has the task. One that a change made here took away is still in the last read. */
+  const left = (id) => data !== null && rawOf(id) === undefined;
   /** Of these tasks the ones that can be changed. One made here waits until Linear has it; where none is left, it is said. */
   const present = (ids) => {
     const all = tasks().filter((task) => ids.includes(task.id));
-    if (all.length === 0) toast.tell(GONE_LINE);
+    if (ids.some((id) => !all.some((task) => task.id === id))) toast.tell(GONE_LINE);
     return ids.filter((id) => all.some((task) => task.id === id && task.local === undefined));
   };
   const groups = (all = tasks()) => {
@@ -308,6 +310,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     };
     return {
       id: ids[0],
+      ids,
       keys: desk(),
       meId: data.me,
       meName: me(),
@@ -323,13 +326,17 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       extras: () => [],
       pick: (kind, picked, keyboard) => {
         if (kind === 'assignee') return give(ids, subjects[0].choices().members.find((one) => one.id === picked));
-        const batch = actions.batchOf(ids);
-        if (kind !== 'labels') return subjects.forEach((subject) => subject.pick(kind, picked, keyboard, batch));
+        // One that is not there any more is left out, and the others still change.
+        const here = present(ids);
+        if (here.length === 0) return undefined;
+        const batch = actions.batchOf(here, ids.some(left));
+        const still = subjects.filter((subject) => here.includes(subject.id));
+        if (kind !== 'labels') return still.forEach((subject) => subject.pick(kind, picked, keyboard, batch));
         // The list picked is what all of them share; each task gets what was added to it and loses what was taken off.
         const before = value('labels').map((label) => label.id);
         const added_ = picked.filter((label) => !before.includes(label.id));
         const removed = before.filter((id) => !picked.some((label) => label.id === id));
-        for (const subject of subjects) {
+        for (const subject of still) {
           const now = subject.value('labels') ?? [];
           subject.pick('labels', [...now.filter((label) => !removed.includes(label.id) && !added_.some((one) => one.id === label.id)), ...added_], keyboard, batch);
         }
@@ -343,7 +350,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     const ids = present(given);
     // One who has it already is left out, so that the note counts what changed.
     const moving = ids.filter((id) => taskOf(id)?.assignee?.id !== to.id);
-    const batch = moving.length > 1 ? actions.batchOf(moving) : undefined;
+    const lost = given.some(left);
+    const batch = moving.length > 1 || (lost && moving.length > 0) ? actions.batchOf(moving, lost) : undefined;
     for (const id of moving) {
       const subject = subjectOf(id);
       engine.pick(id, 'assignee', { id: to.id, name: to.name, me: to.id === data.me, mine: data.me }, subject.value('assignee'), batch);
@@ -362,7 +370,8 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     }
     const moving = present(given).filter((id) => taskOf(id)?.stateId !== groupId);
     if (moving.length === 0) return render();
-    const batch = moving.length > 1 ? actions.batchOf(moving) : undefined;
+    const lost = given.some(left);
+    const batch = moving.length > 1 || lost ? actions.batchOf(moving, lost) : undefined;
     for (const id of moving) subjectOf(id).pick('state', groupId, false, batch);
     return undefined;
   };
@@ -790,6 +799,11 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
         down = reply.status === 200 && reply.body?.state === 'down';
       }
       render();
+      const about = open ? surface.about() : [];
+      if (about.length > 0 && about.every(left)) {
+        surface.close();
+        toast.tell(GONE_LINE);
+      }
       surface.redraw();
       moved();
       if (stale) {
@@ -1079,6 +1093,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     toCard,
     /** What takes the focus of a note about this task as it leaves. */
     near: (id) => cardButton(id) ?? titleButton(),
+    left,
     titleOf: (id) => taskOf(id)?.title,
     /** A task made in the sheet: it is read, and said where it went. */
     made: ({ state, assignee }) => {
