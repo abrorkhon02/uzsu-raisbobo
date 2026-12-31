@@ -18,8 +18,11 @@ export interface TeamAccessDeps {
   users: Pick<LinearUsers, 'read'>;
 }
 
-/** What a change is about: a task that exists, or the team a new one is for, with the task it becomes a part of. */
-export type ChangeTarget = { issueId: string } | { teamId: string; parentId?: string | undefined };
+/**
+ * What a change is about: a task that exists, by its id, `reassigns` when the change names who has it; one known by its
+ * key alone; or the team a new one is for, with the task it becomes a part of.
+ */
+export type ChangeTarget = { issueId: string; reassigns?: boolean } | { key: string } | { teamId: string; parentId?: string | undefined };
 
 /** The teams and the account of one person in one chat. */
 interface Reach {
@@ -32,7 +35,7 @@ interface Reach {
   ownTasks: boolean;
 }
 
-/** Linear as one person may see it in one chat. */
+/** Linear as one person may see it in one chat, to read alone: a change is sent by its card, behind `writeGate`. */
 export interface SeenLinear {
   linear: LinearClient;
   /** The teams that are open; null for every team. */
@@ -56,6 +59,12 @@ export class TeamAccess {
     return userId === this.deps.owner ? null : (await this.scopeOf(userId, options))?.teamIds ?? new Set<string>();
   }
 
+  /** Whether this person reaches this team. `fresh` for the check right before a write. */
+  async inTeam(userId: number, teamId: string, options: { fresh?: boolean } = {}): Promise<boolean> {
+    const teamIds = await this.teamsOf(userId, options);
+    return teamIds === null || teamIds.has(teamId);
+  }
+
   /** Whether a Linear account is linked to this person; without one no team is theirs. */
   async hasAccount(userId: number): Promise<boolean> {
     return (await this.scopeOf(userId, {})) !== null;
@@ -69,7 +78,39 @@ export class TeamAccess {
     return { linear: withinTeams(linear, reach), teamIds: reach.teamIds, note: reachNote(reach) };
   }
 
-  /** Whether this person may make this change now, asked in this chat. Read past the cache, for the check right before a write; a task in the trash counts as the one it was. */
+  /** The account whose tasks are this person's own, the owner's too; null when none is known. */
+  async accountOf(userId: number): Promise<{ id: string; email: string } | null> {
+    const scope = await this.scopeOf(userId, {});
+    return scope === null ? this.assigneeAccount(userId) : { id: scope.userId, email: scope.email };
+  }
+
+  /**
+   * What `linearFor` gives, with the teams beside it that this person may invite to by their rank: these can be named and
+   * their members read, and nothing on their boards. `mayInvite` judges the workspace of a team.
+   */
+  async linearForInvites(userId: number, chatId: number, mayInvite: (workspace: string | null) => Promise<boolean>): Promise<SeenLinear> {
+    const { linear: all } = this.deps;
+    const seen = await this.linearFor(userId, chatId);
+    const { teamIds } = seen;
+    if (teamIds === null) return seen;
+    const teams = await all.listTeams();
+    const invited = new Map(await Promise.all([...new Set(teams.map(({ id }) => idWorkspacePrefix(id)))].map(async (workspace) => [workspace, await mayInvite(workspace)] as const)));
+    const named = teams.filter(({ id }) => teamIds.has(id) || invited.get(idWorkspacePrefix(id)) === true);
+    return {
+      ...seen,
+      linear: {
+        ...seen.linear,
+        listTeams: () => Promise.resolve(named),
+        teamMembers: async (teamId) => (named.some(({ id }) => id === teamId) ? all.teamMembers(teamId) : []),
+      },
+    };
+  }
+
+  /**
+   * Whether this person may make this change now, asked in this chat. Read past the cache, for the check right before a
+   * write; a task in the trash counts as the one it was. Who has a task is changed in its team alone: an own task
+   * elsewhere stays with its person.
+   */
   async mayChange(userId: number, chatId: number, target: ChangeTarget): Promise<boolean> {
     const reach = await this.reach(userId, chatId, { fresh: true });
     if (reach === null) return true;
@@ -77,9 +118,11 @@ export class TeamAccess {
       if (!reach.teamIds.has(target.teamId)) return false;
       if (target.parentId === undefined) return true;
     }
-    const issue = await this.deps.linear.getIssueOrRemoved('teamId' in target ? target.parentId! : target.issueId);
+    const { linear } = this.deps;
+    const issue = 'key' in target ? await linear.getIssue(target.key) : await linear.getIssueOrRemoved('teamId' in target ? target.parentId! : target.issueId);
     // A main task that Linear does not hold gives nothing away, and Linear itself refuses a part of it.
-    return issue === null ? 'teamId' in target : holds(reach, issue);
+    if (issue === null) return 'teamId' in target;
+    return 'issueId' in target && target.reassigns === true ? reach.teamIds.has(issue.team.id) : holds(reach, issue);
   }
 
   /** Whether this person may see this task, asked in this chat. */
@@ -93,8 +136,7 @@ export class TeamAccess {
     const ownTasks = chatId > 0;
     const scope = await this.scopeOf(userId, options);
     if (scope !== null) return { teamIds: scope.teamIds, linked: true, account: { id: scope.userId, email: scope.email }, ownTasks };
-    const email = ownTasks ? await this.assigneeEmail(userId) : null;
-    return { teamIds: new Set(), linked: false, account: email === null ? null : { id: emailId(email), email }, ownTasks };
+    return { teamIds: new Set(), linked: false, account: ownTasks ? await this.assigneeAccount(userId) : null, ownTasks };
   }
 
   /** By the Linear link of the register entry, else by the address in config/people.json. An address somebody gave themselves opens no team. */
@@ -104,10 +146,11 @@ export class TeamAccess {
     return (await officers.forTelegram(userId, options)) ?? (listed === undefined ? null : officers.forEmail(listed.name, listed.linearEmail, options));
   }
 
-  /** The address the reminders and the task list find this person's own tasks under. */
-  private async assigneeEmail(userId: number): Promise<string | null> {
+  /** Without a link: the address the reminders and the task list find this person's own tasks under. */
+  private async assigneeAccount(userId: number): Promise<{ id: string; email: string } | null> {
     const { store, people, users } = this.deps;
-    return (await findRecipient({ store, people, users: await users.read() }, userId))?.assigneeEmail ?? null;
+    const email = (await findRecipient({ store, people, users: await users.read() }, userId))?.assigneeEmail;
+    return email === undefined ? null : { id: emailId(email), email };
   }
 }
 
@@ -124,8 +167,8 @@ function reachNote({ teamIds, linked, ownTasks }: Reach): string {
   return `Only the boards and tasks of ${teamIds.size === 0 ? 'Linear teams this person is a member of are shown, which is none so far' : 'the Linear teams this person is a member of are shown'}${own}. If they asked for something else, say that in one plain sentence. ${never}`;
 }
 
-/** What a call hears about something that is not there for this person: the same as for what does not exist. */
-const notThere = (): LinearError => new LinearError('Linear has no such task or team', 'not_found');
+/** Nothing is written through what one person sees. */
+const notHere = (): Promise<never> => Promise.reject(new Error('a change of Linear is sent by its card, behind the write gate'));
 
 /**
  * `all` with nothing but these teams and, when they count, the person's own tasks. Of the team of an own task only the
@@ -152,9 +195,6 @@ function withinTeams(all: LinearClient, reach: Reach): LinearClient {
     const teams = project.teams.filter(({ id }) => teamIds.has(id));
     return teams.length === project.teams.length ? project : { ...project, teams, teamsIncomplete: true };
   };
-  const mustBeOpen = async (issueId: string): Promise<void> => {
-    if (!(await isOpen(issueId))) throw notThere();
-  };
   const listProjects: LinearClient['listProjects'] = async (query) => {
     const { teamId } = query;
     if (teamId !== undefined && !teamIds.has(teamId)) return [];
@@ -173,18 +213,18 @@ function withinTeams(all: LinearClient, reach: Reach): LinearClient {
       const found = await all.userTeams(userId);
       return found === null ? null : { ...found, teamIds: found.teamIds.filter((id) => teamIds.has(id)) };
     },
-    addTeamMember: (teamId, userId, authorize) => all.addTeamMember(teamId, userId, authorize),
-    addProjectMember: (projectId, userId, authorize) => all.addProjectMember(projectId, userId, authorize),
-    inviteToWorkspace: (invite) => all.inviteToWorkspace(invite),
+    addTeamMember: notHere,
+    addProjectMember: notHere,
+    inviteToWorkspace: notHere,
     onFreePlan: (target) => all.onFreePlan(target),
     account: (userId) => all.account(userId),
     accountByEmail: (email, workspace) => all.accountByEmail(email, workspace),
     workspacePeople: (workspace) => all.workspacePeople(workspace),
     openInvites: (email, workspace) => all.openInvites(email, workspace),
-    removeTeamMembership: (membershipId, authorize) => all.removeTeamMembership(membershipId, authorize),
-    suspendAccount: (userId, authorize) => all.suspendAccount(userId, authorize),
-    reactivateAccount: (userId, authorize) => all.reactivateAccount(userId, authorize),
-    cancelInvite: (inviteId, authorize) => all.cancelInvite(inviteId, authorize),
+    removeTeamMembership: notHere,
+    suspendAccount: notHere,
+    reactivateAccount: notHere,
+    cancelInvite: notHere,
 
     listTeams: async () => (await all.listTeams()).filter(({ id }) => teamIds.has(id)),
     listTeamStates: async (teamId) => (hasTeam(teamId) ? all.listTeamStates(teamId) : []),
@@ -209,12 +249,13 @@ function withinTeams(all: LinearClient, reach: Reach): LinearClient {
         return open(await all.getIssue(idOrIdentifier));
       } catch (error) {
         if (!(error instanceof LinearError) || error.code !== 'ambiguous_team_key') throw error;
-        // Two workspaces have this team key: only the teams that are theirs count, and nothing tells of the other one.
+        // Two workspaces have this team key: only a task that is theirs counts, and nothing tells of another one.
         const key = idOrIdentifier.slice(0, idOrIdentifier.indexOf('-')).toUpperCase();
-        const own = (await all.listTeams()).filter((team) => teamIds.has(team.id) && team.key.toUpperCase() === key);
-        if (own.length > 1) throw error;
-        const label = own.length === 0 ? null : idWorkspacePrefix(own[0]!.id);
-        return label === null ? null : open(await all.getIssue(`${label}:${idOrIdentifier}`));
+        const teams = (await all.listTeams()).filter((team) => team.key.toUpperCase() === key && (reach.ownTasks || teamIds.has(team.id)));
+        const labels = [...new Set(teams.flatMap(({ id }) => idWorkspacePrefix(id) ?? []))];
+        const found = openAll((await Promise.all(labels.map((label) => all.getIssue(`${label}:${idOrIdentifier}`)))).filter((issue) => issue !== null));
+        if (found.length > 1) throw error;
+        return found[0] ?? null;
       }
     },
     getIssueOrRemoved: async (issueId) => open(await all.getIssueOrRemoved(issueId)),
@@ -230,26 +271,10 @@ function withinTeams(all: LinearClient, reach: Reach): LinearClient {
     listParts: async (issueId) => ((await isOpen(issueId)) ? openAll(await all.listParts(issueId)) : []),
     listPartsOf: async (issueIds) => openAll(await all.listPartsOf(issueIds)),
     listIssuesOrRemoved: async (issueIds) => openAll(await all.listIssuesOrRemoved(issueIds)),
-    updateIssue: async (issueId, update, authorize) => {
-      await mustBeOpen(issueId);
-      return all.updateIssue(issueId, update, authorize);
-    },
-    addComment: async (issueId, body, authorize, id) => {
-      await mustBeOpen(issueId);
-      return all.addComment(issueId, body, authorize, id);
-    },
-    createIssue: async (issue, authorize) => {
-      if (!teamIds.has(issue.teamId)) throw notThere();
-      if (issue.parentId !== undefined) await mustBeOpen(issue.parentId);
-      return all.createIssue(issue, authorize);
-    },
-    deleteIssue: async (issueId, authorize) => {
-      await mustBeOpen(issueId);
-      return all.deleteIssue(issueId, authorize);
-    },
-    restoreIssue: async (issueId, authorize) => {
-      await mustBeOpen(issueId);
-      return all.restoreIssue(issueId, authorize);
-    },
+    updateIssue: notHere,
+    addComment: notHere,
+    createIssue: notHere,
+    deleteIssue: notHere,
+    restoreIssue: notHere,
   };
 }

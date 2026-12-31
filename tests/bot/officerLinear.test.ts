@@ -3,6 +3,7 @@ import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '.
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { linearStatus } from '../../src/copy';
+import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { LinearError, type LinearProject, type LinearUser, type LinearView } from '../../src/linear/types';
 import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, STATES, TEAMS, USERS } from '../helpers/fakeLinear';
@@ -516,6 +517,18 @@ describe('whose boards and tasks somebody reaches', () => {
     );
   });
 
+  it('lists as their own the tasks of the address in the register, for an executive without a linked account', async () => {
+    const linear = new FakeLinear({ users: [...USERS, OFFICER_USER], members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': [] } });
+    Object.assign(linear.issues.find(({ identifier }) => identifier === 'OPS-13')!, { assigneeId: OFFICER_USER.id, assigneeName: OFFICER_USER.name, assigneeEmail: OFFICER_USER.email });
+    const h = await createHarness({ linearClient: new WorkspaceLinearClient([{ label: 'DE', client: linear }]), register: { ...register(), exec: [TG.amina.id, OFFICER.id] } });
+    await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, email: OFFICER_USER.email, source: 'card', now: h.now.value });
+    h.model.script(tool('list_issues', { assignee: 'me' }), text('Done.'));
+
+    await h.send(privateText(OFFICER, 'my tasks'));
+
+    expect((result(h, 1) as { issues: { identifier: string }[] }).issues.map(({ identifier }) => identifier)).toEqual(['OPS-13']);
+  });
+
   it.each(['executive', 'officer'] as const)('refuses an %s whose membership cannot be read, to see and at the press', async (rank) => {
     const target = await rankHarness(rank, true);
     await answerTo(target.h, 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
@@ -549,8 +562,15 @@ describe('whose boards and tasks somebody reaches', () => {
   });
 
   it('leaves out of every list what lies in a team that is not theirs', async () => {
-    const { h } = await rankHarness('executive', false);
+    const { h, linear } = await rankHarness('executive', false);
+    // Each search below finds a task on the board that is theirs too, so an error or an empty answer cannot pass for it.
+    const domain = linear.issues.find(({ identifier }) => identifier === 'IT-7')!;
+    linear.issues.push(
+      { ...domain, id: 'issue-IT-8', identifier: 'IT-8', title: 'Clean the hall' },
+      { ...domain, id: 'issue-IT-9', identifier: 'IT-9', title: 'Sort the keys', assigneeId: 'lu-amina', assigneeName: 'Amina K.', assigneeEmail: 'amina@uzsu.example' },
+    );
     const said: string[] = [];
+    const titles = (answer: string): string[] => (JSON.parse(answer) as { issues: { title: string }[] }).issues.map(({ title }) => title);
     for (const [name, input] of [
       ['list_teams', {}],
       ['list_issues', {}],
@@ -564,7 +584,9 @@ describe('whose boards and tasks somebody reaches', () => {
     // The board that is theirs is there, and of the other only the own task.
     expect(said[0]).toContain('Germany IT');
     expect(said[1]).toContain('Renew the domain');
-    expect(said[2]).toContain('Order tea for the meetup');
+    expect(titles(said[2]!)).toEqual(['Order tea for the meetup']);
+    expect(titles(said[3]!)).toEqual(['Clean the hall']);
+    expect(titles(said[4]!)).toEqual(['Sort the keys']);
     expect(said[5]).toContain('Domain move');
     expect(said[6]).toContain('IT backlog');
     for (const answer of said) expect(answer).not.toMatch(/Book the hall|Archive old photos|Winter hall|Ops board/);
@@ -604,20 +626,32 @@ describe('a card made while still in the team', () => {
     },
   );
 
-  it('leaves its line in Linear when an executive gives an own task of another team away', async () => {
-    const { h, linear } = await rankHarness('executive', false);
-    await answerTo(h, 'assign', { identifier: 'OPS-13', person: 'Amina' });
-    const update = linear.updateIssue.bind(linear);
-    linear.updateIssue = async (issueId, change, authorize) => {
-      await update(issueId, change, authorize);
-      Object.assign(linear.issues.find(({ id }) => id === issueId)!, { assigneeId: 'lu-amina', assigneeName: 'Amina K.', assigneeEmail: 'amina@uzsu.example' });
-    };
+  it.each(['executive', 'officer'] as const)('gives no own task of an %s to somebody else once they are out of its team, by the card or by a new one', async (rank) => {
+    const { h, linear } = await rankHarness(rank, true);
+    const give = { identifier: 'OPS-13', person: 'Amina' };
+    await answerTo(h, 'assign', give);
+    const card = h.tg.cardsIn(TG.bek.id).at(-1)!;
+    linear.members['team-ops'] = ['lu-amina'];
 
-    await h.press(TG.bek, h.tg.cardsIn(TG.bek.id).at(-1)!, '✅ Do it');
+    await h.press(TG.bek, card, '✅ Do it');
+    h.now.value = new Date(h.now.value.getTime() + 60 * 60 * 1000);
+    const again = [await answerTo(h, 'assign', give), await answerTo(h, 'update_issue', { identifier: 'OPS-13', person: 'Amina' })];
 
-    expect(linear.mutations).toEqual([
-      { method: 'updateIssue', args: ['issue-OPS-13', { assigneeId: 'lu-amina' }] },
-      { method: 'addComment', args: ['issue-OPS-13', expect.stringMatching(/^Log: Bek asked to .*Amina.*Done\.$/)] },
-    ]);
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(TG.bek.id, card.messageId).text).toContain('⚠️ Not changed: that issue or team is not one of your Linear teams now.');
+    for (const answer of again) expect(answer).toContain('OPS-13 stays with whoever has it: this person is not a member of its team.');
+    expect(h.tg.cardsIn(TG.bek.id)).toHaveLength(1);
+  });
+
+  it.each(['executive', 'officer'] as const)('says to an %s at the press that no Linear account is linked to them any more', async (rank) => {
+    const { h, linear } = await rankHarness(rank, true);
+    await answerTo(h, 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    const card = h.tg.cardsIn(TG.bek.id).at(-1)!;
+    linear.users.splice(linear.users.indexOf(BEK_USER), 1);
+
+    await h.press(TG.bek, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(TG.bek.id, card.messageId).text).toContain('⚠️ Not changed: no Linear account is linked to you now. Leadership can connect it in the people register.');
   });
 });

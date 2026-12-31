@@ -633,15 +633,36 @@ describe('the changes of one task', () => {
     ]);
   });
 
-  it('of an own task in a team that is not theirs leave out its people and a new assignee, and nothing else', async () => {
-    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null)]);
-    de.members['team-ops'] = ['bek', 'lola'];
-    const server = await start({ linearClient, register: LED });
+  it.each<[string, number, LinearUser, Partial<Parameters<typeof start>[0]>]>([
+    ['a leader', AMINA, amina, { register: LED }],
+    ['an executive', BEK, bek, {}],
+    ['an officer', MEMBER, lola, {}],
+  ])('of an own task in a team that is not theirs leave out, for %s, its people and a new assignee, and nothing else', async (_rank, userId, user, options) => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', user, null)]);
+    const others = [amina, bek, lola].filter(({ id }) => id !== user.id).map(({ id }) => id);
+    de.members['team-ops'] = others;
+    const server = await start({ linearClient, ...options });
+    server.h.tg.setStatus(GROUP_ID, MEMBER, 'member');
+    await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, linearId: 'DE:lola', source: 'card', now: server.h.now.value });
 
-    expect(await choices(server, { id: 'DE:issue-1' })).toMatchObject([200, { state: 'ok', members: [], present: { stateId: 'DE:ops-todo' } }]);
-    expect(await change(server, 'DE:issue-1', { assignee: 'DE:bek' })).toEqual(REFUSED);
-    expect(await change(server, 'DE:issue-1', { priority: 2 })).toEqual(DONE);
+    expect(await choices(server, { id: 'DE:issue-1' }, userId)).toMatchObject([200, { state: 'ok', members: [], present: { stateId: 'DE:ops-todo' } }]);
+    expect(await change(server, 'DE:issue-1', { assignee: `DE:${others[0]!}` }, userId)).toEqual(REFUSED);
+    expect(await change(server, 'DE:issue-1', { priority: 2 }, userId)).toEqual(DONE);
     expect(writes(de)).toEqual([{ priority: 2 }]);
+  });
+
+  it('of an own task keep the status, priority and due date when the teams of its person cannot be read', async () => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    de.userTeams = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK'));
+
+    const [status, sheet] = (await choices(server, { id: 'DE:issue-1' })) as [number, { state: string; members: unknown[]; states: { key: string }[] }];
+    expect([status, sheet.state, sheet.members]).toEqual([200, 'ok', []]);
+    expect(sheet.states.map(({ key }) => key)).toEqual(['backlog', 'todo', 'progress', 'review', 'done', 'canceled']);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toMatchObject([200, { state: 'ok' }]);
+    expect(await change(server, 'DE:issue-1', { priority: 2 })).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', { due: '2026-11-30' })).toMatchObject([200, { state: 'ok' }]);
+    expect(writes(de).slice(0, 3)).toEqual([{ stateId: 'ops-progress' }, { priority: 2 }, { dueDate: '2026-11-30' }]);
   });
 
   it('give nothing to anybody once the team is lost right before the write', async () => {

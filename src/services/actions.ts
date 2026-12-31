@@ -1439,9 +1439,9 @@ export class ActionService {
       const role = payload === null ? null : this.privateRole(proven.kind, row.kind);
       if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
       const origins = await judge(row.origins);
-      const verdict = origins === 'open' ? await this.teamsVerdict(row, payload) : origins;
-      if (verdict === 'unknown') return { cards: null, mark };
-      if (verdict === 'closed') {
+      if (origins === 'unknown') return { cards: null, mark };
+      // Teams that cannot be read hold back this card alone; the next look asks again.
+      if (origins === 'closed' || (await this.teamsVerdict(row, payload)) !== 'open') {
         if (row.state === 'running') cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, state: 'running' });
         continue;
       }

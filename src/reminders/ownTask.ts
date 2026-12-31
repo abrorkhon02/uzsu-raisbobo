@@ -52,7 +52,7 @@ export async function ownTask(
  * somebody took by hand is theirs alone. Null for every other task alike.
  */
 export async function askedTask(
-  { store, tasks, teamAccess }: { store: Pick<Store, 'getSharedTask'>; tasks: Pick<TaskReads, 'linear'>; teamAccess: Pick<TeamAccess, 'teamsOf'> },
+  { store, tasks, teamAccess }: { store: Pick<Store, 'getSharedTask'>; tasks: Pick<TaskReads, 'linear'>; teamAccess: Pick<TeamAccess, 'inTeam'> },
   userId: number,
   rank: AnswerRank,
   issueId: string,
@@ -61,8 +61,7 @@ export async function askedTask(
   const issue = await tasks.linear.getIssue(issueId);
   if (issue === null || isRemoved(issue) || issue.assigneeId !== null) return null;
   if ((await store.getSharedTask(issue.id))?.askerId !== userId) return null;
-  const teamIds = await teamAccess.teamsOf(userId, { fresh: true });
-  return teamIds === null || teamIds.has(issue.team.id) ? issue : null;
+  return (await teamAccess.inTeam(userId, issue.team.id, { fresh: true })) ? issue : null;
 }
 
 /**

@@ -4,7 +4,9 @@
  *   npm run build && node --env-file=.env scripts/team-access-count.ts
  *
  * Reads the config files, the database and Linear, and writes nothing. Prints counts only, no names, addresses or ids.
- * Everybody is counted once, at the highest rank they hold. Members are left out: their rank opens no board.
+ * Everybody is counted once, at the highest rank they hold; somebody whose every position has ended is not counted.
+ * Members are left out: their rank opens no board. The last line is about the register instead, members included: whose
+ * entry has a Telegram id and an address, but no Linear link that counts for them.
  */
 import type { PrismaClient as Prisma } from '@prisma/client';
 import type { AccessRegister } from '../src/accessRegister';
@@ -20,7 +22,10 @@ import type * as DueReadsModule from '../src/reminders/dueReads';
 import type * as PrismaStoreModule from '../src/store/prismaStore';
 import type { TeamAccess as Access } from '../src/linear/teamAccess';
 import type { Position } from '../src/positions/types';
-import type { GroupMembership } from '../src/store/types';
+import type { GroupMembership, RegisterPerson } from '../src/store/types';
+
+/** More than the register holds. */
+const EVERY_ENTRY = 100_000;
 
 const RANKS = ['owner', 'global role', 'leadership', 'executive', 'officer'] as const;
 type Rank = (typeof RANKS)[number];
@@ -29,9 +34,11 @@ interface Sources {
   register: Pick<AccessRegister, 'owner' | 'exec' | 'globalRoles' | 'leaders' | 'groups'>;
   positions: readonly Pick<Position, 'userId' | 'country' | 'rank' | 'state'>[];
   memberships: readonly Pick<GroupMembership, 'chatId' | 'telegramId' | 'status'>[];
+  entries: readonly RegisterPerson[];
+  linkOf: typeof OfficerScopeModule.linkOf;
 }
 
-function ranksOf({ register, positions, memberships }: Sources): Map<number, Rank> {
+function ranksOf({ register, positions, memberships }: Omit<Sources, 'entries' | 'linkOf'>): Map<number, Rank> {
   const execChats = new Set(register.groups.filter(({ kind }) => kind === 'exec').map(({ chatId }) => chatId));
   const confirmed = positions.filter(({ state, rank }) => state === 'confirmed' && rank !== 'member');
   const held: [number, Rank][] = [
@@ -42,15 +49,18 @@ function ranksOf({ register, positions, memberships }: Sources): Map<number, Ran
     ...confirmed.map(({ userId, country, rank }): [number, Rank] => [userId, country === 'Global' ? 'global role' : (rank as Rank)]),
     ...memberships.filter(({ chatId, status }) => status === 'member' && execChats.has(chatId)).map(({ telegramId }): [number, Rank] => [telegramId, 'officer']),
   ];
+  const holding = new Set(positions.filter(({ state }) => state === 'confirmed').map(({ userId }) => userId));
+  const ended = new Set(positions.filter(({ state, userId }) => state === 'ended' && !holding.has(userId)).map(({ userId }) => userId));
   const highest = new Map<number, Rank>();
   for (const [userId, rank] of held) {
+    if (rank !== 'owner' && ended.has(userId)) continue;
     const known = highest.get(userId);
     if (known === undefined || RANKS.indexOf(rank) < RANKS.indexOf(known)) highest.set(userId, rank);
   }
   return highest;
 }
 
-/** The lines to print: one for each rank somebody holds. Asked one by one, so that Linear is not flooded. */
+/** The lines to print: one for each rank somebody holds, and one for the register. Asked one by one, so that Linear is not flooded. */
 export async function teamAccessCounts(sources: Sources, access: Pick<Access, 'teamsOf' | 'hasAccount'>): Promise<string> {
   const rows = new Map<Rank, { every: number; some: number; none: number; unlinked: number; unread: number }>();
   for (const [userId, rank] of ranksOf(sources)) {
@@ -66,12 +76,15 @@ export async function teamAccessCounts(sources: Sources, access: Pick<Access, 't
       row.unread += 1;
     }
   }
-  return RANKS.flatMap((rank) => {
+  const { entries, linkOf } = sources;
+  const unlinkedEntries = entries.filter((entry) => entry.telegramId !== null && entry.email !== null && linkOf(entry, entry.telegramId) === null).length;
+  const ranks = RANKS.flatMap((rank) => {
     const row = rows.get(rank);
     if (row === undefined) return [];
     const { every, some, none, unlinked, unread } = row;
     return [`${rank}: every team ${every}, member of teams ${some}, member of none ${none}, no linked account ${unlinked}, not read ${unread}`];
-  }).join('\n');
+  });
+  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`].join('\n');
 }
 
 /** A module of the build: node reads this file as it is, but not the sources, whose imports name no file ending. */
@@ -85,7 +98,7 @@ async function main(print: (line: string) => void): Promise<void> {
   const { loadRuntimeConfig } = await built<typeof RuntimeConfigModule>('runtimeConfig');
   const { HttpLinearClient } = await built<typeof HttpModule>('linear/http');
   const { WorkspaceLinearClient } = await built<typeof WorkspacesModule>('linear/workspaces');
-  const { OfficerScopes } = await built<typeof OfficerScopeModule>('linear/officerScope');
+  const { OfficerScopes, linkOf } = await built<typeof OfficerScopeModule>('linear/officerScope');
   const { TeamAccess } = await built<typeof TeamAccessModule>('linear/teamAccess');
   const { LinearUsers } = await built<typeof DueReadsModule>('reminders/dueReads');
   const { PrismaStore } = await built<typeof PrismaStoreModule>('store/prismaStore');
@@ -101,7 +114,8 @@ async function main(print: (line: string) => void): Promise<void> {
     const store = new PrismaStore(prisma);
     const officers = new OfficerScopes({ store, linear, clock: systemClock });
     const access = new TeamAccess({ owner: register.owner, officers, store, people, linear, users });
-    print(await teamAccessCounts({ register, positions: await store.positions.all(), memberships: await store.listGroupMemberships() }, access));
+    const [positions, memberships, entries] = [await store.positions.all(), await store.listGroupMemberships(), await store.findRegisterPeople({ limit: EVERY_ENTRY })];
+    print(await teamAccessCounts({ register, positions, memberships, entries, linkOf }, access));
   } finally {
     await prisma.$disconnect();
   }

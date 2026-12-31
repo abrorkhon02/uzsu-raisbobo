@@ -1,5 +1,6 @@
 import { InlineKeyboard } from 'grammy';
 import { addDays, type IsoDate } from '../clock';
+import { NO_LINEAR_ACCOUNT } from '../copy';
 import { escapeHtml } from '../text';
 import { bold, link } from '../reminders/html';
 import { localTime, type Zone } from './rules';
@@ -43,6 +44,7 @@ export const nudgeCopy = {
   passed: 'That time has passed.',
   tooFar: 'A reminder is set at most 60 days ahead.',
   noTask: 'That task cannot be seen with your access.',
+  unlinked: `Not set: ${NO_LINEAR_ACCOUNT}`,
   otherCountry: 'You can remind only on tasks of your own country.',
   closed: (identifier: string): string => `${identifier} is done or cancelled.`,
   nobody: (identifier: string): string => `Nobody is assigned to ${identifier}.`,

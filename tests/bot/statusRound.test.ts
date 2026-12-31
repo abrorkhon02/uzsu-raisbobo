@@ -511,6 +511,39 @@ describe('status round access', () => {
       expect(target.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toHaveLength(sent);
     });
 
+    it('leaves out at the press only the task they do not reach any more, and a reply to the card gives its words no longer', async () => {
+      const { target, linear } = await officerHarness();
+      linear.members['team-ops']!.push('lu-bek');
+      Object.assign(linear.issues.find(({ identifier }) => identifier === 'IT-7')!, { assigneeId: 'lu-amina', assigneeName: 'Amina K.', assigneeEmail: 'amina@uzsu.example' });
+      target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12', 'IT-7'] }), text('Confirm the card.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      const card = target.tg.cardsIn(GROUP_ID).at(-1)!;
+      linear.members['team-ops'] = ['lu-amina', 'lu-olim'];
+      target.now.value = new Date(target.now.value.getTime() + 11 * 60 * 1000);
+      target.model.script(text('Noted.'));
+      await target.send(replyToBotInTopic(TG.bek, GROUP_ID, ASK_TOPIC, card.messageId, 'what is this?'));
+
+      await target.press(TG.bek, card, '✅ Do it');
+
+      expect(JSON.stringify(target.model.requests.at(-1)!.messages)).toContain('A card that cannot be shown to this person now');
+      expect(target.tg.textsIn(GROUP_ID, OPS_TOPIC)).toEqual([expect.stringContaining('Renew the domain')]);
+      expect(target.tg.message(GROUP_ID, card.messageId).text).toContain('✅ Status asked.\nNot asked: OPS-12 (not found).');
+    });
+
+    it('asks nobody once no Linear account is linked to them, and says that on the card', async () => {
+      const { target, linear } = await officerHarness();
+      linear.members['team-ops']!.push('lu-bek');
+      target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12'] }), text('Confirm the card.'));
+      await target.send(topicText(TG.bek, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+      const card = target.tg.cardsIn(GROUP_ID).at(-1)!;
+      linear.users.splice(linear.users.findIndex(({ id }) => id === 'lu-bek'), 1);
+
+      await target.press(TG.bek, card, '✅ Do it');
+
+      expect(target.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toEqual([]);
+      expect(target.tg.message(GROUP_ID, card.messageId).text).toContain('no Linear account is linked to you now. Leadership can connect it in the people register.');
+    });
+
     it('is reported to them with each ask cut to their teams', async () => {
       const { target } = await officerHarness();
       await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12', 'IT-7'] });

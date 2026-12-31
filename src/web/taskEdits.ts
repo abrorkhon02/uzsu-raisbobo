@@ -116,10 +116,14 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   const membersOf = (teamId: string): Promise<Member[]> => teamPeople(linear, people, teamId);
 
   /** Whether the person is in this team now: an own task elsewhere stays with them, and the people there are not shown. */
-  const inTeam = async (userId: number, teamId: string): Promise<boolean> => {
-    const teamIds = await teamAccess.teamsOf(userId, { fresh: true });
-    return teamIds === null || teamIds.has(teamId);
-  };
+  const inTeam = (userId: number, teamId: string): Promise<boolean> => teamAccess.inTeam(userId, teamId, { fresh: true });
+
+  /** The same for what only shows its people: a membership that cannot be read shows none, and the rest of the task stays. */
+  const showsPeople = (userId: number, teamId: string): Promise<boolean> =>
+    inTeam(userId, teamId).catch((error: unknown) => {
+      logError(logger, error, 'task_members_failed');
+      return false;
+    });
 
   /** Asked before the log comment: the change is made, so only the person's access is left to hold. */
   const stillAdmitted =
@@ -393,7 +397,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           }
           const { issue } = found;
           const deletes = await deletesTask(access, userId, rank, issue.id);
-          const [{ states, labels, members: all }, below, open] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(issue.id) : undefined, inTeam(userId, issue.team.id)]);
+          const [{ states, labels, members: all }, below, open] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(issue.id) : undefined, showsPeople(userId, issue.team.id)]);
           const members = open ? all : [];
           return ok({
             ...below,

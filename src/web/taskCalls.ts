@@ -152,8 +152,9 @@ async function sharedCounts(
   const { linear, doneStateName, people } = tasks;
   const counts = new Map<string, { others: number; total: number; rest: boolean }>();
   try {
-    const teamIds = await teamAccess.teamsOf(userId);
-    const issues = listed.filter((issue) => teamIds === null || teamIds.has(issue.team.id));
+    const teams = [...new Set(listed.map((issue) => issue.team.id))];
+    const own = await Promise.all(teams.map((teamId) => teamAccess.inTeam(userId, teamId)));
+    const issues = listed.filter((issue) => own[teams.indexOf(issue.team.id)]);
     const rows = await store.findSharedTasks([...new Set(issues.flatMap((issue) => issue.parentId ?? []))]);
     if (rows.length === 0) return counts;
     const mains = new Set(rows.map((row) => row.issueId));
@@ -239,8 +240,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
   const sharedView = async (userId: number, { id, parentId, description, team }: LinearIssue, email: string) => {
     const row = parentId == null ? null : await answer.store.getSharedTask(parentId);
     if (row === null) return {};
-    const teamIds = await answer.teamAccess.teamsOf(userId);
-    const inTeam = teamIds === null || teamIds.has(team.id);
+    const inTeam = await answer.teamAccess.inTeam(userId, team.id);
     const [parts, main] = await Promise.all([inTeam ? linear.listParts(row.issueId) : null, linear.getIssue(row.issueId)]);
     // A part carries no text of its own, at most the line on who asked: the text of the task is on the main one, to read.
     const own = (description ?? '').trim();

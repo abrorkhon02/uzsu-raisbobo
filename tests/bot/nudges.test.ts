@@ -264,6 +264,19 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
       expect(await h.store.nudges.listWaiting(TG.dilnoza.id)).toEqual([]);
     });
 
+    it('is not set by the press once no Linear account is linked to them, and says that', async () => {
+      await ask(TG.dilnoza);
+      for (const linear of [de, uk, h.linear]) {
+        const teamsOf = linear.userTeams.bind(linear);
+        linear.userTeams = async (userId) => (userId === 'lu-dilnoza' ? null : teamsOf(userId));
+      }
+
+      await press(TG.dilnoza, cardOf(TG.dilnoza).messageId, '✅ Do it');
+
+      expect(reminded(h, TG.bek)).toEqual([]);
+      expect(h.tg.messagesTo(TG.dilnoza.id).map(({ payload }) => payload.text)).toContain('Not set: no Linear account is linked to you now. Leadership can connect it in the people register.');
+    });
+
     it('is not sent when they left while it waited', async () => {
       await set(TG.dilnoza, { when: '2026-10-29 10:00' });
       leave();

@@ -309,7 +309,10 @@ export const cardStatus = {
 /** Why a single action is not done when it was possibly made, whatever its kind. */
 export const MAY_BE_DONE = '⚠️ Not confirmed, it may be done already. Check before asking again.';
 
-/** The status line of an officer's Linear card refused at the press, before any change. */
+/** Why nothing of Linear is open to somebody at a press, whatever they asked for, and the way back. */
+export const NO_LINEAR_ACCOUNT = 'no Linear account is linked to you now. Leadership can connect it in the people register.';
+
+/** The status line of a Linear card refused at the press, before any change. */
 export const linearStatus = {
   /** A repeated new issue or comment that was found in Linear instead of made again. */
   found: {
@@ -322,7 +325,7 @@ export const linearStatus = {
     team: '⚠️ Not changed: that issue or team is not one of your Linear teams now.',
     assignee: "⚠️ Not changed: the new assignee is not a member of the issue's team.",
     limit: '⚠️ Not changed: daily limit of 20 Linear changes reached.',
-    unlinked: '⚠️ Not changed: your account is no longer linked to Linear.',
+    unlinked: `⚠️ Not changed: ${NO_LINEAR_ACCOUNT}`,
     unchecked: '⚠️ Not changed: your Linear teams could not be checked. Try again later.',
   },
 } as const;
@@ -1096,6 +1099,7 @@ export const statusRoundCard = {
   failed: '⚠️ Nobody was asked.',
   notAsked: (skipped: readonly { identifier: string; assignee: string | null; reason: string }[]): string =>
     `Not asked: ${skipped.map(({ identifier, assignee, reason }) => `${identifier} (${assignee === null ? '' : `${assignee}, `}${reason})`).join(', ')}.`,
+  unlinked: `Not asked: ${NO_LINEAR_ACCOUNT}`,
   truncated: (count: number, most: number): string => `${count} more issues matched and were not asked (at most ${most} per round).`,
   interrupted: '⚠️ Interrupted, some may have been asked. Check the chat before asking again.',
 } as const;

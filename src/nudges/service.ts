@@ -112,17 +112,12 @@ export class Nudges {
   private async reaches(askerId: number, asker: QuestionRole, issue: LinearIssue): Promise<boolean> {
     const { access, people, store } = this.deps;
     if (askerId === access.register.owner) return true;
-    if (asker.rank === 'member' || !(await this.inTeam(askerId, issue))) return false;
+    if (asker.rank === 'member' || !(await this.deps.teamAccess.inTeam(askerId, issue.team.id, { fresh: true }))) return false;
     if (asker.rank === 'officer') {
       const country = workspaceCountry(workspaceOf(issue.id));
       return country !== null && asker.countries.includes(country);
     }
     return (await workspaceRight({ access: access.register, people, store }, askerId, workspaceOf(issue.id))).allowed;
-  }
-
-  private async inTeam(askerId: number, issue: LinearIssue): Promise<boolean> {
-    const teamIds = await this.deps.teamAccess.teamsOf(askerId, { fresh: true });
-    return teamIds === null || teamIds.has(issue.team.id);
   }
 
   /** The task and its parts when it is the main task of a task for several people, else the task alone. */
@@ -149,15 +144,18 @@ export class Nudges {
     }
     const asker = await this.role(askerId);
     if (asker === null) return { refused: nudgeCopy.unchecked };
+    // The same words for a task that is not there and for one they have no say on.
+    const { teamAccess, access } = this.deps;
+    const noTask = async (): Promise<string> => (askerId === access.register.owner || (await teamAccess.hasAccount(askerId)) ? nudgeCopy.noTask : nudgeCopy.unlinked);
     const issue = await linear.getIssue(issueId);
-    if (issue === null || isRemoved(issue)) return { refused: nudgeCopy.noTask };
+    if (issue === null || isRemoved(issue)) return { refused: await noTask() };
     const tasks = await this.tasksOf(issue);
     const recipients = await this.recipients();
     const found = tasks.map((task) => ({ task, recipient: task.assigneeEmail === null ? undefined : recipients.get(task.assigneeEmail.toLowerCase()) }));
     const own = found.some(({ recipient }) => recipient?.entry.telegramId === askerId);
     const reaches = await this.reaches(askerId, asker, issue);
     // Somebody who has no say on the task learns nothing of it.
-    if (!reaches && !own) return { refused: asker.rank === 'officer' || !(await this.inTeam(askerId, issue)) ? nudgeCopy.noTask : nudgeCopy.otherCountry };
+    if (!reaches && !own) return { refused: asker.rank === 'officer' || !(await this.deps.teamAccess.inTeam(askerId, issue.team.id, { fresh: true })) ? await noTask() : nudgeCopy.otherCountry };
     const { identifier, title, url } = snapshotOf(issue);
     if (!isOpen(issue, doneStateName)) return { refused: nudgeCopy.closed(identifier) };
     const assigned = found.filter(({ task }) => task.assigneeEmail !== null && isOpen(task, doneStateName));

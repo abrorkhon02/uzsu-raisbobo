@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { LinearIssue, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
-import { createHarness, testPrisma, TG, usingPrisma } from '../helpers/harness';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
 import { bareTools, text, tool, tools } from '../helpers/fakeModel';
 import { privateText } from '../helpers/telegram';
-import { FakeLinear } from '../helpers/fakeLinear';
+import { FakeLinear, USERS } from '../helpers/fakeLinear';
 
 // Two Linear workspaces behind the composite client. The team ids and issue
 // ids are unprefixed inside a fake; the composite adds the workspace label.
@@ -134,6 +134,34 @@ describe('two Linear workspaces', () => {
     expect(result.is_error).toBe(true);
     expect(errorOf(result)).toMatch(/more than one Linear workspace/);
     expect(errorOf(result)).toContain('WORKSPACE:IDENT');
+  });
+
+  it.each(['executive', 'officer'] as const)('finds and changes by its key an own task of an %s in the workspace where their team is not, though both share the key', async (rank) => {
+    const own = { ...issue('it', 'OPS', 12), assigneeId: 'lu-bek', assigneeName: 'Bek N.', assigneeEmail: 'bek@uzsu.example' };
+    const itClient = workspace('it', 'OPS', 'Operations', { users: [...USERS], issues: [own] });
+    itClient.members['it-team'] = ['lu-amina'];
+    const ops = workspace('ops', 'OPS', 'Operations', { users: [...USERS], issues: [issue('ops', 'OPS', 13)] });
+    const h = await createHarness({
+      linearClient: new WorkspaceLinearClient([{ label: 'IT', client: itClient }, { label: 'OPS', client: ops }]),
+      register: {
+        on: true,
+        groups: [{ key: 'execs', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+        exec: rank === 'executive' ? [TG.amina.id, TG.bek.id] : [TG.amina.id],
+        brief: [],
+        mail: new Map(),
+        owner: TG.amina.id,
+        members: { dailyRequests: 200, maxAnswerTokens: 400 },
+      },
+    });
+    await h.rawStore.insertRegisterPerson({ name: 'Bek', telegramId: TG.bek.id, linearId: 'OPS:lu-bek', source: 'card', now: h.now.value });
+    h.model.script(tool('get_issue', { identifier: 'OPS-12' }), tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Confirm the card.'));
+
+    await h.send(privateText(TG.bek, 'move OPS-12 to 30 November'));
+    await h.press(TG.bek, h.tg.cardsIn(TG.bek.id).at(-1)!, '✅ Do it');
+
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toMatchObject({ title: 'OPS issue 12', workspace: 'IT' });
+    expect(itClient.mutations[0]).toEqual({ method: 'updateIssue', args: ['it-issue-12', { dueDate: '2026-11-30' }] });
+    expect(ops.mutations).toEqual([]);
   });
 
   it('round trips WORKSPACE:IDENT through get_issue and WORKSPACE:KEY through list_issues', async () => {
