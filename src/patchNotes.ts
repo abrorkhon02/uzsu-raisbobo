@@ -615,7 +615,10 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     version: '0.53',
     date: '2026-12-31',
     title: 'The boards of your teams',
-    items: ['Rais shows you the boards and tasks of the Linear teams you are in. Tasks assigned to you are always there.'],
+    items: [
+      'Rais shows you the boards and tasks of the Linear teams you are in. Tasks assigned to you are always there.',
+      'This goes for leaders and execs too. To see the board of another team, have yourself added to that team in Linear.',
+    ],
   },
 ];
 
