@@ -68,7 +68,7 @@ function ranksOf({ register, positions, memberships }: Pick<Sources, 'register' 
   return highest;
 }
 
-/** The lines to print: one for each rank somebody holds, and four for the register. Asked one by one, so that Linear is not flooded. */
+/** The lines to print: one for each rank somebody holds, and five for the register. Asked one by one, so that Linear is not flooded. */
 export async function teamAccessCounts(sources: Sources, access: Pick<Access, 'teamsOf' | 'hasAccount'>): Promise<string> {
   const rows = new Map<Rank, { every: number; some: number; none: number; unlinked: number; unread: number }>();
   for (const [userId, rank] of ranksOf(sources)) {
@@ -88,7 +88,8 @@ export async function teamAccessCounts(sources: Sources, access: Pick<Access, 't
   const unlinkedEntries = entries.filter((entry) => entry.telegramId !== null && entry.email !== null && linkOf(entry, entry.telegramId) === null).length;
   // Linked by an earlier sync from the person's own word, or by a position that has ended: to be looked at by hand.
   const placed = new Set(sources.positions.filter(({ state }) => state === 'confirmed').map(({ userId }) => userId));
-  const unsureLinks = entries.filter(({ telegramId, emailBy, linearId }) => telegramId !== null && linearId !== null && emailBy === telegramId && !placed.has(telegramId) && people.byTelegramId(telegramId) === undefined).length;
+  const ownLinks = entries.filter(({ telegramId, emailBy, linearId }) => telegramId !== null && linearId !== null && emailBy === telegramId && people.byTelegramId(telegramId) === undefined);
+  const unsureLinks = ownLinks.filter(({ telegramId }) => !placed.has(telegramId!)).length;
   let [ownWord, goneLinks] = [0, 0];
   for (const entry of entries) {
     if (entry.telegramId === null || people.byTelegramId(entry.telegramId) !== undefined || (await proven(entry))) continue;
@@ -101,7 +102,7 @@ export async function teamAccessCounts(sources: Sources, access: Pick<Access, 't
     const { every, some, none, unlinked, unread } = row;
     return [`${rank}: every team ${every}, member of teams ${some}, member of none ${none}, no linked account ${unlinked}, not read ${unread}`];
   });
-  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`, `linked register entries whose address the person wrote, without a confirmed position: ${unsureLinks}`, `linked register entries whose address only the person wrote and whose Linear account is missing or has another one: ${goneLinks}`].join('\n');
+  return [...ranks, `register entries with a Telegram id and an address but no usable link, members included: ${unlinkedEntries}`, `register entries whose address nothing but their own word proves, members included: ${ownWord}`, `linked register entries whose address the person wrote, without a confirmed position: ${unsureLinks}`, `the same with a confirmed position: ${ownLinks.length - unsureLinks}`, `linked register entries whose address only the person wrote and whose Linear account is missing or has another one: ${goneLinks}`].join('\n');
 }
 
 /** A module of the build: node reads this file as it is, but not the sources, whose imports name no file ending. */
