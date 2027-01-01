@@ -1696,4 +1696,12 @@ Decided by: owner on 2026-12-31 ("full team views like in Linear", "available to
 Rulings of the orchestrator: deleting keeps its rule; Done shows two weeks; one read of a team serves everybody for 30 seconds; status rounds stay with officers and executives, because they write to other people; the page neither makes a task in Triage nor moves one there.
 Overrules: in D-225, how far a rank reaches on a board; the daily limit of officers.
 Rules out: the whole board in one scroll on the phone, a task beside the board, "Take".
-Status: built, goes live with the next release. Status of the decision: active.
+Status: released 2027-01-01 with #222. Status of the decision: active.
+
+### D-228 2027-01-01 Mosh's eight profile pictures are drawn anew
+Decision: `face-mosh-1` to `face-mosh-8` show the Mosh of the petting pictures, with his narrower head, fur and round paws. The poses and grounds stay, and so do the keys, so whoever picked one keeps it. The other 38 pictures stay as they are. The bot's own picture on Telegram is Rais alone on yellow.
+Decided by: owner on 2027-01-01 ("Yes avatars are great", "Rais alone on yellow is good").
+Rulings of the orchestrator: no white shows at the edge of his eyes in any direction of his look.
+Overrules: the pictures of Mosh before.
+Rules out: Rais and Mosh cheek to cheek as the bot's picture.
+Status: the bot's picture is live since 2027-01-01; the eight pictures are built, go live with the next release. Status of the decision: active.
