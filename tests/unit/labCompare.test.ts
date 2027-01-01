@@ -203,7 +203,7 @@ describe('the people of the lab', () => {
   it('are called by a first name or by the address by some Linear accounts, and one exec has none', async () => {
     const users = await labLinear(new Date('2026-11-08T12:00:00.000Z')).listUsers();
 
-    expect(users.map(({ name }) => name)).toEqual(['Anora Labzoda', 'Jahon Sinovov', 'Malika Namunaeva', 'Bahrom Mashqov', 'Kamola', 'sardor@lab.example', 'Dilshod Sinovzoda', 'Sardor Namunazoda']);
+    expect(users.map(({ name }) => name)).toEqual(['Anora Labzoda', 'Jahon Sinovov', 'Malika Namunaeva', 'Bahrom Mashqov', 'Kamola', 'sardor@lab.example', 'Dilshod Sinovzoda', 'Sardor Namunazoda', 'Muhammadyusufjon Abdurahmonzoda-Sinovboyev', 'Gulbahor Tajribaxo‘jayeva-Mashqmuhamedova', 'Александра Пробникова-Испытательная']);
   });
 
   it.each([

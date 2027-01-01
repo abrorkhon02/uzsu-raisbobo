@@ -30,7 +30,7 @@ const ROWS: ReadonlyArray<readonly [string, readonly [string | null, string | nu
   ['Answers from UzSU, the web and chat memory', ['', '', '200 questions a day']],
   ['Voice, photos, PDFs and documents', ['', '', '10 voice messages a day']],
   ['Private reminders', ['', '', '']],
-  ['Linear tasks and changes', ['Own teams, on a card', 'Own teams, 20 changes a day', null]],
+  ['Linear tasks and changes', ['Own teams, on a card', 'Own teams, on a card', 'Own teams, if linked']],
   ['Linear people, projects and views', ['Own teams, invites on a card', 'Own teams, read only', null]],
   ['Status rounds', ['Own teams', 'Own teams', null]],
   ['Polls, pins, chat reminders', ['On a card', null, null]],

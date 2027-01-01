@@ -3,7 +3,6 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { linearStatus } from '../../src/copy';
 import { LinearError, type LinearUser } from '../../src/linear/types';
 import { parseCallbackData } from '../../src/services/actions';
-import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -20,10 +19,10 @@ const OLIM: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu
 const cardId = (card: ShownMessage): string => parseCallbackData(card.buttons.find((button) => button.text === confirmLabel(card))!.data!)!.id;
 
 /** TG.member is an officer linked to a member of the Operations team. */
-async function officer(): Promise<{ h: Harness; linear: FakeLinear; propose: (name: string, input: unknown) => Promise<ShownMessage> }> {
+async function officer(linearTeams?: string[]): Promise<{ h: Harness; linear: FakeLinear; propose: (name: string, input: unknown) => Promise<ShownMessage> }> {
   const register: AccessRegister = {
     on: true,
-    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec', ...(linearTeams === undefined ? {} : { linearTeams }) }],
     exec: [TG.amina.id, TG.bek.id],
     brief: [],
     mail: new Map(),
@@ -101,20 +100,7 @@ describe("an officer's single card refused right before the send", () => {
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12: ⚠️ Not changed: your account is no longer linked to Linear.');
   });
 
-  it('says the daily limit is reached when the 20th change of the day was recorded meanwhile', async () => {
-    const { h, linear, propose } = await officer();
-    const change = () => h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
-    for (let i = 0; i < 19; i += 1) await change();
-    const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
-    beforeSend(linear, change);
-
-    await h.press(OFFICER, card, confirmLabel(card));
-
-    expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12: ⚠️ Not changed: daily limit of 20 Linear changes reached.');
-  });
-
-  it('says the new assignee is not in the team when they left it', async () => {
+  it('says the new assignee is not in the team when they left it, and writes nothing on a task moved while they were looked up', async () => {
     const { h, linear, propose } = await officer();
     const card = await propose('assign', { identifier: 'OPS-13', person: 'Amina K.' });
     beforeSend(linear, () => {
@@ -125,6 +111,25 @@ describe("an officer's single card refused right before the send", () => {
 
     expect(linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe("OPS-13: ⚠️ Not changed: the new assignee is not a member of the issue's team.");
+
+    // To a team that is not the officer's, and to one that is, where the new person was not looked up.
+    for (const inIt of [[], ['lu-olim']]) {
+      const { h, linear, propose } = await officer();
+      const card = await propose('assign', { identifier: 'OPS-13', person: 'Amina K.' });
+      beforeSend(linear, () => {
+        linear.members['team-it'] = inIt;
+        const members = linear.teamMembers.bind(linear);
+        linear.teamMembers = (teamId) => {
+          linear.issues.find(({ identifier }) => identifier === 'OPS-13')!.team = linear.teams[1]!;
+          return members(teamId);
+        };
+      });
+
+      await h.press(OFFICER, card, confirmLabel(card));
+
+      expect(linear.mutations).toEqual([]);
+      expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-13: ${linearStatus.rejected.team}`);
+    }
   });
 });
 
@@ -164,11 +169,8 @@ describe('the audit row is there before the card is edited', () => {
 });
 
 describe('a write whose answer was lost', () => {
-  it('is shown and recorded as unconfirmed on a single card and counts toward the daily limit of an officer', async () => {
+  it('is shown and recorded as unconfirmed on a single card of an officer', async () => {
     const { h, linear, propose } = await officer();
-    for (let i = 0; i < 19; i += 1) {
-      await h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
-    }
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     linear.updateIssue = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true }));
 
@@ -176,25 +178,8 @@ describe('a write whose answer was lost', () => {
 
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-12: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.`);
     expect((await h.actionLog()).at(-1)).toEqual({ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'unconfirmed' });
-
-    await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-12-01' });
-    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
   });
 
-  it('counts toward the limit of an officer even when its audit row could not be stored', async () => {
-    const { h, linear, propose } = await officer();
-    for (let i = 0; i < 19; i += 1) {
-      await h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
-    }
-    const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
-    linear.updateIssue = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true }));
-    h.failStore('logAction');
-
-    await h.press(OFFICER, card, confirmLabel(card));
-
-    await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-12-01' });
-    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
-  });
 });
 
 describe('a new issue or comment asked for again', () => {
@@ -211,9 +196,10 @@ describe('a new issue or comment asked for again', () => {
     return h.tg.message(TG.amina.id, card.messageId).text;
   }
 
+  const POSTERS = { team: 'OPS', title: 'Print posters' };
   const created = (): number => h.linear.mutations.filter((mutation) => mutation.method === 'createIssue').length;
 
-  it('finds the issue whose answer was lost instead of creating a second one, and creates a new one after that', async () => {
+  it('finds the issue whose answer was lost instead of creating a second one, names it only where its team now is open to the asker and the group, and creates a new one after that', async () => {
     const issue = { team: 'OPS', title: 'Print posters' };
     h.linear.loseNextAnswer = true;
     expect(await run('create_issue', issue)).toBe('Print posters: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.');
@@ -226,6 +212,31 @@ describe('a new issue or comment asked for again', () => {
 
     expect(await run('create_issue', issue)).toBe('Created OPS-102.');
     expect(created()).toBe(2);
+
+    const FOUND = 'Already in Linear from your earlier request.';
+    for (const [listed, moved, said] of [
+      [['OPS'], false, `OPS-101: ${FOUND}`],
+      [['IT'], false, `Print posters: ${FOUND}`],
+      [['OPS', 'IT'], true, `Print posters: ${FOUND}`],
+    ] as const) {
+      for (const batch of [false, true]) {
+        const { h, linear, propose } = await officer([...listed]);
+        const press = async (name: string, input: unknown): Promise<ShownMessage> => {
+          const card = await propose(name, input);
+          await h.press(OFFICER, card, confirmLabel(card));
+          return h.tg.message(GROUP_ID, card.messageId);
+        };
+        linear.loseNextAnswer = true;
+        await press('create_issue', POSTERS);
+        if (moved) linear.made.get('issue-OPS-101')!.team = linear.teams[1]!;
+
+        const again = batch ? await press('linear_batch', { steps: [{ action: 'create', ...POSTERS }, { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }] }) : await press('create_issue', POSTERS);
+
+        expect(again.text.split('\n')[0]).toBe(said);
+        expect(JSON.stringify(again.buttons).includes('OPS-101')).toBe(said.startsWith('OPS-101'));
+        expect(linear.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(1);
+      }
+    }
   });
 
   it('adds a comment whose answer was lost only once', async () => {
@@ -261,7 +272,6 @@ describe('a new issue or comment asked for again', () => {
     expect(created()).toBe(1);
   });
 
-  const POSTERS = { team: 'OPS', title: 'Print posters' };
   const LOST = 'Print posters: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.';
   const comments = (): unknown[] => h.linear.mutations.filter((mutation) => mutation.method === 'addComment').map((mutation) => mutation.args[0]);
 
@@ -490,31 +500,6 @@ describe('crash recovery', () => {
     await h.advance(5 * 60 * 1000);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted' });
     expect((await h.auditIds()).map((row) => [row.step, row.outcome])).toEqual([[1, 'done'], [2, 'unconfirmed']]);
-  });
-
-  /** An officer with `before` changes today whose card was running when the process stopped, and who then asks for another change. */
-  async function officerAfterCrash(before: number): Promise<Harness> {
-    const { h, propose } = await officer();
-    for (let i = 0; i < before; i += 1) {
-      await h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
-    }
-    const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
-    await h.store.claimPending(cardId(card), h.now.value);
-    await h.app.recover();
-    await propose('set_due_date', { identifier: 'OPS-13', due_date: '2026-12-01' });
-    return h;
-  }
-
-  it('counts the change that was possibly sent as the 20th of an officer and refuses the next', async () => {
-    const h = await officerAfterCrash(19);
-
-    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
-  });
-
-  it('counts it once, so an officer with 18 changes before it may make one more', async () => {
-    const h = await officerAfterCrash(18);
-
-    expect(h.tg.cardsIn(GROUP_ID).at(-1)!.text).toContain('OPS-13');
   });
 });
 

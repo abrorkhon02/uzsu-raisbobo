@@ -1,6 +1,5 @@
-import type { Access } from '../access';
 import type { TeamAccess } from '../linear/teamAccess';
-import type { Authorize, LinearClient, LinearIssue } from '../linear/types';
+import type { LinearClient, LinearIssue } from '../linear/types';
 import type { People } from '../people';
 import type { AnswerRank, Store } from '../store/types';
 import { findRecipient, type Recipient } from './directory';
@@ -19,11 +18,10 @@ export interface TaskReads {
 interface OwnTaskDeps {
   store: Pick<Store, 'findRegisterPeople'>;
   tasks: Pick<TaskReads, 'linear' | 'users' | 'people'>;
-  access: Pick<Access, 'provenTier'>;
 }
 
 /** Who the signed-in person is in Linear; null for nobody, and for an entry that only a username ties to the Telegram id. */
-export async function taskOwner({ store, tasks }: Pick<OwnTaskDeps, 'store' | 'tasks'>, userId: number): Promise<Recipient | null> {
+export async function taskOwner({ store, tasks }: OwnTaskDeps, userId: number): Promise<Recipient | null> {
   const { linear, users, people } = tasks;
   return findRecipient({ store, people, users: await users.read(), linear }, userId);
 }
@@ -34,7 +32,7 @@ export async function taskOwner({ store, tasks }: Pick<OwnTaskDeps, 'store' | 't
  * `ownerNow` gives the `taskOwner` of this person when one call reads several tasks.
  */
 export async function ownTask(
-  deps: Pick<OwnTaskDeps, 'store' | 'tasks'>,
+  deps: OwnTaskDeps,
   userId: number,
   issueId: string,
   ownerNow: () => Promise<Recipient | null> = () => taskOwner(deps, userId),
@@ -62,17 +60,4 @@ export async function askedTask(
   if (issue === null || isRemoved(issue) || issue.assigneeId !== null) return null;
   if ((await store.getSharedTask(issue.id))?.askerId !== userId) return null;
   return (await teamAccess.inTeam(userId, issue.team.id, { fresh: true })) ? issue : null;
-}
-
-/**
- * Asked right before a write: the person still has access and the task is still theirs. `holds` judges the task as this
- * last read found it, so a write that rests on a value of it is not sent when that value changed.
- */
-export function stillOwnTask(deps: OwnTaskDeps, userId: number, issueId: string, holds: (issue: LinearIssue) => boolean = () => true): Authorize {
-  return async () => {
-    const tier = await deps.access.provenTier(userId, { fresh: true });
-    if (tier === null || tier.kind === 'none') return false;
-    const found = await ownTask(deps, userId, issueId);
-    return found !== null && holds(found.issue);
-  };
 }

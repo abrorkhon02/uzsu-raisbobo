@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { LookupLog } from '../access';
 import type { Clock } from '../clock';
-import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, type OfficerScopes } from '../linear/officerScope';
 import type { ChangeTarget, TeamAccess } from '../linear/teamAccess';
 import { LinearError, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
@@ -13,7 +13,7 @@ import { isPeopleAction } from '../tools/peopleSchemas';
 // written now, and under which id a new issue or comment is sent. Single cards,
 // every step of a batch card, invites and every retry go through it.
 
-/** Who may run a card: an exec, an officer for a Linear change only, or a member for the cards open to members. */
+/** Who may run a card: an exec, an officer for a Linear change only, or a member for the cards open to members, a Linear change in their own teams among them. */
 export type AskerRole = 'exec' | 'officer' | 'member';
 
 /** A Linear change refused before it is written, with the reason its card shows. */
@@ -44,9 +44,10 @@ export interface WriteGateDeps {
  * Whether this change of this card may be written now. The Linear client asks it as the last step before every send of
  * a mutation, each retry included, and a run asks it before a change starts. All of it is read fresh each time:
  *
- * - the change's current team is one of the asker's, or the task is assigned to them (`TeamAccess`), and an officer is
- *   still linked and under the daily cap, and gives a task only to a member of its team; who has a task is changed by
- *   somebody in its team alone (`TeamAccess.mayChange`); otherwise it throws
+ * - the change's current team is one of the asker's, or the task is assigned to them (`TeamAccess`), and an officer or
+ *   a member is still linked and gives a task only to a member of its team; who has a task is changed by
+ *   somebody in its team alone, and a member's change asked for in a group touches only teams that the group may be
+ *   shown, by the team the task lies in then (`TeamAccess.mayChange`); otherwise it throws
  *   LinearRejection with the reason, also when a check cannot be made;
  * - an invite, a grant or another change of somebody's access is written only for an exec, from a private chat;
  * - the asker still holds the role the run started with. This is read last and wins over such a refusal: false,
@@ -137,19 +138,24 @@ export async function cardInTeams({ linear, teamAccess }: Pick<WriteGateDeps, 'l
 
 /** Why a change may not be written now, read past every cache; null when it may. A check that fails refuses. */
 async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionPayload, role: AskerRole): Promise<LinearNote | null> {
-  const { officers, teamAccess, store, clock, logger } = deps;
+  const { officers, teamAccess, logger } = deps;
   const targets = targetsOf(change);
   try {
-    if (role === 'officer') {
+    if (role !== 'exec') {
       if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(change.kind) || targets.length === 0) return 'team';
-      if ((await officers.forTelegram(row.telegramUserId, { fresh: true })) === null) return await noAccount(deps, row);
-      if ((await officerChangesToday(store, clock, row.telegramUserId, { excludeId: row.id, countRunning: false })) >= OFFICER_DAILY_CHANGES) return 'limit';
+      const linked = role === 'officer' ? (await officers.forTelegram(row.telegramUserId, { fresh: true })) !== null : await teamAccess.hasAccount(row.telegramUserId, { fresh: true });
+      if (!linked) return await noAccount(deps, row);
     }
-    for (const target of targets) {
-      if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target)) continue;
-      return (await teamAccess.hasAccount(row.telegramUserId)) ? 'team' : await noAccount(deps, row);
+    // Before the team of the task, which is read last: a task moved meanwhile is not written to.
+    const given = role === 'exec' ? null : await newPerson(deps, change);
+    for (const each of targets) {
+      const target = given === null || !('issueId' in each) ? each : { ...each, inTeam: given.teamId };
+      // What a member's tools show and propose in a group is held to its teams, so their press is too.
+      if (await teamAccess.mayChange(row.telegramUserId, row.chatId, target, { asShown: role === 'member' })) continue;
+      if (!(await teamAccess.hasAccount(row.telegramUserId))) return await noAccount(deps, row);
+      return role === 'member' && row.chatId < 0 ? 'group' : 'team';
     }
-    return role === 'officer' ? await assigneeRefusal(deps, change) : null;
+    return given === null || given.member ? null : 'assignee';
   } catch (error) {
     logError(logger, error, 'linear_check_failed');
     return 'unchecked';
@@ -159,13 +165,12 @@ async function changeRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionP
 /** What is said to somebody without a Linear account: whether theirs is gone, or none is linked to them. */
 const noAccount = async ({ teamAccess }: WriteGateDeps, row: WriteRow): Promise<LinearNote> => ((await teamAccess.accountGone(row.telegramUserId)) ? 'account_gone' : 'unlinked');
 
-/** An officer gives a task only to a member of its team. */
-async function assigneeRefusal({ linear }: WriteGateDeps, change: ActionPayload): Promise<LinearNote | null> {
+/** Whom a change gives the task to: the team it lies in, and whether they are a member there, which an officer and a member need; null when it gives it to nobody. */
+async function newPerson({ linear }: WriteGateDeps, change: ActionPayload): Promise<{ teamId: string | undefined; member: boolean } | null> {
   const assigneeId = change.kind === 'create_issue' || change.kind === 'assign' || change.kind === 'update_issue' ? change.assigneeId : undefined;
   if (typeof assigneeId !== 'string') return null;
   const teamId = change.kind === 'create_issue' ? change.teamId : 'issueId' in change ? (await linear.getIssue(change.issueId))?.team.id : undefined;
-  if (teamId === undefined) return 'team';
-  return (await linear.teamMembers(teamId)).some((member) => member.id === assigneeId) ? null : 'assignee';
+  return { teamId, member: teamId !== undefined && (await linear.teamMembers(teamId)).some((member) => member.id === assigneeId) };
 }
 
 /** How long a new issue or comment whose outcome is open keeps its id for the same request made again. */
@@ -225,6 +230,23 @@ export function foundNote(change: ActionPayload, ids: WriteIds, result: Pick<Exe
   if (result.found === undefined || (change.kind !== 'create_issue' && change.kind !== 'add_comment')) return undefined;
   if (change.writeId === undefined || ids.writeId === change.writeId) return undefined;
   return result.found === 'refused' ? 'already' : 'in_linear';
+}
+
+/**
+ * What a card may tell of a new issue that was found in Linear: its key and page only when the team it lies in now is one
+ * the asker may see, in a group one that the group may be shown too, else that it is there and no more. The card's own
+ * issue, still in the team the card names, is told like a new one. A failed read tells no key.
+ */
+export async function toldOfFound({ linear, teamAccess, logger }: Pick<WriteGateDeps, 'linear' | 'teamAccess' | 'logger'>, row: WriteRow, change: ActionPayload, ids: WriteIds, result: ExecutionResult): Promise<ExecutionResult> {
+  if (change.kind !== 'create_issue' || result.found === undefined) return result;
+  try {
+    const issue = result.issueId === undefined ? null : await linear.getIssue(result.issueId);
+    const own = ids.writeId === change.writeId && issue?.team.id === change.teamId;
+    if (issue !== null && (own || (await teamAccess.maySee(row.telegramUserId, row.chatId, issue, { asShown: true })))) return result;
+  } catch (error) {
+    logError(logger, error, 'found_issue_check_failed');
+  }
+  return { identifier: null, found: result.found };
 }
 
 /**

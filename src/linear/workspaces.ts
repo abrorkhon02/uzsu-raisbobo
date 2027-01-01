@@ -1,5 +1,7 @@
 import {
   type Authorize,
+  type BoardCard,
+  type BoardQuery,
   LinearError,
   type CreatedIssue,
   type FoundAfter,
@@ -19,6 +21,7 @@ import {
   type NewIssue,
   type OpenInvite,
   type ProjectQuery,
+  type TeamBoard,
   type UserTeams,
   type WorkspaceInvite,
   type WorkspacePeople,
@@ -177,6 +180,20 @@ export class WorkspaceLinearClient implements LinearClient {
       }
     }
     return merged.slice(0, query.limit);
+  }
+
+  async teamBoard(teamId: string, query: BoardQuery): Promise<TeamBoard> {
+    const { workspace, rawId } = this.decode(teamId);
+    const { label, client } = workspace;
+    const { team, states, open, done, ...rest } = await client.teamBoard(rawId, query);
+    const prefixCard = (card: BoardCard): BoardCard => ({
+      ...card,
+      id: prefixId(label, card.id),
+      stateId: prefixId(label, card.stateId),
+      assignee: card.assignee === null ? null : { ...card.assignee, id: prefixId(label, card.assignee.id) },
+      labels: card.labels.map((each) => ({ ...each, id: prefixId(label, each.id) })),
+    });
+    return { ...rest, team: { ...team, id: prefixId(label, team.id) }, states: states.map((state) => ({ ...state, id: prefixId(label, state.id) })), open: open.map(prefixCard), done: done.map(prefixCard) };
   }
 
   async listTeams(): Promise<LinearTeam[]> {

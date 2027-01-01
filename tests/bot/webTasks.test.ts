@@ -24,7 +24,12 @@ const choices = async (server: Started, body: object, userId = AMINA): Promise<u
 const takeBack = async (server: Started, undo: unknown, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_undo', { undo }, userId));
 const create = async (server: Started, body: object, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_create', body, userId));
 const createTeams = async (server: Started, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_teams', {}, userId));
+const boardOf = async (server: Started, userId = AMINA, body: object = {}): Promise<unknown> => outcome(await call(server, 'board', { teamId: 'DE:team-ops', ...body }, userId));
+const boardTeams = async (server: Started, userId = AMINA): Promise<unknown> => outcome(await call(server, 'board_teams', {}, userId));
 const DONE = [200, { state: 'ok' }];
+const ANY_UNDO: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/);
+/** A change that went through and can be taken back. */
+const UNDOABLE = [200, { state: 'ok', undo: ANY_UNDO }];
 const CHANGED = [200, { state: 'changed' }];
 const ok = (open: number, late: number): unknown => [200, { state: 'ok', open, late, first: null, groups: [], done: 0, total: 0 }];
 
@@ -224,19 +229,23 @@ describe('the My tasks row of the side menu', () => {
     return [status, body.tasks];
   };
 
-  it('is told with the conversations to a person Linear knows only, without a question to Linear the second time', async () => {
+  it('is told with the conversations to a person Linear knows and to one with no linked account, never to somebody without access', async () => {
     const { linearClient, de, uk } = workspaces([task(1, 'Order the tea', amina, null)]);
     const server = await start({ linearClient });
 
     const known = await listed(server, AMINA);
     const asked = [...de.reads, ...uk.reads];
     const again = await listed(server, AMINA);
-    const nobody = await listed(server, MEMBER);
+    // No account is linked to them: the row is where they ask to be linked.
+    const unlinked = await listed(server, MEMBER);
+    server.h.tg.setStatus(MEMBERS, 700_700, 'left');
+    const outsider = await listed(server, 700_700);
 
-    expect({ known, again, nobody, asked, after: [...de.reads, ...uk.reads] }).toEqual({
+    expect({ known, again, unlinked, outsider, asked, after: [...de.reads, ...uk.reads] }).toEqual({
       known: [200, true],
       again: [200, true],
-      nobody: [200, undefined],
+      unlinked: [200, true],
+      outsider: [403, undefined],
       asked: ['listUsers', 'listUsers'],
       after: ['listUsers', 'listUsers'],
     });
@@ -375,6 +384,7 @@ describe('one task of a person', () => {
           url: urlOf(1),
           priority: 2,
           labels: [{ id: 'DE:label-event', name: 'Event' }],
+          mine: true,
           assignee: 'Amina',
           version: expect.stringMatching(/^[\w-]{43}$/) as string,
           states: [
@@ -398,19 +408,43 @@ describe('one task of a person', () => {
     ]);
   });
 
-  it('is refused for reading, moving and commenting to anyone but its person, as is a malformed id', async () => {
-    const { linearClient, de } = workspaces([task(1, 'Bek task', bek, null)]);
+  it('is refused for its board, for reading and for every change to anyone outside its team, as is an id that does not exist, also while the teams cannot be read', async () => {
+    const { linearClient, de, uk } = workspaces([task(1, 'Amina task', amina, null)]);
+    de.members['team-ops'] = ['amina', 'lola'];
+    uk.members['team-ops'] = ['amina'];
     const server = await start({ linearClient });
+    const asked = async (id: string, teamId: string): Promise<unknown[]> => [
+      await boardOf(server, BEK, { teamId }),
+      await taskOf(server, id, BEK),
+      await setState(server, id, 'DE:ops-progress', BEK),
+      await comment(server, id, KEY, 'Trying', BEK),
+      await choices(server, { id }, BEK),
+      await create(server, { id: KEY, team: teamId, title: 'Mine' }, BEK),
+      await change(server, id, { stateId: 'DE:ops-progress' }, BEK),
+      await change(server, id, { priority: 1 }, BEK),
+      await change(server, id, { due: '2026-11-20' }, BEK),
+      await change(server, id, { assignee: 'DE:amina' }, BEK),
+      await change(server, id, { assignee: null }, BEK),
+      await change(server, id, { labels: { added: ['DE:label-event'] } }, BEK),
+      await change(server, id, { title: 'Mine', text: '', version: 'any' }, BEK),
+    ];
 
-    expect(await taskOf(server, 'DE:issue-1')).toEqual(REFUSED);
-    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual(REFUSED);
-    expect(await comment(server, 'DE:issue-1', KEY, 'Trying')).toEqual(REFUSED);
-    expect(await taskOf(server, 'not-an-id')).toEqual(REFUSED);
+    const refused = Array.from({ length: 13 }, () => REFUSED);
+    expect(await asked('DE:issue-1', 'DE:team-ops')).toEqual(refused);
+    expect(await asked('DE:issue-9', 'DE:team-hr')).toEqual(refused);
     expect(await taskOf(server, 42)).toEqual(REFUSED);
-    expect(await choices(server, { id: 'DE:issue-1' })).toEqual(REFUSED);
-    for (const what of [{ stateId: 'DE:ops-progress' }, { priority: 1 }, { due: '2026-11-20' }, { assignee: 'DE:amina' }, { labels: { added: ['DE:label-event'] } }, { title: 'Mine', text: '', version: '2026-11-01T10:00:00.000Z' }]) {
-      expect(await change(server, 'DE:issue-1', what)).toEqual(REFUSED);
-    }
+    // The team of the same id in another workspace, and the id without one.
+    expect([await boardOf(server, BEK, { teamId: 'UK:team-ops' }), await boardOf(server, BEK, { teamId: 'team-ops' })]).toEqual([REFUSED, REFUSED]);
+    // Two workspaces have a team OPS and none has XYZ, which nobody outside is told apart.
+    expect([await taskOf(server, 'OPS-1', BEK), await taskOf(server, 'XYZ-1', BEK)]).toEqual([REFUSED, REFUSED]);
+    // The owner of the register reaches every team, and no team that is not there.
+    expect([await boardOf(server, AMINA, { teamId: 'DE:team-hr' }), await boardOf(server, AMINA, { teamId: 'nowhere' })]).toEqual([REFUSED, REFUSED]);
+    // Past the minute of the limit per address, and the teams read before.
+    server.h.now.value = new Date(server.h.now.value.getTime() + 11 * 60_000);
+    de.userTeams = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK'));
+    const down = Array.from({ length: 13 }, () => [200, { state: 'down' }]);
+    expect(await asked('DE:issue-1', 'DE:team-ops')).toEqual(down);
+    expect(await asked('DE:issue-9', 'DE:team-hr')).toEqual(down);
     expect(de.mutations).toEqual([]);
   });
 
@@ -443,8 +477,9 @@ describe('one task of a person', () => {
     expect(server.h.logs.join('')).not.toMatch(/OPS-1|Order the tea|germany|issue-1/);
   });
 
-  it('is not written when it is given to somebody else between the check and the write', async () => {
-    const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null), task(2, 'Amina other', amina, null), task(3, 'Amina third', amina, null)]);
+  it('of a team that is not its person’s is not written when it is given to somebody else between the check and the write', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Bek task', bek, null), task(2, 'Bek other', bek, null), task(3, 'Bek third', bek, null)]);
+    de.members['team-ops'] = ['amina'];
     const server = await start({ linearClient });
     const original = de.getIssue.bind(de);
     const seen = new Map<string, number>();
@@ -453,12 +488,12 @@ describe('one task of a person', () => {
       const count = (seen.get(id) ?? 0) + 1;
       seen.set(id, count);
       // The first read sees the task as the person's; the check before the write finds it given to somebody else.
-      return issue !== null && count > 1 ? { ...issue, assigneeId: bek.id, assigneeName: bek.name, assigneeEmail: bek.email } : issue;
+      return issue !== null && count > 1 ? { ...issue, assigneeId: lola.id, assigneeName: lola.name, assigneeEmail: lola.email } : issue;
     };
 
-    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual(REFUSED);
-    expect(await comment(server, 'DE:issue-2', KEY, 'Hello')).toEqual(REFUSED);
-    expect(await change(server, 'DE:issue-3', { priority: 1 })).toEqual(REFUSED);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress', BEK)).toEqual(REFUSED);
+    expect(await comment(server, 'DE:issue-2', KEY, 'Hello', BEK)).toEqual(REFUSED);
+    expect(await change(server, 'DE:issue-3', { priority: 1 }, BEK)).toEqual(REFUSED);
     expect(de.mutations).toEqual([]);
   });
 
@@ -479,29 +514,31 @@ describe('one task of a person', () => {
     expect(de.mutations).toEqual([]);
   });
 
-  it('is changed 20 times a minute and 100 times an hour by one person', async () => {
-    const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null), task(2, 'Bek task', bek, null)]);
+  it('is changed as often as a person can, 600 times an hour by one person, and opened 240 times', async () => {
+    const { linearClient } = workspaces([task(1, 'Amina task', amina, null)]);
     const server = await start({ linearClient });
     const { now } = server.h;
     const began = now.value.getTime();
-    let written = 0;
-    const write = (): Promise<unknown> => comment(server, 'DE:issue-1', `00000000-0000-4000-8000-${String((written += 1)).padStart(12, '0')}`, 'Hello');
-    const limited = [429, { state: 'rate_limited', notice: 'limit' }];
-
-    for (let minute = 0; minute < 5; minute += 1) {
-      now.value = new Date(began + minute * 60_000);
-      for (let n = 0; n < 20; n += 1) expect(await write()).toEqual([200, { state: 'ok' }]);
-      expect(await write()).toEqual(limited);
+    const refused: unknown[] = [];
+    for (let n = 0; n < 600; n += 1) {
+      now.value = new Date(began + Math.floor(n / 50) * 60_000);
+      const answer = await change(server, 'DE:issue-1', { priority: 0 });
+      if ((answer as [number])[0] !== 200) refused.push(answer);
     }
-    now.value = new Date(began + 5 * 60_000);
-    expect(await write()).toEqual(limited);
-    expect(await comment(server, 'DE:issue-2', KEY, 'Hello', BEK)).toEqual([200, { state: 'ok' }]);
-    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual([200, { state: 'ok' }]);
-    expect(de.mutations.filter(({ method }) => method === 'addComment')).toHaveLength(101);
-    for (let n = 0; n < 20; n += 1) expect(await change(server, 'DE:issue-1', { priority: n % 2 })).toEqual(DONE);
-    expect(await change(server, 'DE:issue-1', { priority: 3 })).toEqual(limited);
-    now.value = new Date(began + 60 * 60_000);
-    expect(await write()).toEqual([200, { state: 'ok' }]);
+    expect(refused).toEqual([]);
+    now.value = new Date(began + 13 * 60_000);
+    expect(await change(server, 'DE:issue-1', { priority: 1 })).toEqual([429, { state: 'rate_limited', notice: 'limit' }]);
+
+    // Looks ask Linear too, which has one allowance an hour for everybody.
+    for (const [look, times] of [[(n: number) => (n % 2 === 0 ? taskOf(server, 'DE:issue-1') : choices(server, { id: 'DE:issue-1' })), 240], [() => boardTeams(server), 120], [() => boardOf(server), 600]] as const) {
+      const from = now.value.getTime() + 60_000;
+      const answers: unknown[] = [];
+      for (let n = 0; n <= times; n += 1) {
+        now.value = new Date(from + Math.floor(n / 50) * 60_000);
+        answers.push(((await look(n)) as [number])[0]);
+      }
+      expect(answers).toEqual([...Array.from({ length: times }, () => 200), 429]);
+    }
   });
 
   it('adds one comment with the person’s prefix for a repeated key and trims the text', async () => {
@@ -525,8 +562,8 @@ describe('one task of a person', () => {
     expect(await setState(server, 'DE:issue-1', 'DE:it-progress')).toEqual(REFUSED);
     expect(await setState(server, 'DE:issue-1', 'DE:ops-canceled')).toEqual(REFUSED);
     expect(de.mutations).toEqual([]);
-    expect(await setState(server, 'DE:issue-1', 'DE:ops-done')).toEqual([200, { state: 'ok' }]);
-    expect(await setState(server, 'DE:issue-1', 'DE:ops-done')).toEqual([200, { state: 'ok' }]);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-done')).toEqual(UNDOABLE);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-done')).toEqual(DONE);
     expect(de.mutations).toEqual([{ method: 'updateIssue', args: ['issue-1', { stateId: 'ops-done' }] }]);
     const logged = server.h.logs.join('');
     expect(logged).toContain('task_state_set');
@@ -667,7 +704,8 @@ describe('the changes of one task', () => {
 
     expect(await choices(server, { id: 'DE:issue-1' }, userId)).toMatchObject([200, { state: 'ok', members: [], present: { stateId: 'DE:ops-todo' } }]);
     expect(await change(server, 'DE:issue-1', { assignee: `DE:${others[0]!}` }, userId)).toEqual(REFUSED);
-    expect(await change(server, 'DE:issue-1', { priority: 2 }, userId)).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', { assignee: null }, userId)).toEqual(REFUSED);
+    expect(await change(server, 'DE:issue-1', { priority: 2 }, userId)).toEqual(UNDOABLE);
     expect(writes(de)).toEqual([{ priority: 2 }]);
   });
 
@@ -680,7 +718,7 @@ describe('the changes of one task', () => {
     expect([status, sheet.state, sheet.members]).toEqual([200, 'ok', []]);
     expect(sheet.states.map(({ key }) => key)).toEqual(['backlog', 'todo', 'progress', 'review', 'done', 'canceled']);
     expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toMatchObject([200, { state: 'ok' }]);
-    expect(await change(server, 'DE:issue-1', { priority: 2 })).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', { priority: 2 })).toEqual(UNDOABLE);
     expect(await change(server, 'DE:issue-1', { due: '2026-11-30' })).toMatchObject([200, { state: 'ok' }]);
     expect(writes(de).slice(0, 3)).toEqual([{ stateId: 'ops-progress' }, { priority: 2 }, { dueDate: '2026-11-30' }]);
   });
@@ -750,7 +788,7 @@ describe('the changes of one task', () => {
     de.addComment = () => Promise.reject(new LinearError('Linear answered HTTP 502', 'HTTP_502'));
     const server = await start({ linearClient });
 
-    expect(await change(server, 'DE:issue-1', { due: '2026-11-20' })).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', { due: '2026-11-20' })).toEqual(UNDOABLE);
     expect(de.issues[0]!.dueDate).toBe('2026-11-20');
   });
 
@@ -797,7 +835,7 @@ describe('the changes of one task', () => {
     expect(de.mutations).toEqual([]);
     // A priority changed meanwhile moves when the task changed, and nothing of the words.
     Object.assign(de.issues[0]!, { description: 'Green', priority: 1, updatedAt: '2026-11-02T10:00:00.000Z' });
-    expect(await change(server, 'DE:issue-1', rewrite)).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', rewrite)).toEqual(UNDOABLE);
     expect(writes(de)).toEqual([{ description: 'Blue' }]);
   });
 
@@ -810,9 +848,9 @@ describe('the changes of one task', () => {
     expect(((await taskOf(server, 'DE:issue-3')) as [number, { task: object }])[1].task).not.toHaveProperty('long');
     const cyrillic = 'Ж'.repeat(10_000);
 
-    expect(await change(server, 'DE:issue-1', { title: 'Renamed', text: shown.text, version: shown.version })).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', { title: 'Renamed', text: shown.text, version: shown.version })).toEqual(UNDOABLE);
     expect(await change(server, 'DE:issue-1', { title: 'Renamed', text: 'Short now', version: await versionOf(server, 'DE:issue-1') })).toEqual([200, { state: 'long' }]);
-    expect(await change(server, 'DE:issue-2', { title: 'Short', text: cyrillic, version: await versionOf(server, 'DE:issue-2') })).toEqual(DONE);
+    expect(await change(server, 'DE:issue-2', { title: 'Short', text: cyrillic, version: await versionOf(server, 'DE:issue-2') })).toEqual(UNDOABLE);
     expect(writes(de)).toEqual([{ title: 'Renamed' }, { description: cyrillic }]);
   });
 
@@ -837,6 +875,271 @@ describe('the changes of one task', () => {
     expect(logged).toContain('"change":"labels","added":1,"removed":0');
     expect(logged).toContain('task_change_undone');
     for (const secret of [undo, 'Secret plan', 'Bek', 'uzsu.example', 'issue-1', 'l-event']) expect(logged).not.toContain(secret);
+  });
+});
+
+describe('the board of a team', () => {
+  const nobody = { assigneeId: null, assigneeName: null, assigneeEmail: null };
+  /** Lola is a member of Operations with no rank in Rais, linked to her account. */
+  async function member(issues: LinearIssue[], extra: FakeLinearOptions = {}): Promise<{ server: Started; de: FakeLinear }> {
+    const { linearClient, de } = edited(issues, { members: { 'team-ops': ['bek', 'lola'], 'team-it': ['bek'] }, ...extra });
+    const server = await start({ linearClient });
+    await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, linearId: 'DE:lola', source: 'card', now: server.h.now.value });
+    return { server, de };
+  }
+
+  it('is whole for a member with no rank, in the columns of the team, with the own tasks marked and no address', async () => {
+    const position = (at: number, extra: Partial<LinearState>): LinearState => ({ ...STATES['team-ops']![at]!, ...extra });
+    // Linear counts the position within each type, so Done may stand before In Review by its number.
+    const states = [position(4, { position: 3 }), position(3, { position: 1002 }), position(5, {}), { id: 'ops-duplicate', name: 'Duplicate', type: 'duplicate', position: 0 }, position(2, { position: 2 }), position(1, {}), position(0, {}), { id: 'ops-triage', name: 'Triage', type: 'triage', position: 9 }];
+    const { server, de } = await member(
+      [
+        task(1, 'Pack the boxes', lola, '2026-11-09'),
+        task(2, 'Pay the hall', bek, '2026-11-07', OPERATIONS, 2, { priority: 1, labelIds: ['l-event'], labels: ['Event'] }),
+        task(3, 'Old idea', amina, null, OPERATIONS, 0, nobody),
+        task(4, 'Canceled', bek, null, OPERATIONS, 5),
+        task(5, 'Finished', { ...zara }, '2026-11-01', OPERATIONS, 4, { updatedAt: '2026-11-05T09:00:00.000Z' }),
+        // Finished before the one above and edited after it.
+        task(8, 'Finished first', bek, null, OPERATIONS, 4, { updatedAt: '2026-11-07T09:00:00.000Z' }),
+        task(6, 'Finished long ago', bek, null, OPERATIONS, 4, { updatedAt: '2026-10-20T09:00:00.000Z' }),
+        task(7, 'Elsewhere', bek, null, IT, 0),
+      ],
+      { states: { ...STATES, 'team-ops': states }, comments: { 'issue-2': [{ id: 'c1', body: 'Paid', createdAt: '2026-11-07T10:00:00.000Z', authorName: 'Bek N.', own: false }] } },
+    );
+    de.parents['issue-1'] = 'issue-2';
+    de.completedAt['issue-8'] = '2026-11-03T09:00:00.000Z';
+
+    expect([await boardTeams(server, MEMBER), await boardTeams(server, BEK), await boardTeams(server)]).toEqual([
+      [200, { state: 'ok', teams: [{ id: 'DE:team-ops', name: 'Operations' }] }],
+      [200, { state: 'ok', teams: [{ id: 'DE:team-it', name: 'Germany IT' }, { id: 'DE:team-ops', name: 'Operations' }] }],
+      // The owner of the register, who is in neither.
+      [200, { state: 'ok', teams: [{ id: 'DE:team-it', name: 'Germany IT' }, { id: 'DE:team-ops', name: 'Operations' }] }],
+    ]);
+    const shown = await boardOf(server, MEMBER);
+    const at = '2026-11-01T10:00:00.000Z';
+    expect(shown).toEqual([
+      200,
+      {
+        state: 'ok',
+        team: { id: 'DE:team-ops', name: 'Operations' },
+        at: '2026-11-08T12:00:00.000Z',
+        me: 'DE:lola',
+        columns: [
+          { id: 'DE:ops-triage', name: 'Triage', type: 'triage' },
+          { id: 'DE:ops-backlog', name: 'Backlog', type: 'backlog' },
+          { id: 'DE:ops-todo', name: 'Todo', type: 'unstarted' },
+          { id: 'DE:ops-progress', name: 'In Progress', type: 'started' },
+          { id: 'DE:ops-review', name: 'In Review', type: 'started' },
+          { id: 'DE:ops-done', name: 'Done', type: 'completed' },
+        ],
+        tasks: [
+          { id: 'DE:issue-2', ref: 'T-2', title: 'Pay the hall', stateId: 'DE:ops-progress', assignee: { id: 'DE:bek', name: 'Bek' }, due: '2026-11-07', late: true, priority: 1, labels: [{ id: 'DE:l-event', name: 'Event', color: '#EB5757' }], comments: 1, parts: { done: 0, total: 1 }, updatedAt: at },
+          { id: 'DE:issue-1', ref: 'T-1', title: 'Pack the boxes', stateId: 'DE:ops-todo', assignee: { id: 'DE:lola', name: 'Lola T.' }, mine: true, due: '2026-11-09', priority: 0, labels: [], updatedAt: at },
+          { id: 'DE:issue-3', ref: 'T-3', title: 'Old idea', stateId: 'DE:ops-backlog', assignee: null, due: null, priority: 0, labels: [], updatedAt: at },
+          { id: 'DE:issue-5', ref: 'T-5', title: 'Finished', stateId: 'DE:ops-done', assignee: { id: 'DE:zara', name: 'Zara' }, due: '2026-11-01', priority: 0, labels: [], updatedAt: '2026-11-05T09:00:00.000Z' },
+          { id: 'DE:issue-8', ref: 'T-8', title: 'Finished first', stateId: 'DE:ops-done', assignee: { id: 'DE:bek', name: 'Bek' }, due: null, priority: 0, labels: [], updatedAt: '2026-11-07T09:00:00.000Z' },
+        ],
+        done: { more: true },
+        open: 3,
+        late: 1,
+        nobody: 1,
+      },
+    ]);
+    // Nobody links this person to an account.
+    server.h.tg.setStatus(MEMBERS, 700_700, 'member');
+    expect(await boardTeams(server, 700_700)).toEqual([200, { state: 'nolink' }]);
+  });
+
+  it('lets a member with no rank change the task of a colleague, shows each change at once, and deletes nothing', async () => {
+    const { server, de } = await member([task(1, 'Pay the hall', bek, null)], { states: { ...STATES, 'team-ops': [...STATES['team-ops']!, { id: 'ops-triage', name: 'Triage', type: 'triage', position: 9 }] } });
+    const first = async (): Promise<Record<string, unknown>> => ((await boardOf(server, MEMBER)) as [number, { tasks: Record<string, unknown>[] }])[1].tasks[0]!;
+
+    const [, { task: opened }] = (await taskOf(server, 'DE:issue-1', MEMBER)) as [number, { task: object }];
+    expect(opened).toMatchObject({ title: 'Pay the hall', mine: false, assignee: 'Bek' });
+    expect(await first()).toMatchObject({ stateId: 'DE:ops-todo', priority: 0 });
+    // A column that My tasks does not offer.
+    const undo = undoOf(await setState(server, 'DE:issue-1', 'DE:ops-triage', MEMBER));
+    expect(await first()).toMatchObject({ stateId: 'DE:ops-triage' });
+    expect(await takeBack(server, undo, MEMBER)).toEqual(DONE);
+    expect(await first()).toMatchObject({ stateId: 'DE:ops-todo' });
+    expect(await change(server, 'DE:issue-1', { priority: 1 }, MEMBER)).toEqual(UNDOABLE);
+    expect(await first()).toMatchObject({ priority: 1 });
+    expect(await comment(server, 'DE:issue-1', NEW_ID, 'Paid', MEMBER)).toEqual(DONE);
+    expect(await first()).toMatchObject({ comments: 1 });
+    expect(await change(server, 'DE:issue-1', { assignee: 'DE:lola' }, MEMBER)).toEqual(UNDOABLE);
+    expect(await first()).toMatchObject({ assignee: { id: 'DE:lola' }, mine: true });
+    const off = undoOf(await change(server, 'DE:issue-1', { assignee: null }, MEMBER));
+    expect(await change(server, 'DE:issue-1', { assignee: null }, MEMBER)).toEqual(DONE);
+    expect(await boardOf(server, MEMBER)).toMatchObject([200, { nobody: 1, tasks: [{ assignee: null }] }]);
+    expect(await takeBack(server, off, MEMBER)).toEqual(DONE);
+    expect(await boardOf(server, MEMBER)).toMatchObject([200, { nobody: 0, tasks: [{ assignee: { id: 'DE:lola' } }] }]);
+    expect(await remove(server, 'DE:issue-1', 0, MEMBER)).toEqual(REFUSED);
+    expect(writes(de)).toEqual([{ stateId: 'ops-triage' }, { stateId: 'ops-todo' }, { priority: 1 }, 'RaisBobo, for Lola:\n\nPaid', { assigneeId: 'lola' }, 'Log: Lola asked to reassign from Bek N. to Lola T. Done.', { assigneeId: null }, 'Log: Lola asked to remove the assignee Lola T. Done.', { assigneeId: 'lola' }, 'Log: Lola asked to assign Lola T. Done.']);
+  });
+
+  it('refuses every change once the membership ended or cannot be read, or the task went to another team, right before the send', async () => {
+    const { server, de } = await member([task(1, 'Pay the hall', bek, null)]);
+    const undo = undoOf(await change(server, 'DE:issue-1', { priority: 1 }, MEMBER));
+    const version = await versionOf(server, 'DE:issue-1');
+    de.mutations.length = 0;
+    const [update, say, teams] = [de.updateIssue.bind(de), de.addComment.bind(de), de.userTeams.bind(de)];
+    let happens = (): void => undefined;
+    de.updateIssue = (...args) => (happens(), update(...args));
+    de.addComment = (...args) => (happens(), say(...args));
+    const all = async (): Promise<unknown[]> => {
+      const answers: unknown[] = [];
+      for (const send of [
+        () => setState(server, 'DE:issue-1', 'DE:ops-progress', MEMBER),
+        () => comment(server, 'DE:issue-1', NEW_ID, 'Paid', MEMBER),
+        ...[{ priority: 3 }, { due: '2026-11-20' }, { assignee: 'DE:lola' }, { assignee: null }, { labels: { added: ['DE:l-event'] } }, { title: 'Mine', text: '', version }].map((what) => () => change(server, 'DE:issue-1', what, MEMBER)),
+        () => takeBack(server, undo, MEMBER),
+      ]) {
+        de.members['team-ops'] = ['bek', 'lola'];
+        de.issues[0]!.team = OPERATIONS;
+        de.userTeams = teams;
+        answers.push(await send());
+      }
+      return answers;
+    };
+
+    happens = () => void (de.userTeams = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK')));
+    expect(await all()).toEqual(Array.from({ length: 9 }, () => [200, { state: 'down' }]));
+    happens = () => void (de.members['team-ops'] = ['bek']);
+    expect(await all()).toEqual(Array.from({ length: 9 }, () => REFUSED));
+    // Lola is still in Operations, and the task is not.
+    happens = () => void (de.issues[0]!.team = IT);
+    expect(await all()).toEqual(Array.from({ length: 9 }, () => REFUSED));
+    expect(de.mutations).toEqual([]);
+
+    // What is kept of an account that a fresh look finds no more opens no board either.
+    Object.assign(de.issues[0]!, { team: OPERATIONS, assigneeId: 'lola', assigneeName: lola.name, assigneeEmail: lola.email });
+    expect(await boardOf(server, BEK)).toMatchObject([200, { state: 'ok' }]);
+    de.users.splice(de.users.findIndex(({ id }) => id === 'bek'), 1);
+    expect(await change(server, 'DE:issue-1', { priority: 2 }, BEK)).toEqual(REFUSED);
+    expect(await boardOf(server, BEK)).toEqual(REFUSED);
+  });
+
+  it('is read from Linear once for everybody within 30 seconds or longer by its cost, past that copy once in 5, within an allowance of the hour, and never from a read that a change overtook', async () => {
+    const { server, de } = await member([task(1, 'Pay the hall', bek, null)]);
+    const { now } = server.h;
+    const began = now.value.getTime();
+    const reads = (): number => de.reads.filter((name) => name === 'teamBoard').length;
+    const original = de.teamBoard.bind(de);
+    /** Holds the next read, made already, until it is let go. */
+    const held = (): { made: Promise<void>; go: () => void } => {
+      let go = (): void => undefined;
+      let tell = (): void => undefined;
+      const made = new Promise<void>((resolve) => (tell = resolve));
+      const gate = new Promise<void>((resolve) => (go = resolve));
+      de.teamBoard = async (...args) => {
+        de.teamBoard = original;
+        const read = await original(...args);
+        tell();
+        await gate;
+        return read;
+      };
+      return { made, go };
+    };
+
+    const both = held();
+    const answers = [boardOf(server, MEMBER), boardOf(server, BEK)];
+    await both.made;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    both.go();
+    expect((await Promise.all(answers)).map((answer) => (answer as [number, { me: string }])[1].me)).toEqual(['DE:lola', 'DE:bek']);
+    expect(reads()).toBe(1);
+    now.value = new Date(began + 4_999);
+    await boardOf(server, MEMBER, { fresh: true });
+    expect(reads()).toBe(1);
+    now.value = new Date(began + 5_000);
+    await boardOf(server, MEMBER, { fresh: true });
+    await boardOf(server, BEK, { fresh: true });
+    expect(reads()).toBe(2);
+    now.value = new Date(began + 34_999);
+    await boardOf(server, BEK);
+    expect(reads()).toBe(2);
+
+    now.value = new Date(began + 35_000);
+    const old = held();
+    const asked = boardOf(server, BEK);
+    await old.made;
+    await change(server, 'DE:issue-1', { priority: 1 }, MEMBER);
+    old.go();
+    await asked;
+    expect(await boardOf(server, MEMBER)).toMatchObject([200, { tasks: [{ priority: 1 }] }]);
+    expect(reads()).toBe(4);
+    const lookedUp = de.reads.length;
+    await boardOf(server, MEMBER);
+    // A look at a copy asks Linear nothing at all.
+    expect(de.reads.length).toBe(lookedUp);
+
+    // Read less often the more it costs, and all boards together for a third of the points of an hour: the copy with its age is given meanwhile.
+    {
+      const { server, de } = await member([task(1, 'Pay the hall', bek, null), task(2, 'Renew', bek, null, IT)]);
+      const { now } = server.h;
+      const began = now.value.getTime();
+      const minute = (n: number): void => void (now.value = new Date(began + n * 60_000));
+      const read: string[] = [];
+      const original = de.teamBoard.bind(de);
+      de.teamBoard = (teamId, query) => (read.push(teamId), original(teamId, query));
+      const at = async (body: object = {}): Promise<string> => ((await boardOf(server, BEK, body)) as [number, { at: string }])[1].at;
+
+      // 25,000 points are five minutes, and a look past the copy is paid from 150,000 an hour.
+      de.boardPoints = 25_000;
+      for (let n = 0; n < 5; n += 1) {
+        minute(n);
+        await at();
+      }
+      expect(read).toHaveLength(1);
+      for (let n = 5; n < 25; n += 1) {
+        minute(n);
+        await at({ fresh: true });
+      }
+      expect(read).toHaveLength(9);
+
+      // One board that is changed all the time takes half of it, and the other one is still read.
+      for (let n = 0; n < 40; n += 1) {
+        now.value = new Date(began + 25 * 60_000 + n * 2_000);
+        await change(server, 'DE:issue-1', { priority: 1 + (n % 2) }, MEMBER);
+        await at();
+      }
+      expect(read).toHaveLength(20);
+      minute(30);
+      const old = await at({ fresh: true });
+      expect(Date.parse(old)).toBeLessThan(began + 27 * 60_000);
+      expect(await at({ teamId: 'DE:team-it' })).toBe(now.value.toISOString());
+      for (let n = 0; n < 40; n += 1) {
+        await change(server, 'DE:issue-2', { priority: 1 + (n % 2) }, BEK);
+        await at({ teamId: 'DE:team-it' });
+      }
+      expect(read.length * de.boardPoints).toBe(900_000);
+      // The last tenth is for a board without a copy.
+      de.teams.push({ id: 'team-new', key: 'NEW', name: 'Newcomers' });
+      minute(32);
+      const newcomers = (): Promise<unknown> => boardOf(server, AMINA, { teamId: 'DE:team-new' });
+      expect(await newcomers()).toMatchObject([200, { state: 'ok', at: now.value.toISOString() }]);
+
+      // An hour on there is room again.
+      minute(100);
+      expect(await at()).toBe(now.value.toISOString());
+
+      // What was sent counts, also when a later page failed.
+      const whole = de.teamBoard.bind(de);
+      de.teamBoard = (_teamId, { charge }) => (charge!(300_000), charge!(200_000), Promise.reject(new LinearError('Linear could not be reached', 'NETWORK')));
+      expect(await newcomers()).toEqual([200, { state: 'down' }]);
+      de.teamBoard = whole;
+      expect(await newcomers()).toEqual([200, { state: 'down' }]);
+      minute(161);
+      expect(await newcomers()).toMatchObject([200, { state: 'ok' }]);
+    }
+  });
+
+  it('is cut at 500 open tasks, and says so in the answer and the log', async () => {
+    const { server } = await member(Array.from({ length: 501 }, (_, n) => task(n + 1, `Secret ${n + 1}`, bek, null)));
+
+    expect(await boardOf(server, MEMBER)).toMatchObject([200, { open: 500, cut: true }]);
+    expect(server.h.logs.join('')).toContain('"event":"board_cut","open":500');
+    expect(server.h.logs.join('')).not.toMatch(/Secret|bek@|team-ops/);
   });
 });
 
@@ -881,16 +1184,61 @@ describe('taking a change back', () => {
     expect(de.issues.map(({ assigneeId }) => assigneeId)).toEqual(['bek', 'bek']);
   });
 
-  it('gives a canceled task the state it had, and offers that for no other move', async () => {
-    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null, OPERATIONS, 2)]);
+  it('gives back the old value of every kind of change, a move by task_state and nobody as the person included, and leaves a text somebody wrote since', async () => {
+    const before = { priority: 2, labelIds: ['l-small'], labels: ['Small'], description: 'Green', assigneeId: null, assigneeName: null, assigneeEmail: null };
+    const { linearClient, de } = edited([task(1, 'Paint the door', amina, '2026-11-20', OPERATIONS, 2, before)]);
     const server = await start({ linearClient });
+    const was = structuredClone(de.issues[0]!);
+    const words = async () => ({ title: 'Paint both doors', text: 'Blue', version: await versionOf(server, 'DE:issue-1') });
 
-    expect(await change(server, 'DE:issue-1', { stateId: 'DE:ops-done' })).toEqual(DONE);
-    expect(await change(server, 'DE:issue-1', { stateId: 'DE:ops-progress' })).toEqual(DONE);
-    const undo = undoOf(await change(server, 'DE:issue-1', { stateId: 'DE:ops-canceled' }));
-    expect(undo).toMatch(/^[0-9a-f-]{36}$/);
-    expect(await takeBack(server, undo)).toEqual(DONE);
-    expect(de.issues[0]!.state.name).toBe('In Progress');
+    for (const changed of [
+      () => change(server, 'DE:issue-1', { stateId: 'DE:ops-canceled' }),
+      () => setState(server, 'DE:issue-1', 'DE:ops-done'),
+      () => change(server, 'DE:issue-1', { priority: 1 }),
+      () => change(server, 'DE:issue-1', { due: null }),
+      () => change(server, 'DE:issue-1', { assignee: 'DE:bek' }),
+      () => change(server, 'DE:issue-1', { labels: { added: ['DE:l-large', 'DE:l-event'], removed: ['DE:l-small'] } }),
+      async () => change(server, 'DE:issue-1', await words()),
+    ]) {
+      const undo = undoOf(await changed());
+      expect(de.issues[0]).not.toEqual(was);
+      expect(await takeBack(server, undo)).toEqual(DONE);
+      expect(de.issues[0]).toEqual(was);
+    }
+
+    const undo = undoOf(await change(server, 'DE:issue-1', await words()));
+    de.issues[0]!.description = 'Red';
+    expect(await takeBack(server, undo)).toEqual(REFUSED);
+    expect(de.issues[0]).toMatchObject({ title: 'Paint both doors', description: 'Red' });
+
+    // What somebody else changed between the first read and the write is what comes back.
+    {
+      const midway = { priority: 3, dueDate: '2026-11-25', labelIds: ['l-small', 'l-event'], labels: ['Small', 'Event'], state: STATES['team-ops']![2]!, assigneeId: 'lola', assigneeName: lola.name, assigneeEmail: lola.email };
+      for (const send of [
+        (server: Started) => change(server, 'DE:issue-1', { stateId: 'DE:ops-canceled' }),
+        (server: Started) => setState(server, 'DE:issue-1', 'DE:ops-done'),
+        (server: Started) => change(server, 'DE:issue-1', { priority: 1 }),
+        (server: Started) => change(server, 'DE:issue-1', { due: null }),
+        (server: Started) => change(server, 'DE:issue-1', { assignee: 'DE:bek' }),
+        (server: Started) => change(server, 'DE:issue-1', { labels: { added: ['DE:l-large', 'DE:l-event'], removed: ['DE:l-small'] } }),
+      ]) {
+        const { linearClient, de } = edited([task(1, 'Paint the door', amina, '2026-11-20', OPERATIONS, 1, { priority: 2, labelIds: ['l-small'], labels: ['Small'] })]);
+        const server = await start({ linearClient });
+        changedAfter(de, 1, (issue) => Object.assign(issue, structuredClone(midway)));
+
+        expect(await takeBack(server, undoOf(await send(server)))).toEqual(DONE);
+        expect({ ...de.issues[0]!, labelIds: de.issues[0]!.labelIds!.toSorted(), labels: de.issues[0]!.labels!.toSorted() }).toMatchObject({ ...midway, labelIds: ['l-event', 'l-small'], labels: ['Event', 'Small'] });
+      }
+
+      // A label the change did not add, since it was there, and that somebody took off meanwhile is none of its own.
+      const { linearClient, de } = edited([task(1, 'Paint the door', amina, null, OPERATIONS, 1, { labelIds: ['l-small', 'l-event'], labels: ['Small', 'Event'] })]);
+      const server = await start({ linearClient });
+      changedAfter(de, 1, (issue) => Object.assign(issue, { labelIds: ['l-small'], labels: ['Small'] }));
+      const undo = undoOf(await change(server, 'DE:issue-1', { labels: { added: ['DE:l-event', 'DE:l-design'], removed: ['DE:l-small'] } }));
+      expect(de.issues[0]!.labelIds).toEqual(['l-design']);
+      expect(await takeBack(server, undo)).toEqual(DONE);
+      expect(de.issues[0]!.labelIds).toEqual(['l-small']);
+    }
   });
 
   it('drops the older undo once a newer change of that kind went through, so that it brings nothing old back', async () => {
@@ -908,7 +1256,7 @@ describe('taking a change back', () => {
 
     // Moved on by a page opened before, then canceled in Linear.
     const before = undoOf(await change(server, 'DE:issue-2', cancel));
-    expect(await setState(server, 'DE:issue-2', 'DE:ops-progress')).toEqual(DONE);
+    expect(await setState(server, 'DE:issue-2', 'DE:ops-progress')).toEqual(UNDOABLE);
     de.issues[1]!.state = STATES['team-ops']![5]!;
     expect(await takeBack(server, before)).toEqual(REFUSED);
     expect(de.issues[1]!.state.name).toBe('Canceled');
@@ -1015,8 +1363,8 @@ describe('a new task from the page', () => {
     expect(await server.h.actionLog()).toEqual([{ telegramUserId: AMINA, kind: 'create_issue', linearIdentifier: 'OPS-101', outcome: 'done' }]);
   });
 
-  it('is the person’s own when nobody else is named, and nobody’s when they say so', async () => {
-    const { linearClient, de } = edited([]);
+  it('is the person’s own when nobody else is named, and nobody’s when they say so, also for the owner outside the team', async () => {
+    const { linearClient, de } = edited([], { members: { 'team-ops': ['bek'] } });
     const server = await start({ linearClient });
 
     await create(server, { id: NEW_ID, team: 'DE:team-ops', title: 'Mine' });
@@ -1103,15 +1451,25 @@ describe('a new task from the page', () => {
     expect(de.mutations).toEqual([]);
   });
 
-  it('is offered no team and refused to somebody whose chat gets no create card', async () => {
-    const { linearClient, de } = edited([]);
+  it('is made by a member with no rank in their own teams, any number a day, and by nobody without a linked account', async () => {
+    const { linearClient, de } = edited([], { members: { 'team-ops': ['amina'], 'team-it': ['lola', 'bek'] } });
     const server = await start({ linearClient });
+    expect([await createTeams(server, MEMBER), await create(server, itTask(1), MEMBER)]).toEqual([[200, { state: 'ok', teams: [] }], REFUSED]);
     await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, linearId: 'DE:lola', source: 'card', now: server.h.now.value });
 
-    expect(await createTeams(server, MEMBER)).toEqual([200, { state: 'ok', teams: [] }]);
-    expect(await choices(server, { team: 'DE:team-ops' }, MEMBER)).toEqual(REFUSED);
-    expect(await create(server, { ...wanted, assignee: undefined }, MEMBER)).toEqual(REFUSED);
+    expect(await createTeams(server, MEMBER)).toEqual([200, { state: 'ok', teams: [TEAM_CHOICES[1]] }]);
+    expect(await create(server, { ...itTask(1), team: 'DE:team-ops' }, MEMBER)).toEqual(REFUSED);
     expect(de.mutations).toEqual([]);
+    for (let n = 1; n <= 21; n += 1) expect(await create(server, itTask(n), MEMBER)).toMatchObject([200, { state: 'ok' }]);
+    expect(de.mutations[0]).toMatchObject({ method: 'createIssue', args: [{ teamId: 'team-it', assigneeId: 'lola', description: 'Requested by Lola through RaisBobo.' }] });
+    // Out of the team right before the send.
+    const make = de.createIssue.bind(de);
+    de.createIssue = (...sent) => {
+      de.members['team-it'] = ['bek'];
+      return make(...sent);
+    };
+    expect(await create(server, itTask(22), MEMBER)).toEqual(REFUSED);
+    expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(21);
   });
 
   /** A non-exec in the exec group, linked to Lola in Linear, a member of the IT team only. */
@@ -1155,35 +1513,14 @@ describe('a new task from the page', () => {
     expect(de.mutations).toEqual([]);
   });
 
-  it('counts against an officer’s 20 Linear changes of the Berlin day, two sent at once included', async () => {
+  it('has no limit of a day, and one sent again is not made twice', async () => {
     const { server, de } = await officer();
-    const { now } = server.h;
-    const began = now.value.getTime();
-    for (let n = 1; n <= 19; n += 1) expect(await create(server, itTask(n), MEMBER)).toMatchObject([200, { state: 'ok' }]);
-    now.value = new Date(began + 60_000);
-    // Both are held at their last read before the write and let go together, so their checks run side by side.
-    const original = de.listTeamLabels.bind(de);
-    const held: (() => void)[] = [];
-    de.listTeamLabels = async (teamId: string) => {
-      await new Promise<void>((release) => {
-        held.push(release);
-        if (held.length === 2) for (const go of held) go();
-      });
-      return original(teamId);
-    };
+    for (let n = 1; n <= 20; n += 1) await server.h.rawStore.logAction({ at: server.h.now.value, telegramUserId: MEMBER, kind: 'create_issue', linearIdentifier: null, outcome: 'done' });
 
-    const last = await Promise.all([create(server, itTask(20), MEMBER), create(server, itTask(21), MEMBER)]);
-    de.listTeamLabels = original;
-
-    expect(last.map((reply) => (reply as [number, { state: string }])[1].state).sort()).toEqual(['day_limit', 'ok']);
-    expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(20);
-    // The answer to one that was made is lost and it is sent again, with the day already full.
-    const made = 20 + last.findIndex((reply) => (reply as [number, { state: string }])[1].state === 'ok');
-    holds(de, itTask(made).id, itTask(made).title, lola, IT, { description: 'Requested by Lola through RaisBobo.' });
-    expect(await create(server, itTask(made), MEMBER)).toEqual([200, { state: 'ok', id: `DE:${itTask(made).id}` }]);
-    expect(await create(server, itTask(23), MEMBER)).toEqual([200, { state: 'day_limit' }]);
-    now.value = new Date(began + 24 * 60 * 60_000);
-    expect(await create(server, itTask(22), MEMBER)).toMatchObject([200, { state: 'ok' }]);
+    expect(await create(server, itTask(21), MEMBER)).toMatchObject([200, { state: 'ok' }]);
+    holds(de, itTask(21).id, itTask(21).title, lola, IT, { description: 'Requested by Lola through RaisBobo.' });
+    expect(await create(server, itTask(21), MEMBER)).toEqual([200, { state: 'ok', id: `DE:${itTask(21).id}` }]);
+    expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(1);
   });
 });
 
@@ -1196,7 +1533,6 @@ const LINE = 'Deleted by Amina through Rais, 8 Nov 2026';
 const remove = async (server: Started, id: string, subTasks: unknown = 0, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_delete', { id, subTasks }, userId));
 /** `left`: of the minute of a delete that an earlier press made. */
 const removed = (undo: unknown, left?: number): unknown => [200, { state: 'ok', undo, ...(left === undefined ? {} : { left }) }];
-const ANY_UNDO: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/);
 /** The deletions of the Berlin day that count for this person. */
 const counted = ({ h }: Started, userId = AMINA): Promise<number> => h.rawStore.countChanges({ telegramUserId: userId, since: new Date('2026-11-07T23:00:00.000Z'), kinds: ['delete_issue'] });
 const loggedDeletion = ({ h }: Started, at: string, n: number): Promise<void> =>
@@ -1644,7 +1980,7 @@ describe('deleting a task with a part that is not open to its person', () => {
     de.members['team-it'] = ['bek'];
     de.issues[2]!.team = IT;
 
-    expect(await choices(server, { id: MAIN })).toEqual([200, { state: 'ok', refusal: HIDDEN }]);
+    expect(await choices(server, { id: MAIN })).toMatchObject([200, { state: 'ok', refusal: HIDDEN }]);
     expect(await remove(server, MAIN, 2)).toEqual([200, { state: 'hidden', line: HIDDEN }]);
     expect(de.mutations).toEqual([]);
 
@@ -1698,7 +2034,7 @@ describe('deleting a task for several people', () => {
   const lost = (): LinearError => new LinearError('Linear answered HTTP 502', 'HTTP_502');
   it('names the parts that go with it, names one that did not go or come back, and does only the rest at the next press', async () => {
     const { server, de } = await several();
-    expect(await choices(server, { id: MAIN })).toEqual([200, { state: 'ok', subTasks: 2, parts: ['Bek', 'Lola'] }]);
+    expect(await choices(server, { id: MAIN })).toMatchObject([200, { state: 'ok', subTasks: 2, parts: ['Bek', 'Lola'] }]);
     const third = de.issues[2]!;
     // Linear leaves Lola's part where it is, and refuses it once on its own.
     const remover = de.deleteIssue.bind(de);
@@ -1743,10 +2079,10 @@ describe('deleting a task for several people', () => {
   it('takes one part alone with its own right, and leaves the main task to whoever asked for it and may delete it', async () => {
     const { server, de } = await several([both]);
     // A leader with a part, who did not ask for it.
-    expect(await choices(server, { id: MAIN }, BEK)).toEqual(REFUSED);
+    expect(((await choices(server, { id: MAIN }, BEK)) as [number, object])[1]).not.toHaveProperty('subTasks');
     expect(await remove(server, MAIN, 2, BEK)).toEqual(REFUSED);
     // Who asked, without being a leader.
-    expect(await choices(server, { id: MAIN })).toEqual(REFUSED);
+    expect(((await choices(server, { id: MAIN })) as [number, object])[1]).not.toHaveProperty('subTasks');
     expect(await remove(server, MAIN, 2)).toEqual(REFUSED);
     expect(de.mutations).toEqual([]);
 
@@ -1840,6 +2176,14 @@ describe('a task for several people on the page', () => {
     expect(groups.flatMap((group) => group.tasks)).toMatchObject([{ id: 'DE_OPS:issue-2' }]);
     expect(groups[0]!.tasks[0]).not.toHaveProperty('shared');
 
+    // A colleague in the team of the part alone sees the part, and nothing of the task in a team that is not theirs.
+    de.members['team-it'] = ['bek', 'lola'];
+    de.issues[2]!.team = IT;
+    const [, { task: colleagues }] = (await taskOf(server, 'DE_OPS:issue-3', BEK)) as [number, { task: object }];
+    expect(colleagues).toMatchObject({ title: 'Hall', mine: false, assignee: 'Lola T.' });
+    for (const key of ['askedBy', 'people', 'sharedText']) expect(colleagues).not.toHaveProperty(key);
+    de.issues[2]!.team = OPERATIONS;
+
     // Rais reads it as the page shows it.
     server.h.model.script(tool('get_issue', { identifier: `DE_OPS:${de.issues[1]!.identifier}` }), text('Done.'));
     await server.h.send(privateText(TG.bek, 'what is my task about?'));
@@ -1868,29 +2212,34 @@ describe('a task for several people on the page', () => {
     await server.h.rawStore.addSharedTask({ issueId: 'DE:issue-1', askerId: MEMBER, identifier: 'T-1', title: 'Hall', url: urlOf(1), passed: { title: 'Hall', dueDate: null, labelIds: [] }, createdAt: server.h.now.value });
     const opened = async (): Promise<unknown[]> => [await taskOf(server, 'DE:issue-1', MEMBER), outcome(await call(server, 'link_target', { url: urlOf(1) }, MEMBER))];
 
-    expect(await opened()).toMatchObject([[200, { state: 'ok', task: { title: 'Hall', askedBy: 'you', readOnly: true } }], [200, { kind: 'task', id: 'DE:issue-1' }]]);
+    expect(await opened()).toMatchObject([[200, { state: 'ok', task: { title: 'Hall', askedBy: 'you', mine: false, assignee: null } }], [200, { kind: 'task', id: 'DE:issue-1' }]]);
 
     de.members['team-it'] = ['bek'];
 
     expect(await opened()).toEqual([REFUSED, REFUSED]);
   });
 
-  it('gives whoever asked the main task to read, by its link too, and nobody else', async () => {
+  it('gives its main task to its team with the people of it, the right to delete it to whoever asked alone, and to nobody outside', async () => {
     const { server, de } = await several(LED.leaders, { text: 'Chairs and sound.' });
     const link = async (userId: number): Promise<unknown> => outcome(await call(server, 'link_target', { url: urlOf(1) }, userId));
+    const shown = { title: 'Hall', mine: false, assignee: null, text: 'Chairs and sound.', people: [{ name: 'Bek', done: false }, { name: 'Lola', done: false }] };
 
-    expect(await taskOf(server, MAIN)).toMatchObject([
-      200,
-      { state: 'ok', task: { title: 'Hall', readOnly: true, askedBy: 'you', text: 'Chairs and sound.', mayDelete: true, people: [{ name: 'Bek', done: false }, { name: 'Lola', done: false }] } },
-    ]);
+    expect(await taskOf(server, MAIN)).toMatchObject([200, { state: 'ok', task: { ...shown, askedBy: 'you', mayDelete: true } }]);
     expect(await link(AMINA)).toMatchObject([200, { kind: 'task', id: MAIN }]);
-    expect(await setState(server, MAIN, 'DE_OPS:ops-done')).toEqual(REFUSED);
-    // Somebody with a part who did not ask, and somebody with neither.
-    for (const userId of [BEK, MEMBER]) {
-      expect(await taskOf(server, MAIN, userId)).toEqual(REFUSED);
-      expect(await link(userId)).toEqual(REFUSED);
-    }
+    // Somebody with a part who did not ask, and somebody with no account.
+    const [, { task: seen }] = (await taskOf(server, MAIN, BEK)) as [number, { task: object }];
+    expect(seen).toMatchObject({ ...shown, askedBy: 'Amina' });
+    expect(seen).not.toHaveProperty('mayDelete');
+    expect(await taskOf(server, MAIN, MEMBER)).toEqual(REFUSED);
+    expect([await link(BEK), await link(MEMBER)]).toEqual([REFUSED, REFUSED]);
+    expect(await remove(server, MAIN, 2, BEK)).toEqual(REFUSED);
     expect(de.mutations).toEqual([]);
+
+    // Lola's part lies in a team that is not Bek's: it is named to whoever asked, and not to him.
+    de.issues[2]!.team = IT;
+    de.members['team-it'] = ['lola'];
+    expect(await taskOf(server, MAIN)).toMatchObject([200, { task: { people: [{ name: 'Bek' }, { name: 'Lola' }] } }]);
+    expect(((await taskOf(server, MAIN, BEK)) as [number, { task: { people: unknown } }])[1].task.people).toEqual([{ name: 'Bek', done: false }]);
   });
 });
 

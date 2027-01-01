@@ -122,6 +122,45 @@ describe('the first poll', () => {
   });
 });
 
+describe('a task given on the board of a team', () => {
+  it('is told once to the colleague who got it from a member, and to nobody who took it or got it back themself', async () => {
+    const MEMBERS = -1001000000400;
+    h = await createHarness({
+      started: [TG.amina, TG.bek],
+      register: {
+        on: true,
+        groups: [{ key: 'superheroes', chatId: GROUP.chatId, country: 'DE', kind: 'exec' }, { key: 'members', chatId: MEMBERS, country: 'DE', kind: 'members' }],
+        exec: [TG.amina.id, TG.bek.id],
+        brief: [],
+        mail: new Map(),
+        members: { dailyRequests: 50, maxAnswerTokens: 400 },
+      },
+    });
+    h.tg.setStatus(MEMBERS, TG.stranger.id, 'member');
+    h.linear.addUser({ id: 'lu-lola', name: 'Lola T.', email: 'lola@example.org' });
+    await h.store.insertRegisterPerson({ name: 'Lola', telegramId: TG.stranger.id, email: 'lola@example.org', linearId: qid('lu-lola'), source: 'card', now: h.now.value });
+    await seeded();
+    for (const [n, holder] of [[1, 'lu-lola'], [2, 'lu-lola'], [3, LINEAR_IDS.bek]] as const) assign({ id: `t${n}`, identifier: `OPS-3${n}`, title: `Task ${n}` }, holder);
+    await h.app.poll();
+    h.tg.reset();
+    const app = taskEdits({ answer: h.full.answerDeps, mayCall: () => true }).calls;
+    const give = async (from: number, id: string, to: string): Promise<string> => ((await app.task_change(from, { id: qid(id), assignee: qid(to) })) as { body: { undo: string } }).body.undo;
+
+    await give(TG.stranger.id, 't1', LINEAR_IDS.amina);
+    await give(TG.bek.id, 't2', LINEAR_IDS.bek);
+    const undo = await give(TG.bek.id, 't3', 'lu-lola');
+    await h.app.poll();
+    await app.task_undo(TG.bek.id, { undo });
+    await h.app.poll();
+    await h.app.poll();
+
+    expect([...h.linear.issues.values()].filter(({ id }) => id.startsWith('t')).map(({ assigneeId }) => assigneeId)).toEqual([LINEAR_IDS.amina, LINEAR_IDS.bek, LINEAR_IDS.bek]);
+    expect(h.tg.messagesTo(TG.amina.id).map(({ payload }) => payload.text)).toEqual([expect.stringContaining('OPS-31')]);
+    expect(h.tg.messagesTo(TG.bek.id)).toEqual([]);
+    expect(ops().filter((text) => /OPS-3[123]/.test(text))).toEqual([expect.stringContaining('OPS-31')]);
+  });
+});
+
 describe('a new assignment', () => {
   it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons, Open in Linear and Open Rais, silently', async () => {
     await seeded();

@@ -173,11 +173,22 @@ person gets no tier.
   the log comment and the retry after a rate limit included.
 - Linear writes: an officer may propose `set_due_date`, `set_state`, `assign`,
   `update_issue`, `linear_batch`, `add_comment` and `create_issue`, each
-  behind a confirmation card, at most 20 confirmed changes per Berlin day
-  (`OFFICER_DAILY_CHANGES`; a `linear_batch` card counts its steps, and a change
-  whose outcome is unconfirmed counts like a done one). The
-  cap is checked at the proposal and again at the press. An assignee must be
+  behind a confirmation card, with no limit of a day. An assignee must be
   a member of the issue's team.
+- **A member with teams.** A member whose register entry carries a Linear id and whose account is in at least one
+  Linear team gets the Linear read and write tools of an officer (`MEMBER_LINEAR_TOOLS`) for those teams, with the checks of an
+  officer at the proposal and at the press, beside all of a member's own tools, and what an officer is told about Linear. Status
+  rounds write to other people and stay with officers and execs, the press on their card included. A member whose link ended
+  before the press on their own card reads the reason an officer reads.
+  The rounds are those of an officer, the late Linear write included; the day's requests and the pool stay the member's.
+  Whether they are offered is read from the register link and the teams kept for 10 minutes; Linear is asked only for a
+  linked person whose teams are not kept, and a failed read offers nothing (`memberHasBoards`). Without a link or a team
+  the request is that of any member. In a group every Linear tool, the tasks included, reaches only those of their teams that the
+  group's `linearTeams` name (`GroupTeams`), at the press by the team the task lies in then, before every send, and in a group
+  that names none, or none of theirs, none is offered. An answer drawn from the boards in the private chat
+  is its asker's alone and is never posted into a group from the app. Asking people, reminders of tasks, deleting, inviting
+  and removing people stay with those who had them, and so does handing over the tasks of somebody who left (`assignByPerson`).
+  In the app a member makes and assigns tasks in their teams without a card ("The calls of one task").
 - `linear_batch`: one card, each step a create, an update or a comment (the tool
   accepts 2 to 120 steps). The card holds up to 100 steps for an exec and up to 10
   for a member or an officer; the limit follows the asker's tier in the card builder,
@@ -252,7 +263,8 @@ person gets no tier.
   before its write does not stop the others. A write that was sent and whose answer
   was lost (network, timeout, server error, an answer without a success flag) is shown
   as not confirmed ("<title>: not confirmed, it may already be in Linear") and stops
-  the run, as does access lost mid-run; the remaining steps are not run, are listed as
+  the run, as do access lost mid-run and an audit row of a step that could not be stored,
+  since a recovery knows by these rows what was sent; the remaining steps are not run, are listed as
   not changed, and each gets an `interrupted` audit row. A create reported as not
   confirmed is never sent again by that card. Its audit row is `unconfirmed`. Every new
   issue and comment is sent under an id made when the card is proposed (`id` of
@@ -266,7 +278,10 @@ person gets no tier.
   write is sent again, so an issue or comment that did land is found instead of made twice,
   and its line reads "OPS-101: Already in Linear from your earlier request." When the answer
   to the repeat is lost too and the lookup finds the item, either request may have made it,
-  so the line reads "OPS-101: In Linear." Other content,
+  so the line reads "OPS-101: In Linear." The key and the link are given only when the asker, and in a
+  group that group, may see the team the issue lies in now, or when it is the card's own issue in the team the card names;
+  otherwise, and when that cannot be read, the line has the title instead of the key, and a main task found so gets no parts
+  while its id stays open. Other content,
   or a write known to be done, gets a new id. So does the request after a refusal whose
   lookup found nothing under the id (an issue deleted in Linear since, for example): that
   refusal closes the id. Any other failure leaves it open. The audit rows of a run, those
@@ -2176,8 +2191,9 @@ that fails the list stands without the counts. The main task is never a row.
 
 **The rows of the side menu.** The app's menu has "Notion pages" and below it "My tasks" with the number of open tasks. The
 answer of `conversations` carries `pages: true` for a person who reads Notion pages and `tasks: true` for one `taskOwner`
-finds in Linear, from the cached list of Linear users; either is left out otherwise, also when Linear is silent. Settings has
-no row for My tasks. `none` is a person
+finds in Linear, from the cached list of Linear users, and for one with no linked Linear account, who reaches "Ask to be
+linked" there (the same rule as `nolink` of `board_teams`); either is left out otherwise, also when Linear is silent.
+Somebody without access to Rais gets no list at all. Settings has no row for My tasks. `none` is a person
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
 line has the number of open tasks only.
 
@@ -2211,27 +2227,96 @@ stands there, adds the task as a `task` pick with its title as a chip and puts t
 there twice; with five picks already, the press says so in a toast and the task stays open. A move or a comment that
 succeeds takes away the toast that said it failed. A file pasted while a page is open is not taken into the chat under it.
 
-**The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
-the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A
-task that is not the person's, a malformed id and `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`). `task`
-may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a minute and, each counted apart, 100 times an hour.
+**The board of a team.** Whoever is a member of a Linear team sees its whole board, whatever their rank, and may change its
+tasks; the owner of the register reaches every team (`TeamAccess`). The calls are in `src/web/boardCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, long?, priority, labels: [{ id, name }], assignee, version, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
-| `task_state` | `id`, `stateId` | `{ state: "ok" }` (also when the task is in that state already, with nothing written), `{ state: "down" }` or `{ state: "unsure" }`. |
+| `board_teams` | none | `{ state: "ok", teams: [{ id, name }] }` by name, `{ state: "nolink" }` for somebody without a linked account, or `{ state: "down" }`. |
+| `board` | `teamId`, `fresh?: true` | `{ state: "ok", team: { id, name }, at, me, columns: [{ id, name, type }], tasks: [{ id, ref, title, stateId, assignee: { id, name } or null, mine?, due, late?, priority, labels: [{ id, name, color? }], comments?, parts?: { done, total }, updatedAt }], done: { more }, open, late, nobody, cut? }` or `{ state: "down" }`. |
+
+`columns` are the team's own by Linear's type and then position, without canceled and duplicate. `tasks` are the open ones,
+soonest deadline first, then those completed in the last 14 days, the one finished last first, at most 50; `done.more` says that the team has
+other completed ones. Of more than 500 open tasks the 500 changed last are read, `cut` is true and the log has `board_cut`
+with the number. `open`, `late` and `nobody` (no assignee) count the open tasks listed. `me` is the reader's account in that
+workspace, null without one, and `mine` marks its tasks. Linear has no count of comments or sub-tasks: `comments` and `parts`
+are left out at none, and past 9 comments or 5 sub-tasks; of the labels the first five are given. No e-mail address is sent. A team that is
+not the person's gets the refusal of one that does not exist.
+
+One read of a board serves everybody for 30 seconds, or 12 milliseconds for each point it cost when that is longer (`Boards`,
+in memory, without any reader's marks), and two who ask at once make one read. `fresh` looks past that copy at most once in
+five seconds a team. A change made by the calls below ends the copy, and a read it overtook is never kept, so the next
+`board` shows it. Within an hour all boards together take at most about 1,000,000 points, a third of what Linear gives an API key: a board is read
+again for its age up to 700,000 and after a change made here up to 900,000, and the rest is for boards without a copy. Every request is
+counted before it is sent, so one of a read that fails later counts too; one board takes at most
+500,000, and `fresh` looks past its copy up to 150,000. Once that is spent the last copy is given, up to an hour old, with
+its age in `at`, also after a change; without a copy the answer is `down`. Whose board it is, is asked of `TeamAccess` for
+every call, with its teams of the last ten minutes. A read is one request to Linear for up to 50 open tasks and one more for each further
+100 (`LinearClient.teamBoard`), 500 asked for in all also when a task stands on two pages, by Linear's rule 3,683 points and 3,540 for each further one. A look at a copy asks Linear nothing more, once the reader's teams and account were read in the last ten minutes.
+
+**The board on the page.** Tasks opens on My tasks. Its title leads to a team's board and back; for one team the two stand as
+buttons, for none nothing changes. A phone shows one column at a time over a strip of their names, a window from 600 px shows
+them side by side; both have a list instead. A task opens in a drawer with the page of one task (`taskDrawer.js`): from below
+in two heights on a phone, over the board from the right on a wide window. A card is assigned, moved and changed from itself,
+by dragging, from its menu and on a wide window by keys; a change shows at once through the same code as on My tasks, and offers
+Undo. An Undo pressed while a newer change of the same field of that task waits or is on its way leaves the newer one and asks nothing. On a card or a row that nobody has, "Assign" opens the list of people with the reader first, marked "Me". The menu and the
+open task have "Assign to me" (for several tasks "Assign them to me"), as does the key M, and the note after it reads
+"Assigned to you". Several tasks changed by one press travel as one batch (`batchOf` in `taskActions.js`): one note once each of them
+has its answer, which counts what was refused ("Given to Aziz, 2 tasks, 1 refused"), and its Undo takes back these tasks and no
+later change of theirs. A status picked for several is taken from
+the list shown, also Canceled, and a label of a group that takes one replaces each task's own of that group. Only tasks in
+sight stay chosen: what the search, "Mine", another grouping or a folded column takes away leaves the choice, cards behind
+"Show more" stay, and a phone keeps none. The keys and a drag act on no task out of sight. A card shows five labels; the choices of a task know all of them. The device keeps the last board read, for one person and one team, and it is shown until the new read is in. It is deleted as the app starts for another person, when `board_teams` no longer names the team and when `board` refuses it. The last view, grouping, folded columns and drawer width are kept there too. Where the head of the board has no room, the search gives way
+first, then "Mine" and the switch between status and person show their signs for their words, and then the team's name is cut.
+The bar over several chosen tasks stands over what the drawer leaves of the board, on two or more lines where it must, and the
+drawer is pulled no further than leaves 240 px of it. The age of a board is the `at` of its answer: a copy
+older than five minutes says "Copy from 14:32" beside the line under the team's name, and after a `down` the board keeps the
+last copy with that line and "Try again", in the grey of the other lines. An answer with the same `at` as the one on screen
+does not take back what was changed here since it was first read. A board is read when it is opened, after a new task and
+when the app is shown again; nothing reads it on a timer. An answer older than the last read asked for its team changes
+nothing, and what is asked while a read is out is read once more after it. The open task is read with it. Changing the team, losing it and leaving
+the board close the open task and all that stands over the board. The keys act on the card under the pointer
+when the pointer was moved or pressed last, and on the card in focus after the keyboard moved the focus; "Copy link", "Open in Linear" and "Delete" by key wait for a read of the task only
+while its address is not known, and any other press meanwhile takes the place of the one that waits. A new task stands as a card in
+its column from the first moment (`boardNew.js`). One that was refused or not confirmed stays there as "Not sent" with "Send again",
+under the same id, and "Discard", for as long as the app is open. Until the next visit of the board a task made here stands at the
+top of its column, the newest first, and a search or "Mine" that would hide it is cleared as it is made. The plus of a phone's
+board sets the new task to the column in sight, except Triage. Changing to the list closes an empty field; words typed in
+one are kept, also over a change of the grouping. The search compares as the one of My tasks does. In Triage the page offers no new task and no move to it; a
+task there says "Triage" on the card, in its menu and in the open task. While a card is held nothing is drawn anew: an answer that
+comes meanwhile waits until it is let go. The landing place follows what lies under the pointer, also while the board scrolls on under
+a card held still, and only the pointer that began a drag moves or ends it. A finger that holds a card and lifts without moving opens
+its menu at every width; while it holds one, Telegram's own swipe down is off. A mouse button let go outside the window
+ends a drag and moves nothing. A choice in a menu, a list or a chip for a task that a newer read no longer has sends nothing and says "This task is not there any
+more."; the menu closes when a read takes its task away, and of several chosen tasks the others still change. After Undo, and
+after the forms of Edit and Delete, the focus is on the card of the task, or on the next one where
+the card left. The reader goes by one name on the page, the one Telegram gives.
+
+**The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
+the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through
+`openTask` (`src/web/openTask.ts`): the person's own, wherever it lies, or one of a team `TeamAccess` gives them, read past the
+cache. Every write takes `stillOpenTask` as its `authorize`, which reads both again. A task that is neither, a malformed id and
+`ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`); teams that cannot be read answer `down`, for an id that does
+not exist too. A key without its workspace that two workspaces have is refused like an unknown one. Each call may be made 60 times a minute and, counted apart, `board`, `task_state` and `task_comment` 600 times an hour, `board_teams` 120 times, and `task` and `task_choices` together 240 times, which only guards against a loop, since Linear's allowance of an hour is shared by everybody.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, long?, priority, labels: [{ id, name }], mine, assignee, version, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
+| `task_state` | `id`, `stateId` | `{ state: "ok", undo }`, `{ state: "ok" }` when the task is in that state already, with nothing written, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_comment` | `id`, `key` (a UUID), `text` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`; text is trimmed, 1 to 4,000 characters; a malformed key or text is a 400. |
 
 `task` answers the task's description as `text`, cut at 10,000 characters with `long: true` when it was cut, its priority number and its url. `states` are the
 team's states in board order without canceled and triage, each with its group key. `comments` are the newest 50 comments,
 oldest first, each text cut at 10,000 characters; `at` is its `createdAt`, a name shaped like an e-mail address is null. A
 comment written with Rais's own key that starts with the line `commentBody` writes is shown under the name in that line
-without the line; another own comment is shown under `Rais`; any other under its Linear author. `task_state` accepts only a
-state from `states`; anything else is refused. `task_comment` sends the comment as `commentBody(name, text)`, with the name
+without the line; another own comment is shown under `Rais`; any other under its Linear author. `task_state` accepts every
+column of the board for a task of the person's teams, and for an own task elsewhere a state from `states`; anything else is refused. `task_comment` sends the comment as `commentBody(name, text)`, with the name
 of the signed-in person's entry, under the page's `key` as its Linear id, so a repeated key adds nothing twice. Any other
 Linear failure answers `{ state: "down" }`, and when the write may have landed (`mayHaveWritten`) `{ state: "unsure" }`. Logs
 carry `task_state_set`, `task_comment_added`, and `task_failed` with the error code; never a title, text, name or e-mail
-address. `task` answers `assignee` as the person's name and `version` as a hash of the issue's title and description.
+address. `task` answers `mine` (whether the task is assigned to the person), `assignee` as the name of whoever has it, null for
+nobody, and `version` as a hash of the issue's title and description. For a task of somebody else `mayRemind` and `remindWaiting` say
+whether a reminder is offered and whether one of the person's waits.
 
 For a part of a task for several people `task` also answers `askedBy` (the asker's first name, `you` for the asker, left out
 for somebody unknown), `people: [{ name, done, mine?, rest? }]` by first name in the order of the group post, and, while the
@@ -2239,24 +2324,25 @@ part has no text of its own, `sharedText`, the main task's text, to read. The pa
 open row has the button "Done", which picks the team's completed state as the status chip would (the `DONE_STATE_NAME` state
 in a team without one).
 
-The main task is nobody's. For whoever asked for it (`askedTask`), while they could read it by today's rules (an exec by the
-rank held now, an officer while its team is theirs, a member never), `task` answers it with `readOnly: true`, `askedBy: "you"`,
-`people` without `mine`, its current state as the only entry of `states`, no `url`, `version` or `assignee`, and `mayDelete`
-under the rule of an own task. `link_target` leads to it for that person too. The page shows it without the comment field,
-with `Delete` as the whole menu, or no menu without that right. It takes no `task_state`, `task_comment` or `task_change`.
-Anybody else gets the refusal of a task that is not theirs.
+For a part somebody else has, all of this is there only while the team of the main task is the reader's too. Somebody who
+neither asked nor has a part sees in `people` only those whose parts lie in teams of theirs.
 
-**Changing a task.** Every change is of the person's own task, checked fresh before it and again right before the write
-(`stillOwnTask`), and every value is judged by what Linear says at that moment, never by what the page was shown.
+The main task is nobody's, and a task of its team like any other: `task` gives it with `askedBy` and `people` without `mine`, and
+it can be changed. `mayDelete` is there only for whoever asked for it, under the rule of an own task. `link_target` leads to it for
+that person, while they could read it in the chat (`askedTask`: an exec by the rank held now, an officer while its team is theirs,
+a member never); a link to any other task of a team is not opened in the app.
+
+**Changing a task.** Every change is of a task `openTask` finds, checked fresh before it and again right before the write
+(`stillOpenTask`), and every value is judged by what Linear says at that moment, never by what the page was shown.
 
 | Call | Body | Answer |
 | --- | --- | --- |
 | `task_choices` | `id`, or `team` for a new task | `{ state: "ok", states: [{ id, name, key }], labels: [{ id, name, group? }], members: [{ id, name }], present: { stateId, priority, due, assigneeId, labels: [{ id, name }] } }` or `{ state: "down" }`. |
-| `task_change` | `id` and exactly one of `stateId`; `priority` (0 to 4); `due` (a date or null); `assignee` (a member id); `labels: { added?, removed? }`; `title` with `text` and `version` | `{ state: "ok", undo? }`, `{ state: "changed" }`, `{ state: "long" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_change` | `id` and exactly one of `stateId`; `priority` (0 to 4); `due` (a date or null); `assignee` (a member id or null); `labels: { added?, removed? }`; `title` with `text` and `version` | `{ state: "ok", undo? }`, `{ state: "changed" }`, `{ state: "long" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_undo` | `undo` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_delete` | `id`, `subTasks` (the number the person was asked about) | `{ state: "ok", undo }`, `{ state: "subtasks", count }`, `{ state: "gone" }`, `{ state: "limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_teams` | none | `{ state: "ok", teams: [{ id, name, workspace }] }` or `{ state: "down" }`. |
-| `task_create` | `id` (a UUID, the issue's), `team`, `title`, and any of `stateId`, `priority`, `assignee` (a member id or null), `due`, `labels` (ids), `text` | `{ state: "ok", id }`, `{ state: "exists", id }`, `{ state: "day_limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_create` | `id` (a UUID, the issue's), `team`, `title`, and any of `stateId`, `priority`, `assignee` (a member id or null), `due`, `labels` (ids), `text` | `{ state: "ok", id }`, `{ state: "exists", id }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 
 - **What may be chosen.** `states` are the team's board states, then its canceled state (`resolveState`), `key` as in `task`
   or `canceled`; for a new task without the canceled one. `labels` are the team's and the workspace's, none retired;
@@ -2264,9 +2350,11 @@ Anybody else gets the refusal of a task that is not theirs.
   their name in `config/people.json`, else their Linear name, else the name the reminders make of their address
   (`addressName`: what stands before the first digit, dot or `@`, capitalised). No e-mail address is sent. `present.assigneeId` is null when the person is not among them. For a new task `members` also holds the
   person, when they have an account in that workspace, and `present` holds the column of D-194 and the person.
-- **Refused** are a task that is not the person's, a state, label or assignee that is not among the choices, and a second label
+- **Refused** are a task that is not open to the person, a new assignee for an own task outside their teams, a state, label or assignee that is not among the choices, and a second label
   of a group that takes one (the labels are judged again on the last read before the write). A body with no change, two
   changes or a value of the wrong kind is a 400.
+- **Nobody.** `assignee: null` takes the person off the task, which the board then counts under `nobody`. A part of a task for
+  several people that nobody has keeps the main task open and is not counted among the people.
 - **Same value.** A change to what the task already has answers `ok` and writes nothing.
 - **Title and text.** `version` is the one `task` gave. A title or description changed since, also right before the write,
   answers `changed` and nothing is written; a change of anything else of the task does not count. A description longer than the 10,000 characters `task` gives is kept as it is: the
@@ -2274,10 +2362,11 @@ Anybody else gets the refusal of a task that is not theirs.
 - **Log.** A new assignee or deadline leaves the log comment a card leaves (`logChange`), with the person's name; the other
   changes leave none. A comment that fails leaves the change standing. In every log comment, those of cards included, a
   person Linear knows by their address only is named from `config/people.json`, else by `addressName`, never by the address.
-- **Undo.** `undo` comes with a new assignee and with a move to the canceled state. `task_undo` puts back the former assignee
-  or state up to 60 seconds later, once, for the same signed-in person, only while the task still has what that change gave
-  it and is still in its team; a state only while the task is the person's. A newer change of state or assignee that went
-  through, a move by `task_state` included, drops the person's earlier hold of that kind for the task. The holds are in
+- **Undo.** `undo` comes with every change that changed something, `task_state` included, and holds what the task had at the last read before the write, so that what somebody else changed meanwhile comes back too; a comment and a new task have none, since
+  that would be a deletion. `task_undo` gives the task its old value back up to 60 seconds later, once, for the same signed-in
+  person, only while the task is open to them, still has what that change gave it and is still in its team; an assignee only in a
+  team of theirs. A text or title somebody wrote since is left alone. A newer change of the same kind that went
+  through drops the person's earlier hold of that kind for the task. The holds are in
   memory, at most 500, and end with the process. After `down` the same id can be asked again, unless such a newer change
   holds its own undo by then.
 - **Deleting (D-135).** For the register's `owner` and its `leaders`, while they are an exec, on their own tasks only: a
@@ -2303,18 +2392,21 @@ Anybody else gets the refusal of a task that is not theirs.
   the last count, are deleted again; a failure of that is logged (`task_trash_again_failed`) and the answer stays `ok`. After
   `down` or `unsure` the page offers Undo again while the server holds it. On `gone` the row stays away, and a late `subtasks`
   asks again only where the person was asked, over the same list or task.
-- **A new task** has the rights of a create card of the person's private chat (`ActionService.createRights` and
-  `createByPerson`, on the role rule and `writeGate` of the cards): the owner any team, an exec their own teams, a linked officer their own teams with
-  members of the team as assignee and within the 20 Linear changes of the day, anyone else no team (`task_teams` answers an
-  empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
+- **A new task** goes into every team `TeamAccess` gives the person, whatever their rank (`ActionService.createRights` and
+  `createByPerson`, on the `writeGate` of the cards), with members of the team or the person as assignee and without a daily
+  limit; somebody without a linked account gets no team (`task_teams` answers an empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
   the text, the log comment, and an audit row of kind `create_issue`. Without `stateId` it goes to the column of D-194, without
   `assignee` to the person, when they have an account there, with `null` to nobody. A repeated `id` makes no second task:
-  the task it names is looked up before the daily limit, and answers `ok` when it holds what this send asks for (team, title,
+  the task it names is looked up first, and answers `ok` when it holds what this send asks for (team, title,
   description, priority, assignee, deadline, labels, and the state when one was sent), else `exists` with nothing written,
   on which the page reads that task and opens its edit form with the title that was typed.
   Its assignee hears of it through the new-task notices.
-- **Limits.** `task_choices` and `task_teams` 60 times in ten minutes; `task_change`, `task_undo`, `task_delete` and `task_create` 20 times
-  a minute and 100 times an hour, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.
+- **Who is told.** Whoever is given a task hears of it once through the new-task notices, whoever gave it. A task somebody makes
+  for themself, takes or gets back by their own Undo in the app is recorded as seen (`markSeen`) and brings neither the post nor
+  the private message. No other change of a task sends a message of its own; the one post of a task for several people follows
+  its parts, and whoever asked for it gets the one line at its end.
+- **Limits.** `task_choices` 60 times a minute and `task_teams` 60 times in ten; `task_change`, `task_undo` and `task_create` 60 times
+  a minute and 600 times an hour, `task_delete` 20 and 100 times, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.
 - **Logs** carry `task_changed` with the kind (and the number of labels added and removed), `task_change_undone` with the
   kind, `task_deleted` with the number of sub-tasks and `task_created` with the number of labels; never a title, text, name, address, task id or undo id.
 
@@ -2920,9 +3012,9 @@ Read tools (run immediately):
   and a shared view beyond the first 250 views of a team is not listed. A group without
   `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
   chat, and reads nothing. A private chat keeps the reader's own scope.
-  This rule of `linearTeams` does not reach `list_teams`, `list_people` and the issue tools, which keep to the reader's teams. A name Linear gives that is
+  This rule of `linearTeams` does not reach `list_teams`, `list_people` and the issue tools of an exec or an officer, which keep to the reader's teams; for a member it holds for every Linear tool. A name Linear gives that is
   shaped like an address (Linear falls back to the email when the name is empty) is masked to its
-  first letter and domain in rosters, project members and leads, and view owners. A member gets none of them
+  first letter and domain in rosters, project members and leads, and view owners. A member without a Linear team gets none of them
   (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
@@ -3302,13 +3394,12 @@ still be the one the press ran with. A lapse before the card's first write ends 
 silently as cancelled with nothing written (the card keeps its text, one `cancelled`
 audit row, event `action_dropped_access_lost`); a lapse after the change and before
 its log comment leaves the change done and sends no log. An officer's log comment is also skipped when
-a check before it cannot be made (a failed scope, limit or role read); this is accepted, and the change stays done. An action still running at startup, or
+a check before it cannot be made (a failed scope or role read); this is accepted, and the change stays done. An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
 the card reads "Interrupted, nothing confirmed. Check Linear before asking
 again." Recovery writes an audit row only for a change that has none yet (a `cancelled` row counts as one),
 in one transaction with the end of the action. A single Linear change,
-or the first step of a batch without a row, was possibly sent: its row is `unconfirmed` and counts
-toward an officer's daily limit. Later steps are `interrupted`, and so is the first when this process
+or the first step of a batch without a row, was possibly sent: its row is `unconfirmed`. Later steps are `interrupted`, and so is the first when this process
 knows that the run ended before anything was sent (its claim was too old, its row could not be read, or access lapsed
 and neither the end nor its audit row could be stored).
 When the store cannot tell what is logged or cannot store the end, the action stays running until the

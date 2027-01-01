@@ -620,6 +620,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'This goes for leaders and execs too. To see the board of another team, have yourself added to that team in Linear.',
     ],
   },
+  {
+    id: '2027-01-01-1',
+    version: '0.54',
+    date: '2027-01-01',
+    title: 'The whole board of your team',
+    items: [
+      'Everybody in a Linear team sees its whole board: in the app from the title of My tasks, in the chat by asking Rais.',
+      'Everybody in the team may assign, move and change its tasks, with Undo.',
+      'If your account is not linked to Linear yet, ask for it under My tasks.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

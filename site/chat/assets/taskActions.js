@@ -1,9 +1,10 @@
 // What the list and the page of a task share about changing one: what it shows and may be changed to (the call
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
+import { dayOf } from './feedbackShared.js?v=301175e102a2';
 import { openLink } from './links.js?v=32f0c3e17614';
-import { taskChanges } from './taskChanges.js?v=adfbcd7b959d';
-import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=100ac097b8ad';
+import { taskChanges } from './taskChanges.js?v=81e4f63a4a30';
+import { GONE_LINE, isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
@@ -13,6 +14,7 @@ const UNDO_HELD_MS = SERVER_MS - 5000;
 const MOVE_LINES = { failed: 'Couldn’t move the task', unsure: 'Couldn’t confirm the move', limited: LIMIT_LINE };
 const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t confirm the change', limited: LIMIT_LINE };
 const UNDO_LINES = { failed: 'Couldn’t undo', unsure: 'Couldn’t confirm the undo', limited: LIMIT_LINE };
+const PRIORITY_DONE = { 0: 'No priority', 1: 'Urgent now', 2: 'High now', 3: 'Medium now', 4: 'Low now' };
 const DELETE_LINES = { failed: 'Couldn’t delete the task', unsure: 'Couldn’t confirm the delete', limited: LIMIT_LINE, day_limit: 'That was the 10th today. More tomorrow.', gone: 'Somebody already deleted it.' };
 const LINES = [MOVE_LINES, CHANGE_LINES, UNDO_LINES, DELETE_LINES].flatMap(Object.values);
 /** A part of a task for several people that did not go, or did not come back, named by its person. */
@@ -23,10 +25,10 @@ const partsLine = (verb, names) => `Couldn’t ${verb} the part of ${names.join(
  * anew, where the page cannot tell what Linear holds, and `leaving(id)` runs as a task is given away or canceled. `ask(task)` is Ask Rais, `edit(id, title)` opens the form of
  * the title and text, `remove(id, title)` asks before a delete, and `redraw()` follows the choices that arrive.
  * `deleted(id)` follows a task that Linear no longer has, and `askAgain(id, asked)` asks once more with what was picked,
- * false where the person has moved on. `returned(id)` puts the focus on the row of a task that is back, and `instead(id)`
+ * false where the person has moved on. `returned(id, keyboard)` puts the focus on the row of a task that is back, and `instead(id)`
  * gives the row that stands where that one did.
  */
-export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, reread, leaving, edit, remove, deleted, askAgain, redraw, returned, instead }) {
+export function taskActions({ api, uuid, webApp, toast, say, ask, me, gone = () => false, changed, reread, leaving, edit, remove, deleted, askAgain, redraw, returned, instead }) {
   const engine = taskChanges({ api, changed, told });
   /** The choices last read of each task, the number of the last read, and whether it is under way or was `limited`. */
   const read = new Map();
@@ -41,14 +43,14 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
       deleted(id);
       // Its sub-tasks may be rows of the list too.
       if (value.subTasks > 0) reread();
-      if (typeof token === 'string') offer({ id, kind: 'deleted', token, until }, 'Deleted', { keyboard: value.keyboard });
+      if (typeof token === 'string') offer([{ id, kind: 'deleted', token, until }], 'Deleted', { keyboard: value.keyboard });
       return;
     }
     if (outcome === 'parts') {
       // The main task is gone all the same.
       deleted(id);
       const line = partsLine('delete', body.failed);
-      if (typeof token === 'string') offer({ id, kind: 'deleted', token, until }, line, { failed: true, keyboard: value.keyboard });
+      if (typeof token === 'string') offer([{ id, kind: 'deleted', token, until }], line, { failed: true, keyboard: value.keyboard });
       else toast.tell(line);
       reread();
       return;
@@ -64,34 +66,95 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
     if (outcome === 'gone' || outcome === 'unsure') reread(id);
   }
 
-  function told(id, kind, value, outcome, body) {
+  /** The words of the note with Undo: what was changed, as it is now. */
+  const doneWords = (kind, value, before) => {
+    if (kind === 'state') return value.key === 'canceled' ? 'Task canceled' : `Moved to ${value.name}`;
+    if (kind === 'assignee') return value === null ? 'Nobody has it' : value.id === value.mine ? 'Assigned to you' : `Given to ${value.name}`;
+    if (kind === 'priority') return PRIORITY_DONE[value];
+    if (kind === 'due') return value === null ? 'No deadline' : `Due ${dayOf(value)}`;
+    if (kind === 'labels') {
+      const had = new Set((before ?? []).map((label) => label.id));
+      const added = value.filter((label) => !had.has(label.id));
+      const removed = (before ?? []).filter((label) => !value.some((one) => one.id === label.id));
+      if (added.length === 1 && removed.length === 0) return `${added[0].name} added`;
+      if (removed.length === 1 && added.length === 0) return `${removed[0].name} taken off`;
+      return 'Labels changed';
+    }
+    return value.titled === false ? 'Text changed' : 'Title changed';
+  };
+
+  /**
+   * Several tasks changed by one press, which travel through the engine as one: what became of each, for the one note.
+   * `lost` says that one of those chosen was not there any more, which is said after the note.
+   */
+  const batchOf = (ids, lost = false) => ({ key: uuid(), left: new Set(ids), lost, done: 0, refused: [], held: [], words: '' });
+
+  /** What Linear holds is not known after this. */
+  const unsureOf = (id) => {
+    reread(id);
+    // The labels of a row are known from its choices only.
+    if (read.has(id)) load(id);
+  };
+
+  /** One task of a batch has its answer. With the last one the note says how many went and how many did not. */
+  function toldBatch(batch, id, kind, value, outcome, body, before) {
+    if (outcome === 'ok') {
+      batch.done += 1;
+      batch.words = doneWords(kind, value, before);
+      if (typeof body?.undo === 'string') batch.held.push({ id, kind, token: body.undo, until: Date.now() + UNDO_HELD_MS });
+    } else if (outcome !== 'same') batch.refused.push(outcome);
+    batch.left.delete(id);
+    if (outcome === 'unsure') unsureOf(id);
+    if (batch.left.size > 0) return undefined;
+    const { done, refused, held, words, key } = batch;
+    if (done === 0) {
+      if (refused.length === 0) return undefined;
+      const alike = refused.every((each) => each === refused[0]) ? refused[0] : 'failed';
+      return toast.tell(alike === 'limited' ? LIMIT_LINE : `${alike === 'unsure' ? 'Couldn’t confirm' : kind === 'state' ? 'Couldn’t move' : 'Couldn’t change'} ${refused.length} ${refused.length === 1 ? 'task' : 'tasks'}`);
+    }
+    toast.unsay(LINES);
+    const unsure = refused.filter((each) => each === 'unsure').length;
+    const line = [
+      words,
+      ...(done + refused.length > 1 ? [`${done} ${done === 1 ? 'task' : 'tasks'}`] : []),
+      ...(refused.length > unsure ? [`${refused.length - unsure} refused`] : []),
+      ...(unsure > 0 ? [`${unsure} not confirmed`] : []),
+    ].join(', ');
+    if (held.length === 0) return toast.tell(line, { done: refused.length === 0 });
+    return offer(held, line, { failed: refused.length > 0, key });
+  }
+
+  function told(id, kind, value, outcome, body, before, batch) {
+    if (batch !== undefined) {
+      toldBatch(batch, id, kind, value, outcome, body, before);
+      if (batch.lost && batch.left.size === 0) toast.tell(GONE_LINE);
+      return undefined;
+    }
     if (kind === 'deleted') return toldDelete(id, value, outcome, body);
     if (kind === 'text') {
       if (outcome === 'unsure') reread(id);
+      if (outcome === 'ok' && typeof body?.undo === 'string') offer([{ id, kind: 'title', token: body.undo, until: Date.now() + UNDO_HELD_MS }], doneWords(kind, value));
       return;
     }
     if (outcome !== 'ok') {
       const lines = kind === 'state' ? MOVE_LINES : CHANGE_LINES;
       toast.tell(lines[outcome] ?? lines.failed);
-      if (outcome === 'unsure') {
-        reread(id);
-        // The labels of a row are known from its choices only.
-        if (read.has(id)) load(id);
-      }
+      if (outcome === 'unsure') unsureOf(id);
       return;
     }
     toast.unsay(LINES);
     say(kind === 'state' ? 'Moved' : 'Saved');
     if (typeof body?.undo !== 'string') return;
-    offer({ id, kind, token: body.undo, until: Date.now() + UNDO_HELD_MS }, kind === 'assignee' ? `Given to ${value.name}` : 'Task canceled', { keyboard: value.keyboard });
+    offer([{ id, kind, token: body.undo, until: Date.now() + UNDO_HELD_MS }], doneWords(kind, value, before), { keyboard: value?.keyboard });
   }
 
   /**
-   * The note with Undo. `failed` offers it again after an undo that did not go through, with the line that says so;
+   * The note with Undo for what is `held`, one change or those of a batch. `failed` offers it again after an undo that did not go through, with the line that says so;
    * `keyboard` says that the choice was made with it, and puts the focus on Undo.
    */
-  const offer = (held, words, { failed = false, keyboard = false } = {}) => {
-    const { id, kind, token, until } = held;
+  const offer = (held, words, { failed = false, keyboard = false, key = `${held[0].id}:${held[0].kind}` } = {}) => {
+    const [{ id }] = held;
+    const until = Math.min(...held.map((one) => one.until));
     toast.offer(
       {
         words,
@@ -99,30 +162,34 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
         until,
         // A line about something that failed, or a newer note with Undo, takes its place only for a while.
         yields: true,
-        key: `${id}:${kind}`,
+        key,
         ...(failed ? { alert: true } : {}),
         after: () => instead(id),
         undo: async (keyboard) => {
           // The row is back before the answer, and the keyboard goes with it.
-          const answer = engine.undo(id, token, kind);
-          if (keyboard) returned(id);
-          const result = await answer;
+          const answers = held.map((one) => engine.undo(one.id, one.token, one.kind));
+          returned(id, keyboard);
+          const results = await Promise.all(answers);
+          // Of several, the first that did not come back stands for them.
+          const result = results.find((one) => one.outcome !== 'ok') ?? results.find((one) => !one.shown) ?? results[0];
           // Refused also where another window took it back already: a task that can be read is there.
-          if (result.outcome === 'failed' && !result.held) {
+          if (held.length === 1 && result.outcome === 'failed' && !result.held) {
             const there = await api.routine('task', { id });
             if (there.status === 200 && there.body?.state === 'ok') {
               say('Restored');
               await reread();
-              if (keyboard) returned(id);
+              returned(id, keyboard);
               return;
             }
           }
+          const again = held.filter((_one, at) => results[at].held);
           const line = result.outcome === 'parts' ? partsLine('restore', result.failed) : (UNDO_LINES[result.outcome] ?? UNDO_LINES.failed);
           if (result.outcome === 'ok') say('Restored');
-          else if (result.held && Date.now() < until) offer(held, line, { failed: true, keyboard });
+          else if (again.length > 0 && Date.now() < until) offer(again, line, { failed: true, keyboard, key });
           else toast.tell(line);
-          // At the limit a read would be refused too.
-          if (!result.shown && result.outcome !== 'limited') reread();
+          // A read since the change may have taken the task off the page, so only a new one shows it again. At the limit
+          // a read would be refused too.
+          if ((!result.shown || held.some((one) => gone(one.id))) && result.outcome !== 'limited') reread();
         },
       },
       keyboard,
@@ -208,14 +275,16 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
       if (kind === 'due') return merged().due;
       if (kind === 'priority') return merged().priority ?? 0;
       // A row of the list has no labels: they are the ones of the choices, with what was changed since those were read.
-      if (kind === 'labels') return task.labels === undefined ? (engine.overrides(id, read.get(id)?.mark).labels ?? known?.present.labels ?? null) : merged().labels;
+      if (kind === 'labels') return task.labels === undefined || (task.labelsCut === true && known?.present.labels !== undefined) ? (engine.overrides(id, read.get(id)?.mark).labels ?? known?.present.labels ?? null) : merged().labels;
       if (over[kind] !== undefined) return over[kind];
       if (kind === 'assignee') {
-        const own = known?.members.find((one) => one.id === known.present.assigneeId);
-        return { id: known?.present.assigneeId ?? null, name: task.assignee ?? own?.name ?? me(), me: true };
+        // A task of a colleague, or of nobody, comes from a board and says so.
+        if (task.mine === false) return task.assignee === null || task.assignee === undefined ? null : { id: task.assigneeId ?? known?.present.assigneeId ?? null, name: task.assignee, me: false };
+        return { id: task.assigneeId ?? known?.present.assigneeId ?? null, name: me(), me: true };
       }
       const stateId = task.stateId ?? known?.present.stateId;
-      const state = (known?.states ?? task.states)?.find((one) => one.id === stateId);
+      // A board names every column, also one a task is not moved to, such as Triage.
+      const state = [...(known?.states ?? task.states ?? []), ...(task.columns ?? [])].find((one) => one.id === stateId);
       // A list read after the choices may know a newer status.
       return state !== undefined && (task.stateId !== undefined || state.key === task.status) ? state : { key: task.status, name: STATUS_NAMES[task.status] };
     };
@@ -229,20 +298,23 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
       /** Whether the menu offers a reminder, and whether one of the person's own waits. */
       reminds: () => data().mayRemind === true || data().remindWaiting === true,
       mayRemind: () => data().mayRemind === true,
-      pick: (kind, picked, keyboard) => {
+      pick: (kind, picked, keyboard, batch) => {
+        if (gone(id)) return void toast.tell(GONE_LINE);
         if (kind === 'remind') return void remind(id, picked);
         const known = ready();
+        const mine = data().meId;
         const from = value(kind);
+        const isMe = (who) => who === (mine ?? known.present.assigneeId);
         const next =
           kind === 'state'
-            ? // The page of a task knows its states before the choices are read.
-              (known?.states ?? data().states).find((one) => one.id === picked)
+            ? // The page of a task knows its states before the choices are read. Several tasks are given the status itself.
+              (typeof picked === 'object' ? picked : (known?.states ?? data().states).find((one) => one.id === picked))
             : kind === 'assignee'
-              ? { ...known.members.find((one) => one.id === picked), me: picked === known.present.assigneeId }
+              ? { ...known.members.find((one) => one.id === picked), ...(isMe(picked) ? { me: true, name: me() } : { me: false }), ...(mine === undefined ? {} : { mine }) }
               : picked;
-        if ((kind === 'state' && next.key === 'canceled') || (kind === 'assignee' && !next.me)) leaving(id);
+        if ((kind === 'state' && next.key === 'canceled') || (kind === 'assignee' && !next.me)) leaving(id, kind);
         // These two can be taken back, from a note that the keyboard is led to.
-        engine.pick(id, kind, keyboard && (kind === 'state' || kind === 'assignee') ? { ...next, keyboard: true } : next, from);
+        engine.pick(id, kind, keyboard && (kind === 'state' || kind === 'assignee') ? { ...next, keyboard: true } : next, from, batch);
       },
       /** A main task of several people that the person asked for: nothing of it is changed here. */
       readOnly: () => data().readOnly === true,
@@ -250,10 +322,11 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
         const { url, mayDelete, readOnly } = data();
         // Not offered again while one is on its way.
         const removable = mayDelete === true && !('deleted' in engine.overrides(id, data().mark));
-        const deleting = removable ? [{ icon: 'trash', name: 'Delete', returns: false, danger: true, run: () => remove(id, merged().title) }] : [];
+        const there = (run) => () => (gone(id) ? toast.tell(GONE_LINE) : run());
+        const deleting = removable ? [{ icon: 'trash', name: 'Delete', returns: false, danger: true, run: there(() => remove(id, merged().title)) }] : [];
         if (readOnly === true) return deleting;
         return [
-          { icon: 'edit', name: 'Edit', returns: false, run: () => edit(id) },
+          { icon: 'edit', name: 'Edit', returns: false, run: there(() => edit(id)) },
           ...(ask === undefined ? [] : [{ icon: 'chat', name: 'Ask Rais', returns: false, run: () => ask({ id, title: data().title, url }) }]),
           ...(url === undefined
             ? []
@@ -267,5 +340,5 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, changed, r
     };
   };
 
-  return { engine, subject, load, subTasks, parts };
+  return { engine, subject, load, subTasks, parts, batchOf };
 }

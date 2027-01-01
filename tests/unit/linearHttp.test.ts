@@ -54,6 +54,30 @@ const ISSUE = {
   archivedAt: null,
 };
 
+/** The points of a request by the rule Linear publishes: 0.1 for a field, 1 for an object, and a list counts its `first` times what one of it holds; rounded up. */
+function pointsOf(query: string, variables: Record<string, unknown>): number {
+  const tokens = query.slice(query.indexOf('{', query.indexOf(')'))).match(/\((?:[^()])*\)|[{}]|[A-Za-z]+:?/g)!;
+  let at = 0;
+  const block = (): number => {
+    let sum = 0;
+    for (at += 1; tokens[at] !== '}'; ) {
+      if (tokens[at]!.endsWith(':')) at += 1;
+      at += 1;
+      const args = tokens[at]!.startsWith('(') ? tokens[at++]! : '';
+      if (tokens[at] !== '{') {
+        sum += 0.1;
+        continue;
+      }
+      const inside = block();
+      const size = /first: (\$?\w+)/.exec(args)?.[1];
+      sum += size === undefined ? 1 + inside : inside * Number(size.startsWith('$') ? variables[size.slice(1)] : size);
+    }
+    at += 1;
+    return sum;
+  };
+  return Math.ceil(Math.round(block() * 10) / 10);
+}
+
 describe('HttpLinearClient', () => {
   it('sends the bare key and maps an issue', async () => {
     const { linear, sent } = client([json({ data: { issue: ISSUE } })]);
@@ -369,6 +393,49 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('issues(filter: { id: { in: $ids } }');
     expect(sent[0]!.query).toContain('includeArchived: true');
     expect(sent[0]!.query).toContain('canceledAt');
+  });
+
+  it('reads the board of a team in one request for 50 open tasks and one more for each further 100, the finished ones by when they were finished, for few points, and never one it could not read whole', async () => {
+    const page = (nodes: unknown[], next: string | null = null) => ({ nodes, pageInfo: { hasNextPage: next !== null, endCursor: next } });
+    const card = (n: number, extra: object = {}) => ({ id: `i${n}`, identifier: `OPS-${n}`, title: `Task ${n}`, dueDate: null, priority: 2, updatedAt: '2026-11-18T10:00:00.000Z', completedAt: null, state: { id: 's1' }, assignee: null, labels: { nodes: [{ id: 'l1', name: 'Event', color: '#EB5757' }] }, comments: { nodes: [{ id: 'c1' }] }, children: { nodes: [{ state: { type: 'completed' } }, { state: { type: 'canceled' } }, { state: { type: 'started' } }] }, ...extra });
+    const cards = (from: number, count: number, next: string | null) => page(Array.from({ length: count }, (_, n) => card(from + n)), next);
+    const first = (issues: unknown) => json({ data: { team: { id: 't1', key: 'OPS', name: 'Operations', states: { nodes: [{ id: 's1', name: 'Todo', type: 'unstarted', position: 1 }] } }, done: page([]), older: { nodes: [{ id: 'old' }] }, issues } });
+    const next = (issues: unknown) => json({ data: { issues } });
+    const query = { doneSince: '2026-11-17T12:00:00.000Z', openLimit: 500, doneLimit: 50 };
+
+    const thirty = client([first(cards(1, 30, null))]);
+    const hundred = client([first(cards(1, 50, 'c1')), next(cards(51, 50, null))]);
+    const threeHundred = client([first(cards(1, 50, 'c1')), next(cards(51, 100, 'c2')), next(cards(151, 100, 'c3')), next(cards(251, 50, null))]);
+    const boards = [];
+    for (const { linear, sent } of [thirty, hundred, threeHundred]) {
+      const { open, points } = await linear.teamBoard('t1', query);
+      const reckoned = sent.map(({ query: text, variables }) => pointsOf(text, variables));
+      expect(Math.abs(points - reckoned.reduce((sum, each) => sum + each, 0))).toBeLessThan(5);
+      boards.push([open.length, reckoned]);
+    }
+    expect(boards).toEqual([[30, [3683]], [100, [3683, 3540]], [300, [3683, 3540, 3540, 3540]]]);
+    expect(hundred.sent[0]!.query).toContain('sort: [{ completedAt: { order: Descending } }]');
+
+    const more = client([first(cards(1, 50, 'c1')), next({ ...cards(51, 10, 'c2'), nodes: [...cards(51, 9, null).nodes, card(60, { comments: { nodes: Array.from({ length: 10 }, (_, n) => ({ id: `c${n}` })) } })] })]);
+    const board = await more.linear.teamBoard('t1', { ...query, openLimit: 60 });
+    expect(board).toMatchObject({ team: { id: 't1', name: 'Operations' }, cut: true, open: { length: 60 }, done: [], moreDone: true });
+    expect(board.open[0]).toEqual({ id: 'i1', identifier: 'OPS-1', title: 'Task 1', stateId: 's1', assignee: null, dueDate: null, priority: 2, labels: [{ id: 'l1', name: 'Event', color: '#EB5757' }], comments: 1, parts: { done: 1, total: 2 }, updatedAt: '2026-11-18T10:00:00.000Z', completedAt: null });
+    // Ten may be more than ten, which is no number to show.
+    expect(board.open[59]).not.toHaveProperty('comments');
+    expect(more.sent.map(({ variables }) => [variables.first, variables.after])).toEqual([[50, undefined], [10, 'c1']]);
+
+    // Each request is told before it is sent, that of a page that fails too, and pages that repeat tasks are no more of them.
+    const charged: number[] = [];
+    const charge = (points: number): void => void charged.push(points);
+    await expect(client([first(cards(1, 50, 'c1')), next({ nodes: [] })]).linear.teamBoard('t1', { ...query, charge })).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    expect(charged).toEqual([3683, 3540]);
+    const repeating = client([first(cards(1, 50, 'c')), ...Array.from({ length: 9 }, () => next(cards(1, 100, 'c')))]);
+    expect(await repeating.linear.teamBoard('t1', query)).toMatchObject({ cut: true, open: { length: 100 } });
+    expect(repeating.sent.map(({ variables }) => variables.first)).toEqual([50, 100, 100, 100, 100, 50]);
+
+    for (const broken of [{ nodes: [] }, page([card(1, { state: null })])]) {
+      await expect(client([first(broken)]).linear.teamBoard('t1', query)).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    }
   });
 
   it('rejects an unsuccessful mutation', async () => {

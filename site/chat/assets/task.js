@@ -12,9 +12,9 @@ import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { linkOf, openLink } from './links.js?v=32f0c3e17614';
 import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=2406815bce6b';
-import { outcomeOf } from './taskChanges.js?v=adfbcd7b959d';
+import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
 import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
-import { chipNode, presentOf } from './taskSurface.js?v=e99b66b4b5fc';
+import { chipNode, presentOf } from './taskSurface.js?v=c13e4b167faf';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -34,7 +34,8 @@ function withChecks(node) {
   return el('li', { class: 'tdck' }, el('span', { class: 'tdckrow' }, box, el('span', { class: 'tdckwords' }, ...words)), ...nested);
 }
 
-const textTrees = (text, budget) =>
+/** A task's text as the app draws it: the app's Markdown, without pictures. */
+export const textTrees = (text, budget = tableBudget()) =>
   readBlocks(text.replace(PICTURE, ''), budget).map((block) => (block.opener === undefined ? withChecks(block.node) : el('h3', null, ...parseInline(block.opener))));
 
 /** The day of a moment as the reader's clock has it. */
@@ -93,7 +94,7 @@ const facts = (subject) => {
  * The people of a task for several people and who of them is done. The reader's own row follows `state`, the status the
  * open part has now, and has the button Done while that part is open.
  */
-const peopleTrees = (people, state) => {
+const peopleTrees = (people, state, meName) => {
   const rows = people.map((one) => (one.mine ? { ...one, done: one.rest && isFinished(state) } : one));
   const personTree = ({ name, done, mine }) => {
     const press = mine === true && !isFinished(state);
@@ -102,7 +103,7 @@ const peopleTrees = (people, state) => {
     return el(
       'li',
       { class: mine ? 'tdperson mine' : 'tdperson' },
-      el('span', { class: 'tdav', 'aria-hidden': 'true' }, initials(name)),
+      el('span', { class: 'tdav', 'aria-hidden': 'true' }, initials(mine ? (meName ?? name) : name)),
       el('span', { class: 'tdpname', ...unheard }, name),
       press
         ? el('button', { class: 'tddone', type: 'button', 'data-action': 'td-done', 'aria-label': 'Mark your part done' }, 'Done')
@@ -130,7 +131,7 @@ const nameOf = (user) => [user?.first_name, user?.last_name].filter((part) => ty
  * comment that may or may not have reached Linear. `ask(task)` puts Ask Rais beside the comment field, with his picture at
  * `avatar`; without it the field has the whole width. `actions` changes the task and `surface` holds its choices.
  */
-export function taskPage({ root, behind, api, reduced, webApp, back, toast, say, uuid, unsure, ask, avatar, actions, surface }) {
+export function taskPage({ root, behind, api, reduced, webApp, back, toast, say, uuid, unsure, ask, avatar, actions, surface, take }) {
   const html = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = html(el('section', { class: 'rtpage tdpage', 'aria-labelledby': 'tdtitle' }));
@@ -177,11 +178,16 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   const sending = new Set();
   /** How much of the page the keyboard covers. */
   let kb = 0;
+  /** The drawer the task is shown in, over a team's board; null where the task is a page. */
+  let drawer = null;
 
   /** The task as last read; a menu asked about one that was left keeps what it was. */
   const subjectOf = (at) => {
-    let known = { ...task, mark };
-    return actions.subject(at, () => (at === id && task !== null ? (known = { ...task, mark }) : known));
+    // Whose task it is was said by the board it was opened from.
+    const full = () => ({ ...task, mark, ...(row.board ? { meId: row.meId, columns: row.columns } : {}) });
+    let known = full();
+    const subject = actions.subject(at, () => (at === id && task !== null ? (known = full()) : known));
+    return row.board ? { ...subject, meId: row.meId, meName: row.meName } : subject;
   };
   const titled = () => actions.engine.overrides(id, mark).title ?? (task ?? row).title;
 
@@ -215,10 +221,14 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   const factsAndPeople = () => {
     if (task === null) return [];
     const subject = subjectOf(id);
+    const set = task.readOnly === true ? facts(subject) : chips(subject);
+    // On a board anybody of the team assigns themselves a task nobody has, and sees one that has stood still.
+    if (row.board && row.meId !== null && task.readOnly !== true && subject.value('assignee') === null) set.append(make('button', { type: 'button', class: 'ta-chip take', 'data-action': 'td-take' }, make('span', { class: 'ta-grow' }, 'Assign to me')));
     return [
       ...(task.askedBy === undefined ? [] : [make('p', { class: 'tdby' }, `Asked by ${task.askedBy}`)]),
-      task.readOnly === true ? facts(subject) : chips(subject),
-      ...(task.people === undefined ? [] : peopleTrees(task.people, subject.value('state').key).map(html)),
+      set,
+      ...(row.stuck ? [make('p', { class: 'bd-stuckline' }, glyph('stuck', 18), `No change for ${row.stuck} days`)] : []),
+      ...(task.people === undefined ? [] : peopleTrees(task.people, subject.value('state').key, row.meName).map(html)),
     ];
   };
 
@@ -235,7 +245,8 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
 
   const draw = () => {
     title.textContent = titled();
-    team.textContent = (task ?? row).team;
+    // A card of a board knows the number Linear gives the task.
+    team.textContent = row.ref ? `${(task ?? row).team}, ${row.ref}` : (task ?? row).team;
     const readOnly = task?.readOnly === true;
     more.hidden = task === null || (readOnly && task.mayDelete !== true && task.mayRemind !== true && task.remindWaiting !== true);
     const top = body.scrollTop;
@@ -336,8 +347,15 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     body.scrollTop = body.scrollHeight;
   };
 
-  /** `known` is the task's row in the list, and `under` what the way back is named after. */
-  const show = (known, under = 'My tasks') => {
+  /**
+   * `known` is the task's row in the list or its card on a board, `under` what the way back is named after and `into` the
+   * drawer of a board, where it is shown in one.
+   */
+  const show = (known, under = 'My tasks', into = null) => {
+    if (open && drawer !== into) close({ still: true });
+    // A drawer on its way out would hide the page it is opened on now.
+    if (into === null) drawer?.finish();
+    drawer = into;
     backTo.textContent = under;
     row = known;
     id = known.id;
@@ -348,9 +366,11 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     field.value = drafts.get(id)?.text ?? '';
     paintSend();
     draw();
+    if (drawer !== null) drawer.enter(page, { desk: (globalThis.innerWidth ?? 0) >= 600 });
     body.scrollTop = 0;
     page.classList.remove('scrolled');
-    slide(page, true);
+    if (drawer === null) slide(page, true);
+    // Beside a board a pointer leaves the keys where they were.
     title.focus({ preventScroll: true });
     void read();
   };
@@ -361,8 +381,10 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     open = false;
     reads += 1;
     seat();
+    if (drawer !== null) return drawer.leave({ still });
     if (still) Object.assign(page, { hidden: true, inert: true });
     else slide(page, false);
+    return undefined;
   };
 
   page.addEventListener('click', (event) => {
@@ -374,13 +396,14 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
       return;
     }
     const chip = event.target.closest('.ta-chip');
-    if (chip !== null) return chip.dataset.kind === undefined ? undefined : pick(chip, chip.dataset.kind, event.detail === 0);
+    if (chip?.dataset.kind !== undefined) return pick(chip, chip.dataset.kind, event.detail === 0);
     const target = event.target.closest('[data-action]');
     const action = target?.dataset.action;
     if (action === 'td-back') back();
     else if (action === 'td-more') pick(more, null, event.detail === 0);
     else if (action === 'td-send') void send();
     else if (action === 'td-done') finish();
+    else if (action === 'td-take') take(id);
     else if (action === 'td-ask') ask(task);
     // A read that failed again draws a new button, which takes the focus the old one had.
     else if (action === 'td-retry') void reloading(target, read, () => (body.querySelector('[data-action="td-retry"]') ?? title).focus({ preventScroll: true }));

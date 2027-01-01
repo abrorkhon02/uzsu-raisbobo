@@ -8,7 +8,7 @@ import type { ChatOutcome } from './chat';
 import { isMessageId, LIST_MAX, parseConversation, type Conversations } from './conversations';
 
 export interface ConversationCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory' | 'notionView' | 'logger' | 'tasks' | 'questionDesk'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory' | 'notionView' | 'logger' | 'tasks' | 'questionDesk' | 'teamAccess'>;
   conversations: Conversations;
   now: () => Date;
   /** Whether feedback is on, for the menu of the page. */
@@ -51,15 +51,19 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
   const found = new Set<number>();
 
   /**
-   * Whether the list carries the My tasks flag. The users of Linear are cached, but reading them anew can take long:
+   * Whether the list carries the My tasks flag: for whoever has tasks of their own in Linear, and for whoever has no
+   * linked account, who finds there how to be linked. The users of Linear are cached, but reading them anew can take long:
    * who was found last time is told at once and checked behind the answer, anybody else waits only shortly. The flag
    * only shows a row; the `tasks` call makes its own check.
    */
   const hasTasks = (userId: number): Promise<boolean> => {
-    const checked = taskOwner({ store, tasks: answer.tasks }, userId).then(
-      (owner) => {
+    const { teamAccess } = answer;
+    // The same rule as `board_teams` answers `nolink` by.
+    const unlinked = async (): Promise<boolean> => (await teamAccess.teamsOf(userId)) !== null && !(await teamAccess.hasAccount(userId));
+    const checked = taskOwner({ store, tasks: answer.tasks }, userId).then(async (owner) => owner !== null || (await unlinked())).then(
+      (shown) => {
         found.delete(userId);
-        if (owner === null) return false;
+        if (!shown) return false;
         found.add(userId);
         if (found.size > FOUND_MAX) found.delete(found.values().next().value as number);
         return true;

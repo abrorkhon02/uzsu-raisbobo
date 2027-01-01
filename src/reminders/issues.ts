@@ -104,7 +104,7 @@ export function snapshotOf(issue: LinearIssue): IssueSnapshot {
 }
 
 /** Open tasks in the order /tasks shows them: soonest deadline first, tasks without one last. */
-export function orderTasks(issues: readonly LinearIssue[]): LinearIssue[] {
+export function orderTasks<T extends Pick<LinearIssue, 'dueDate' | 'identifier'>>(issues: readonly T[]): T[] {
   return [...issues].sort((a, b) => {
     if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
     if (a.dueDate && !b.dueDate) return -1;

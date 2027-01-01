@@ -51,6 +51,8 @@ import { isPictureAction, pictureCalls, type PictureAction, type PictureInput } 
 import { isLinkAction, linkCalls, type LinkAction } from './linkCalls';
 import { isPageAction, pageCalls, type PageAction } from './pageCalls';
 import { isQuestionAction, questionCalls, type Download, type QuestionAction } from './questionCalls';
+import { boardCalls } from './boardCalls';
+import { Boards } from './boards';
 import { isTaskAction, taskCalls, type TaskAction } from './taskCalls';
 import { taskEdits } from './taskEdits';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
@@ -123,7 +125,15 @@ export const SETTINGS_LIMIT = 60;
 /** Notion pages one person may open, and as many lists, groups and searches of them, within PAGE_WINDOW_MS. */
 export const PAGE_LIMIT = 30;
 const PAGE_WINDOW_MS = 60_000;
-/** Changes of a task's state or comments one person may make within TASK_WRITE_WINDOW_MS. */
+/** Guards against a loop, far above what a person does on a board: reads of a board or a task, and changes of each kind, within TASK_WRITE_WINDOW_MS. */
+export const BOARD_LIMIT = 60;
+/** The changes of each kind within an hour, and as many looks at boards, which are answered from a copy. */
+const BOARD_HOUR_LIMIT = 600;
+/** Tasks opened and choices of a task, counted together, within an hour: each asks Linear five times or more. */
+const TASK_READ_HOUR_LIMIT = 240;
+/** Lists of the own teams within an hour. */
+const BOARD_TEAMS_HOUR_LIMIT = 120;
+/** Deletions, reminders and tasks handed over that one person may make within TASK_WRITE_WINDOW_MS. */
 export const TASK_WRITE_LIMIT = 20;
 const TASK_WRITE_WINDOW_MS = 60_000;
 /** The same within an hour. */
@@ -281,10 +291,10 @@ function perPerson(limit: number, windowMs = LIMIT_WINDOW_MS): (userId: number, 
   };
 }
 
-/** Counts the changes of one kind to tasks, by the minute and by the hour. */
-function taskWrites(): (userId: number, at: number) => boolean {
-  const thisMinute = perPerson(TASK_WRITE_LIMIT, TASK_WRITE_WINDOW_MS);
-  const thisHour = perPerson(TASK_WRITE_HOUR_LIMIT, HOUR_MS);
+/** Counts the calls of one kind about tasks, by the minute and by the hour. */
+function taskWrites(minute = TASK_WRITE_LIMIT, hour = TASK_WRITE_HOUR_LIMIT): (userId: number, at: number) => boolean {
+  const thisMinute = perPerson(minute, TASK_WRITE_WINDOW_MS);
+  const thisHour = perPerson(hour, HOUR_MS);
   return (userId, at) => thisMinute(userId, at) && thisHour(userId, at);
 }
 
@@ -314,19 +324,23 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayNote = perPerson(NOTE_LIMIT);
   const maySkill = perPerson(SKILL_LIMIT);
   const maySettings = perPerson(SETTINGS_LIMIT);
+  const boardWrites = () => taskWrites(BOARD_LIMIT, BOARD_HOUR_LIMIT);
+  const taskReads = taskWrites(BOARD_LIMIT, TASK_READ_HOUR_LIMIT);
   const mayTask = {
     tasks: perPerson(SETTINGS_LIMIT),
-    task: perPerson(SETTINGS_LIMIT),
-    task_state: taskWrites(),
-    task_comment: taskWrites(),
-    task_choices: perPerson(SETTINGS_LIMIT),
-    task_change: taskWrites(),
-    task_undo: taskWrites(),
+    task: taskReads,
+    task_state: boardWrites(),
+    task_comment: boardWrites(),
+    task_choices: taskReads,
+    task_change: boardWrites(),
+    task_undo: boardWrites(),
     task_delete: taskWrites(),
     task_teams: perPerson(SETTINGS_LIMIT),
-    task_create: taskWrites(),
+    task_create: boardWrites(),
     task_remind: taskWrites(),
     task_unremind: taskWrites(),
+    board_teams: taskWrites(BOARD_LIMIT, BOARD_TEAMS_HOUR_LIMIT),
+    board: boardWrites(),
   };
   const mayPage = {
     pages: perPerson(PAGE_LIMIT, PAGE_WINDOW_MS),
@@ -388,9 +402,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const routines = routineCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
   const settings = settingsCalls({ answer, mayCall: (userId) => maySettings(userId, now().getTime()) });
-  const taskDeps = { answer, mayCall: (action: TaskAction, userId: number) => mayTask[action](userId, now().getTime()) };
+  const boards = new Boards(answer.tasks.linear, answer.clock);
+  const taskDeps = { answer, boards, mayCall: (action: TaskAction, userId: number) => mayTask[action](userId, now().getTime()) };
   const edits = taskEdits(taskDeps);
-  const taskActions = { ...taskCalls({ ...taskDeps, stateMoved: edits.stateMoved }), ...edits.calls };
+  const taskActions = { ...taskCalls({ ...taskDeps, stateMoved: edits.stateMoved }), ...edits.calls, ...boardCalls(taskDeps) };
   const pageActions = pageCalls({ answer, mayCall: (action, userId) => mayPage[action](userId, now().getTime()) });
   const linkActions = linkCalls({ answer, mayCall: (userId) => mayLink(userId, now().getTime()) });
   const positions = positionCalls({ answer, mayCall: (action, userId) => mayPosition[action](userId, now().getTime()) });

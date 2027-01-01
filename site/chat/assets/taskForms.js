@@ -4,13 +4,13 @@
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { outcomeOf } from './taskChanges.js?v=adfbcd7b959d';
+import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
 import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
-import { chipNode } from './taskSurface.js?v=e99b66b4b5fc';
+import { chipNode } from './taskSurface.js?v=c13e4b167faf';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
-const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confirm the task', day_limit: 'Daily limit reached', refused: 'Not allowed', limited: LIMIT_LINE };
+const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confirm the task', refused: 'Not allowed', limited: LIMIT_LINE };
 const SAVE_LINES = { failed: 'Couldn’t save the task', unsure: 'Couldn’t confirm the change', changed: 'Changed in Linear meanwhile', long: 'This text is too long to change here', limited: LIMIT_LINE };
 const MADE_BEFORE = 'Already created';
 const subTaskLine = (count) => (count === 0 ? '' : count === 1 ? 'Its sub-task goes too.' : `Its ${count} sub-tasks go too.`);
@@ -156,7 +156,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       saving = true;
       offerTheirs(false);
       paint();
-      const outcome = await engine.text(id, { ...sent, version });
+      const outcome = await engine.text(id, { ...sent, version, titled: sent.title !== base.title });
       // What stands there now is read, so that theirs can be loaded.
       if (outcome === 'changed' && here()) await read();
       saving = false;
@@ -205,9 +205,16 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     void load();
   };
 
-  const create = ({ teams, under, back }) => {
+  /** `preset` is the team and the column a board opens it for. */
+  const create = ({ teams, under, back, preset }) => {
     if (draft === null) draft = { id: uuid(), title: '', team: null, state: null, priority: 0, assignee: null, due: null, labels: [] };
     const mineDraft = draft;
+    if (preset !== undefined && mineDraft.sending !== true && teams.some((one) => one.id === preset.team)) {
+      if (mineDraft.team !== preset.team) Object.assign(mineDraft, { team: preset.team, state: null, assignee: null, labels: [] });
+      // A status that came from a column gives way to the column in sight now; one picked by hand stays.
+      if (mineDraft.state !== null && mineDraft.state === mineDraft.given) mineDraft.state = null;
+      mineDraft.wanted = preset.state;
+    } else delete mineDraft.wanted;
     const team = () => teams.find((one) => one.id === mineDraft.team) ?? teams.find((one) => one.id === lastTeam) ?? teams[0];
     const workspaces = new Set(teams.map((one) => one.workspace));
     const labelled = teams.map((one) => ({ ...one, label: workspaces.size > 1 ? `${one.name} · ${one.workspace}` : one.name }));
@@ -238,6 +245,8 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
         return api.routine('task_choices', { team: at }).then((reply) => {
           const ok = reply.status === 200 && reply.body?.state === 'ok';
           read.set(at, { data: ok ? reply.body : { failed: true, limited: reply.status === 429 } });
+          // The column of the board it was opened from, once the team's columns are known.
+          if (ok && at === preset?.team && mineDraft.team === at && mineDraft.state === null) mineDraft.given = mineDraft.state = reply.body.states.find((one) => one.id === mineDraft.wanted) ?? null;
           if (!here()) return;
           paint();
           surface.redraw();
@@ -254,7 +263,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
         if (mineDraft.assignee !== null) return mineDraft.assignee;
         if (present === undefined) return { name: me(), me: true };
         const own = choices.members.find((one) => one.id === present.assigneeId);
-        return own === undefined ? null : { ...own, me: true };
+        return own === undefined ? null : { ...own, name: me(), me: true };
       },
       pick: (kind, value) => {
         const choices = choicesOf();
@@ -339,7 +348,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
         created(reply.body.id, made);
         return;
       }
-      const outcome = answer === 'day_limit' ? 'day_limit' : reply.status === 403 ? 'refused' : reply.status === 429 ? 'limited' : outcomeOf(reply) === 'failed' ? 'down' : 'unsure';
+      const outcome = reply.status === 403 ? 'refused' : reply.status === 429 ? 'limited' : outcomeOf(reply) === 'failed' ? 'down' : 'unsure';
       if (!standing()) return void toast.tell(CREATE_LINES[outcome]);
       now.tell(CREATE_LINES[outcome]);
       now.paint();

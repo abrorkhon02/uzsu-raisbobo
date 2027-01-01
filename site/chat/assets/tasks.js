@@ -1,5 +1,6 @@
 // The My tasks page, opened from the side menu: how far the person's tasks in Linear are, the one to do first and the
-// others by status, with a search and filters (taskFilter.js). A tap opens one on top of the list (task.js). Its dots,
+// others by status, with a search and filters (taskFilter.js). A tap opens one on top of the list (task.js), and for a member of a Linear team
+// the title leads to that team's board (board.js). Its dots,
 // a right click, a long press or the context menu key open its menu (taskSurface.js), and the plus makes a new one
 // (taskForms.js). What is changed shows at once over the answer (taskActions.js). It also holds the answer of the call
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
@@ -7,12 +8,15 @@
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { taskPage } from './task.js?v=f17f450d1fb5';
-import { taskActions } from './taskActions.js?v=c8284162d2f4';
+import { boardPage, linkStep } from './board.js?v=0e4f6559cdea';
+import { boardCopy } from './boardData.js?v=766f97c310f1';
+import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
+import { taskPage } from './task.js?v=a7c8e9bd3340';
+import { taskActions } from './taskActions.js?v=181d7d183f89';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=8c0e71f2c61d';
+import { taskForms } from './taskForms.js?v=ff1dcdff9782';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=e99b66b4b5fc';
+import { taskSurface } from './taskSurface.js?v=c13e4b167faf';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -123,7 +127,7 @@ const noMatch = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing foun
  * `api.routine` posts the calls, and `changed()` follows every answer of `tasks` and every change of a task. `toast`
  * also offers Undo. The rest is as for the other pages.
  */
-export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved: told, focusElse, toast, say, uuid, ask, avatar }) {
+export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved: told, focusElse, toast, say, uuid, ask, avatar, tellRais }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage tkpage', 'aria-labelledby': 'tktitle' }));
@@ -151,7 +155,14 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   const chips = make(el('div', { class: 'tkchips' }));
   const slot = make(el('div', { class: 'tkslot' }));
   const petSlot = make(el('div', { class: 'tkpet' }));
-  body.append(title, progress, tools, chips, petSlot, slot);
+  // Holds the title, and for a member of a team the way to its board.
+  const heading = make(el('div', { class: 'bd-title' }));
+  heading.append(title);
+  body.append(heading, progress, tools, chips, petSlot, slot);
+  /** The teams of the person whose boards they may see, null before the answer; and whether no account is linked. */
+  let boardTeams = null;
+  let unlinked = false;
+  const person = webApp?.initDataUnsafe?.user?.id ?? null;
   /** What is searched for and chosen, and how many of each group were opened: kept while the app is open. */
   const choice = newChoice();
   const limits = new Map();
@@ -222,7 +233,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     };
     import('./petMosh.js?v=ca80e378a0dc').then(
       ({ petMosh }) => {
-        if (!dropped) pet = petMosh({ host: petSlot, reduced, webApp, came, covered: () => detail.isOpen() });
+        if (!dropped) pet = petMosh({ host: petSlot, reduced, webApp, came, covered: () => detail.isOpen() || board.isOpen() });
       },
       () => {
         if (!dropped) came(false);
@@ -253,23 +264,36 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     say,
     ask,
     me: myName,
+    gone: (id) => board.isOpen() && board.left(id),
     changed: () => redrawAll(),
     reread: (id) => {
       const list = reread();
-      if (id !== undefined) detail.reread(id);
+      board.reread();
+      // A board reads the open task with itself.
+      if (id !== undefined && !board.isOpen()) detail.reread(id);
       return list;
     },
-    returned: (id) => {
-      if (open && alone === null && !detail.isOpen()) (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true });
+    returned: (id, keyboard) => {
+      // On a board the card gets it after a click too, unless somebody is typing.
+      if (board.isOpen()) return void (document.activeElement?.matches?.('input, textarea') !== true && board.toCard(id));
+      if (keyboard && open && alone === null && !detail.isOpen() && !board.isOpen()) (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true });
     },
     instead: (id) => {
-      const here = open && alone === null ? rowButtons() : [];
+      if (board.isOpen()) return board.near(id);
+      const here = open && alone === null && !board.isOpen() ? rowButtons() : [];
       return here[Math.min(spots.get(id) ?? 0, here.length - 1)];
     },
-    leaving: (id) => leave(id),
+    leaving: (id, kind) => {
+      if (!board.isOpen()) return leave(id);
+      remember(id);
+      // On a board a task that is given away stays on it; only a canceled one leaves.
+      if (kind === 'state' && detail.current() === id) board.closeTask();
+      return undefined;
+    },
     edit: (id) => openEdit(id),
     remove: (id, name) => openDelete(id, name),
     deleted: (id) => {
+      if (board.isOpen() && detail.current() === id) board.closeTask();
       // A task opened from the chat has no list to fall back to.
       if (alone !== null && detail.current() === id) close();
     },
@@ -323,7 +347,27 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   const passing = () => narrowed(adjusted().groups, choice, today());
 
   // Lies over the list, which keeps its place.
-  const detail = taskPage({ root, behind: beneath, api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), unsure: () => reread(), actions, surface });
+  const detail = taskPage({
+    root,
+    behind: beneath,
+    api,
+    reduced,
+    webApp,
+    back: () => closeTask(),
+    toast,
+    say,
+    uuid,
+    ask,
+    avatar,
+    covered: () => moved(),
+    unsure: () => {
+      reread();
+      board.reread();
+    },
+    actions,
+    surface,
+    take: (id) => board.take(id),
+  });
   const forms = taskForms({
     root,
     reduced,
@@ -374,7 +418,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     if (what === 'loading') return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))];
     if (what === 'failed') return [failure('Couldn’t load your tasks')];
     if (what === 'down') return [failure('Linear did not answer')];
-    if (what === 'none') return [nothing('Not in Linear')];
+    if (what === 'none') return unlinked ? [link.node] : [nothing('Not in Linear')];
     return [nothing('No open tasks'), ...(teams.length === 0 ? [] : [el('div', { class: 'tknew' }, newTask())])];
   };
 
@@ -387,7 +431,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     const searching = isNarrowed(choice);
     const chosen = listing ? chosenOf(choice) : [];
     // The mark of a read changes with every read, and says nothing that is drawn.
-    const next = JSON.stringify([what, listing ? [now.first, groups, partsOf(now), now.done, now.total, today(), searching, chosen, [...limits]] : null, teams.length > 0], (key, value) => (key === 'mark' ? undefined : value));
+    const next = JSON.stringify([unlinked, what, listing ? [now.first, groups, partsOf(now), now.done, now.total, today(), searching, chosen, [...limits]] : null, teams.length > 0], (key, value) => (key === 'mark' ? undefined : value));
     if (next === shape) return;
     shape = next;
     // No task is open: Mosh and the words stand first, above what is finished.
@@ -407,7 +451,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     chips.replaceChildren(...chosen.map((one, at) => make(chipTree(one, at))));
     filterButton.classList.toggle('on', listing && hasFilter(choice));
     const trees = listing ? (searching && empty ? [noMatch()] : [...(rested ? waiting('empty') : []), ...listTrees(groups, first, limit)]) : waiting(what);
-    slot.replaceChildren(...trees.map(make));
+    slot.replaceChildren(...trees.map((tree) => (tree.nodeType === 1 ? tree : make(tree))));
     if (listing) {
       const bar = progress.querySelector('.tkbar');
       partsOf(now).forEach(([, size], at) => {
@@ -423,9 +467,10 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     }
   };
 
-  /** After a change: the list, the task over it, an open menu and the count in the side menu. */
+  /** After a change: the list or the board, the task over it, an open menu and the count in the side menu. */
   const redrawAll = () => {
     draw();
+    board.redraw();
     detail.redraw();
     surface.redraw();
     changed();
@@ -468,6 +513,97 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     if (kept?.state === 'down') kept = null;
   };
 
+  /* ---- the boards ---- */
+
+  /** Back from a board to the list. */
+  const toMine = () => {
+    board.hide();
+    menus.close({ refocus: false });
+    Object.assign(page, { hidden: false, inert: false });
+    shape = '';
+    draw();
+    moved();
+    (heading.querySelector('.bd-titlebtn') ?? heading.querySelector('[data-team="mine"]') ?? title).focus({ preventScroll: true });
+    void read();
+  };
+
+  const toBoard = (team) => {
+    surface.close({ back: false });
+    filters.close({ refocus: false });
+    board.open(team);
+    Object.assign(page, { hidden: true, inert: true });
+    moved();
+  };
+
+  /** The list of teams at a title, My tasks first. */
+  const switcher = (anchor, under) => {
+    const at = board.team()?.id;
+    const count = adjusted()?.state === 'ok' ? adjusted().open : undefined;
+    menus.open({
+      title: 'Tasks',
+      anchor,
+      under,
+      items: [{ name: 'My tasks', value: count, on: at === undefined, run: () => (at === undefined ? undefined : toMine()) }, ...boardTeams.map((team) => ({ name: team.name, on: team.id === at, run: () => (team.id === at ? undefined : toBoard(team)) }))],
+    });
+  };
+
+  /** For a member of one team, the two buttons in the place of a title; null for more teams or none. */
+  const segments = () => {
+    if (boardTeams?.length !== 1) return null;
+    const [team] = boardTeams;
+    const at = board.team()?.id;
+    const button = (id, name, on) => {
+      const node = make(el('button', { class: 'w', type: 'button', 'data-action': 'tk-team', 'aria-pressed': String(on) }, name));
+      // The board tells its buttons by this, the list by the action.
+      node.setAttribute('data-do', 'team');
+      node.setAttribute('data-team', id);
+      return node;
+    };
+    const node = make(el('div', { class: 'bd-views bd-whose', role: 'group', 'aria-label': 'Whose tasks' }));
+    node.append(button('mine', 'My tasks', at === undefined), button(team.id, team.name, at === team.id));
+    return node;
+  };
+  segments.press = (target) => {
+    if (target.dataset.team === 'mine') {
+      if (board.isOpen()) toMine();
+    } else if (!board.isOpen()) toBoard(boardTeams[0]);
+  };
+
+  const drawTitle = () => {
+    const several = (boardTeams?.length ?? 0) > 1;
+    const one = segments();
+    title.classList.toggle('vh', one !== null);
+    title.textContent = one !== null ? 'Tasks' : 'My tasks';
+    heading.replaceChildren(
+      ...(several ? [make(el('button', { class: 'bd-titlebtn', type: 'button', 'data-action': 'tk-teams', 'aria-haspopup': 'menu', 'aria-label': 'My tasks, change team' }))] : [title]),
+      ...(one === null ? [] : [one]),
+    );
+    if (several) heading.firstElementChild.append(title, make(icon('chevron-down', 24, '2')));
+  };
+
+  /** A team the server no longer gives: nothing of it stays, and the list takes its place. */
+  const lost = (team) => {
+    copy.drop(team.id);
+    boardTeams = boardTeams?.filter((each) => each.id !== team.id) ?? null;
+    drawTitle();
+    if (board.team()?.id === team.id) toMine();
+  };
+
+  const readBoards = async () => {
+    const reply = await api.routine('board_teams', {});
+    const state = reply.status === 200 ? reply.body?.state : null;
+    if (state !== 'ok' && state !== 'nolink') return;
+    unlinked = state === 'nolink';
+    boardTeams = unlinked ? [] : reply.body.teams;
+    copy.keep(boardTeams);
+    const at = board.team();
+    if (at !== null && !boardTeams.some((team) => team.id === at.id)) lost(at);
+    drawTitle();
+    board.redraw();
+    shape = '';
+    draw();
+  };
+
   const show = () => {
     if (open) return;
     opened();
@@ -484,6 +620,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     title.focus({ preventScroll: true });
     void read();
     void readTeams();
+    void readBoards();
   };
 
   // The app is back with My tasks on screen: what happened in Linear meanwhile is read.
@@ -524,6 +661,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   };
 
   const closeTask = () => {
+    if (board.isOpen()) return void board.closeTask();
     if (alone !== null) return void close();
     surface.close({ back: false });
     forms.close({ refocus: false });
@@ -549,24 +687,34 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     if (surface.covers() > 0 && hidden > 0) body.scrollTop += hidden;
   };
 
+  /** The focus after a form over a task: the open task, its card or its row. */
+  const toTask = (id, over) => {
+    if (over) detail.focus();
+    else if (board.isOpen()) board.toCard(id);
+    else (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true });
+  };
+
   const openEdit = (id) => {
     const over = detail.isOpen() && detail.current() === id;
-    const name = over ? detail.titled() : rows().find((task) => task.id === id)?.title;
-    forms.edit({ id, title: name ?? '', under: over ? detail.node : page, back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })) });
+    const name = over ? detail.titled() : board.isOpen() ? board.titleOf(id) : rows().find((task) => task.id === id)?.title;
+    forms.edit({ id, title: name ?? '', under: over ? detail.node : board.isOpen() ? board.node : page, back: () => toTask(id, over) });
   };
 
   const openDelete = (id, name) => {
     const over = detail.isOpen() && detail.current() === id;
     forms.remove({
       title: name,
-      under: detail.isOpen() ? detail.node : page,
-      back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })),
+      under: detail.isOpen() ? detail.node : board.isOpen() ? board.node : page,
+      back: () => toTask(id, over),
       count: () => actions.subTasks(id),
       parts: () => actions.parts(id),
       load: (options) => actions.load(id, options),
       run: (subTasks, keyboard) => {
         // From the list the row goes at once. Over the chat the task stays until the answer, so that it can ask again.
-        if (alone === null) leave(id);
+        if (board.isOpen()) {
+          remember(id);
+          if (detail.current() === id) board.closeTask();
+        } else if (alone === null) leave(id);
         // `at` is the press, from which the time of Undo runs.
         engine.pick(id, 'deleted', { subTasks, title: name, from: alone, at: Date.now(), keyboard });
       },
@@ -579,7 +727,12 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   };
 
   /** Shows a task just made: its row, or for one given to somebody else a line that says so. */
-  const added = (id, { title: name, team, workspace, state, priority, due, assignee }) => {
+  const added = (id, made) => {
+    const { title: name, team, workspace, state, priority, due, assignee } = made;
+    if (board.isOpen()) {
+      board.made({ ...made, id });
+      return void reread();
+    }
     if (assignee?.me !== true) {
       reread();
       toast.tell(assignee === null ? 'Task created' : `Task created for ${assignee.name}`, { done: true });
@@ -607,6 +760,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
 
   /** One task over the chat, named as in the chat until it is read; the pages are closed when this is asked. */
   const openOne = ({ id, title: name }, from) => {
+    board.hide();
     open = true;
     alone = from;
     Object.assign(page, { hidden: true, inert: true });
@@ -620,11 +774,16 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     surface.close({ back: false });
     forms.close({ refocus: false });
     filters.close({ refocus: false });
+    menus.close({ refocus: false });
+    link.close();
+    const onBoard = board.isOpen();
+    if (onBoard) board.hide({ still: false });
     open = false;
     const from = alone;
     alone = null;
     // Left from the task, the task slides away and the list under it goes at once.
-    if (detail.isOpen()) {
+    if (onBoard) Object.assign(page, { hidden: true, inert: true });
+    else if (detail.isOpen()) {
       detail.close();
       Object.assign(page, { hidden: true, inert: true });
     } else slide(page, false);
@@ -652,6 +811,8 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       const box = target.getBoundingClientRect();
       openMenu(target.dataset.id, { point: { x: box.right - 256, y: box.bottom + 4 }, keyboard: event.detail === 0, from: 'tk-menu' });
     } else if (target?.dataset.action === 'tk-filter') filters.open();
+    else if (target?.dataset.action === 'tk-teams') switcher(target, page);
+    else if (target?.dataset.action === 'tk-team') segments.press(target);
     else if (target?.dataset.action === 'tk-new') openNew();
     else if (target?.dataset.action === 'tk-more') showMore(target.dataset.id);
     else if (target?.dataset.action === 'tk-drop') {
@@ -735,6 +896,33 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     draw();
   });
 
+  const copy = boardCopy(person);
+  const menus = boardMenu({ root, reduced, webApp, moved: () => moved() });
+  const link = linkStep({ root, reduced, webApp, tellRais, moved: () => moved() });
+  const board = boardPage({
+    root,
+    behind,
+    api,
+    reduced,
+    webApp,
+    person,
+    me: myName,
+    actions,
+    surface,
+    forms,
+    filtersOpen: () => menus.isOpen() || link.isOpen(),
+    toast,
+    say,
+    uuid,
+    detail,
+    teams: () => teams,
+    switcher: (anchor, under) => switcher(anchor, under),
+    segments,
+    leave: () => close(),
+    lost: (team) => lost(team),
+    moved: () => moved(),
+  });
+
   return {
     open: show,
     openOne,
@@ -744,12 +932,15 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     /** The last answer about this person's tasks, with what was changed since; null before the first one. */
     answer: () => adjusted(),
     /** The controls of the sheet that is open over the list or a task, for the page to hold Tab inside. */
-    stops: () => surface.stops() ?? forms.stops() ?? filters.stops(),
+    stops: () => surface.stops() ?? forms.stops() ?? filters.stops() ?? menus.stops() ?? link.stops() ?? board.stops(),
     /** For Telegram's Back and Escape: a choice, the menu or a form, the filters, the note with Undo, then the task, then the list. */
     layers: [
       { open: surface.isOpen, close: () => surface.back() },
       { open: forms.isOpen, close: () => forms.close() },
       { open: filters.isOpen, close: () => filters.close() },
+      { open: menus.isOpen, close: () => menus.close() },
+      { open: link.isOpen, close: () => link.close() },
+      ...board.layers,
       { open: (byKey) => (open || detail.isOpen()) && toast.layer.open(byKey), close: toast.layer.close },
       { open: detail.isOpen, close: closeTask },
       { open: () => open, close: () => close() },

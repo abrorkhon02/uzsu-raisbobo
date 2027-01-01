@@ -213,6 +213,10 @@ function matchesCompound(el: FakeElement, sel: string): boolean {
     if (rest.startsWith(':not(:disabled)')) {
       if (el.disabled) return false;
       rest = rest.slice(':not(:disabled)'.length);
+    } else if (rest.startsWith(':focus-visible')) {
+      // The ring of the keyboard: here every focus shows it.
+      if (el.ownerDocument.activeElement !== el) return false;
+      rest = rest.slice(':focus-visible'.length);
     } else if (rest.startsWith('.')) {
       const match = /^\.([\w-]+)/.exec(rest);
       if (match === null || !el.classList.contains(match[1] ?? '')) return false;

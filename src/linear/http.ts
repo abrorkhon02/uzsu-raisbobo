@@ -4,9 +4,12 @@ import { logError, type Logger } from '../logger';
 import { realSleep, type Sleep } from '../text';
 import { shownName } from './comments';
 import {
+  CALLED_OFF_STATE_TYPES,
   CLOSED_STATE_TYPES,
   LinearError,
   type Authorize,
+  type BoardCard,
+  type BoardQuery,
   type CreatedIssue,
   type FoundAfter,
   type InviteOutcome,
@@ -27,6 +30,7 @@ import {
   type OpenInvite,
   type ProjectAddResult,
   type ProjectQuery,
+  type TeamBoard,
   type TeamMembership,
   type UserTeams,
   type WorkspaceInvite,
@@ -112,6 +116,34 @@ const ISSUE_FIELDS = `
   archivedAt
   canceledAt
 `;
+
+/** Linear has no count of comments or sub-tasks, so a card asks for this many and says a number only below it. */
+const CARD_COMMENTS = 10;
+const CARD_PARTS = 6;
+/** What a card needs. */
+const CARD_FIELDS = `
+  id
+  identifier
+  title
+  dueDate
+  priority
+  updatedAt
+  completedAt
+  state { id }
+  assignee { id name email }
+  labels(first: 5) { nodes { id name color } }
+  comments(first: ${CARD_COMMENTS}) { nodes { id } }
+  children(first: ${CARD_PARTS}) { nodes { state { type } } }
+`;
+/**
+ * The points of one card by Linear's rule: 0.1 for a field, 1 for an object, and a list counts its `first` times, whatever
+ * it holds. The page a list says it is on is counted as often, since the rule leaves that open. A request may have 10,000 points and an API key 3,000,000 an hour.
+ */
+const CARD_POINTS = 35.4;
+/** The points of the first request of a board without its cards: the team, its columns and the rest. */
+const BOARD_POINTS = 143;
+/** The open tasks the first request of a board brings; those after them come in pages of PAGE_SIZE. */
+const FIRST_OPEN = 50;
 
 const PROJECT_FIELDS = `
   id
@@ -259,6 +291,60 @@ export class HttpLinearClient implements LinearClient {
     }
     this.logger.warn({ event: 'linear_issue_list_capped', limit: query.limit }, 'issue list capped');
     return issues;
+  }
+
+  async teamBoard(teamId: string, { doneSince, doneLimit, openLimit, charge }: BoardQuery): Promise<TeamBoard> {
+    const inTeam = { team: { id: { eq: teamId } } };
+    const completed = { ...inTeam, state: { type: { eq: 'completed' } } };
+    const filter = { ...inTeam, state: { type: { nin: [...new Set([...CLOSED_STATE_TYPES, ...CALLED_OFF_STATE_TYPES])] } } };
+    let first = Math.min(FIRST_OPEN, openLimit);
+    /** What the pages may bring together, whatever they do bring. */
+    let asked = first;
+    let points = 0;
+    const pay = (cost: number): void => {
+      points += cost;
+      charge?.(Math.ceil(cost));
+    };
+    pay(BOARD_POINTS + (doneLimit + first) * CARD_POINTS);
+    const data = await this.request<{ team?: unknown; done?: unknown; older?: unknown; issues?: unknown }>(
+      `query TeamBoard($id: String!, $doneFirst: Int!, $done: IssueFilter, $older: IssueFilter, $first: Int!, $filter: IssueFilter) {
+         team(id: $id) { id key name states(first: 100) { nodes { id name type position } } }
+         done: issues(first: $doneFirst, filter: $done, sort: [{ completedAt: { order: Descending } }]) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
+         older: issues(first: 1, filter: $older) { nodes { id } }
+         issues(first: $first, filter: $filter, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
+       }`,
+      { id: teamId, doneFirst: doneLimit, done: { ...completed, completedAt: { gte: doneSince } }, older: { ...completed, completedAt: { lt: doneSince } }, first, filter },
+    );
+    const team = parseTeam(data.team);
+    const states = asObject(asObject(data.team)?.states)?.nodes;
+    const older = asObject(data.older)?.nodes;
+    if (team === null || !Array.isArray(states) || !Array.isArray(older)) throw unreadable('board');
+    const done = parseCards(data.done);
+    let page = parseCards(data.issues);
+    // By id, since a task that changes between two pages may stand on both.
+    const open = new Map(page.cards.map((card) => [card.id, card]));
+    while (page.next !== null && asked < openLimit) {
+      first = Math.min(PAGE_SIZE, openLimit - asked);
+      asked += first;
+      pay(first * CARD_POINTS);
+      const more: { issues?: unknown } = await this.request(
+        `query BoardTasks($first: Int!, $after: String, $filter: IssueFilter) {
+           issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { ${CARD_FIELDS} } pageInfo { hasNextPage endCursor } }
+         }`,
+        { first, after: page.next, filter },
+      );
+      page = parseCards(more.issues);
+      for (const card of page.cards) open.set(card.id, card);
+    }
+    return {
+      team,
+      states: states.flatMap((node) => parseState(node) ?? []),
+      open: [...open.values()],
+      cut: page.next !== null,
+      done: done.cards,
+      moreDone: done.next !== null || older.length > 0,
+      points: Math.ceil(points),
+    };
   }
 
   listParts(issueId: string): Promise<LinearIssue[]> {
@@ -1302,6 +1388,50 @@ function parseIssue(value: unknown): LinearIssue | null {
     ...(node.trashed === true ? { trashed: true } : {}),
     ...(str(node.archivedAt) ? { archivedAt: str(node.archivedAt) } : {}),
     ...(str(node.canceledAt) ? { canceledAt: str(node.canceledAt) } : {}),
+  };
+}
+
+/** One page of cards and the cursor of the next; a page that cannot be read whole is refused, since a board would miss a task without a word. */
+function parseCards(value: unknown): { cards: BoardCard[]; next: string | null } {
+  const page = asObject(value);
+  const info = asObject(page?.pageInfo);
+  const next = info?.hasNextPage === true ? str(info.endCursor) : null;
+  if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== 'boolean' || (info.hasNextPage && next === null)) throw unreadable('board');
+  return { cards: page.nodes.map(parseCard), next };
+}
+
+function parseCard(value: unknown): BoardCard {
+  const node = asObject(value);
+  const id = str(node?.id);
+  const identifier = str(node?.identifier);
+  const stateId = str(asObject(node?.state)?.id);
+  const assignee = parseUser(node?.assignee);
+  if (node === null || id === null || identifier === null || stateId === null || (node.assignee != null && assignee === null)) throw unreadable('board');
+  const nodesOf = (list: unknown): unknown[] => {
+    const nodes = asObject(list)?.nodes;
+    return Array.isArray(nodes) ? nodes : [];
+  };
+  const [comments, children] = [nodesOf(node.comments), nodesOf(node.children)];
+  const parts = children
+    .map((part) => str(asObject(asObject(part)?.state)?.type) ?? '')
+    .filter((type) => !CALLED_OFF_STATE_TYPES.includes(type));
+  return {
+    id,
+    identifier,
+    title: str(node.title) ?? '',
+    stateId,
+    assignee,
+    dueDate: parseDate(node.dueDate),
+    priority: typeof node.priority === 'number' && Number.isInteger(node.priority) && node.priority >= 0 && node.priority <= 4 ? node.priority : 0,
+    labels: nodesOf(node.labels).flatMap((label) => {
+      const color = str(asObject(label)?.color);
+      const parsed = parseLabel(label);
+      return parsed === null ? [] : [{ id: parsed.id, name: parsed.name, ...(color === null ? {} : { color }) }];
+    }),
+    ...(comments.length < CARD_COMMENTS ? { comments: comments.length } : {}),
+    ...(children.length < CARD_PARTS ? { parts: { done: parts.filter((type) => type === 'completed').length, total: parts.length } } : {}),
+    updatedAt: str(node.updatedAt) ?? '',
+    completedAt: str(node.completedAt),
   };
 }
 

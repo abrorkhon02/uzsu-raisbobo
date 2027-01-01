@@ -1,8 +1,6 @@
 import type { Clock } from '../clock';
 import { MAX_LABEL_NAME_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
-import { KeyedLock } from '../keyedLock';
-import { recordUnloggedOfficerChange } from '../linear/officerScope';
 import { redactEmails } from '../notion/write';
 import { LinearError, priorityLabel, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
@@ -15,7 +13,7 @@ import { type ActionPayload, type CardState, type ExecutionResult, type FoundNot
 import type { LookupLog } from '../access';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
 import { builtResults, cardEnd, finishKeeping, type CardEnd, type CardResult } from './cardEnd';
-import { failedIds, foundNote, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { failedIds, foundNote, LinearRejection, toldOfFound, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
 export const MAX_TITLE_ON_CARD = 120;
@@ -116,7 +114,7 @@ export function commentFoundLine(identifier: string, note: FoundNote): string {
 /** The past-tense line of one step that ran. */
 function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string | undefined): string {
   if (result.found !== undefined && step.action === 'comment') return commentFoundLine(step.identifier, result.found);
-  if (result.found !== undefined && result.identifier !== undefined) return issueFoundLine(result.identifier, result.found);
+  if (result.found !== undefined) return `${stepTarget(step, result)}: ${linearStatus.found[result.found]}`;
   switch (step.action) {
     case 'create':
       return result.identifier === undefined
@@ -172,7 +170,7 @@ function partLines(payload: BatchPayload, identifier: string, results: readonly 
     const step = payload.steps[index]!;
     const result = results?.[index];
     const key = result === undefined ? (step.action === 'create' ? step.made?.identifier : undefined) : result.state === 'done' ? result.identifier : undefined;
-    lines.push(`${personOf(step)}: ${key === undefined ? (result === undefined ? 'not made' : escapeHtml(stepSentence(result))) : escapeHtml(shown(key, 32))}`);
+    lines.push(`${personOf(step)}: ${key === undefined ? (result === undefined ? 'not made' : result.state === 'done' ? linearStatus.found.in_linear : escapeHtml(stepSentence(result))) : escapeHtml(shown(key, 32))}`);
   }
   return lines;
 }
@@ -350,14 +348,6 @@ export const PROGRESS_EVERY_STEPS = 10;
 /** ...and never more often than this, so the edits stay inside Telegram's edit rate. */
 export const PROGRESS_MIN_GAP_MS = 2000;
 
-/** One officer's cards run one at a time in this process, so two presses never count against the daily cap together. */
-const officerLocks = new KeyedLock();
-
-/** Runs one card's work under the per-user officer lock. */
-export function withOfficerLock<T>(telegramUserId: number, work: () => Promise<T>): Promise<T> {
-  return officerLocks.run(`officer:${telegramUserId}`, work);
-}
-
 /** What a silent cancel needs. */
 export interface CancelDeps {
   store: Store;
@@ -448,12 +438,12 @@ type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped'
  * steps get an Open button. Each step's audit row is written right after it
  * is applied or fails. The asker's role must equal the one the run started
  * with. When it does not before any step is sent the
- * card ends silently as cancelled. When it does not later, an officer's audit
- * row cannot be written, or a write fails with an unknown outcome (any other
+ * card ends silently as cancelled. When it does not later, the audit row of a step cannot be stored (by those
+ * rows a recovery knows what was sent), or a write fails with an unknown outcome (any other
  * error: it may have reached Linear; one that was sent and unanswered is
  * recorded as unconfirmed and never sent again by this card), the remaining steps are not
  * run, each gets an interrupted audit row, and the card ends as interrupted
- * with the results already obtained. Officer cards of one person run one at a time.
+ * with the results already obtained.
  * A step the asker left out is not run and gets no audit row; the others keep
  * their numbers. Returns what the card answers.
  *
@@ -470,8 +460,7 @@ export async function runIssues(
   deps.dispatched.add(row.id);
   let outcome: StepsOutcome = { state: 'done', end: 'done', done: 0, failed: 0, unconfirmed: 0 };
   try {
-    const work = async (): Promise<StepsOutcome> => applySteps(deps, row, payload, role);
-    outcome = role === 'officer' ? await withOfficerLock(row.telegramUserId, work) : await work();
+    outcome = await applySteps(deps, row, payload, role);
   } finally {
     deps.dispatched.delete(row.id);
   }
@@ -514,7 +503,7 @@ async function writeChange(deps: UpdateIssuesDeps, row: PendingAction, own: Acti
     ids = await writeIdsFor(deps, row, own);
     const change = ids.writeId === undefined ? own : { ...own, writeId: ids.writeId };
     // The client asks the gate again as the last step before every write, so no read sits between that check and the send.
-    const executed = await deps.execute(deps.linear, change, authorize);
+    const executed = await toldOfFound(deps, row, own, ids, await deps.execute(deps.linear, change, authorize));
     const found = foundNote(own, ids, executed);
     const result: IssuesItemResult = {
       state: 'done',
@@ -562,10 +551,6 @@ async function applyStepsInOrder(
   role: AskerRole,
 ): Promise<{ outcome: IssuesOutcome; end: CardEnd; results: IssuesItemResult[] }> {
   const { clock, logger } = deps;
-  if (role === 'officer' && (await deps.currentRun(row.id)) === null) {
-    logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-    return { outcome: 'dropped', end: cardEnd({ state: 'interrupted' }), results: [] };
-  }
   const withParts = hasMainTask(payload);
   let main = withParts ? payload.main?.made : undefined;
   const made = (index: number) => {
@@ -611,7 +596,11 @@ async function applyStepsInOrder(
   if (withParts && main === undefined && refused === null) {
     const write = await writeChange(deps, row, mainTaskPayload(payload), role);
     if (write.lapsed) return { outcome: 'cancelled', end: await dropCancelled(deps, row, null, deps.lookups), results };
-    const { result, ids, issueId } = write;
+    const { issueId } = write;
+    // One that was made before and lies where it may not be named gets no parts. Its id stays open, so that it is not made twice.
+    const closed = write.result.state === 'done' && write.result.identifier === undefined;
+    if (closed) refused = new LinearRejection(row.chatId < 0 ? 'group' : 'team');
+    const { result, ids }: Pick<typeof write, 'result' | 'ids'> = refused === null ? write : { result: { state: 'failed', note: refused.note }, ids: {} };
     if (result.state === 'done' && issueId !== undefined && result.identifier !== undefined) {
       main = { id: issueId, identifier: result.identifier, url: result.url ?? '' };
       await storeMain(main);
@@ -622,12 +611,11 @@ async function applyStepsInOrder(
       outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
       ...ids,
     });
-    if (!logged && role === 'officer') {
-      if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
+    if (!logged) {
       stopped = true;
-    } else if (main === undefined) {
-      again = retryable(result);
+      again = false;
     }
+    else if (main === undefined) again = retryable(result);
   }
   for (let index = 0; index < payload.steps.length; index += 1) {
     if (isLeftOut(payload, index)) {
@@ -668,8 +656,7 @@ async function applyStepsInOrder(
       outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
       ...ids,
     });
-    if (!logged && role === 'officer') {
-      if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
+    if (!logged) {
       // With every step made there is nothing left to stop, and the card says so.
       stopped = finished < toRun || result.state !== 'done';
       again = false;

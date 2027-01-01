@@ -13,7 +13,7 @@ import { mount } from './markdown.js?v=2406815bce6b';
 import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=c6e79381918e';
 import { watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { finePointer, initials } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=e99b66b4b5fc';
+import { taskSurface } from './taskSurface.js?v=c13e4b167faf';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */

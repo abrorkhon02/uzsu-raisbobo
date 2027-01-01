@@ -328,6 +328,6 @@ it('a person without a tier, and everybody while feedback is off, gets the one r
     expect(await ask(TG.hidden, body)).toEqual(REFUSED);
     expect(await off.ask(TG.dilnoza, body)).toEqual(REFUSED);
   }
-  expect(await ask(TG.dilnoza, {}, 'conversations')).toEqual([200, { feedback: true, questions: true, conversations: [] }]);
-  expect(await off.ask(TG.dilnoza, {}, 'conversations')).toEqual([200, { questions: true, conversations: [] }]);
+  expect(await ask(TG.dilnoza, {}, 'conversations')).toEqual([200, { feedback: true, questions: true, tasks: true, conversations: [] }]);
+  expect(await off.ask(TG.dilnoza, {}, 'conversations')).toEqual([200, { questions: true, tasks: true, conversations: [] }]);
 });

@@ -49,7 +49,7 @@ export const WEB_SEARCH_MAX_USES = 5;
 /**
  * Tool rounds of one member answer: at most four answering model calls per counted request, besides the context brief: one
  * that asks for each round, one that asks past the limit, and the last call that must answer. The free rounds (one refused Linear
- * write, one opened file, an officer's Linear write after the last round) and one answer sent back to be checked come on top, as before.
+ * write, one opened file, a Linear write of an officer or a member with teams after the last round) and one answer sent back to be checked come on top, as before.
  */
 export const MAX_MEMBER_TOOL_ROUNDS = 2;
 /** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
@@ -197,7 +197,7 @@ export interface AssistantOptions {
   /** The Linear team, as WORKSPACE:KEY, that takes a new task set in this chat; null where there is none. */
   homeTeam?: (chatId: number) => string | null;
   /** The rules of the tool groups per tier, sent when a group is loaded. */
-  groupRules?: Readonly<Record<'exec' | 'officer' | 'member', GroupRules>>;
+  groupRules?: Readonly<Record<'exec' | 'officer' | 'member' | 'member_linear', GroupRules>>;
   defaultModel: string;
   strongModel: string;
   /** The spend guard shared with every other model caller of the process; it holds both monthly pools. */
@@ -210,6 +210,11 @@ export interface AssistantOptions {
   memberSystem?: Anthropic.TextBlockParam[];
   /** The tools offered to a member: the knowledge tools, or none. */
   memberTools?: Anthropic.Tool[];
+  /** The system blocks and the tools of a member who `memberHasBoards`: the member's own with the Linear tools of their own teams. */
+  memberLinearSystem?: Anthropic.TextBlockParam[];
+  memberLinearTools?: Anthropic.Tool[];
+  /** Whether a member has a linked Linear account and a team that may be shown in this chat; absent, no member has. */
+  memberHasBoards?: (telegramId: number, chatId: number) => Promise<boolean>;
   /** The system blocks of an officer (a member in an exec group) linked to Linear; absent falls back to the member blocks. */
   officerSystem?: Anthropic.TextBlockParam[];
   /** The tools offered to an officer linked to Linear: the member tools plus the Linear tools of their own teams. */
@@ -480,7 +485,7 @@ export class Assistant {
   /** The names of the tools a question of this person in their private chat would be offered now, without the web search. */
   async toolNames({ userId, rank }: { userId: number; rank: AnswerRank }): Promise<ReadonlySet<string>> {
     if (rank !== 'exec' && (!this.options.members || !this.options.memberSystem)) return new Set();
-    const tools = rank === 'exec' ? await this.execTools(userId, { id: userId, type: 'private' }) : (await this.memberTierTools(userId, rank === 'officer')).tools;
+    const tools = rank === 'exec' ? await this.execTools(userId, { id: userId, type: 'private' }) : (await this.memberTierTools(userId, rank === 'officer', userId)).tools;
     return new Set(tools.map((tool) => tool.name));
   }
 
@@ -496,12 +501,12 @@ export class Assistant {
 
   /**
    * The tools of a member's or an officer's question. An officer gets Linear only when the register links them to a
-   * Linear user; a failed lookup offers no Linear.
+   * Linear user, a member only with a team there besides; a failed lookup offers no Linear.
    */
-  private async memberTierTools(userId: number, officer: boolean): Promise<{ tools: Anthropic.Tool[]; linked: boolean }> {
-    const linked = officer && (await this.officerLinked(userId));
-    const { memberTools, officerTools, officerUnlinkedTools } = this.options;
-    return { tools: await this.withCalendar((officer ? (linked ? officerTools : officerUnlinkedTools) : memberTools) ?? []), linked };
+  private async memberTierTools(userId: number, officer: boolean, chatId: number): Promise<{ tools: Anthropic.Tool[]; linked: boolean }> {
+    const { memberTools, memberLinearTools, officerTools, officerUnlinkedTools } = this.options;
+    const linked = officer ? await this.officerLinked(userId) : memberLinearTools !== undefined && (await this.hasBoards(userId, chatId));
+    return { tools: await this.withCalendar((officer ? (linked ? officerTools : officerUnlinkedTools) : linked ? memberLinearTools : memberTools) ?? []), linked };
   }
 
   /** The tools, without the meeting tools while no Google account is connected (or the check fails): they are offered only when they can work. */
@@ -571,8 +576,9 @@ export class Assistant {
     // A follow-up offers no Linear tool, so it takes the member prompt (the variant without Linear) and skips both the
     // linear link and calendar lookups.
     const followUp = question.context.turn?.followUpContext !== undefined;
-    const { tools, linked } = followUp ? { tools: this.options.memberTools ?? [], linked: false } : await this.memberTierTools(userId, officer);
-    const system = officer && !followUp ? ((linked ? this.options.officerSystem : this.options.officerUnlinkedSystem) ?? memberSystem) : memberSystem;
+    const { tools, linked } = followUp ? { tools: this.options.memberTools ?? [], linked: false } : await this.memberTierTools(userId, officer, question.context.placement.chatId);
+    const boards = linked && !officer;
+    const system = (officer && !followUp ? (linked ? this.options.officerSystem : this.options.officerUnlinkedSystem) : boards ? this.options.memberLinearSystem : undefined) ?? memberSystem;
     const now = this.options.clock();
     const chatAccess = question.context.placement.chatId < 0 ? { chatId: question.context.placement.chatId } : {};
     return this.converse({
@@ -593,11 +599,11 @@ export class Assistant {
       plainChoice: true,
       system,
       tools,
-      groupRules: this.options.groupRules?.[linked ? 'officer' : 'member'] ?? {},
+      groupRules: this.options.groupRules?.[boards ? 'member_linear' : linked ? 'officer' : 'member'] ?? {},
       maxRounds: MAX_MEMBER_TOOL_ROUNDS,
       maxCallsPerRound: MAX_MEMBER_TOOLS_PER_ROUND,
       webSearch: !officer,
-      context: question.context,
+      context: boards ? { ...question.context, boards } : question.context,
       stillServed: async () => {
         const kind = (await this.options.access.tier(userId, chatAccess)).kind;
         return officer ? kind === 'officer' : kind !== 'none';
@@ -631,6 +637,15 @@ export class Assistant {
       return await this.options.officerLinked(userId);
     } catch (error) {
       logError(this.options.logger, error, 'officer_link_check_failed');
+      return false;
+    }
+  }
+
+  private async hasBoards(userId: number, chatId: number): Promise<boolean> {
+    try {
+      return (await this.options.memberHasBoards?.(userId, chatId)) === true;
+    } catch (error) {
+      logError(this.options.logger, error, 'member_boards_check_failed');
       return false;
     }
   }
