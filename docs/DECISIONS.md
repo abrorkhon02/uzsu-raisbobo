@@ -1729,3 +1729,10 @@ Status: built, goes live with the next release. Status of the decision: active.
 Decision: My profile shows its places as tiles of different sizes (drawing Mosaic), and the tile of the reminders shows the next one still to come. My details has a card of the person that follows what is typed and chosen. Country and team are chosen on tiles, each with the emblem of its branch or the object of its team.
 Decided by: owner on 2027-01-01.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-233 2027-01-01 His face at the top of the chat
+Decision: the chat's header shows Rais large in the middle without a name title. He folds to the size of an avatar while one reads or types and grows while he works, with a picture with the glass while a tool runs (drawing Big head, folds). The chat itself shows no face.
+Decided by: owner on 2027-01-01 ("the dynamic Rais img on top mid is good", "the one in the chat itself isnt necessary at all", "use Big head, folds, remove name title").
+Overrules: D-229 in the picture of the main chat's header, and the bob and halo while he works.
+Rules out: a face in the messages (drawing Steps down to answer).
+Status: built, goes live with the next release. The pictures are drafts and are replaced under the same names. Status of the decision: active.

@@ -811,7 +811,8 @@ status message.
 The Mini App gets the same progress as data (`src/bot/liveWork.ts`). While a turn of a person's
 private chat runs, from Telegram or the web, `POST /api/chat/changes` and the first page of
 `POST /api/chat/history` carry `work: { verb, startedAt, steps? }` for that conversation, to its
-asker only. `verb` is a line of the same rotation. `steps` lists the tool calls from the third on
+asker only. `verb` is a line of the same rotation. `tool: true` is there while a tool runs.
+`steps` lists the tool calls from the third on
 (`STEPS_SHOWN_FROM`), each `{ id, text, state, note? }`: `text` is a fixed sentence per tool and
 never holds a word of the question or of what was found, a tool without one reads "Look something
 up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
@@ -831,6 +832,15 @@ the card folds to one line above the answer that opens again; without them (a se
 question asked in Telegram, a reload) the card makes way for the answer. The line also leaves when
 the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
 without news.
+
+**His face.** The chat's header shows Rais large in the middle (96 px, 104 px from a 1024 px window on) with no
+name under it, the heading "Rais" kept for screen readers (`site/chat/assets/face.js`). He folds to 44 px when
+messages run under him or the keyboard is up, and is large again when the chat is empty, at its top or while he
+works, the keyboard winning. Folding moves only transform and opacity: the list keeps the room of the large size.
+While a tool runs he shows the picture with the glass, otherwise the one at rest, each for at least 1.2 s; a check
+that does not reach the server brings back the one at rest. A chat with its own name shows him above its title only
+while he works or while nothing was said in it, a thread not at all. With reduced motion both pictures are stills
+and nothing moves. A picture that does not load gives way to the avatar.
 
 ## Memory notes
 

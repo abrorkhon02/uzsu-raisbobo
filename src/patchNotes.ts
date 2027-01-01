@@ -670,6 +670,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'My details shows you on a card as you fill it in, and you pick your country and team by their pictures.',
     ],
   },
+  {
+    id: '2027-01-01-6',
+    version: '0.59',
+    date: '2027-01-01',
+    title: 'Rais at the top of the chat',
+    items: [
+      'Rais looks out large from the top of your chat, and steps back to a small picture while you read or type.',
+      'While he works with one of his tools, he takes out his magnifying glass.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

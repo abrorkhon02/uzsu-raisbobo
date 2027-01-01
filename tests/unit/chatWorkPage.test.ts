@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FakeElement } from '../helpers/fakeDom';
+import { fire, type FakeElement } from '../helpers/fakeDom';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 
 // The card of an answer being made, on the real page over a server that answers when the test says so. The clock is
@@ -249,5 +249,102 @@ describe('the card of an answer being made', () => {
 
     const order = page.byId('msgs').querySelectorAll('.ai, .open, .kard').map((node) => node.className.split(' ')[0]);
     expect(order).toEqual(['ai', 'open', 'kard']);
+  });
+});
+
+describe('his face at the top of the chat', () => {
+  const header = (page: Page): FakeElement => page.byId('chathdr');
+  const stands = (page: Page): string => (header(page).classList.contains('big') ? 'large' : 'folded');
+  const picture = (page: Page): string => (page.byId('face').classList.contains('look') ? 'look' : 'rest');
+
+  /** Puts the list this far from its top, as a finger would. */
+  async function scrollTo(page: Page, top: number): Promise<void> {
+    const msgs = page.byId('msgs');
+    Object.assign(msgs, { scrollHeight: 2000, clientHeight: 600 });
+    msgs.scrollTop = top;
+    fire(msgs, 'scroll');
+    await flush();
+  }
+
+  it('is folded while messages run under it or the keyboard is up, and large at the top of the chat and while he works', async () => {
+    const server = world();
+    const page = await open(server);
+    const seen: string[] = [];
+
+    for (const top of [0, 24, 25, 9, 8]) {
+      await scrollTo(page, top);
+      seen.push(`${top} ${stands(page)}`);
+    }
+    await scrollTo(page, 300);
+    server.work.main = workOf('Thinking it over');
+    await ask(page, 'What is left?');
+    await scrollTo(page, 300);
+    seen.push(`working ${stands(page)}`);
+    // The keyboard takes its share of the window while the field is in use.
+    page.byId('text').focus();
+    Object.assign(page.doc.documentElement, { clientHeight: 416 });
+    fire(page.byId('text'), 'focusin');
+    await flush();
+    seen.push(`keyboard ${stands(page)}`);
+
+    expect(seen).toEqual(['0 large', '24 large', '25 folded', '9 folded', '8 large', 'working large', 'keyboard folded']);
+  });
+
+  it('stands over the name of a chat of its own only while he works, and in a chat nothing was said in', async () => {
+    const server = world();
+    const page = await open(server);
+    const there = (): boolean => header(page).classList.contains('faced');
+
+    await goTo(page, 'Harbour trip');
+    const seen = [there()];
+    await ask(page, 'And the boats?');
+    seen.push(there());
+    await server.sends[TRIP]!.finish(answer(20, 'Two boats.'));
+    seen.push(there());
+    await page.click(page.byId('newchat'));
+    seen.push(there());
+
+    expect(seen).toEqual([false, true, false, true]);
+  });
+
+  it('shows him looking while a tool runs, and each picture for at least 1.2 seconds', async () => {
+    const server = world();
+    const page = await open(server);
+    server.work.main = { ...workOf('Looking it up'), tool: true };
+    await ask(page, 'What is left?');
+    expect(picture(page)).toBe('rest');
+
+    await pass(1500);
+    expect(picture(page)).toBe('look');
+
+    // The check at 3000 ms brings news that the tool has ended, 1500 ms after the glass came up: it goes at once.
+    server.work.main = workOf('Putting it together');
+    await pass(1500);
+    expect(picture(page)).toBe('rest');
+
+    // A tool again at 4500 ms, and the answer 200 ms after the glass came up: it stays its 1.2 seconds.
+    server.work.main = { ...workOf('Looking again'), tool: true };
+    await pass(1500);
+    await pass(200);
+    delete server.work.main;
+    await server.sends.main!.finish(answer(20, 'Two tasks.'));
+    await pass(999);
+    expect(picture(page)).toBe('look');
+    await pass(1);
+    expect(picture(page)).toBe('rest');
+  });
+
+  it('shows him at rest again once the server is out of reach', async () => {
+    const server = world();
+    const page = await open(server);
+    server.work.main = { ...workOf('Looking it up'), tool: true };
+    await ask(page, 'What is left?');
+    await pass(1500);
+    expect(picture(page)).toBe('look');
+
+    server.check = { status: 0, body: null };
+    await pass(1500);
+
+    expect([picture(page), verb(page)]).toEqual(['rest', 'Looking it up']);
   });
 });

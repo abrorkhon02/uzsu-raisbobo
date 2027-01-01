@@ -38,11 +38,11 @@ function runOf(run, state, told) {
 export function nextRun(run, state, told, now) {
   const at = runOf(run, state, told);
   if (at === null) return null;
-  const held = run?.key === at.key ? run : { ...at, news: now, worked: false, blank: 0, verb: '', steps: [] };
+  const held = run?.key === at.key ? run : { ...at, news: now, worked: false, blank: 0, verb: '', steps: [], tool: false };
   if (told === undefined) return held;
   const { work } = told;
-  if (!work) return held.worked ? { ...held, blank: held.blank + 1 } : held;
-  return { ...held, news: now, worked: true, blank: 0, verb: typeof work.verb === 'string' ? work.verb : '', steps: stepsOf(work.steps) };
+  if (!work) return held.worked ? { ...held, blank: held.blank + 1, tool: false } : held;
+  return { ...held, news: now, worked: true, blank: 0, verb: typeof work.verb === 'string' ? work.verb : '', steps: stepsOf(work.steps), tool: work.tool === true };
 }
 
 /** Whether there is a run to show: an end the server has told of, or two minutes without news, takes its line away. */

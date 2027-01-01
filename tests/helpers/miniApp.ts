@@ -7,7 +7,7 @@ import { FakeDocument, FakeElement, fire } from './fakeDom';
 // page's own module boots on it, and Telegram, fetch, storage and the viewport are stubbed around it.
 
 const CHAT = path.resolve(__dirname, '../../site/chat');
-const VOID = new Set(['meta', 'link', 'input', 'img', 'br']);
+const VOID = new Set(['meta', 'link', 'input', 'img', 'br', 'source']);
 
 export interface Reply {
   status: number;

@@ -37,6 +37,9 @@ async function mountChat(options: MountOptions = {}): Promise<Mounted> {
   const doc = new FakeDocument();
   const root = doc.make('div', { id: 'root', class: 'ui vp' });
   const stage = doc.make('div', { id: 'stage', class: 'stage' });
+  const header = doc.make('header', { id: 'chathdr', class: 'hdr chathdr' });
+  header.appendChild(doc.make('div', { id: 'face', class: 'rface' }));
+  root.appendChild(header);
   const msgs = doc.make('div', { id: 'msgs', class: 'msgs' });
   msgs.scrollHeight = 2000;
   msgs.clientHeight = 800;
@@ -204,7 +207,7 @@ afterEach(() => {
 describe('chat motion: thinking', () => {
   const card = (env: Mounted): FakeElement | null => env.msgs.querySelector('.think');
 
-  it('takes the card and the header bob away after two minutes without news', async () => {
+  it('takes the card and the working mark away after two minutes without news', async () => {
     const env = await mountWith(QUESTION, { send: [held().reply] });
     submitComposer(env, 'When is the meeting?');
     await env.flush();

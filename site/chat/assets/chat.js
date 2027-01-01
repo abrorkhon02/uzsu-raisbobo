@@ -52,7 +52,8 @@ import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nex
 import { leavingSheet } from './leavingSheet.js?v=9618906c6504';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
+import { faceView } from './face.js?v=67044adfb23f';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=661a8ced655b';
 import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=91435469d240';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
@@ -596,7 +597,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       set({}, 'keep', check.body);
       return true;
     }
-    if (check.status !== 200 || typeof check.body?.mark !== 'string') return false;
+    if (check.status !== 200 || typeof check.body?.mark !== 'string') {
+      // Without word from the server nothing says that a tool of his still runs.
+      if (state.run?.tool === true) {
+        state = { ...state, run: { ...state.run, tool: false } };
+        for (const listener of listeners) listener(state);
+      }
+      return false;
+    }
     // Only a check asked after the answer can tell whether its card is here.
     if (owed !== null && owed === cardOwed) {
       cardOwed = null;
@@ -2881,6 +2889,9 @@ function boot() {
   /** The header height and the line where the top mask reaches full opacity. */
   const HEADER = 72;
   const CLEAR = HEADER + 12;
+  const faces = faceView({ root, header: document.getElementById('chathdr'), face: document.getElementById('face'), msgs, stage, webApp, still: AVATAR_SRC });
+  /** What the header covers where the list is brought to a message: while he works, his face stays large over it. */
+  const covered = () => Math.max(HEADER, root.classList.contains('thinking') ? faces.reach() : 0);
 
   const speak = announcer(announce);
   /** What the live region was last told during the draw under way. */
@@ -3031,7 +3042,7 @@ function boot() {
     panel.style.left = '';
     const row = panel.parentElement.getBoundingClientRect();
     const box = msgs.getBoundingClientRect();
-    if (row.top - box.top - 6 - panel.offsetHeight < CLEAR) panel.classList.add('below');
+    if (row.top - box.top - 6 - panel.offsetHeight < Math.max(CLEAR, faces.reach())) panel.classList.add('below');
     const over = row.left + panel.offsetWidth - (box.right - 8);
     if (over > 0) panel.style.left = `${-over}px`;
     pickerTop = msgs.scrollTop;
@@ -3402,6 +3413,7 @@ function boot() {
     cardsOf().paint(msgs, state, at);
     const showing = showsRun(state.run, at);
     root.classList.toggle('thinking', showing);
+    faces.draw({ key: entry.key, kind: threads.isThread(entry) ? 'thread' : entry.main ? 'main' : 'own', tool: showing && state.run.tool === true, ready: state.phase === 'ready' });
     window.clearTimeout(quietTimer);
     quietTimer = 0;
     if (!showing) return;
@@ -3650,7 +3662,7 @@ function boot() {
     const end = motion.height() - msgs.clientHeight;
     const node = keptStart === null ? null : msgs.querySelector(`.ai[data-id="${keptStart}"]`);
     // By the layout, so a move under way does not count.
-    return node === null ? end : Math.min(end, Math.max(msgs.scrollTop, node.offsetTop - CLEAR));
+    return node === null ? end : Math.min(end, Math.max(msgs.scrollTop, node.offsetTop - (covered() + 12)));
   };
   /** The only way to the end of the list; what a row still on its way from below stretches it to does not count. */
   const toEnd = () => {
@@ -3721,7 +3733,7 @@ function boot() {
     // Beside a menu the chat is only a part of the window, and what stands under the menu takes no tap.
     bounds: () => {
       const { left, right } = msgs.getBoundingClientRect();
-      return { top: HEADER, bottom: composer.getBoundingClientRect().top || globalThis.innerHeight, left, right: right || globalThis.innerWidth };
+      return { top: Math.max(HEADER, faces.reach()), bottom: composer.getBoundingClientRect().top || globalThis.innerHeight, left, right: right || globalThis.innerWidth };
     },
   });
 
@@ -3993,8 +4005,8 @@ function boot() {
     const px = (value) => Number.parseFloat(value) || 0;
     const pinned = foot.children.length === 0 ? 0 : foot.offsetHeight + px(globalThis.getComputedStyle(foot).bottom) + px(globalThis.getComputedStyle(msgs).paddingBottom);
     const free = msgs.clientHeight - pinned;
-    if (top >= HEADER && bottom <= free) return;
-    const by = top < HEADER ? top - CLEAR : Math.min(bottom - free, top - CLEAR);
+    if (top >= covered() && bottom <= free) return;
+    const by = top < covered() ? top - (covered() + 12) : Math.min(bottom - free, top - (covered() + 12));
     const to = Math.max(0, Math.min(msgs.scrollTop + by, motion.height() - msgs.clientHeight));
     // Opening a row is the reader's own move, as a touch of the list is: an answer no longer walks down under it.
     yieldToReader();
@@ -4010,8 +4022,9 @@ function boot() {
     const box = msgs.getBoundingClientRect();
     const top = rect.top - motion.shift(target) - box.top + msgs.scrollTop;
     const foot = 16;
-    const free = msgs.clientHeight - CLEAR - foot;
-    const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
+    const clear = covered() + 12;
+    const free = msgs.clientHeight - clear - foot;
+    const dest = rect.height > free ? top - clear : top - clear - (free - rect.height) / 2;
     const end = Math.max(0, motion.height() - msgs.clientHeight);
     const to = Math.max(0, Math.min(dest, end));
     jumpingTo = still || Math.abs(to - msgs.scrollTop) <= 1 ? null : to;
@@ -4150,7 +4163,7 @@ function boot() {
   const placeMenus = () => {
     const top = msgs.getBoundingClientRect().top;
     for (const node of msgs.querySelectorAll('.moremenu')) {
-      if (node.parentElement.getBoundingClientRect().top - top - 6 - node.offsetHeight < CLEAR) node.classList.add('below');
+      if (node.parentElement.getBoundingClientRect().top - top - 6 - node.offsetHeight < Math.max(CLEAR, faces.reach())) node.classList.add('below');
     }
   };
   /** The change of the open picker's height that is under way. */

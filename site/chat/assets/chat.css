@@ -73,6 +73,43 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .who.chattl.plain .nm{padding:0 14px}
 .hdr .rin{width:100%;max-width:448px;height:36px;margin-top:4px}
 
+/* His face at the top of the chat. It stands large or folds to an avatar by transform alone, so the messages never move:
+   their room is that of the large face at all times. */
+.ui{--face:96px;--folded:.4583}
+@media (min-width:1024px){.ui{--face:104px;--folded:.4231}}
+.chatstage{--hh:calc(var(--face) + 16px);--fade:68px}
+/* A chat with its own name keeps today's fade: its title stands where it did. */
+.chatstage.own{--hh:calc(var(--face) + 28px);--fade:84px}
+.rface{position:absolute;left:50%;top:6px;width:var(--face);height:var(--face);margin-left:calc(var(--face) / -2);border-radius:50%;box-shadow:0 0 0 6px var(--ground);transform-origin:50% 0;transform:scale(var(--folded));opacity:0;pointer-events:none}
+.rface .av{position:absolute;inset:0;width:100%;height:100%}
+.rface .lookpic,.rface.look .restpic{opacity:0}
+.rface.look .lookpic{opacity:1}
+.chathdr.faced .rface{opacity:1}
+/* A thread has its own header, with the way back where the face would stand. */
+.chathdr.thdr .rface{visibility:hidden}
+.chathdr.big .rface{transform:none}
+/* Under the large face, messages that run that far give way to the ground. */
+.chathdr::before{content:"";position:absolute;left:0;right:0;top:0;z-index:-1;height:calc(var(--face) + 28px);background:linear-gradient(to bottom,var(--ground) calc(100% - 26px),transparent);opacity:0;pointer-events:none}
+.chathdr.own::before{height:calc(var(--face) + 40px)}
+.chathdr.own.faced:not(.big)::before{height:86px;background:linear-gradient(to bottom,var(--ground) 68px,transparent)}
+.chathdr.veil::before{opacity:1}
+/* A chat's own name stands below the face. */
+.chathdr.faced :is(.who.chattl,.rin){translate:0 28px}
+.chathdr.big :is(.who.chattl,.rin){translate:0 calc(var(--face) - 16px)}
+.chathdr.easing .rface{transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s ease-out}
+.chathdr.easing::before{transition:opacity .22s ease-out}
+.chathdr.easing :is(.who.chattl,.rin){--pt:translate .22s cubic-bezier(.2,.8,.2,1);transition:var(--pt)}
+/* The picture that comes lies over the one that goes, which leaves once it is covered, so the circle never thins. */
+.chathdr.easing .restpic{transition:opacity 0s}
+.chathdr.easing .rface.look .restpic{transition:opacity 0s .22s}
+.chathdr.easing .lookpic{transition:opacity .22s linear}
+@media (prefers-reduced-motion:reduce){
+  .chathdr.easing .rface{transition:opacity .12s linear}
+  .chathdr.easing :is(.who.chattl,.rin){--pt:visibility 0s}
+  .chathdr.easing .lookpic{transition:opacity .12s linear}
+  .chathdr.easing .rface.look .restpic{transition:opacity 0s .12s}
+}
+
 /* Copy icon: copy and check stacked, cross-fading in place on copy and on reset */
 .icw{position:relative;display:grid;place-items:center;width:20px;height:20px}
 .icw svg{grid-area:1/1}
@@ -91,8 +128,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 
 /* Messages: one scroller, bottom anchored; older ones slide under the header */
 .stage{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.msgs{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;padding:var(--hh) var(--pad) var(--s4);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px))}
-.msgs.up{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px),#000 calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px),#000 calc(100% - 20px),transparent 100%)}
+.msgs{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;padding:var(--hh) var(--pad) var(--s4);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)))}
+.msgs.up{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)),#000 calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)),#000 calc(100% - 20px),transparent 100%)}
 .msgs>:first-child{margin-top:auto}
 .msgs.lim{padding-bottom:52px}
 .msgs>*{flex:none}
@@ -328,7 +365,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 ::highlight(quoted){background-color:var(--quoted)}
 @media (prefers-reduced-motion:reduce){.words{animation:none;--quoted:color-mix(in srgb,var(--accent) 42%,transparent)}}
 /* The same words boxed where the browser cannot highlight them; they fade under the header as the list does. */
-.quotemarks{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;animation:quotemarks 1.8s ease-out both;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px))}
+.quotemarks{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;animation:quotemarks 1.8s ease-out both;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)))}
 .quotemarks>i{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--accent) 32%,transparent)}
 @keyframes quotemarks{0%,55%{opacity:1}100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.quotemarks{animation:none}}
@@ -356,9 +393,9 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 @keyframes skIn{from{opacity:0}to{opacity:.5}}
 @keyframes skPulse{from{opacity:.5}to{opacity:1}}
 
-/* Thinking: the avatar in the header bobs inside an accent halo while Rais works */
-.thinking .avw{animation:bob 1.2s ease-in-out infinite}
-.thinking .av{animation:glow 1.2s ease-out infinite}
+/* My details: the avatar in its header bobs inside an accent halo while Rais answers */
+.hdr.thinking .avw{animation:bob 1.2s ease-in-out infinite}
+.hdr.thinking .av{animation:glow 1.2s ease-out infinite}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @keyframes glow{0%{box-shadow:0 0 0 3px var(--ground),0 0 0 3px color-mix(in srgb,var(--accent) 65%,transparent)}100%{box-shadow:0 0 0 3px var(--ground),0 0 0 6px color-mix(in srgb,var(--accent) 0%,transparent)}}
 
@@ -953,7 +990,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   p.note{animation:fadeIn .12s linear both}
   .note.leaving{animation:fadeIn .12s linear reverse both}
   .spin{animation:none}
-  .thinking .avw,.thinking .av{animation:none}
+  .hdr.thinking .avw,.hdr.thinking .av{animation:none}
   /* The mark and the star are still and whole */
   .turn .mk .run{display:none}
   .turn .mk .base,.turn .mk .temple{opacity:1}
