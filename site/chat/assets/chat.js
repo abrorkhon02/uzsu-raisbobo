@@ -25,7 +25,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=7895797ed0c4';
-import { detailsView } from './detailsView.js?v=31cb3aac4adf';
+import { detailsView } from './detailsView.js?v=24654dcfcfff';
 import { settingsPage } from './settings.js?v=3b8a6fea9ad0';
 import { pagesPage } from './pages.js?v=5d6a90c85f46';
 import { tasksPage } from './tasks.js?v=a4a25b0bae42';
@@ -41,7 +41,7 @@ import { peoplePage } from './people.js?v=561190d4e7f4';
 import { chatCalls, conversationStore } from './conversations.js?v=a8f0a30c18d5';
 import { threadViews } from './thread.js?v=2c7a054e8180';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=fa8950aeb156';
-import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
+import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
 import { DELETE_FAILED, navigation } from './menu.js?v=07ebee0a0ba8';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c07ed2e1134';
@@ -4538,6 +4538,7 @@ function boot() {
       if (state.draft.text !== '') restoreDraft(text, state.draft);
       mention.give(state.draft.mentions);
       autosize();
+      if (details.isOpen()) keepTyped();
     }
     text.disabled = screen.composer.locked;
     pill.classList.toggle('dis', state.limit);
@@ -4545,7 +4546,7 @@ function boot() {
     mention.sync();
     if (state.formAsked) {
       mention.settle();
-      toDetails();
+      syncBack?.();
     }
     // One line for one event: what happened, in the words for it.
     if (state.phase !== 'loading') toldLoading = null;
@@ -4624,35 +4625,15 @@ function boot() {
   };
   /** Whether a question at its uploads holds the one kept copy. */
   const uploadKept = () => draftOwner?.chat.state.pending?.uploading === true;
-  /** Whether something over the chat or My profile holds typed words, which closing it may lose. */
-  const typedOver = () =>
-    (feedback.isOpen() && !feedback.free()) ||
-    [...root.querySelectorAll('textarea, input')].some((node) => [null, 'text', 'email'].includes(node.getAttribute('type')) && node.value.trim() !== '' && node.closest('#composer, #stage, [readonly], [hidden], [inert], .leaving') === null);
-  /** Closes what lies over the chat or My profile: sheets, the menu of a phone and the other pages. */
-  const uncover = () => {
-    closeSmall();
-    viewer.close();
-    linkQuestion.close();
-    skill.close();
-    routineForm.close();
-    for (const layer of [{ open: cardQuestions.isOpen, close: () => cardQuestions.close() }, ...leavers.layers, ...settings.layers.slice(0, -1), menu?.layers.popover, menu?.layers.rename, menu?.layers.drawer]) if (layer?.open()) layer.close();
-    chat.closeSheet();
-    clear(settings);
+  /** Keeps what an open details form would lose, should the app be closed on it. */
+  const keepTyped = () => {
+    if (!uploadKept()) keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
   };
-  /** The form was asked for behind typed words: it comes at the chat or My profile, not over another page. */
-  let formWaits = false;
-  /** Opens the details form; what is written here is also kept, should the app be closed on it. */
+  /** Opens the details form, which uses up every ask for it. */
   const toDetails = () => {
-    if (!details.isOpen()) {
-      if (!uploadKept()) keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
-      formWaits = typedOver() || (formWaits && fullPages.some((page) => page !== settings && page.isOpen()));
-      if (formWaits) return;
-    }
     for (const item of store.all()) item.chat?.formOpened();
-    if (details.isOpen()) return;
-    uncover();
-    // Later, since a draw of the chat may be what asks for it.
-    globalThis.queueMicrotask(() => details.open());
+    keepTyped();
+    details.open();
   };
   /** What a main chat that refuses its reader holds unsent, for a later visit: its field and its questions do not show. */
   const lockedIn = (item) => {
@@ -4726,7 +4707,10 @@ function boot() {
     if (waiting !== null) {
       draftOwner = item;
       keepDraft(storage, { ...item.chat.unsent(), ...homeOf(item) }, item.chat);
-    } else if (draftOwner === item) takeDraft(storage);
+    } else if (draftOwner === item) {
+      takeDraft(storage);
+      if (details.isOpen()) keepTyped();
+    }
   };
   /**
    * Runs `change`, by which something between the messages comes, goes or takes another height. A reader within `end` px
@@ -5114,8 +5098,12 @@ function boot() {
     webApp,
     avatar: AVATAR_SRC,
     say,
-    // A message not sent yet: waiting or written, in a chat that owes the form.
-    draftWaiting: () => store.all().some((item) => item.chat?.state.details === true && (item.chat.state.waiting !== null || untaken(item) || (item === entry ? text.value : item.draft).trim() !== '')),
+    // A message not sent yet, in a chat that owes the form: written, with its files, waiting or on its way.
+    draftWaiting: () =>
+      store.all().some((item) => {
+        const state = item.chat?.state;
+        return state?.details === true && (state.waiting !== null || state.pending !== null || state.tray.length > 0 || untaken(item) || (item === entry ? text.value : item.draft).trim() !== '');
+      }),
     saved: () => {
       for (const item of store.all()) item.chat?.detailsSaved({ untaken: untaken(item) });
       chat.stale();
@@ -5535,44 +5523,51 @@ function boot() {
     chat.closePicker();
     if (inPicker || document.activeElement === document.body) focusReact(id);
   };
+  // A recording is not left: its own buttons send or discard it.
+  const recording = { quiet: true, open: () => recorder.active() };
+  const inThread = { open: () => entry.kind === 'thread', close: back };
   /** Everything that can be open, the topmost first: Escape and Telegram's Back take one step each. */
-  syncBack = backSteps({
-    webApp,
-    layers: [
-      { open: viewer.isOpen, close: viewer.close },
-      { open: linkQuestion.isOpen, close: linkQuestion.close },
-      { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
-      { open: skill.isOpen, close: skill.close },
-      { open: routineForm.isOpen, close: routineForm.close },
-      { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
-      ...leavers.layers,
-      { open: mention.isOpen, close: mention.close },
-      { open: plusMenu.isOpen, close: () => plusMenu.back() },
-      ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename, menu.layers.heldToast]),
-      ...fullPages.flatMap((page) => page.layers),
-      { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
-      { open: () => chat.state.menu !== null, close: closeMore },
-      { open: () => chat.state.picker !== null, close: closeReactions },
-      {
-        quiet: true,
-        open: selPop.isOpen,
-        close: selPop.take,
-      },
-      ...(menu === null ? [] : [menu.layers.toast, menu.layers.drawer]),
-      // A recording is not left: its own buttons send or discard it.
-      { quiet: true, open: () => recorder.active() },
-      { open: () => entry.kind === 'thread', close: back },
-    ],
-  });
-  const syncButton = syncBack;
-  // Every change of what is open tells this, so a form that waits comes once the way is free.
-  syncBack = () => {
-    syncButton();
-    if (formWaits)
-      globalThis.queueMicrotask(() => {
-        if (formWaits && chat.state.formAsked) toDetails();
-      });
+  const layers = [
+    { open: viewer.isOpen, close: viewer.close },
+    { open: linkQuestion.isOpen, close: linkQuestion.close },
+    { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
+    { open: skill.isOpen, close: skill.close },
+    { open: routineForm.isOpen, close: routineForm.close },
+    { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
+    ...leavers.layers,
+    { open: mention.isOpen, close: mention.close },
+    { open: plusMenu.isOpen, close: () => plusMenu.back() },
+    ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename, menu.layers.heldToast]),
+    ...fullPages.flatMap((page) => page.layers),
+    { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
+    { open: () => chat.state.menu !== null, close: closeMore },
+    { open: () => chat.state.picker !== null, close: closeReactions },
+    {
+      quiet: true,
+      open: selPop.isOpen,
+      close: selPop.take,
+    },
+    ...(menu === null ? [] : [menu.layers.toast, menu.layers.drawer]),
+    recording,
+    inThread,
+  ];
+  // Part of the chat itself; everything else in the list lies over it.
+  const ofChat = new Set([menu?.layers.heldToast, menu?.layers.toast, recording, inThread]);
+  /**
+   * The form comes by itself over the chat and only there: when the conversation on screen asks and nothing lies over
+   * it. Asked at every change of what is open and of the conversation. A form that is open has answered the ask.
+   */
+  const formDue = () => {
+    if (!chat.state.formAsked) return;
+    if (details.isOpen()) return chat.formOpened();
+    // Later, since one thing may close a moment before the next one opens.
+    globalThis.queueMicrotask(() => {
+      if (chat.state.formAsked && !layers.some((layer) => !ofChat.has(layer) && layer.open())) toDetails();
+    });
   };
+  syncBack = backSteps({ webApp, layers, changed: formDue });
+  // The popover of selected words goes with its selection, which tells nothing else.
+  document.addEventListener('selectionchange', formDue);
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.

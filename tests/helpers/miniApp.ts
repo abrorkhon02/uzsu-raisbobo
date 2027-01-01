@@ -102,6 +102,38 @@ export function stubPageWindow(): void {
   vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
 }
 
+/**
+ * A window of this size. The harness's `matchMedia` knows pointers and motion only, so what asks for a width or a height
+ * is answered here, and a change of size is told to who listens.
+ */
+export function windowOf(width: number, height: number) {
+  const size: Record<string, number> = { width, height };
+  const heard: Array<() => void> = [];
+  const stub = vi.stubGlobal.bind(vi);
+  const spy = vi.spyOn(vi, 'stubGlobal').mockImplementation((name, value) => {
+    if (name !== 'matchMedia') return stub(name, value);
+    const rest = value as (query: string) => object;
+    return stub(name, (query: string) => {
+      const limits = [...query.matchAll(/min-(width|height): (\d+)px/g)];
+      if (limits.length === 0) return rest(query);
+      return {
+        get matches() {
+          return limits.every(([, side, least]) => size[side!]! >= Number(least));
+        },
+        addEventListener: (_type: string, listener: () => void) => heard.push(listener),
+      };
+    });
+  });
+  onTestFinished(() => spy.mockRestore());
+  return {
+    async resize(toWidth: number, toHeight: number): Promise<void> {
+      Object.assign(size, { width: toWidth, height: toHeight });
+      for (const listener of heard) listener();
+      await flush();
+    },
+  };
+}
+
 /** The shell's body as elements of `doc`. Attributes that are properties on a control are set on it as well. */
 function parse(doc: FakeDocument, shell: Shell): void {
   const source = readFileSync(shell === 'answer' ? path.join(CHAT, '../answer-page/page.html') : path.join(CHAT, shell), 'utf8').replace(/<!--[\s\S]*?-->/g, '');

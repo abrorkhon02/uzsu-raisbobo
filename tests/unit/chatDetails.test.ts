@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire } from '../helpers/fakeDom';
-import { flush, formOpen, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, formOpen, openPage, windowOf, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 import { isOpen } from '../helpers/tasksPage';
 import { RETURN_MS } from '../../site/chat/assets/details.js';
 
@@ -228,6 +228,10 @@ function uploads() {
     },
   );
   return {
+    async arrive(): Promise<void> {
+      Object.assign(sent[0]!, { status: 200, responseText: JSON.stringify({ fileId: 'f1' }) }).onload!();
+      await flush();
+    },
     async refuse(): Promise<void> {
       Object.assign(sent[0]!, { status: 409, responseText: JSON.stringify({ state: 'details' }) }).onload!();
       await flush();
@@ -358,78 +362,225 @@ describe('a save of the details inside the app', () => {
   });
 });
 
-describe('My details over what is open', () => {
-  it('closes the side menu of a phone first', async () => {
+const FEEDBACK = ok({ conversations: [], feedback: true });
+const toForm = async (page: Page): Promise<void> => {
+  await toProfile(page);
+  await page.click(page.find('[data-action="st-open"][data-id="feedback"]'));
+  await page.type(page.find('.fbta'), 'The heating');
+};
+/** A question refused for the form while a half written report stands on My profile. */
+async function refusedBehindReport(): Promise<Page> {
+  const refused = held();
+  const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/conversations': [FEEDBACK] });
+  await say(page, 'Hello');
+  await toForm(page);
+  await refused.answer(DETAILS_FIRST);
+  return page;
+}
+/** The menu beside the chat of a wide window, with the name of one chat being changed when a question is refused. */
+async function refusedWhileRenaming(): Promise<Page> {
+  windowOf(1440, 900);
+  const refused = held();
+  const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/conversations': [ok({ conversations: [{ id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T09:30:00.000Z' }] })] }, { finePointer: true });
+  await say(page, 'Hello');
+  await page.click(page.find('[data-nav="rowmenu"]', page.byId('drawer')));
+  await page.click(page.find('[data-nav="rename"]', page.byId('navpop')));
+  await page.type(page.find('.rin', page.byId('drawer')), 'Budget 2027');
+  await refused.answer(DETAILS_FIRST);
+  return page;
+}
+
+describe('My details that comes by itself', () => {
+  it('waits while the menu of a phone is open, and comes over the chat once it closes', async () => {
     const refused = held();
     const page = await timur({ '/api/chat/send': [refused.call] });
     await say(page, 'Hello');
     await page.click(page.byId('menubtn'));
-
     await refused.answer(DETAILS_FIRST);
+    expect([formOpen(page), page.byId('menubtn').getAttribute('aria-expanded')]).toEqual([false, 'true']);
 
-    expect([formOpen(page), page.byId('menubtn').getAttribute('aria-expanded')]).toEqual([true, 'false']);
-  });
-
-  it('closes another page first, so that the way back leads to the chat', async () => {
-    const refused = held();
-    const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/conversations': [ok({ conversations: [], tasks: true })] });
-    await say(page, 'Hello');
-    await page.click(page.byId('menubtn'));
-    await page.click(page.find('.tasksrow'));
-
-    await refused.answer(DETAILS_FIRST);
+    await page.back();
 
     expect([formOpen(page), page.find('.mback', page.find('.dtpage')).textContent]).toEqual([true, 'Chat']);
-    await page.back();
-    expect([formOpen(page), page.doc.body.querySelectorAll('.tkpage').filter((node) => !node.inert && !node.hidden).length]).toEqual([false, 0]);
   });
 
-  it('closes a sheet first', async () => {
-    const refused = held();
-    const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/settings': [ok({ reminders: 0, notes: { enabled: true, count: 0 }, skills: 0, me: { key: 'tm', role: 'IT officer', face: null } })] });
-    await say(page, 'Hello');
-    await toProfile(page);
-    await page.click(page.find('.mechange'));
-
-    await refused.answer(DETAILS_FIRST);
-
-    expect([formOpen(page), page.doc.body.querySelectorAll('.sheet.pics').filter((node) => !node.classList.contains('leaving')).length]).toEqual([true, 0]);
-  });
-
-  it('waits behind a half written report, and comes once that page is left', async () => {
-    const refused = held();
-    const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/conversations': [ok({ conversations: [], feedback: true })] });
-    await say(page, 'Hello');
-    await toProfile(page);
-    await page.click(page.find('[data-action="st-open"][data-id="feedback"]'));
-    await page.type(page.find('.fbta'), 'The heating');
-
-    await refused.answer(DETAILS_FIRST);
+  it('leaves a half written report and My profile alone, and comes at the chat', async () => {
+    const page = await refusedBehindReport();
     expect([formOpen(page), isOpen(page, '.fbpage'), page.find('.fbta').value]).toEqual([false, true, 'The heating']);
+    await page.back();
+    expect([formOpen(page), isOpen(page, '.fbpage'), isOpen(page, '.stpage')]).toEqual([false, false, true]);
 
     await page.back();
 
-    expect([formOpen(page), isOpen(page, '.fbpage'), page.find('.fbta').value]).toEqual([true, false, 'The heating']);
+    expect([formOpen(page), page.find('.mback', page.find('.dtpage')).textContent, page.find('.fbta').value]).toEqual([true, 'Chat', 'The heating']);
+    await page.back();
+    expect(formOpen(page)).toBe(false);
   });
 
-  it('waits behind the question whether to discard an anonymous report', async () => {
-    const refused = held();
-    const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/conversations': [ok({ conversations: [], feedback: true })] });
-    await say(page, 'Hello');
-    await toProfile(page);
-    await page.click(page.find('[data-action="st-open"][data-id="feedback"]'));
-    await page.click(page.find('[data-action="fb-anon"]'));
-    await page.type(page.find('.fbta'), 'The heating');
+  it('opens at a tap on My details while it waits, and does not ask again', async () => {
+    const page = await refusedBehindReport();
+    await page.back();
+    expect(formOpen(page)).toBe(false);
+
+    await page.click(page.find('[data-action="st-open"][data-id="details"]'));
+    expect(formOpen(page)).toBe(true);
+    await page.back();
     await page.back();
 
+    expect([formOpen(page), isOpen(page, '.stpage')]).toEqual([false, false]);
+  });
+
+  it('waits behind the words of a case and the question whether to discard them', async () => {
+    const refused = held();
+    const mine = { reference: 'F-12', kind: 'IDEA', status: 'RECEIVED', text: 'A shared calendar', day: '2026-03-10' };
+    const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/conversations': [FEEDBACK], '/api/chat/feedback': [ok({ cases: [mine] }), ok({ state: 'done', case: { ...mine, entries: [] } })] });
+    await say(page, 'Hello');
+    await toProfile(page);
+    await page.click(page.find('[data-action="st-open"][data-id="cases"]'));
+    await page.click(page.find('[data-action="fbc-case"]'));
+    await page.type(page.find('.fbans input'), 'More details');
+    await page.back();
+
+    await refused.answer(DETAILS_FIRST);
+
+    expect([formOpen(page), page.find('#fbcasktitle').textContent, page.find('.fbans input').value]).toEqual([false, 'Discard your words?', 'More details']);
+  });
+
+  it('waits while the name of a chat is changed on a wide window, and comes once that ends', async () => {
+    const page = await refusedWhileRenaming();
+    expect([formOpen(page), page.byId('drawer').querySelector('.rin') !== null]).toEqual([false, true]);
+
+    await page.back();
+
+    expect([formOpen(page), page.byId('drawer').querySelector('.rin')]).toEqual([true, null]);
+  });
+
+  it('opens at a tap on My details while the name of a chat is being changed', async () => {
+    const page = await refusedWhileRenaming();
+
+    await page.click(page.find('.merow'));
+    await page.click(page.find('[data-action="st-open"][data-id="details"]'));
+
+    expect(formOpen(page)).toBe(true);
+  });
+
+  it('waits while words of an answer are selected, and comes once the selection is gone', async () => {
+    const refused = held();
+    const answered = ok({ rows: [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your line manager approves it.' }] });
+    const page = await timur({ '/api/chat/history': [answered], '/api/chat/send': [refused.call] });
+    await say(page, 'Hello');
+    const words = page.byId('msgs').querySelector('.ai[data-id="2"] p')!.childNodes[0]!;
+    const range = { startContainer: words, endContainer: words, cloneRange: () => range, getBoundingClientRect: () => ({ top: 100, bottom: 120, left: 0, right: 80 }) };
+    const select = async (picked: string) => {
+      Object.assign(page.doc, { getSelection: () => ({ rangeCount: 1, isCollapsed: picked === '', anchorNode: words, toString: () => picked, getRangeAt: () => range, removeAllRanges: () => undefined }) });
+      fire(page.doc.body, 'selectionchange');
+      await flush();
+    };
+    await select('line manager');
     await refused.answer(DETAILS_FIRST);
     expect(formOpen(page)).toBe(false);
 
-    await page.click(page.find('.mb[data-action="fb-discard"]'));
+    await select('');
 
-    expect([formOpen(page), isOpen(page, '.fbpage')]).toEqual([true, false]);
+    expect(formOpen(page)).toBe(true);
   });
 
+  it('comes in the conversation that asks, once that one is opened', async () => {
+    const refused = held();
+    const page = await timur({ '/api/chat/send': [refused.call] });
+    await say(page, 'Check the invoice');
+    await newChat(page);
+    await refused.answer(DETAILS_FIRST);
+    expect(formOpen(page)).toBe(false);
+
+    await toMain(page);
+
+    expect([formOpen(page), page.byId('text').value]).toEqual([true, 'Check the invoice']);
+  });
+
+  it('does not come in a conversation whose ask a tap on My details already used up', async () => {
+    const refused = held();
+    const page = await timur({ '/api/chat/send': [refused.call] });
+    await say(page, 'Check the invoice');
+    await newChat(page);
+    await refused.answer(DETAILS_FIRST);
+    await toDetails(page);
+    await page.back();
+    await page.back();
+
+    await toMain(page);
+
+    expect([formOpen(page), page.byId('text').value]).toEqual([false, 'Check the invoice']);
+  });
+
+  it('does not come again after one that was already open when the question was refused', async () => {
+    const refused = held();
+    const page = await timur({ '/api/chat/send': [refused.call] });
+    await say(page, 'Hello');
+    await toDetails(page);
+    await refused.answer(DETAILS_FIRST);
+
+    await page.back();
+    await page.back();
+
+    expect([formOpen(page), page.byId('text').value]).toEqual([false, 'Hello']);
+  });
+});
+
+describe('what an open details form keeps for a closed app', () => {
+  it('holds the words of a question refused at its uploads under the form', async () => {
+    const upload = uploads();
+    const page = await timur();
+    await attach(page);
+    await say(page, 'Minutes of Monday');
+    await toDetails(page);
+
+    await upload.refuse();
+    const again = await timur({}, { storage: page.storage });
+
+    expect(again.byId('text').value).toBe('Minutes of Monday');
+  });
+
+  it('holds what was typed after a file without words, once its upload is refused', async () => {
+    const upload = uploads();
+    const page = await timur();
+    await attach(page);
+    await page.click(page.byId('go'));
+    await page.type(page.byId('text'), 'Follow-up');
+    await toDetails(page);
+
+    await upload.refuse();
+    const again = await timur({}, { storage: page.storage });
+
+    expect(again.byId('text').value).toBe('Follow-up');
+  });
+});
+
+describe('the end of a save, with a message not sent', () => {
+  it('stays for a file sent without words and refused for the form', async () => {
+    const upload = uploads();
+    const page = await timur({ '/api/details/get': [SAVED_BEFORE], '/api/chat/send': [DETAILS_FIRST] });
+    await attach(page);
+    await page.click(page.byId('go'));
+    await upload.arrive();
+
+    await page.click(page.byId('submit'));
+
+    expect([formOpen(page), page.byId('done').hidden]).toEqual([true, false]);
+  });
+
+  it('stays for a question still on its way', async () => {
+    const page = await timur({ '/api/chat/history': [OWED], '/api/chat/send': [new Promise<Reply>(() => {})], '/api/details/get': [SAVED_BEFORE] });
+    await say(page, 'Hello');
+    await toDetails(page);
+
+    await page.click(page.byId('submit'));
+
+    expect([formOpen(page), page.byId('done').hidden]).toEqual([true, false]);
+  });
+});
+
+describe('leaving My details', () => {
   it.each([
     ['a finger', false, 'menubtn'],
     ['a mouse', true, 'text'],
