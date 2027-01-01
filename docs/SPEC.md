@@ -2215,8 +2215,8 @@ before a tile is on the page.
 - The loading state of a page keeps the tile's colour and arch; a failed read and an empty list stand on the tile.
 - People and My profile wear the same look (owner, 2027-01-01: "make it default for RB app icons now and overall
   design"). Every department and country has its deep colour and the tone of its arch in the same block of `chat.css`,
-  used by People, by the chips and the card of My details and by the tiles of My profile. The leadership's colour is
-  one line there (aubergine; the light sand with dark words is the other choice). The landmarks of the countries stay,
+  used by People, by the chips and the card of My details and by the tiles of My profile. The leadership is
+  light sand with dark words, the one light tile (owner, 2027-01-01). The landmarks of the countries stay,
   the globe, the gate and Big Ben, each painted in an arch.
 - On People a country's landmark, a team's object, the leadership's wheel and the object in the band of a team's page
   stand in an arch. A team without an object, Other, shows large faces instead. The tiles of My profile carry a painted

@@ -34,10 +34,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
   --pl-rais:#2e4a67;--pl-rais-arch:#425f7d;
   --pl-mosh:#654a29;--pl-mosh-arch:#7b5f3e;
   /* Departments and countries, for People, My details and the tiles of My profile. */
-  /* Leadership is changed on this one line: the ground, its arch, the ink on it and what darkens or lightens a face.
-     Aubergine, or the light sand with dark words:
-     --pl-leadership:#e6c793;--pl-leadership-arch:#f2d9ac;--pl-leadership-ink:#251904;--pl-leadership-shade:#fff; */
-  --pl-leadership:#59245c;--pl-leadership-arch:#6f3972;--pl-leadership-ink:#fff;--pl-leadership-shade:#000;
+  /* The one light tile: the ground, its arch, the ink on it and what lightens a face. */
+  --pl-leadership:#e6c793;--pl-leadership-arch:#f2d9ac;--pl-leadership-ink:#251904;--pl-leadership-shade:#fff;
   --pl-operations:#0d5b45;--pl-operations-arch:#2a7059;
   --pl-infocom:#a43522;--pl-infocom-arch:#be4d39;
   --pl-finance:#9d6510;--pl-finance-arch:#b57b30;

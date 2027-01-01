@@ -151,7 +151,7 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.14)}
 /* A team's page: its band, then who works under whom, as nested lists with lines drawn between them. */
 .ppchart{--w:color-mix(in oklab,var(--g) 55%,#fff);padding:4px 0 var(--s2);container:ppchart/inline-size;font:400 13px/17px var(--sans)}
 html:not([data-scheme="dark"]) .ppchart{--w:color-mix(in oklab,var(--g) 85%,#000)}
-/* Darker for the leadership, so that its lines also show where its ground is the light sand. */
+/* Darker for the leadership, so that its lines also show on its light sand. */
 html:not([data-scheme="dark"]) .ppchart.ppg-lead{--w:color-mix(in oklab,var(--g) 60%,#000)}
 .ppband{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:112px;margin-bottom:16px;padding:12px 20px;border-radius:24px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair)}
 .ppbandtext{display:flex;flex-direction:column;align-self:stretch;justify-content:center;gap:4px;min-width:0}
