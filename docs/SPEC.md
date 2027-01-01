@@ -4023,11 +4023,14 @@ days, the owner is told after seven, and a claim never expires. A person makes a
 most three claims in seven days.
 
 **People page.** Read by whoever holds a confirmed position, by the exec groups
-unless a position was taken from the person, and by the owner. It lists the
-structure and draws it as a map, with vacancies (a team without an executive, a
-branch without leadership), each person's team, country, date and a button to
-write on Telegram, and a picture: an own photo, made small in the page before it
-is sent, or one of the avatars.
+unless a position was taken from the person, and by the owner. It starts at UzSU
+with a tile for each branch and a search by name over all of them. A branch shows
+its leadership as one tile over a tile for each team, with whoever leads the team
+or the vacancy (a team without an executive, a branch without leadership). The
+leadership and each team have a page of their own with their people, those of a
+region under its name. A person's page shows the picture, each place with team,
+country and date, and a button to write on Telegram. A picture is an own photo,
+made small in the page before it is sent, or one of the avatars.
 
 **Invites.** Leadership and executives invite somebody to a place below their own
 with a first name, the place and, where known, an e-mail address. A link works
@@ -4108,7 +4111,7 @@ person is read (`leave` of `people_person`). The line opens the same card in a
 sheet (`leaving_card`, made by `LeavingDesk.draft`), which posts and ends
 nothing. "Remove" (`leaving_press`) asks the right again, posts that card into the
 private chat and presses it there, so that "Take back" is in the sheet, in the app
-chat and in Telegram. The person leaves the list and the map without a reload.
+chat and in Telegram. The person leaves the page without a reload.
 
 **Handing over the tasks.** Once somebody is out and nothing runs by itself, the
 card carries "Hand over 3 tasks" while open ones are there (`leavingTasks.ts`;

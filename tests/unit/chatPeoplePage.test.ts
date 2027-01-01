@@ -144,7 +144,7 @@ describe('the People page', () => {
     ]);
   });
 
-  it('opens a team with its executive, then the Head of Office, whoever has no region and each region by name', async () => {
+  it('opens a team with its executive, then the Head of Office, whoever has no region and each region by name, said once', async () => {
     const page = await app();
 
     await toTeam(page, 'DE', 'operations');
@@ -155,12 +155,21 @@ describe('the People page', () => {
         'Bekzod Rahmatov / Head of Office / Not on Rais yet',
         'Umid Toshev / Officer / Not on Rais yet',
         '# Bavaria',
-        'Aziza Nur / Regional Coordinator, Bavaria',
+        'Aziza Nur / Regional Coordinator',
         '# Hessen',
-        'Dilnoza Aliyeva / Regional Coordinator, Hessen',
-        'Sherzod Mukhamedov / Regional Coordinator, Hessen / Not on Rais yet',
+        'Dilnoza Aliyeva / Regional Coordinator',
+        'Sherzod Mukhamedov / Regional Coordinator / Not on Rais yet',
       ],
     ]);
+  });
+
+  it('keeps the region in the role of somebody found and on their page, where no heading says it', async () => {
+    const page = await app();
+
+    const results = await search(page, 'dilnoza');
+    await press(page, 'pp-person', 'da');
+
+    expect([results, words(top(page), '.ppplace .pprole')]).toEqual([['Dilnoza Aliyeva / Regional Coordinator, Hessen · Germany'], 'Regional Coordinator, Hessen']);
   });
 
   it('opens no page and offers no Message for somebody a Structure page alone names', async () => {
@@ -196,7 +205,7 @@ describe('the People page', () => {
         [
           'Bekzod Rahmatov / Head of Office / Not on Rais yet / Invite',
           'Umid Toshev / Officer / Not on Rais yet / Invite',
-          'Sherzod Mukhamedov / Regional Coordinator, Hessen / Not on Rais yet / Invite',
+          'Sherzod Mukhamedov / Regional Coordinator / Not on Rais yet / Invite',
         ],
       ],
       [false, [], []],

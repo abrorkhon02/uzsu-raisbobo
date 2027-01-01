@@ -64,7 +64,7 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ppleads .pph{font:600 19px/24px var(--sans)}
 .ppleads .pph i{font:500 17px/22px var(--sans)}
 .pptwo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s2);margin-top:auto;padding-top:var(--s2)}
-.ppone{display:flex;flex-direction:column;min-width:0}
+.ppone,.ppsaid{display:flex;flex-direction:column;min-width:0}
 .ppstage{display:flex;align-items:flex-end;height:112px}
 .ppone .ppnm{margin-top:var(--s2);overflow-wrap:anywhere;font:600 15px/19px var(--sans)}
 .ppone .pprole{font:400 14px/18px var(--sans)}
@@ -193,19 +193,23 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
   .ui .ppage .ppfirst .ppart,.ui .ppage .ppart{width:min(188px,calc(100% - 170px))}
   .ppfound{width:min(480px,100%);margin:0 auto}
 
-  .pplead{margin:28px 0}
-  .ui .ppage .ppleads{align-items:center;min-height:0;padding:0;background:none;box-shadow:none;color:var(--text)}
-  .ui .ppage .ppfilling>.ppleads{padding-bottom:66px}
-  .ppleads>.pph{display:none}
-  .pptwo{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:24px 72px;margin:0;padding:0}
-  .ppone{align-items:center;width:220px;text-align:center}
-  .ppone .ppnm{font-weight:500}
-  .ppstage{height:168px}
+  /* The leadership as a tile over the whole row of the teams, each portrait beside its name so that they stay in sight. */
+  .pplead{margin:0 0 16px}
+  .ui .ppage .ppleads{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;column-gap:16px;min-height:0;padding:16px 20px}
+  .ppleads>.pph,.pptwo{grid-column:1/-1}
+  .pptwo{display:flex;flex-wrap:wrap;gap:16px 24px;margin:0;padding:12px 0 0}
+  /* No narrower than the longest word of the name: a leader who does not fit goes to the next row. */
+  .ppone{flex:1 1 250px;flex-direction:row;align-items:center;gap:16px;min-width:min-content}
+  .ppsaid{max-width:280px}
+  .ppstage{flex:none;justify-content:center;align-items:center;width:112px}
   .ppone br{display:none}
-  .ppstage>.ppf{width:120px;height:120px;font-size:38px}
-  .ppone:first-child .ppstage>.ppf{width:168px;height:168px;font-size:54px}
-  .ppleads>.ppf.ppempty{border-color:var(--edge);color:var(--muted)}
-  .ppleads~.ppfill,.pplead>.ppfill{right:auto;left:50%;width:200px;transform:translateX(-50%)}
+  .ppone .ppnm{margin:0;overflow-wrap:break-word;font:600 17px/22px var(--sans)}
+  .ppone .pprole{font:500 14px/20px var(--sans)}
+  .ppleads>.ppf{margin-top:12px}
+  .ppleads>.ppnm{align-self:center;margin-top:12px}
+  /* The Invite of a vacant leadership stands in its row, not under it. */
+  .ui .ppage .pplead>.ppleads{padding-bottom:16px}
+  .ui .ppage .pplead>.ppfill{bottom:38px;left:auto;width:200px}
 
   .ppteams{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
   .ui .ppage .ppteam{min-height:376px;padding:20px}

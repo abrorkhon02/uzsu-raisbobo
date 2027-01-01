@@ -110,12 +110,12 @@ export function moreFaces({ rest }) {
     .slice(0, 5);
 }
 
-/** A role as it stands under its team's name, which says the team already. */
-export function roleLine(place, { short = true } = {}) {
+/** A role as it stands under its team's name, which says the team already; `region: false` under a region's heading. */
+export function roleLine(place, { short = true, region = true } = {}) {
   const slot = slotOf(place);
   const rank = rankOf(place);
   const title = short && place.title === `${NAMES[slot]} ${rank}` ? `${rank[0].toUpperCase()}${rank.slice(1)}` : place.title;
-  return place.region === null || place.region === undefined ? title : `${title}, ${place.region}`;
+  return !region || place.region === null || place.region === undefined ? title : `${title}, ${place.region}`;
 }
 
 /**

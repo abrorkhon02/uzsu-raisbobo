@@ -4,7 +4,7 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, firstFaces, groupsOf, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=449b69ef8d32';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, firstFaces, groupsOf, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=41219f23e614';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const EMBLEMS = {
@@ -75,9 +75,9 @@ const youPill = (entry, me) => (entry.key !== null && entry.key === me ? [span('
 const quietLine = (entry) => (notOnRais(entry) ? [span('ppquiet', 'Not on Rais yet')] : []);
 
 /** One person of a team's list: a way to their page for somebody listed, words alone for somebody only named. */
-function personRow(data, entry, view, at) {
+function personRow(data, entry, view, at, headed) {
   const ground = slotGround(view.slot);
-  const parts = [face(entry, 56, ground, data.me), words(entry.name, roleLine(entry.place), ...quietLine(entry))];
+  const parts = [face(entry, 56, ground, data.me), words(entry.name, roleLine(entry.place, { region: !headed }), ...quietLine(entry))];
   if (entry.person !== undefined) return make('div', { class: 'pprow' }, control('ppopen', 'pp-person', entry.key, ...parts, ...youPill(entry, data.me)));
   return make('div', { class: notOnRais(entry) ? 'pprow ppgone' : 'pprow' }, make('div', { class: 'ppopen' }, ...parts), ...inviteButton(data, entry, view.country, view.slot, at));
 }
@@ -139,7 +139,8 @@ function leadershipTile(data, view) {
   const ground = slotGround(LEADERSHIP);
   const one = (entry, at) => {
     const size = at === 0 ? 112 : 88;
-    return span('ppone', span('ppstage', face(entry, size, ground, data.me)), span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
+    const said = span('ppsaid', span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
+    return span('ppone', span('ppstage', face(entry, size, ground, data.me)), said);
   };
   const inside = view.top === null ? [emptyFace(88), span('ppnm', 'Vacant')] : [span('pptwo', ...view.all.map(one))];
   return cell(view, control(`pptile ppleads ppg-${ground}`, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside), ' pplead');
@@ -218,7 +219,7 @@ export function teamNodes(data, country, slot) {
     slot === LEADERSHIP
       ? view.rest.map((entry, at) => secondTile(data, view, entry, at + 1))
       : groupsOf(view).map(({ region, people }) => {
-          const rows = make('div', { class: 'pprows' }, ...people.map((entry) => personRow(data, entry, view, view.all.indexOf(entry))));
+          const rows = make('div', { class: 'pprows' }, ...people.map((entry) => personRow(data, entry, view, view.all.indexOf(entry), region !== null)));
           // A region and its people are one block, so that two columns never part them.
           return region === null ? rows : make('div', { class: 'ppgroup' }, make('h2', { class: 'ppregion' }, region), rows);
         });
