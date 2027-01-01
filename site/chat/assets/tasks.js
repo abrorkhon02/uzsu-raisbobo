@@ -6,17 +6,17 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=2b8d404ff259';
-import { boardCopy } from './boardData.js?v=766f97c310f1';
-import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
-import { taskPage } from './task.js?v=f1d26933bf8c';
-import { taskActions } from './taskActions.js?v=b7c2f6be234f';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=ee2a33931404';
+import { dayOf, movement } from './feedbackShared.js?v=d7fc2d3e6142';
+import { mount } from './markdown.js?v=ec39611b2643';
+import { boardPage, linkStep } from './board.js?v=82f5c1943c18';
+import { boardCopy } from './boardData.js?v=6744778d705a';
+import { boardMenu } from './boardMenu.js?v=252ccda924d4';
+import { taskPage } from './task.js?v=a3cb91386013';
+import { taskActions } from './taskActions.js?v=226e689d87da';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=e8bf96eb9d65';
+import { taskForms } from './taskForms.js?v=6a9c0c63a750';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=4bfc5dd5670a';
+import { taskSurface } from './taskSurface.js?v=71cb6b842938';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

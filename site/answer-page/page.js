@@ -4,13 +4,13 @@
 
 import { feedbackWords, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import './press.js?v=28a8f0ff262c';
-import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
-import { farewell } from './motion.js?v=ffc0f527e727';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=2406815bce6b';
+import { linkOf, linkQuestion, openLink } from './links.js?v=659a81f6858a';
+import { farewell } from './motion.js?v=dc7539ad5c6e';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=ec39611b2643';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { sourceLayers, sourceRow } from './sources.js?v=4deca7f676c0';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=9ded935aea18';
+import { sourceLayers, sourceRow } from './sources.js?v=d5c8e189723b';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=7390a5bf2120';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 

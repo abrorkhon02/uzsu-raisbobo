@@ -2,8 +2,8 @@
 // memory while the app is open; nothing of it is stored or logged.
 
 import { el, icon, reloadButton } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=d1b6d7fa44f7';
-import { openLink, webAddress } from './links.js?v=32f0c3e17614';
+import { dayOf } from './feedbackShared.js?v=d7fc2d3e6142';
+import { openLink, webAddress } from './links.js?v=659a81f6858a';
 import { LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
 
 /** A page read longer ago than this is read again when it is opened. */

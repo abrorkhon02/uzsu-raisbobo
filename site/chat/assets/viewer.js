@@ -2,7 +2,7 @@
 // double tap zoom it, a swipe or the arrow keys go to the next one, and a tap beside it closes it.
 
 import { el, icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
-import { takeOff } from './motion.js?v=ffc0f527e727';
+import { takeOff } from './motion.js?v=dc7539ad5c6e';
 
 const DOUBLE_ZOOM = 2.5;
 const MAX_ZOOM = 6;

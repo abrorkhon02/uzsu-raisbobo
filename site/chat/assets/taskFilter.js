@@ -1,8 +1,8 @@
 // The search, the filters and the order of the My tasks page, and the sheet or panel they are chosen in. All of it works
 // on the answer the page holds: nothing is asked of the server or stored.
 
-import { make, sheetFrame } from './formSheet.js?v=c06c213cca98';
-import { takeOff } from './motion.js?v=ffc0f527e727';
+import { make, sheetFrame } from './formSheet.js?v=4f20a49ffc70';
+import { takeOff } from './motion.js?v=dc7539ad5c6e';
 import { PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=100ac097b8ad';
 
 const DUE_NAMES = { late: 'Late', today: 'Today', week: 'This week', later: 'Later', none: 'No date' };

@@ -3,9 +3,9 @@
 // server told is shown and never sent, stored or logged.
 
 import { el, feedbackWords, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { openLink, webAddress } from './links.js?v=32f0c3e17614';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { takeOff } from './motion.js?v=ffc0f527e727';
+import { openLink, webAddress } from './links.js?v=659a81f6858a';
+import { mount } from './markdown.js?v=ec39611b2643';
+import { takeOff } from './motion.js?v=dc7539ad5c6e';
 
 export { feedbackWords };
 

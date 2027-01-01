@@ -678,6 +678,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     items: [
       'Rais looks out large from the top of your chat, and steps back to a small picture while you read or type.',
       'While he works with one of his tools, he takes out his magnifying glass.',
+      'A reaction now sits on the corner of its message.',
     ],
   },
 ];

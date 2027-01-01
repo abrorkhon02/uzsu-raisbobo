@@ -4,15 +4,15 @@
 // draws it. The last answer and the pictures read are held while the page is open and stored nowhere.
 
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { arrival, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
+import { arrival, movement } from './feedbackShared.js?v=d7fc2d3e6142';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { invitePage } from './invitePage.js?v=cb7dcc40eee2';
-import { inviteSheet } from './inviteSheet.js?v=ba6d3680c3a6';
-import { mount } from './markdown.js?v=2406815bce6b';
+import { glyph, make } from './formSheet.js?v=4f20a49ffc70';
+import { invitePage } from './invitePage.js?v=4c6e5afe592f';
+import { inviteSheet } from './inviteSheet.js?v=fccbdf647948';
+import { mount } from './markdown.js?v=ec39611b2643';
 import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=e8be3cc72210';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=4889dff03027';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=41f8c5ebf74d';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=b6ad1abbe5b0';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 /** How many thumbnails one call reads. */

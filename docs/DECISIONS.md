@@ -1736,3 +1736,9 @@ Decided by: owner on 2027-01-01 ("the dynamic Rais img on top mid is good", "the
 Overrules: D-229 in the picture of the main chat's header, and the bob and halo while he works.
 Rules out: a face in the messages (drawing Steps down to answer).
 Status: built, goes live with the next release. The pictures are drafts and are replaced under the same names. Status of the decision: active.
+
+### D-234 2027-01-01 A reaction on the corner of its bubble
+Decision: a reaction in the web chat stands as a circle on the upper corner of its bubble, top left on the person's own message and top right on an answer, with the emoji alone and no count.
+Decided by: owner on 2027-01-01 ("new trend, let's put emojis on top left and rights"), with a drawing.
+Overrules: D-058 and D-061 in the place of the chip under the bubble, which is gone. The rest of both stands.
+Status: built, goes live with the next release. Status of the decision: active.

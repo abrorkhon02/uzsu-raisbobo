@@ -5,6 +5,6 @@ export interface ListNode {
 }
 export function keyedList(page: { msgs: unknown; build: (nodes: ListNode[]) => unknown[] }): {
   sync(items: ListNode[], idOf: (id: string) => string): void;
-  put(key: string, item: ListNode | null, node: unknown): unknown;
+  mark(node: unknown, item: ListNode | null): unknown;
   clear(): void;
 };

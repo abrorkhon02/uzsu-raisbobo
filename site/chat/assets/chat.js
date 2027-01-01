@@ -4,61 +4,61 @@
 
 import './press.js?v=28a8f0ff262c';
 import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { cut, TEXT_MAX } from './formSheet.js?v=c06c213cca98';
-import { skillSheet } from './skillSheet.js?v=2563193eea04';
-import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
-import { linkChoice } from './linkChoice.js?v=f316173d2d7b';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=2406815bce6b';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7ae64fc6e1f9';
-import { sourceLayers, sourceRow } from './sources.js?v=4deca7f676c0';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9ded935aea18';
+import { cut, TEXT_MAX } from './formSheet.js?v=4f20a49ffc70';
+import { skillSheet } from './skillSheet.js?v=53edbab8edf0';
+import { linkOf, linkQuestion, openLink } from './links.js?v=659a81f6858a';
+import { linkChoice } from './linkChoice.js?v=e6501e4b4cfb';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=ec39611b2643';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7a83981d1ed9';
+import { sourceLayers, sourceRow } from './sources.js?v=d5c8e189723b';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=7390a5bf2120';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
-import { keyedList } from './list.js?v=eb5c6f10bdc3';
-import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
-import { longTexts } from './fold.js?v=0ca179e81501';
+import { keyedList } from './list.js?v=ba275a713360';
+import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=dc7539ad5c6e';
+import { longTexts } from './fold.js?v=ea1c1ca4edd3';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, startPosition, takeTarget } from './launchPlace.js?v=3c11991c77a6';
-import { positionCards, positionSlot } from './positionCard.js?v=971f33a5a297';
+import { positionCards, positionSlot } from './positionCard.js?v=5ea61af23766';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
-import { pictureViewer } from './viewer.js?v=1ced74015c53';
+import { pictureViewer } from './viewer.js?v=26bfa5077820';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
-import { memoryPage } from './notes.js?v=50b29fce0298';
-import { detailsView } from './detailsView.js?v=3ccbe9252705';
-import { settingsPage } from './settings.js?v=0f01637da6de';
-import { pagesPage } from './pages.js?v=2b252152b2b2';
-import { tasksPage } from './tasks.js?v=7f6233052758';
-import { remindersPage, routinesPage } from './routines.js?v=0f7a2b1fd5f0';
-import { examplesPage, skillsPage } from './skills.js?v=ea3221c4faaa';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=50c3dee832a3';
-import { briefBlocks, isBrief } from './brief.js?v=a46a60f59619';
-import { feedbackForm } from './feedbackForm.js?v=bcf221c56c51';
-import { feedbackCases } from './feedbackCases.js?v=53aabd4cae23';
-import { questionCards } from './questionCard.js?v=9ba70b29b0f0';
-import { questionsPage } from './questions.js?v=e7a1f10c7a87';
-import { peoplePage } from './people.js?v=6b04c376c2a8';
-import { chatCalls, conversationStore } from './conversations.js?v=a8f0a30c18d5';
-import { threadViews } from './thread.js?v=2c7a054e8180';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=fa8950aeb156';
+import { memoryPage } from './notes.js?v=c005bab87513';
+import { detailsView } from './detailsView.js?v=aa61044db1b7';
+import { settingsPage } from './settings.js?v=d71e0471f81b';
+import { pagesPage } from './pages.js?v=cb19647ac92f';
+import { tasksPage } from './tasks.js?v=2fb3e622b654';
+import { remindersPage, routinesPage } from './routines.js?v=2e365fe0381c';
+import { examplesPage, skillsPage } from './skills.js?v=4aac292bddd9';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=016a2914f9dc';
+import { briefBlocks, isBrief } from './brief.js?v=69167e7fe837';
+import { feedbackForm } from './feedbackForm.js?v=91e0ee8cdb47';
+import { feedbackCases } from './feedbackCases.js?v=9a053f7d0e1e';
+import { questionCards } from './questionCard.js?v=6d45b2b7875c';
+import { questionsPage } from './questions.js?v=80e6922d6b33';
+import { peoplePage } from './people.js?v=b051160523b6';
+import { chatCalls, conversationStore } from './conversations.js?v=5ee14f06ec0a';
+import { threadViews } from './thread.js?v=047f33907ca9';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=ed6daef5542a';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=2055d9053300';
+import { DELETE_FAILED, navigation } from './menu.js?v=b4bed438f54f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c07ed2e1134';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=23d3c02a455b';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=6825ce5d77da';
-import { passOn as sendInvite } from './inviteSheet.js?v=ba6d3680c3a6';
-import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=55d294cac42f';
-import { leavingSheet } from './leavingSheet.js?v=9618906c6504';
+import { cardsView } from './cards.js?v=7e7a182155d3';
+import { passOn as sendInvite } from './inviteSheet.js?v=fccbdf647948';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=cd40738d8343';
+import { leavingSheet } from './leavingSheet.js?v=a5ee72324da3';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { faceView } from './face.js?v=67044adfb23f';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=661a8ced655b';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=91435469d240';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=0d02b5587563';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=1820d9e26a0c';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
-export { quoteOf } from './quote.js?v=9ded935aea18';
+export { quoteOf } from './quote.js?v=7390a5bf2120';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
 /** Where the details form stands on its own, and the start parameter that asks for it at the launch. */
@@ -2091,18 +2091,46 @@ function reactPicker(row, state) {
   );
 }
 
-/** The chip under a bubble: the reader's own reaction on an answer, which a tap takes off, or Rais's on a question. */
-function chipRow(row, emoji) {
+/** The reaction on the corner of a bubble: the reader's own on an answer, which a tap takes off, or Rais's on a question. */
+function reactionMark(row, emoji) {
   const name = REACTIONS.get(emoji);
   const face = el('span', { class: 'emo', 'aria-hidden': 'true' }, emoji);
-  if (row.role === 'user') {
-    return el('div', { class: 'rxs end', 'data-id': String(row.id) }, el('span', { class: 'rx', role: 'img', 'aria-label': `Rais reacted with ${name}` }, face));
+  if (row.role === 'user') return el('span', { class: 'rmk', role: 'img', 'aria-label': `Rais reacted with ${name}`, 'data-id': String(row.id) }, face);
+  return el('button', { class: 'rmk', type: 'button', 'aria-label': `Reacted with ${name}, remove`, 'data-action': 'react-off', 'data-id': String(row.id) }, face);
+}
+
+/**
+ * How far right an emoji has to move to stand in the middle of its circle on this device: emoji fonts do not paint in the
+ * middle of the room they take, each in its own way. One is drawn on a canvas, which sets it as the page does, and the
+ * columns it painted are read; 0 where none can be.
+ */
+function emojiShift() {
+  const [scale, side, left] = [3, 64, 20];
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = side * scale;
+  const pen = canvas.getContext?.('2d', { willReadFrequently: true });
+  if (!pen) return 0;
+  pen.scale(scale, scale);
+  pen.font = '17px sans-serif';
+  pen.textBaseline = 'middle';
+  pen.fillText('❤️', left, side / 2);
+  const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
+  let [from, to] = [canvas.width, 0];
+  for (let at = 3; at < data.length; at += 4) {
+    if (data[at] < 20) continue;
+    const column = ((at - 3) / 4) % canvas.width;
+    [from, to] = [Math.min(from, column), Math.max(to, column + 1)];
   }
-  return el(
-    'div',
-    { class: 'rxs', 'data-id': String(row.id) },
-    el('button', { class: 'rx on', type: 'button', 'aria-label': `Reacted with ${name}, remove`, 'data-action': 'react-chip', 'data-id': String(row.id) }, face, el('span', { class: 'rxc' }, '1')),
-  );
+  return to === 0 ? 0 : left + pen.measureText('❤️').width / 2 - (from + to) / 2 / scale;
+}
+
+/** A bubble with its reaction, which an answer in cards carries on its first bubble or card. */
+function marked(bubble, row, emoji) {
+  if (emoji === undefined) return bubble;
+  const mark = reactionMark(row, emoji);
+  if (!bubble.attrs.class.split(' ').includes('deck')) return { ...bubble, children: [...bubble.children, mark] };
+  const [first, ...rest] = bubble.children;
+  return { ...bubble, children: [{ ...first, children: [...first.children, mark] }, ...rest] };
 }
 
 function answerTools(row, state, options) {
@@ -2386,11 +2414,10 @@ function messageNodes(state, ctx, options) {
       continue;
     }
     const reaction = reactionIn(state, row);
-    const chip = reaction === undefined ? [] : [chipRow(row, reaction)];
     if (row.role === 'user') {
       asked = row;
-      const bubble = userBubble(row, state, ctx.skills);
-      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row), ...memoryLines(row), ownBar(row, state));
+      const bubble = marked(userBubble(row, state, ctx.skills), row, reaction);
+      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...wordsUnder(row), ...memoryLines(row), ownBar(row, state));
       place(spots.after.get(row.id));
       // Questions that were not sent may stand below the one Rais is answering.
       if (state.pending?.localId === row.id) nodes.push(...thinking.splice(0));
@@ -2399,7 +2426,7 @@ function messageNodes(state, ctx, options) {
       place(spots.after.get(row.id));
     } else {
       const actions = actsBar(row, state, options);
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, { ...options, question: asked }), ...mentionLine(row), ...chip, ...memoryLines(row), ...(actions === null ? [] : [actions]));
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), marked(answerBubble(row, state, { ...options, question: asked }), row, reaction), ...mentionLine(row), ...memoryLines(row), ...(actions === null ? [] : [actions]));
       place(spots.after.get(row.id));
     }
   }
@@ -2884,7 +2911,14 @@ function boot() {
   const motion = listMotion({ msgs, stage, field: pill, reduced, shown: () => passOn() });
   /** The id a question sent here went out under, which it keeps in the list once the server has given it another. */
   const listId = (id) => String(chat.state.rows.find((row) => String(row.id) === id)?.localId ?? id);
-  /** Rows a chip holds in place by a margin, until the next full draw. */
+  /** Whether this device's way of painting an emoji has been read; only a chat that shows a reaction needs it. */
+  let centred = false;
+  const centreMarks = () => {
+    if (centred || msgs.querySelector('.rmk') === null) return;
+    centred = true;
+    root.style.setProperty('--emo-dx', `${emojiShift().toFixed(2)}px`);
+  };
+  /** Rows a reaction holds in place by a margin, until the next full draw. */
   const pins = new Set();
   /** The header height and the line where the top mask reaches full opacity. */
   const HEADER = 72;
@@ -3426,7 +3460,8 @@ function boot() {
   // Live answer reveal. The whole answer is in the DOM from the first frame; CSS only fades words and lifts blocks.
   const isRevealSkip = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'img' || tag === 'svg' || tag === 'br';
+    // A reaction is no part of the words.
+    return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('rmk');
   };
   /** Shown in one piece: code with its copy button, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
@@ -4208,37 +4243,32 @@ function boot() {
     const frames = [stood, panel.offsetHeight].map((height) => ({ height: `${height}px`, overflow: 'hidden' }));
     picking = panel.animate?.(frames, { duration: 160, easing: CURVE }) ?? null;
   };
-  /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
-  const syncChips = (was, state) => {
+  /** The reaction that stands on a bubble, not one on its way out. */
+  const markOn = (host) => [...host.children].find((node) => node.classList.contains('rmk') && !node.classList.contains('leaving'));
+  /** Notes a reaction that is about to go; what this returns, called once it is gone, lets a copy of it leave. */
+  const markGoes = (node) => farewell(node, { reduced, to: 'scale(.82)' });
+  /** Draws the reaction of each answer whose reaction changed, without drawing the list again. */
+  const syncMarks = (was, state) => {
     for (const row of state.rows) {
       const reaction = reactionIn(state, row);
       if (reaction === reactionIn(was, row)) continue;
       const bubble = msgs.querySelector(`.ai[data-id="${String(row.id)}"]`);
       if (bubble === null) continue;
+      const host = bubble.classList.contains('deck') ? bubble.firstElementChild : bubble;
+      // A reaction takes its room above its bubble, so the bubble and all below it stay where they are when the list is
+      // scrolled by what its height changed. A short thread holds them by itself: its first child's margin gives or takes.
       const top = msgs.scrollTop;
-      // At the end of the list the row under the answer stays where the finger is; further up, the answer does.
-      const under = state.rows.at(-1)?.id === row.id;
-      // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
-      // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
-      const first = msgs.firstElementChild;
-      for (const node of [first, msgs.lastElementChild]) pins.add(node);
-      if (!under && first !== null) first.style.marginTop = globalThis.getComputedStyle(first).marginTop;
-      // A pinned thread is measured with a full view of room at its end, so free space never hides what a chip takes and
-      // the room an earlier change left there is not counted.
-      const pinned = !under || first.style.marginTop !== '';
-      const end = msgs.lastElementChild;
-      if (pinned) end.style.marginBottom = `${msgs.clientHeight}px`;
       const height = motion.height();
-      const chip = list.put(`rxs:${listId(String(row.id))}`, reaction === undefined ? null : chipRow(row, reaction), bubble);
-      chip?.querySelector('.rx').classList.add('pop');
-      const want = under ? top + (motion.height() - height) : top;
-      // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
-      // that room stays.
-      if (pinned) {
-        const room = msgs.clientHeight - (motion.height() - msgs.clientHeight - want);
-        end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
-        // With nothing left to scroll, the action row is held from above.
-        if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
+      const old = markOn(host);
+      const gone = reaction === undefined && old !== undefined ? markGoes(old) : null;
+      list.mark(host, reaction === undefined ? null : reactionMark(row, reaction))?.classList.add('pop');
+      gone?.();
+      const want = top + (motion.height() - height);
+      // With nothing left to scroll by, the first row holds the bubble from above until the next full draw.
+      const first = msgs.firstElementChild;
+      if (want < 0 && first !== null) {
+        pins.add(first);
+        first.style.marginTop = `${(Number.parseFloat(globalThis.getComputedStyle(first).marginTop) || 0) - want}px`;
       }
       msgs.scrollTop = want;
     }
@@ -4250,7 +4280,8 @@ function boot() {
     return [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].map((node) => {
       const { top, bottom } = node.getBoundingClientRect();
       const shift = motion.shift(node);
-      return { id: node.dataset.id, top: top - origin - shift, bottom: bottom - origin - shift };
+      // A question sent here has another id once it is stored.
+      return { id: listId(node.dataset.id), top: top - origin - shift, bottom: bottom - origin - shift };
     });
   };
 
@@ -4272,6 +4303,7 @@ function boot() {
   const render = (state) => {
     said = null;
     draw(state);
+    centreMarks();
     // Which chip is a button takes the skills, read once a chat shows one.
     if (state.rows.some((row) => row.skill !== undefined)) mention.needSkills();
     const news = waitingNews;
@@ -4345,9 +4377,9 @@ function boot() {
       return;
     }
     if ((changed.includes('picker') || changed.includes('reactions')) && changed.every((key) => ['picker', 'reactions', 'note'].includes(key))) {
-      // The chips go first: the picker then records where the list stands, so their scroll does not close it.
+      // The reactions go first: the picker then records where the list stands, so their scroll does not close it.
       motion.begin();
-      syncChips(was, state);
+      syncMarks(was, state);
       syncPicker(was, state);
       syncNote(state, view(state, ctx()));
       syncEnd();
@@ -4369,8 +4401,21 @@ function boot() {
     // Older messages come in above the reader, in a thread under its answer: the first message in view keeps its place,
     // also with a part of the answer over it. With no message in view the lines of the answer do.
     const older = state.anchor === 'top';
-    // Rows above the reader may come or go with news from elsewhere: the first one in view that stays keeps its place.
-    const inView = older || (background && !before.atEnd) ? rowPlaces().filter(({ top, bottom }) => bottom > msgs.scrollTop && (!older || top < msgs.scrollTop + msgs.clientHeight)) : [];
+    // A reaction that arrives on a row already on screen pops; one read with the history just shows. One that is taken
+    // away leaves. Either changes the room above its bubble.
+    const popping = new Set();
+    const unmarked = new Set();
+    if (was?.phase === 'ready' && state.phase === 'ready') {
+      state.rows.forEach((row) => {
+        const old = was.rows.find((item) => item.id === row.id) ?? was.rows.find((item) => item.local === true && item.id === row.localId);
+        if (old === undefined || reactionIn(state, row) === reactionIn(was, old)) return;
+        (reactionIn(state, row) === undefined ? unmarked : popping).add(String(row.id));
+      });
+    }
+    // Rows above the reader may come or go with news from elsewhere, and a reaction moves what is above it: the first row
+    // in view that stays keeps its place.
+    const reacted = popping.size + unmarked.size > 0;
+    const inView = older || ((background || reacted) && !before.atEnd) ? rowPlaces().filter(({ top, bottom }) => bottom > msgs.scrollTop && (!older || top < msgs.scrollTop + msgs.clientHeight)) : [];
     motion.begin();
     const from = heldAt;
     heldAt = msgs.querySelector('.me[data-id="held"]')?.offsetTop;
@@ -4381,14 +4426,6 @@ function boot() {
 
     const animated = new Set();
     const liveAnswers = new Set();
-    // A reaction that arrives on a row already on screen pops; one read with the history just shows.
-    const popping = new Set();
-    if (was?.phase === 'ready' && state.phase === 'ready') {
-      state.rows.forEach((row) => {
-        const old = was.rows.find((item) => item.id === row.id) ?? was.rows.find((item) => item.local === true && item.id === row.localId);
-        if (old !== undefined && reactionIn(state, row) !== reactionIn(was, old)) popping.add(String(row.id));
-      });
-    }
     if (state.phase === 'loading') {
       baseline = true;
       prevRows = [];
@@ -4451,8 +4488,10 @@ function boot() {
     const read = was === null ? null : motion.reading(threads.covering());
     // A card that is put elsewhere in the list keeps the focus it holds.
     const inCard = document.activeElement?.closest?.('.deckrow') != null ? document.activeElement : null;
+    const marks = [...unmarked].map((id) => msgs.querySelector(`.rmk[data-id="${id}"]`)).filter((node) => node !== null).map(markGoes);
     list.sync(screen.msgs.nodes, listId);
     closed?.();
+    for (const go of marks) go();
     const noted = was?.phase === 'ready' ? state.rows.filter((row) => row.noted !== undefined && was.rows.some((old) => old.noted === undefined && (old.id === row.id || old.id === row.localId))) : [];
     for (const id of [...liveAnswers, ...noted.map((row) => String(row.id))]) linesCome(msgs.querySelector(`.memo[data-id="${id}"]`), reduced());
     threads.paint(state);
@@ -4475,7 +4514,7 @@ function boot() {
     // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     for (const react of msgs.querySelectorAll('[data-action="react"]')) react.setAttribute('aria-haspopup', 'dialog');
-    for (const id of popping) msgs.querySelector(`.rxs[data-id="${id}"]`)?.querySelector('.rx')?.classList.add('pop');
+    for (const id of popping) msgs.querySelector(`.rmk[data-id="${id}"]`)?.classList.add('pop');
     placeMenus();
     // A message is no Tab stop, its row is; the jump to latest and a locked composer still focus it. The mount allows only tabindex 0.
     for (const node of msgs.querySelectorAll('.ai[data-id], .me[data-id]')) node.setAttribute('tabindex', '-1');
@@ -5964,12 +6003,12 @@ function boot() {
       void chat.react(id, target.textContent);
       if (inPicker) focusReact(id);
     } else if (action === 'react-more') chat.toggleMoreReactions();
-    else if (action === 'react-chip') {
-      const onChip = document.activeElement === target;
+    else if (action === 'react-off') {
+      const onMark = document.activeElement === target;
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row === undefined) return;
       void chat.react(id, reactionIn(chat.state, row));
-      if (onChip) focusReact(id);
+      if (onMark) focusReact(id);
     } else if (action === 'reply') {
       chat.startReply(id);
       text.focus();

@@ -3,8 +3,8 @@
 // Telegram's share sheet; a name reaches the page as text only, and nothing typed is stored.
 
 import { countryWord, emailFits, fitted, LEADERSHIP, nameFits, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
-import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
-import { pickList } from './pickList.js?v=86348f596858';
+import { glyph, make, sheetFrame } from './formSheet.js?v=4f20a49ffc70';
+import { pickList } from './pickList.js?v=29016ee82764';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 /**

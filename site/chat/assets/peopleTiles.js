@@ -3,7 +3,7 @@
 // writing: they reach the page as text only.
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=c06c213cca98';
+import { glyph, make } from './formSheet.js?v=4f20a49ffc70';
 import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, EMBLEMS, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=e8be3cc72210';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 

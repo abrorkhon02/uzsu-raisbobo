@@ -3,9 +3,9 @@
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { arrival } from './feedbackShared.js?v=d1b6d7fa44f7';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { CALM_MS, CURVE } from './motion.js?v=ffc0f527e727';
+import { arrival } from './feedbackShared.js?v=d7fc2d3e6142';
+import { mount } from './markdown.js?v=ec39611b2643';
+import { CALM_MS, CURVE } from './motion.js?v=dc7539ad5c6e';
 import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=f563cedaf268';
 
 const IN_MS = 320;

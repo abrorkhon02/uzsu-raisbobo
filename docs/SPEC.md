@@ -1649,7 +1649,7 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   section or none it is a bubble. The cards are those of a thread, one step smaller, with the
   chat's text size; one function draws both (`cardsOf` in `site/chat/assets/markdown.js`) and
   one set of rules in `chat.css` styles both. The button into a thread and the sources line
-  stand under the last card, and the actions, reaction chip and highlight ring stay those of
+  stand under the last card, and the actions, reaction and highlight ring stay those of
   the one answer. Telegram messages and the answer page are not affected.
 - An offer does not come right after one that was ignored, which means that no thread was
   started from that answer before the next one came. A thread started later adds no offer
@@ -1858,6 +1858,16 @@ server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 �
 The first six are the quick row. It is one column, `chat_messages.reaction`: the
 person's reaction on Rais's row, Rais's reaction on the person's row, so purge
 and deletion cover it. A reaction sends no message to anyone.
+
+A reaction stands as a 32 px circle on an upper corner of its bubble, cut out of it
+by 3 px of the ground, with the emoji alone (D-234): the person's own top right on
+the answer, in the colour of their bubbles, and Rais's top left on the question, in
+the raised grey. An answer in cards carries it on its first bubble or card. The
+person's own is a button that takes it off, with 44 px to press that lie above and
+beside the circle, clear of the answer's words and links; Rais's is a picture with
+a spoken name and takes no tap. A bubble with a reaction keeps 34 px free above it,
+and the list is scrolled by what that changes, so the bubble a reader sees stays
+where it is when a reaction comes or goes.
 
 `POST /api/chat/react` takes `{ initData, messageId, emoji }`, `emoji: null`
 removing it, and answers `{ messageId, reaction }`. It is allowed only on an

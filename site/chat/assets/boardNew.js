@@ -3,8 +3,8 @@
 // there as not sent, to be sent again under the same id or given up, also while another team is looked at. Nothing of
 // it is stored or logged.
 
-import { make } from './formSheet.js?v=c06c213cca98';
-import { press } from './boardView.js?v=31936d53aaaa';
+import { make } from './formSheet.js?v=4f20a49ffc70';
+import { press } from './boardView.js?v=6af71840f323';
 import { LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
 
 const DOWN = 'Linear did not answer';

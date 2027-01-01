@@ -3,8 +3,8 @@
 // small window at the link. Nothing is loaded from the site, and an address only ever goes into the page as text.
 
 import { icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
-import { CALM_MS, spendTap, wayOut } from './motion.js?v=ffc0f527e727';
-import { sheetPull } from './sheet.js?v=7ae64fc6e1f9';
+import { CALM_MS, spendTap, wayOut } from './motion.js?v=dc7539ad5c6e';
+import { sheetPull } from './sheet.js?v=7a83981d1ed9';
 
 const SHEET_OUT_MS = 180;
 const BOX_OUT_MS = 120;

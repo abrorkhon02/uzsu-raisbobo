@@ -147,7 +147,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 /* What was noted: lines under an answer, or at a question that got none. */
 .memo{align-self:stretch;display:grid;gap:var(--s2);min-width:0}
 .memo.end{justify-items:end}
-.msgs>.ai+.memo,.msgs>.rxs+.memo,.msgs>.me+.memo,.msgs>.mrow+.memo{margin-top:4px}
+.msgs>.ai+.memo,.msgs>.me+.memo,.msgs>.mrow+.memo{margin-top:4px}
 .msgs>.memo+.acts,.msgs>.memo+.foot{margin-top:4px}
 .ml{display:flex;align-items:center;gap:var(--s1);min-width:0;max-width:100%;height:36px}
 .ml-t{position:relative;display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:44px;height:36px;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer;font:400 14px/20px var(--sans);text-align:left}
@@ -255,26 +255,24 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 @media (hover:hover) and (pointer:fine){.emo-b:hover{background:var(--box)}}
 .emo{font-size:20px;line-height:24px;color:var(--text)}
 
-/* Reaction chips under the bubble: the reader's own on an answer, Rais's on a question */
-.rxs{display:flex;gap:6px;align-self:flex-start}
-.rxs.end{align-self:flex-end}
-.msgs>.me+.rxs,.msgs>.mrow+.rxs{margin-top:6px}
-.msgs>.ai+.rxs{margin-top:10px}
-.msgs>.rxs+*{margin-top:24px}
-.msgs>.rxs+.acts,.msgs>.rxs+.foot{margin-top:4px}
-/* The newest answer's chip takes its 44 px upward: the action row's buttons start right under it */
-.msgs>.rxs:has(+.acts) button.rx::after,.msgs>.rxs:has(+.foot) button.rx::after{inset:-16px 0 0}
-.rx{position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border:0;border-radius:14px;background:var(--raise);box-shadow:0 0 0 1px var(--edge);color:var(--text);font:500 13px/18px var(--sans)}
-button.rx{cursor:pointer}
-button.rx::after{content:"";position:absolute;inset:-8px 0}
-.rx.on{box-shadow:0 0 0 1px var(--accent)}
-@media (hover:hover) and (pointer:fine){button.rx:hover{background:var(--box)}}
-.rx .emo{font-size:14px;line-height:18px}
-.rxs.end .rx{padding:0 8px}
-.rxc{font-variant-numeric:tabular-nums}
-.rx.pop{animation:rxpop .22s cubic-bezier(.34,1.56,.64,1) both}
+/* A reaction stands on an upper corner of its bubble, cut out of it by 3 px of the ground: on an answer the reader's own, top
+   right, in the colour of their bubbles, and on a question Rais's, top left, in the raised grey, a picture that takes no tap */
+.rmk{position:absolute;top:-18px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;box-shadow:0 0 0 3px var(--ground);-webkit-user-select:none;user-select:none}
+.me>.rmk{left:-16px;background:var(--raise);pointer-events:none}
+.ai>.rmk,.ai.deck>*>.rmk{right:-16px;background:var(--you)}
+.ai.deck>.rais,.ai.deck>.card{position:relative}
+/* Moved by what the device's emoji font is off centre, which chat.js reads */
+.rmk .emo{display:block;width:32px;font-size:17px;line-height:32px;text-align:center;translate:var(--emo-dx,0px)}
+/* 44 px to press, upward and to the sides: nothing of the answer stands under it */
+button.rmk{cursor:pointer}
+button.rmk::after{content:"";position:absolute;inset:-12px -6px 0}
+@media (hover:hover) and (pointer:fine){button.rmk:hover{filter:brightness(1.15)}}
+.rmk.pop{animation:rxpop .22s cubic-bezier(.34,1.56,.64,1) both}
 @keyframes rxpop{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
-.msgs>.ai+.rxs+.foot{margin-top:10px}
+/* A bubble with a reaction keeps room for it above, whatever stands there */
+.msgs>*+.me:has(>.rmk:not(.leaving)),.msgs>*+.mrow:has(>.me>.rmk:not(.leaving)),.msgs>*+.ai:has(>.rmk:not(.leaving),>*>.rmk:not(.leaving)){margin-top:34px!important}
+/* and the jump to latest keeps clear of the one on the question beside it */
+.mrow:has(>.me>.rmk)>.jump{right:calc(100% + 24px)}
 
 /* More menu: popover growing from the action row, below it where the header leaves no room above */
 .moremenu{position:absolute;left:0;right:auto;bottom:calc(100% + 6px);z-index:3;width:196px;padding:6px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 10px 24px -8px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
@@ -694,7 +692,6 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .tr{align-self:flex-end;max-width:84%;color:var(--muted);font:400 14px/20px var(--sans);text-align:right;text-wrap:pretty}
 .tr-l{font-weight:600}
 .msgs>.me+.tr,.msgs>.mrow+.tr{margin-top:8px}
-.msgs>.rxs+.tr{margin-top:6px}
 .msgs>.tr+*{margin-top:24px}
 
 /* Failed send: the bubble stays; a quiet icon beside it and a retry box under it */
@@ -979,7 +976,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .moremenu,.acts>.moremenu.below,.foot>.moremenu.below,.navpop .moremenu.below,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
   .rxp.leaving{animation:popFade .12s linear reverse both}
   .rxp.still{animation:none}
-  .rx.pop{animation:msgFade .12s linear both}
+  .rmk.pop{animation:msgFade .12s linear both}
   .replybar{animation:replyFade .12s linear both}
   .hl{animation:none;box-shadow:0 0 0 2px var(--accent)}
   .jump{--pt:opacity .12s linear;transition:var(--pt);transform:none}
@@ -1032,7 +1029,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .msgs>.ans+*{margin-top:var(--s6)}
 
 /* The line under an answer: the only trace a thread leaves in its chat. */
-.msgs>.ai+.tline,.msgs>.rxs+.tline{margin-top:4px}
+.msgs>.ai+.tline{margin-top:4px}
 .msgs>.tline+.acts{margin-top:0}
 /* A button that stays under the thread line keeps its touch area clear of the line's */
 .msgs>.tline+.foot{margin-top:8px}

@@ -4,11 +4,11 @@
 // nowhere. The menu shows that picture from here.
 
 import { el, icon } from './common.js?v=4c34d4c7f64a';
-import { arrival, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
-import { make as element } from './formSheet.js?v=c06c213cca98';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
-import { berlin, whenOf } from './routines.js?v=0f7a2b1fd5f0';
+import { arrival, movement } from './feedbackShared.js?v=d7fc2d3e6142';
+import { make as element } from './formSheet.js?v=4f20a49ffc70';
+import { mount } from './markdown.js?v=ec39611b2643';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=b6ad1abbe5b0';
+import { berlin, whenOf } from './routines.js?v=2e365fe0381c';
 
 /** The large tiles as [name, glyph, label], line by line; a tile left alone on its line takes all of it. */
 const TILES = [

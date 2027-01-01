@@ -14,9 +14,9 @@
 
 @media (prefers-reduced-motion:no-preference){
   /* round */
-  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.pcopy,.turn .pager button,.turn .rdrop,.turn .snd,.pv-b,.reload)[data-press="down"]{scale:.9}
+  :root :is(.ib,.ab,.emo-b,button.rmk,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.pcopy,.turn .pager button,.turn .rdrop,.turn .snd,.pv-b,.reload)[data-press="down"]{scale:.9}
   /* pills, words, cards */
-  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,button.rx,.qblock,.sug,.primary,.gr:not(.sk),.src .src-line,.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn,.seepic,.sttile)[data-press="down"]{scale:.97}
+  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,.qblock,.sug,.primary,.gr:not(.sk),.src .src-line,.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn,.seepic,.sttile)[data-press="down"]{scale:.97}
 }
 
 /* bare icons: a round fill; the radius stays while it fades */
@@ -26,7 +26,7 @@
 /* the selection popover is filled with the accent: its buttons darken what is under them */
 :root .qp[data-press="down"]{background-color:rgba(0,0,0,.16)}
 /* filled: slightly darker */
-:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rx,.qblock,.sug,.primary,.gr:not(.sk),.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy,.pv-b,.seepic,.reload,.sttile)[data-press="down"]{filter:brightness(.9)}
+:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rmk,.qblock,.sug,.primary,.gr:not(.sk),.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy,.pv-b,.seepic,.reload,.sttile)[data-press="down"]{filter:brightness(.9)}
 /* links in text, buttons of bare words with no room for a fill, the voice waveform */
 :root :is(a:not(.src-row),.fold,.foot>button.open,.vw,.turn .more,.turn .ask-again.link,.lq-cancel,button.lq-addr)[data-press="down"]{opacity:.6}
 
