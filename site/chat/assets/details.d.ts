@@ -46,3 +46,22 @@ export const RETURN_MS: number;
 /** Why a typed value does not pass, or '' when it does; a choice is only missing or made. */
 export function problemOf(key: DetailsField, raw: string): string;
 export function createDetails(deps: { api: DetailsApi; draftWaiting?: () => boolean }): DetailsController;
+
+export interface DetailsHost {
+  api: DetailsApi;
+  /** The page's header, which shows Rais thinking while an answer is on its way. */
+  head: unknown;
+  say(line: string): void;
+  openChat(): void;
+  closeApp(): void;
+  webApp?: unknown;
+  invited?: boolean;
+  draftWaiting?: () => boolean;
+  changed?: () => void;
+}
+export interface DetailsForm {
+  listOpen(): boolean;
+  closeList(): void;
+  close(): void;
+}
+export function detailsForm(page: unknown, host: DetailsHost): DetailsForm;

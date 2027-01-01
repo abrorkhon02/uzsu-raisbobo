@@ -1,70 +1,71 @@
-/* The details form. Tokens, header, button, spinner, toast, centred states and thinking dots come from chat.css. */
-.ui svg{flex:none}
+/* The details form. Tokens, header, button, spinner, toast, centred states and thinking dots come from chat.css.
+   `detailsForm` marks its page `dform`; every rule stays inside it, so none reaches the chat it is also loaded beside. */
+.ui svg:where(.dform *){flex:none}
 /* The page takes the height the script reads from the visible area, so the footer stays above the keyboard */
-#page{height:var(--page-h,100%);top:var(--page-top,0)}
-.ui.kb{--safe:0px}
+#page:where(.dform),.ui .dform{height:var(--page-h,100%);top:var(--page-top,0);container:vp/inline-size}
+.ui.kb:where(.dform),.ui .kb:where(.dform){--safe:0px}
 
-.frm{flex:1;min-height:0;display:flex;flex-direction:column}
-.frm[hidden],.msgs[hidden]{display:none}
-.fm,.ft,.mid{--pad:16px}
-@container vp (min-width:480px){.fm,.ft,.mid{--pad:calc((100cqw - 448px) / 2)}}
+.frm:where(.dform *){flex:1;min-height:0;display:flex;flex-direction:column}
+.frm[hidden]:where(.dform *),.msgs[hidden]:where(.dform *){display:none}
+.fm:where(.dform *),.ft:where(.dform *),.mid:where(.dform *){--pad:16px}
+@container vp (min-width:480px){.fm:where(.dform *),.ft:where(.dform *),.mid:where(.dform *){--pad:calc((100cqw - 448px) / 2)}}
 
 /* One scroller: the title and the fields slide under the header */
-.fm{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:calc(var(--hh) + var(--s3)) var(--pad) 0;scroll-padding-top:calc(var(--hh) + var(--s3));-webkit-mask-image:linear-gradient(to bottom,transparent calc(var(--hh) - 8px),#000 calc(var(--hh) + 12px));mask-image:linear-gradient(to bottom,transparent calc(var(--hh) - 8px),#000 calc(var(--hh) + 12px))}
-.fm h1{margin-bottom:var(--s3);font:600 26px/32px var(--sans);letter-spacing:-.015em;text-align:center;text-wrap:balance}
-.fm h1:focus,.mid h1:focus{outline:none}
+.fm:where(.dform *){flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:calc(var(--hh) + var(--s3)) var(--pad) 0;scroll-padding-top:calc(var(--hh) + var(--s3));-webkit-mask-image:linear-gradient(to bottom,transparent calc(var(--hh) - 8px),#000 calc(var(--hh) + 12px));mask-image:linear-gradient(to bottom,transparent calc(var(--hh) - 8px),#000 calc(var(--hh) + 12px))}
+.fm h1:where(.dform *){margin-bottom:var(--s3);font:600 26px/32px var(--sans);letter-spacing:-.015em;text-align:center;text-wrap:balance}
+.fm h1:focus:where(.dform *),.mid h1:focus:where(.dform *){outline:none}
 /* An invite's card */
-.invitee{display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s5);padding:10px var(--s4);border-radius:20px;background:var(--card)}
-.invitee[hidden]{display:none}
-.invitee .pa{background:color-mix(in srgb,var(--text) 10%,var(--card))}
-.invitee .t{display:grid;flex:1;grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
-.invitee b{font:600 17px/22px var(--sans)}
-.invitee .t span{color:var(--muted);font:400 13px/18px var(--sans)}
-.invitee .t span[hidden]{display:none}
-.ui .invitee .chg{flex:none;min-width:44px;height:44px;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
-.ui .invitee .chg:disabled{visibility:hidden}
+.invitee:where(.dform *){display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s5);padding:10px var(--s4);border-radius:20px;background:var(--card)}
+.invitee[hidden]:where(.dform *){display:none}
+.invitee .pa:where(.dform *){background:color-mix(in srgb,var(--text) 10%,var(--card))}
+.invitee .t:where(.dform *){display:grid;flex:1;grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
+.invitee b:where(.dform *){font:600 17px/22px var(--sans)}
+.invitee .t span:where(.dform *){color:var(--muted);font:400 13px/18px var(--sans)}
+.invitee .t span[hidden]:where(.dform *){display:none}
+.ui .invitee .chg:where(.dform *){flex:none;min-width:44px;height:44px;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .invitee .chg:disabled:where(.dform *){visibility:hidden}
 /* Its place while the invite is read */
-.frm.load .invitee{min-height:64px;animation:skPulse 1.4s ease-in-out infinite alternate}
-.frm.load .invitee>*{visibility:hidden}
+.frm.load .invitee:where(.dform *){min-height:64px;animation:skPulse 1.4s ease-in-out infinite alternate}
+.frm.load .invitee>*:where(.dform *){visibility:hidden}
 
 /* Footer: pinned above the keyboard on a phone, directly under the fields on a wide screen */
-.ft{position:relative;flex:none;padding:0 var(--pad) max(20px,calc(var(--safe) + var(--s3)));background:var(--ground)}
-.ui.kb .ft{padding-bottom:var(--s3)}
-.msg{display:flex;align-items:center;justify-content:center;gap:6px;min-height:24px;color:var(--danger);font:400 14px/20px var(--sans)}
-/* The toast stands in the message slot */
-.ft .note{bottom:calc(100% - 20px)}
+.ft:where(.dform *){position:relative;flex:none;padding:0 var(--pad) max(20px,calc(var(--safe) + var(--s3)));background:var(--ground)}
+.ui.kb .ft:where(.dform *){padding-bottom:var(--s3)}
+.msg:where(.dform *){display:flex;align-items:center;justify-content:center;gap:6px;min-height:24px;color:var(--danger);font:400 14px/20px var(--sans)}
+/* The toast stands in the message slot, also over an empty chat, which lifts its own toast */
+.ft .note:where(.dform *){bottom:calc(100% - 20px)!important}
 
 /* Loading holds the same layout: the fields pulse and the button shows the spinner alone */
-.frm.load :is(input,.pick){animation:skPulse 1.4s ease-in-out infinite alternate}
+.frm.load :is(input,.pick):where(.dform *){animation:skPulse 1.4s ease-in-out infinite alternate}
 
 /* After saving: answering the waiting question, sent to be confirmed, or in */
-.mid{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s3);padding:var(--hh) var(--pad) var(--s5);overflow-y:auto;justify-content:safe center;text-align:center}
-.mid h1{max-width:300px;font:600 20px/26px var(--sans);text-wrap:balance}
-.mid .bigtile{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--card);color:var(--accent)}
-.mid .bubble-dots{justify-content:center;width:80px;height:48px;border-radius:24px;background:var(--surface)}
-.mid .line{color:var(--muted)}
-.ui .by{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);width:100%;max-width:300px;margin-top:var(--s2);padding:0;list-style:none;text-align:left}
-.by[hidden]{display:none}
-.by li{display:flex;align-items:center;gap:var(--s3);min-width:0;padding:14px var(--s4);border-radius:20px;background:var(--card)}
-.by .pa{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 10%,var(--ground));font:600 13px/18px var(--sans)}
-.by .t{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
-.by b{font:600 17px/22px var(--sans)}
-.by .role{color:var(--muted);font:400 13px/18px var(--sans)}
-.mid.enter{animation:msgIn .2s cubic-bezier(.2,.8,.2,1) both}
+.mid:where(.dform *){flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s3);padding:var(--hh) var(--pad) var(--s5);overflow-y:auto;justify-content:safe center;text-align:center}
+.mid h1:where(.dform *){max-width:300px;font:600 20px/26px var(--sans);text-wrap:balance}
+.mid .bigtile:where(.dform *){display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--card);color:var(--accent)}
+.mid .bubble-dots:where(.dform *){justify-content:center;width:80px;height:48px;border-radius:24px;background:var(--surface)}
+.mid .line:where(.dform *){color:var(--muted)}
+.ui .by:where(.dform *){display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);width:100%;max-width:300px;margin-top:var(--s2);padding:0;list-style:none;text-align:left}
+.by[hidden]:where(.dform *){display:none}
+.by li:where(.dform *){display:flex;align-items:center;gap:var(--s3);min-width:0;padding:14px var(--s4);border-radius:20px;background:var(--card)}
+.by .pa:where(.dform *){display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 10%,var(--ground));font:600 13px/18px var(--sans)}
+.by .t:where(.dform *){display:grid;grid-template-columns:minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
+.by b:where(.dform *){font:600 17px/22px var(--sans)}
+.by .role:where(.dform *){color:var(--muted);font:400 13px/18px var(--sans)}
+.mid.enter:where(.dform *){animation:msgIn .2s cubic-bezier(.2,.8,.2,1) both}
 @keyframes msgIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 
 @container vp (min-width:480px){
-  .frm>.fm,.frm>.mid{flex:0 1 auto}
-  .ft{padding-bottom:var(--s5)}
-  .mid{min-height:320px}
+  .frm>.fm:where(.dform *),.frm>.mid:where(.dform *){flex:0 1 auto}
+  .ft:where(.dform *){padding-bottom:var(--s5)}
+  .mid:where(.dform *){min-height:320px}
   /* A tall one, such as two who confirm, keeps clear of the header */
-  .frm>.mid{padding-top:calc(var(--hh) + var(--s4))}
+  .frm>.mid:where(.dform *){padding-top:calc(var(--hh) + var(--s4))}
 }
 
 @media (prefers-reduced-motion:reduce){
-  .mid.enter{animation:msgFade .12s linear both}
-  .frm.load :is(input,.pick,.invitee){animation:none}
+  .mid.enter:where(.dform *){animation:msgFade .12s linear both}
+  .frm.load :is(input,.pick,.invitee):where(.dform *){animation:none}
 }
 
 /* The way back to Settings, where the form was opened from there. */
-.hdr>.mback{position:absolute;top:6px;left:var(--s2);pointer-events:auto}
+.hdr>.mback:where(.dform *){position:absolute;top:6px;left:var(--s2);pointer-events:auto}

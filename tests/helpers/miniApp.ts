@@ -63,7 +63,8 @@ export interface OpenOptions {
   layout?: (element: FakeElement) => number | undefined;
 }
 
-export type Shell = 'details.html' | 'index.html' | 'answer';
+/** `host` is an empty page with the details module loaded, for a test that mounts the form itself. */
+export type Shell = 'details.html' | 'index.html' | 'answer' | 'host';
 
 /**
  * Stubs the page's `window` and its frames: the global object, with timers that live no longer than the page. A timer
@@ -129,7 +130,7 @@ export async function flush(): Promise<void> {
 
 export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const doc = new FakeDocument();
-  parse(doc, shell);
+  if (shell !== 'host') parse(doc, shell);
   doc.layout = options.layout ?? null;
   const storage = options.storage ?? new Map<string, string>();
   const requests: Request[] = [];
@@ -162,8 +163,21 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     onEvent(name: string, listener: () => void) {
       events.set(name, [...(events.get(name) ?? []), listener]);
     },
+    offEvent(name: string, listener: () => void) {
+      events.set(name, (events.get(name) ?? []).filter((one) => one !== listener));
+    },
   };
-  const viewport = options.viewport === undefined ? undefined : { height: options.viewport.height, scale: options.viewport.scale ?? 1, offsetTop: 0, addEventListener() {} };
+  let watchers: Array<{ type: string; listener: () => void }> = [];
+  const viewport =
+    options.viewport === undefined
+      ? undefined
+      : {
+          height: options.viewport.height,
+          scale: options.viewport.scale ?? 1,
+          offsetTop: 0,
+          addEventListener: (type: string, listener: () => void) => watchers.push({ type, listener }),
+          removeEventListener: (type: string, listener: () => void) => (watchers = watchers.filter((one) => one.type !== type || one.listener !== listener)),
+        };
   Object.assign(doc.documentElement, { clientHeight: options.layoutHeight ?? 752 });
 
   vi.stubGlobal('document', doc);
@@ -216,7 +230,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   });
 
   vi.resetModules();
-  if (shell === 'details.html') await import('../../site/chat/assets/details.js');
+  if (shell === 'details.html' || shell === 'host') await import('../../site/chat/assets/details.js');
   else if (shell === 'answer') await import('../../site/answer-page/page.js');
   else await import('../../site/chat/assets/chat.js');
   await flush();
@@ -239,6 +253,8 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     navigations,
     storage,
     closes: () => closes,
+    /** How many listeners wait on the visual viewport and on Telegram's events. */
+    listening: () => watchers.length + [...events.values()].flat().length,
     /** The names of the raw requests to Telegram, in order, and an event of its answer. */
     posted,
     emitView,

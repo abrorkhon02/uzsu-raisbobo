@@ -1,5 +1,6 @@
-// The "Your details" form of the Telegram Mini App, served at /app/details. A controller holds the state and makes the
-// two calls; the browser glue paints it into the static shell, so nothing on the page is built from a string of markup.
+// The "Your details" form of the Telegram Mini App. A controller holds the state and makes the two calls; `detailsForm`
+// builds the form in a host's page and paints the state into it, never from a string of markup. The page served at
+// /app/details is its first host.
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 // With the code of an invite behind the "#" it is that invite's form; the code is held in memory and nowhere else.
 
@@ -7,7 +8,7 @@ import './press.js?v=28a8f0ff262c';
 import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
-import { backSteps } from './layers.js?v=1a8f39af0cc9';
+import { announcer, backSteps } from './layers.js?v=1a8f39af0cc9';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { pickList } from './pickList.js?v=86348f596858';
 
@@ -238,66 +239,107 @@ function takeInvite() {
   return code;
 }
 
-function boot() {
-  const byId = (id) => document.getElementById(id);
-  const page = byId('page');
-  const header = byId('head');
+/** An element of the form, made directly: `mount` takes no form, field or label. */
+function make(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  node.append(...children);
+  return node;
+}
+
+/** The form and the screens that can take its place, as they stand while it loads. */
+function formNodes() {
+  const mark = (name, size = 14) => mount(document, icon(name, size, '2'));
+  const hidden = (node) => Object.assign(node, { hidden: true });
+  const off = (node) => Object.assign(node, { disabled: true });
+  const field = (key, control) =>
+    make('div', { class: 'f', id: `${key}-f` }, make('div', { class: 'fl' }, make('label', { id: `${key}-l`, for: key }, LABELS[key]), make('p', { class: 'err', id: `${key}-e` }, mark('alert'), make('span'))), control);
+  const typed = (key, attrs) => field(key, Object.assign(make('input', { id: key, ...attrs, 'aria-required': 'true' }), { readOnly: true }));
+  const picked = (key) =>
+    field(key, make('button', { class: 'pick', id: key, type: 'button', role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': 'menu', 'aria-labelledby': `${key}-l`, 'aria-required': 'true' }, make('span'), mark('chevron-down', 18)));
+  const action = (name, words) => make('button', { class: 'primary', type: 'button', 'data-action': name }, make('span', {}, words));
+  const ending = (id, mid, button, msg = []) => hidden(make('section', { class: 'frm', id }, make('div', { class: 'mid enter' }, ...mid), make('div', { class: 'ft' }, ...msg, button)));
+  const noWords = () => make('p', { class: 'msg' });
+
+  // An invite's card: whom it is for and the place, until "Change" opens its fields.
+  const invitee = hidden(
+    make(
+      'div',
+      { class: 'invitee', id: 'invitee' },
+      make('span', { class: 'pa', id: 'invitee-face', 'aria-hidden': 'true' }),
+      make('div', { class: 't' }, make('b', { id: 'invitee-name' }), make('span', { id: 'invitee-words' }), hidden(make('span', { id: 'invitee-email' }))),
+      off(make('button', { class: 'chg', id: 'change', type: 'button', 'data-action': 'change' }, 'Change')),
+    ),
+  );
+  const fields = make(
+    'div',
+    { class: 'fm flds', id: 'fields' },
+    make('h1', { id: 'heading', tabindex: '-1' }, 'Your details'),
+    invitee,
+    typed('name', { type: 'text', name: 'name', autocomplete: 'name', inputmode: 'text', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'next' }),
+    typed('email', { type: 'email', name: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'next', maxlength: '254' }),
+    picked('country'),
+    picked('team'),
+    picked('position'),
+    hidden(typed('title', { type: 'text', name: 'organization-title', autocomplete: 'organization-title', inputmode: 'text', autocapitalize: 'sentences', enterkeyhint: 'done' })),
+  );
+  const submit = off(
+    make('button', { class: 'primary busy', id: 'submit', type: 'submit', 'aria-busy': 'true' }, make('span', { class: 'spin', 'aria-hidden': 'true' }), hidden(make('span', { id: 'label' }, 'Continue'))),
+  );
+  const foot = make('div', { class: 'ft' }, make('p', { class: 'msg', id: 'msg', role: 'alert' }), submit, hidden(make('p', { class: 'note ok', id: 'savednote', role: 'status' })));
+  const dots = make('div', { class: 'td bubble-dots', 'aria-hidden': 'true' }, make('i'), make('i'), make('i'));
+
+  return [
+    // The loading state: the fields hold still until the values are in, and the button cannot submit.
+    make('form', { class: 'frm load', id: 'form', method: 'post', novalidate: '', 'aria-labelledby': 'heading' }, fields, foot),
+    ending('answering', [dots, make('h1', { tabindex: '-1' }, 'Rais is answering your question'), hidden(make('p', { class: 'line', id: 'waits' }))], action('close', 'Back to chat'), [noWords()]),
+    // What became of the position: who confirms it, or why it was not sent.
+    ending('sent', [make('span', { class: 'bigtile', id: 'sent-icon', 'aria-hidden': 'true' }), make('h1', { id: 'sent-text', tabindex: '-1' }), hidden(make('ul', { class: 'by', id: 'deciders' }))], action('chat', 'Open chat')),
+    ending('done', [make('span', { class: 'bigtile', 'aria-hidden': 'true' }, mark('check', 30)), make('h1', { tabindex: '-1', 'aria-describedby': 'adds' }, 'You’re in'), hidden(make('p', { class: 'line', id: 'adds' }))], action('chat', 'Open chat'), [noWords()]),
+    hidden(make('div', { class: 'msgs center', id: 'gate' })),
+    hidden(make('div', { class: 'pkm', id: 'menu', role: 'listbox' })),
+  ];
+}
+
+/**
+ * "Your details" in a page: the form is added after what `page` holds. `page` is a `.vp` that is a `.ui` or stands in
+ * one. The host gives `api` (get() and save(values), as `createDetails` takes it), `head` (the page's header),
+ * `say(line)` for its live region, `openChat()` for "Open chat", `closeApp()`, and where it has them `webApp`,
+ * `invited`, `draftWaiting()` and `changed()`, which runs when a choice list opens or closes. `close()` takes out all
+ * that was added, with its listeners and timers; a call on its way still ends in `api`.
+ */
+export function detailsForm(page, { api, head, say, openChat, closeApp, webApp = null, invited = false, draftWaiting = () => false, changed = () => {} }) {
+  const nodes = formNodes();
+  page.classList.add('dform');
+  page.append(...nodes);
+  const byId = (id) => page.querySelector(`#${id}`);
   const form = byId('form');
   const fields = byId('fields');
   const button = byId('submit');
   const label = byId('label');
   const msg = byId('msg');
-  const note = byId('note');
+  const note = byId('savednote');
   const answering = byId('answering');
   const done = byId('done');
   const sent = byId('sent');
   const waits = byId('waits');
   const menu = byId('menu');
   const gate = byId('gate');
-  const announce = byId('announce');
   const card = byId('invitee');
-  const code = takeInvite();
   const inputs = Object.fromEntries(FIELDS.map((key) => [key, byId(key)]));
-
-  const webApp = globalThis.Telegram?.WebApp ?? null;
-  if (webApp !== null) {
-    webApp.ready();
-    webApp.expand();
-    webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
-  }
-  applyTheme(webApp);
-
-  let syncBack = () => {};
-  /** The choice fields' one list; it needs the state, which is made below. */
-  let list = null;
-
-  // The way back out: an open list first, then, where the form was opened from Settings, back to it. It is by the button,
-  // Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
-  const toSettings = () => location.replace(`/app?open=settings${location.hash}`);
-  const fromSettings = new globalThis.URLSearchParams(location.search).get('from') === 'settings';
-  if (fromSettings) header.append(mount(document, el('button', { class: 'mback', type: 'button', 'data-action': 'settings' }, icon('back'), el('span', null, 'Settings'))));
-  syncBack = backSteps({ layers: [{ open: () => list?.isOpen() === true, close: () => list.close() }, { open: () => fromSettings, close: toSettings }], webApp });
-  syncBack();
-
-  const call = caller(webApp?.initData ?? '');
-  const invite = code === null ? {} : { invite: code };
-  const api = { get: () => call('/api/details/get', invite), save: (values) => call('/api/details/save', { ...invite, ...values }) };
-  // Somebody new has no message waiting in the chat.
-  const details = createDetails({ api, draftWaiting: code === null ? hasDraft : () => false, invited: code !== null });
+  const details = createDetails({ api, draftWaiting, invited });
+  let closed = false;
 
   const build = (node) => mount(document, node);
   const matches = (query) => globalThis.matchMedia?.(query).matches === true;
-  const say = (text) => {
-    announce.textContent = text;
-  };
   const keyOf = (node) => FIELDS.find((key) => inputs[key] === node);
   const read = () => Object.fromEntries(TEXTS.map((key) => [key, inputs[key].value]));
 
   let returnTimer = 0;
   let toastTimer = 0;
-  const closeApp = () => {
+  const leave = () => {
     window.clearTimeout(returnTimer);
-    webApp?.close?.();
+    closeApp();
   };
 
   const hideToast = () => {
@@ -356,9 +398,9 @@ function boot() {
   /** Which fields stand, and whether an invite's card stands for some of them. While loading it holds their places. */
   const paintFields = (state) => {
     const loading = state.phase === 'loading';
-    const shown = code === null ? asked(state.picks) : loading ? ['name', 'email'] : shownFields(state);
+    const shown = !invited ? asked(state.picks) : loading ? ['name', 'email'] : shownFields(state);
     for (const key of FIELDS) byId(`${key}-f`).hidden = !shown.includes(key);
-    card.hidden = code === null || state.changing;
+    card.hidden = !invited || state.changing;
   };
 
   const paintCard = ({ firstName, words, saved, name, email }) => {
@@ -415,11 +457,11 @@ function boot() {
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  list = pickList({
+  const list = pickList({
     box: page,
     menu,
     fields: Object.fromEntries(PICKS.map((key) => [key, inputs[key]])),
-    choices: (key) => choices(key, details.state.picks.team, code !== null),
+    choices: (key) => choices(key, details.state.picks.team, invited),
     chosen: (key) => details.state.picks[key],
     may: () => details.state.phase === 'form' && !details.state.saving,
     opening: keepVisible,
@@ -428,7 +470,7 @@ function boot() {
       // "Something else" brings its field: it comes into view under the one that asked for it.
       if (key === 'position' && value === 'other') keepVisible(inputs.title);
     },
-    changed: () => syncBack(),
+    changed,
   });
 
   const paintGate = (blocked) => {
@@ -452,7 +494,7 @@ function boot() {
     done.hidden = state.phase !== 'in';
     gate.hidden = !gated;
     page.classList.toggle('gate', blocked);
-    header.classList.toggle('thinking', state.phase === 'answering');
+    head.classList.toggle('thinking', state.phase === 'answering');
 
     form.classList.toggle('load', loading);
     for (const key of TEXTS) inputs[key].readOnly = loading || state.saving;
@@ -463,7 +505,7 @@ function boot() {
     // What "Change" opens stands where the card was.
     if (state.changing && !before.changing) for (const key of [...PICKS, 'title']) fields.insertBefore(byId(`${key}-f`), byId('name-f'));
     if (state.picks !== before.picks || state.invite !== before.invite || state.changing !== before.changing || turned) paintFields(state);
-    if (turned && code !== null && (state.phase === 'sent' || state.phase === 'in')) paintEnd(state);
+    if (turned && invited && (state.phase === 'sent' || state.phase === 'in')) paintEnd(state);
     if (state.claim !== before.claim && state.claim !== null) {
       paintSent(state.claim);
       waits.textContent = state.claim.text;
@@ -482,7 +524,7 @@ function boot() {
     if (busy && spinner === null) button.insertBefore(build(el('span', { class: 'spin', 'aria-hidden': 'true' })), label);
     else if (!busy && spinner !== null) spinner.remove();
     if (label.hidden !== loading) label.hidden = loading;
-    const words = code !== null ? 'Join' : state.edit ? 'Save' : 'Continue';
+    const words = invited ? 'Join' : state.edit ? 'Save' : 'Continue';
     if (!loading && label.textContent !== words) label.textContent = words;
 
     if (state.errors !== before.errors) paintErrors(state.errors);
@@ -497,7 +539,7 @@ function boot() {
       say('');
       gate.querySelector('button')?.focus({ preventScroll: true });
     }
-    if (turned && code !== null && (state.phase === 'sent' || state.phase === 'in')) say('');
+    if (turned && invited && (state.phase === 'sent' || state.phase === 'in')) say('');
     if (turned && state.phase === 'form') {
       for (const key of TEXTS) inputs[key].value = state.values[key];
       say('');
@@ -508,7 +550,7 @@ function boot() {
     const ended = { answering, sent, in: done }[state.phase];
     if (turned && ended !== undefined) {
       ended.querySelector('h1').focus({ preventScroll: true });
-      if (state.phase === 'answering') returnTimer = window.setTimeout(closeApp, RETURN_MS);
+      if (state.phase === 'answering') returnTimer = window.setTimeout(leave, RETURN_MS);
     }
     // Disabling the button for the save took the keyboard focus from it.
     if (state.failed && !before.failed && document.activeElement === document.body) button.focus({ preventScroll: true });
@@ -519,7 +561,7 @@ function boot() {
       say(`${marked.length} to fix`);
     }
   };
-  details.subscribe(render);
+  const unsubscribe = details.subscribe(render);
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -536,7 +578,8 @@ function boot() {
     inputs[next].focus();
   });
   fields.addEventListener('scroll', list.place);
-  page.addEventListener('focusin', (event) => list.focused(event.target));
+  const focused = (event) => list.focused(event.target);
+  page.addEventListener('focusin', focused);
   form.addEventListener('input', (event) => {
     const key = keyOf(event.target);
     if (key !== undefined) details.typed(key, event.target.value);
@@ -547,18 +590,18 @@ function boot() {
   form.addEventListener('focusout', (event) => {
     const key = keyOf(event.target);
     const { phase, saving } = details.state;
-    if (!TEXTS.includes(key)) return;
+    // Taking a focused field out of the page leaves it too.
+    if (closed || !TEXTS.includes(key)) return;
     // An empty field passed over is not a mistake yet; the button asks for it.
     if (phase !== 'form' || saving || event.target.value.trim() === '') return;
     const message = details.check(key, event.target.value);
     if (message !== '') say(`${LABELS[key]}. ${message}`);
   });
-  page.addEventListener('click', (event) => {
+  const pressed = (event) => {
     if (list.pressed(event)) return;
     const action = event.target.closest('[data-action]')?.dataset.action;
-    if (action === 'close') closeApp();
-    else if (action === 'settings') toSettings();
-    else if (action === 'chat') location.replace(`/app${location.hash}`);
+    if (action === 'close') leave();
+    else if (action === 'chat') openChat();
     else if (action === 'reload') void reloading(event.target.closest('[data-action]'), () => details.load(true));
     else if (action === 'group') openTelegram(details.state.group.url);
     else if (action === 'write') openTelegram(`https://t.me/${details.state.inviter.username}`);
@@ -567,7 +610,8 @@ function boot() {
       // The pressed button is gone with its card.
       inputs.country.focus({ preventScroll: true });
     }
-  });
+  };
+  page.addEventListener('click', pressed);
 
   /**
    * The page is as tall as what is visible: the smaller of the visual viewport and Telegram's height. A pinch zoom is
@@ -597,6 +641,71 @@ function boot() {
   fit();
 
   void details.load();
+
+  return {
+    listOpen: () => list.isOpen(),
+    closeList: () => list.close(),
+    close() {
+      if (closed) return;
+      closed = true;
+      unsubscribe();
+      window.clearTimeout(returnTimer);
+      hideToast();
+      list.close();
+      globalThis.visualViewport?.removeEventListener('resize', fit);
+      globalThis.visualViewport?.removeEventListener('scroll', fit);
+      webApp?.offEvent?.('viewportChanged', fit);
+      page.removeEventListener('focusin', focused);
+      page.removeEventListener('click', pressed);
+      for (const node of nodes) node.remove();
+      page.classList.remove('dform', 'gate', 'kb');
+      page.style.removeProperty('--page-h');
+      page.style.removeProperty('--page-top');
+      head.classList.remove('thinking');
+    },
+  };
+}
+
+/** The page at /app/details: on its own, or with the code of an invite behind the "#". */
+function boot() {
+  const head = document.getElementById('head');
+  const code = takeInvite();
+
+  const webApp = globalThis.Telegram?.WebApp ?? null;
+  if (webApp !== null) {
+    webApp.ready();
+    webApp.expand();
+    webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
+  }
+  applyTheme(webApp);
+
+  const call = caller(webApp?.initData ?? '');
+  const invite = code === null ? {} : { invite: code };
+  let syncBack = () => {};
+  const form = detailsForm(document.getElementById('page'), {
+    api: { get: () => call('/api/details/get', invite), save: (values) => call('/api/details/save', { ...invite, ...values }) },
+    head,
+    say: announcer(document.getElementById('announce')),
+    openChat: () => location.replace(`/app${location.hash}`),
+    closeApp: () => webApp?.close?.(),
+    webApp,
+    invited: code !== null,
+    // Somebody new has no message waiting in the chat.
+    draftWaiting: code === null ? hasDraft : () => false,
+    changed: () => syncBack(),
+  });
+
+  // The way back out: an open list first, then, where the form was opened from Settings, back to it. It is by the button,
+  // Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
+  const toSettings = () => location.replace(`/app?open=settings${location.hash}`);
+  const fromSettings = new globalThis.URLSearchParams(location.search).get('from') === 'settings';
+  if (fromSettings) {
+    const back = mount(document, el('button', { class: 'mback', type: 'button' }, icon('back'), el('span', null, 'Settings')));
+    back.addEventListener('click', toSettings);
+    head.append(back);
+  }
+  syncBack = backSteps({ layers: [{ open: form.listOpen, close: form.closeList }, { open: () => fromSettings, close: toSettings }], webApp });
+  syncBack();
 }
 
 if (typeof document !== 'undefined' && document.getElementById('page') !== null) boot();

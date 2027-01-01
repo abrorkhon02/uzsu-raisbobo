@@ -524,8 +524,9 @@ export class FakeDocument {
     if (attrs.id !== undefined) this.byId.set(attrs.id, element);
     return element;
   }
+  /** One from the shell, else one a script has put in the page. */
   getElementById(id: string): FakeElement | null {
-    return this.byId.get(id) ?? null;
+    return this.byId.get(id) ?? this.body.querySelector(`#${id}`);
   }
   createElement(tag: string): FakeElement {
     return new FakeElement(this, tag.toUpperCase());

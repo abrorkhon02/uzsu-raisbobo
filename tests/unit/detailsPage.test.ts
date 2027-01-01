@@ -274,7 +274,7 @@ describe('details page: saving', () => {
     await submit(page);
 
     expect(shown(page)).toEqual(['form']);
-    expect(page.byId('note').textContent).toBe('Saved');
+    expect(page.byId('savednote').textContent).toBe('Saved');
   });
 
   it('says Already your position when a later save chose another place', async () => {
@@ -361,12 +361,12 @@ describe('details page: saving', () => {
     await submit(page);
 
     expect(shown(page)).toEqual(['form']);
-    expect(page.byId('note').hidden).toBe(false);
-    expect(page.byId('note').textContent).toBe('Saved');
+    expect(page.byId('savednote').hidden).toBe(false);
+    expect(page.byId('savednote').textContent).toBe('Saved');
     await vi.advanceTimersByTimeAsync(2659);
-    expect(page.byId('note').hidden).toBe(false);
+    expect(page.byId('savednote').hidden).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(page.byId('note').hidden).toBe(true);
+    expect(page.byId('savednote').hidden).toBe(true);
   });
 
   it('keeps what was typed and chosen and says so when a save fails', async () => {
@@ -536,6 +536,62 @@ describe('details page: screen', () => {
 
     expect(page.byId('page').style.getPropertyValue('--page-h')).toBe('');
     expect(page.byId('page').classList.contains('kb')).toBe(false);
+  });
+});
+
+describe('details form: in a page of a host', () => {
+  it('leaves no listener and no timer once closed, and works when mounted again', async () => {
+    const page = await openPage('host', {
+      replies: { '/api/details/get': [stored({}, true), stored(), stored({}, true)], '/api/details/save': [savedReply(false), savedReply(true), savedReply(false)] },
+      viewport: { height: 700 },
+      telegramHeight: 700,
+    });
+    const { detailsForm } = await import('../../site/chat/assets/details.js');
+    const call = async (path: string, values: object = {}) => {
+      const reply = await fetch(path, { method: 'POST', body: JSON.stringify({ initData: 'query_id=TEST', ...values }) });
+      return { status: reply.status, body: await reply.json() };
+    };
+    const box = page.doc.createElement('div');
+    box.className = 'ui vp';
+    const head = page.doc.createElement('header');
+    box.append(head);
+    page.doc.body.append(box);
+    const mountForm = () =>
+      detailsForm(box, {
+        api: { get: () => call('/api/details/get'), save: (values) => call('/api/details/save', values) },
+        head,
+        say: () => {},
+        openChat: () => {},
+        closeApp: () => {},
+        webApp: (globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp,
+      });
+    /** Listeners outside the form and on its page, timers, what stands in the page and what it was marked with. */
+    const left = () => [page.listening(), [...box.listeners.values()].flat().length, vi.getTimerCount(), box.children.length, box.className, box.style.getPropertyValue('--page-h')];
+    const NOTHING = [0, 0, 0, 1, 'ui vp', ''];
+
+    // Closed while "Saved" stands and a list is open.
+    const saved = mountForm();
+    await flush();
+    await submit(page);
+    await page.click(page.byId('country'));
+    const during = [left(), saved.listOpen()];
+    saved.close();
+    expect([during, saved.listOpen(), left()]).toEqual([[[3, 2, 1, 7, 'ui vp dform', '700px'], true], false, NOTHING]);
+
+    // Closed while the return to the chat is counting down.
+    const answering = mountForm();
+    await flush();
+    await submit(page);
+    const counting = vi.getTimerCount();
+    answering.close();
+    expect([counting, left()]).toEqual([1, NOTHING]);
+
+    mountForm();
+    await flush();
+    const filled = values(page);
+    await pick(page, 'country', 'UK');
+    await submit(page);
+    expect([filled, saves(page).at(-1), page.byId('savednote').textContent]).toEqual([PREFILLED, { initData: 'query_id=TEST', name: 'Madina Rashidova', email: 'madina.rashidova@example.org', country: 'UK', team: 'finance-coop', position: 'officer' }, 'Saved']);
   });
 });
 
