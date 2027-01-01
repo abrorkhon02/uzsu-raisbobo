@@ -68,7 +68,7 @@ const mosh = (page: Page) => {
 };
 
 describe('the My tasks page', () => {
-  it('has Notion pages and below it My tasks in the menu, with the number of open tasks once it is known', async () => {
+  it('has My tasks and below it Notion pages in the menu, with the number of open tasks once it is known', async () => {
     let held = (_reply: Reply): void => {};
     let answer = new Promise<Reply>((resolve) => (held = resolve));
     const page = await chat({ '/api/chat/conversations': () => ok({ conversations: [], pages: true, tasks: true }), '/api/chat/tasks': () => answer });
@@ -90,10 +90,10 @@ describe('the My tasks page', () => {
     await reopened({ state: 'down' });
 
     expect(seen).toEqual([
-      ['Notion pages', 'My tasks'],
-      ['Notion pages', 'My tasks5'],
-      ['Notion pages', 'My tasks60'],
-      ['Notion pages', 'My tasks'],
+      ['My tasks', 'Notion pages'],
+      ['My tasks5', 'Notion pages'],
+      ['My tasks60', 'Notion pages'],
+      ['My tasks', 'Notion pages'],
     ]);
   });
 

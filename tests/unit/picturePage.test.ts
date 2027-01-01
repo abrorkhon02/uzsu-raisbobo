@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement, type FakeEvent } from '../helpers/fakeDom';
 import { flush, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
-import { chat, EXEC, ok } from '../helpers/tasksPage';
+import { chat, EXEC, ok, toPeople } from '../helpers/tasksPage';
 
 // The picture sheet of the People page: the real page over a server that answers as the picture calls do, with a canvas
 // and an image decoder that stand in for the browser's. Invented people.
@@ -24,12 +24,32 @@ function server(faces: Record<string, object | null> = {}) {
 type Serve = NonNullable<OpenOptions['serve']>;
 
 const app = async (serve: Serve = {}, world = server()): Promise<Page> => {
-  const page = await chat({ '/api/chat/settings': () => ok({ ...EXEC, people: true }), '/api/chat/people': world.directory, '/api/chat/people_person': () => ok({ username: null }), ...serve });
+  return toPeople(await opened(serve, world));
+};
+
+/** The chat of Malika, who has a position, over that server. */
+const opened = (serve: Serve = {}, world = server()): Promise<Page> =>
+  chat({
+    '/api/chat/settings': () => ok({ ...EXEC, people: true, me: { key: 'mk', role: 'IT officer, Germany', face: world.held.mk } }),
+    '/api/chat/people': world.directory,
+    '/api/chat/people_person': () => ok({ username: null }),
+    ...serve,
+  });
+const toProfile = async (page: Page): Promise<Page> => {
   await page.click(page.byId('menubtn'));
   await page.click(page.find('.merow'));
-  await page.click(page.find('.stpage').querySelector('[data-id="people"]')!);
   return page;
 };
+/** The pictures drawn into this circle arrive and have faded in, as a browser tells. */
+const landed = async (node: FakeElement): Promise<void> => {
+  const image = node.querySelectorAll('img').at(-1);
+  if (image === undefined) return;
+  fire(image, 'load');
+  fire(image, 'animationend');
+  await flush();
+};
+const ownRow = (page: Page) => page.find('.pic', page.find('.merow'));
+const ownFace = (page: Page) => page.find('.mepic', page.find('.stpage'));
 
 const openOne = (page: Page, key: string) => page.click(page.find(`[data-action="pp-open"][data-id="${key}"]`));
 const openSheet = async (page: Page): Promise<void> => {
@@ -50,7 +70,7 @@ const sent = (page: Page, path: string) =>
 /** What a circle shows: the file of its picture, or its initials. */
 const circle = (node: FakeElement): string => /face-([a-z0-9-]+)\.webp/.exec(node.querySelector('img')?.getAttribute('src') ?? '')?.[1] ?? node.textContent;
 /** The own picture in the list and on the own page. */
-const own = (page: Page): string[] => [circle(page.find('.ppface', page.find('[data-action="pp-open"][data-id="mk"]'))), circle(page.find('.ppbig'))];
+const own = (page: Page): string[] => [circle(page.find('.ppface', page.find('[data-action="pp-open"][data-id="mk"]'))), circle(page.find('.ppbig', page.find('.ppperson')))];
 
 interface Camera {
   /** The types the canvas writes; it answers a PNG for any other, as a browser does. */
@@ -119,6 +139,87 @@ const savePhoto = async (page: Page): Promise<void> => {
   await flush();
 };
 
+describe('the own picture on My profile and in the menu', () => {
+  it('shows a changed picture at once on My profile, in the own row and under People', async () => {
+    const world = server();
+    let asked = 0;
+    const page = await opened(
+      {
+        // The read on the second opening gets no answer, so that only what the page already holds can show.
+        '/api/chat/people': () => ((asked += 1) === 1 ? world.directory() : new Promise<Reply>(() => {})),
+        '/api/chat/picture_avatar': (body) => ok({ state: 'saved', face: { avatar: body.avatar as string } }),
+      },
+      world,
+    );
+    await toPeople(page);
+    await page.click(page.find('.mback', page.find('.ppage')));
+    await toProfile(page);
+
+    await page.click(page.find('.mechange'));
+    fire(page.find('img', option(page, 'teapot')), 'load');
+    await page.click(option(page, 'teapot'));
+    await page.click(save(page));
+    await landed(ownRow(page));
+    await landed(ownFace(page));
+    const here = [circle(ownRow(page)), circle(ownFace(page))];
+    await page.back();
+    await toPeople(page);
+
+    expect([here, circle(page.find('.ppface', page.find('[data-action="pp-open"][data-id="mk"]')))]).toEqual([['teapot', 'teapot'], 'teapot']);
+  });
+
+  it('reads an own photo by the own key alone, the initials standing until it is there', async () => {
+    const page = await opened({ '/api/chat/people_faces': () => ok({ faces: [{ person: 'mk', type: 'image/webp', data: btoa('small') }] }) }, server({ mk: { photo: 3 } }));
+    const answered = globalThis.fetch;
+    const large: unknown[] = [];
+    vi.stubGlobal('fetch', (url: string, init: { body: string }) => {
+      if (url !== '/api/chat/people_photo') return answered(url, init);
+      large.push((JSON.parse(init.body) as { person: string }).person);
+      return Promise.resolve({ status: 200, blob: () => Promise.resolve(new Blob(['large'])) });
+    });
+    await flush();
+
+    await page.click(page.byId('menubtn'));
+    const before = [ownRow(page).textContent, ownRow(page).querySelectorAll('img.in').length];
+    await landed(ownRow(page));
+    const after = [ownRow(page).textContent, ownRow(page).querySelectorAll('img.in').length];
+    await page.click(page.find('.merow'));
+    await flush();
+
+    expect({ before, after, small: sent(page, '/api/chat/people_faces'), large }).toEqual({ before: ['L', 0], after: ['', 1], small: [{ people: ['mk'] }], large: ['mk'] });
+  });
+
+  it('keeps the large photo on My profile when it fades in together with the small one', async () => {
+    const page = await opened({ '/api/chat/people_faces': () => ok({ faces: [{ person: 'mk', type: 'image/webp', data: btoa('small') }] }) }, server({ mk: { photo: 3 } }));
+    const answered = globalThis.fetch;
+    vi.stubGlobal('fetch', (url: string, init: { body: string }) => (url === '/api/chat/people_photo' ? Promise.resolve({ status: 200, blob: () => Promise.resolve(new Blob(['large'])) }) : answered(url, init)));
+    await flush();
+    await toProfile(page);
+    await flush();
+    const [small, large] = ownFace(page).querySelectorAll('img');
+
+    // Both arrive before either fade has ended, and the two ends are told in the order the fades began.
+    fire(small!, 'load');
+    fire(large!, 'load');
+    fire(small!, 'animationend');
+    fire(large!, 'animationend');
+
+    expect([ownFace(page).querySelectorAll('img').map((image) => image === large), ownFace(page).textContent]).toEqual([[true], '']);
+  });
+
+  it('gives somebody without a position no camera button and no second line, and asks for no picture', async () => {
+    const page = await opened({ '/api/chat/settings': () => ok(EXEC) });
+
+    await toProfile(page);
+
+    expect({
+      head: page.find('.metop').children.map((node) => node.textContent),
+      camera: page.doc.body.querySelectorAll('[aria-label="Change picture"]').length,
+      asked: page.requests.filter(({ path }) => /people|picture/.test(path)),
+    }).toEqual({ head: ['L', 'Lena', ''], camera: 0, asked: [] });
+  });
+});
+
 describe('the picture sheet', () => {
   it('saves the chosen avatar by its key and shows it in the list and on the own page', async () => {
     const world = server();
@@ -136,8 +237,9 @@ describe('the picture sheet', () => {
 
     await page.click(option(page, 'teapot'));
     await page.click(save(page));
+    await landed(ownRow(page));
 
-    expect([sent(page, '/api/chat/picture_avatar'), own(page), sheetOpen(page)]).toEqual([[{ avatar: 'teapot' }], ['teapot', 'teapot'], false]);
+    expect([sent(page, '/api/chat/picture_avatar'), own(page), circle(ownRow(page)), sheetOpen(page)]).toEqual([[{ avatar: 'teapot' }], ['teapot', 'teapot'], 'teapot', false]);
   });
 
   it('keeps the chosen avatar after a save that failed and sends it again', async () => {
@@ -262,7 +364,7 @@ describe('the picture sheet', () => {
 
     // The button that asked is gone with the picture; the focus stays with the person.
     const focus = page.doc.activeElement.textContent;
-    expect([offeredForRustam, afterKeep, sent(page, '/api/chat/picture_remove'), circle(page.find('.ppbig')), focus]).toEqual([false, [], [{ person: 'lw' }], 'LW', keeps]);
+    expect([offeredForRustam, afterKeep, sent(page, '/api/chat/picture_remove'), circle(page.find('.ppbig', page.find('.ppperson'))), focus]).toEqual([false, [], [{ person: 'lw' }], 'LW', keeps]);
   });
 
   it('sends JPEG where the canvas writes no WebP', async () => {

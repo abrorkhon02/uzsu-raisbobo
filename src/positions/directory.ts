@@ -161,6 +161,12 @@ export async function namesOf({ store, people, telegramName }: NameSources, ids:
   return { proven, nameOf };
 }
 
+/** The place the People page names first for somebody with these positions. */
+export async function firstPlace(sources: NameSources & { store: Pick<Store, 'listStructureRoles'> }, userId: number, positions: readonly Position[]): Promise<DirectoryPlace | undefined> {
+  const [{ proven }, roles] = await Promise.all([namesOf(sources, [userId]), sources.store.listStructureRoles()]);
+  return placesOf(positions, proven.get(userId), roles)[0];
+}
+
 /** The page of everybody who is listed. */
 export async function peopleDirectory(sources: DirectorySources, { viewer, faces, mayRemove }: DirectoryRequest): Promise<PeopleDirectory> {
   const { store, botToken } = sources;

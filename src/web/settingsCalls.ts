@@ -17,19 +17,27 @@ export const SETTINGS_ACTIONS = ['settings', 'stickerswitch'] as const;
 export type SettingsAction = (typeof SETTINGS_ACTIONS)[number];
 export const isSettingsAction = (action: string): action is SettingsAction => (SETTINGS_ACTIONS as readonly string[]).includes(action);
 
-/** The calls of the Settings page. Each acts on the signed-in person only. */
+/** The calls of My profile, the Settings page. Each acts on the signed-in person only. */
 export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<SettingsAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, store, clock, logger, structure, stickers } = answer;
 
-  /** Whether the row People stands. While that cannot be told, the row is missing and the page stands without it. */
-  const readsPeople = (userId: number, rank: AnswerRank): Promise<boolean> =>
-    structure.standing(userId, rank).then(
-      ({ reads }) => reads,
-      (error: unknown) => {
-        logError(logger, error, 'people_row_failed');
-        return false;
-      },
-    );
+  /**
+   * Whether the row People stands, and for somebody who may have a picture what My profile says of them. While either
+   * cannot be told, it is missing and everything else stands without it.
+   */
+  const ownPlace = async (userId: number, rank: AnswerRank): Promise<{ people?: true; me?: Awaited<ReturnType<typeof structure.own>> }> => {
+    const standing = await structure.standing(userId, rank).catch((error: unknown) => {
+      logError(logger, error, 'people_row_failed');
+      return null;
+    });
+    const me = standing?.holds
+      ? await structure.own(userId).catch((error: unknown) => {
+          logError(logger, error, 'own_profile_failed');
+          return null;
+        })
+      : null;
+    return { ...(standing?.reads ? { people: true } : {}), ...(me ? { me } : {}) };
+  };
 
   return {
     /** The state of every row. What a person does not have is left out. */
@@ -37,13 +45,13 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
       admitted(access, userId, async (rank) => {
         if (!mayCall(userId)) return { kind: 'limited' };
         const hour = briefHourOf(answer, { userId, rank });
-        const [brief, routines, reminders, { enabled, notes }, skills, people, off] = await Promise.all([
+        const [brief, routines, reminders, { enabled, notes }, skills, own, off] = await Promise.all([
           hour === undefined ? undefined : briefState(store, userId, hour, clock()),
           rank === 'exec' ? store.routines.list(userId) : undefined,
           store.privateReminders(userId),
           store.notes.list(userId),
           store.skills.list(userId),
-          readsPeople(userId, rank),
+          ownPlace(userId, rank),
           stickers === true ? store.stickers.isOff(userId) : undefined,
         ]);
         return {
@@ -54,7 +62,7 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
             reminders: reminders.filter(({ status }) => status === 'active').length,
             notes: { enabled, count: notes.length },
             skills: skills.length,
-            ...(people ? { people: true } : {}),
+            ...own,
             ...(off === undefined ? {} : { stickers: !off }),
           },
         };

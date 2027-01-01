@@ -313,7 +313,7 @@ export interface PromptFeatures {
 }
 
 /** Said once a pack is configured, so that Rais can point to it. */
-const stickerRule = (link: string): string => `Your stickers: your own sticker pack is at ${link}. When someone asks where your stickers are, give them this link. You never send a sticker inside an answer yourself, and you never promise one. Each person can switch them off and on in Settings; where you have the tool sticker_switch, use it when they ask you whether you send them stickers, to stop or to start again.`;
+const stickerRule = (link: string): string => `Your stickers: your own sticker pack is at ${link}. When someone asks where your stickers are, give them this link. You never send a sticker inside an answer yourself, and you never promise one. Each person can switch them off and on under My profile; where you have the tool sticker_switch, use it when they ask you whether you send them stickers, to stop or to start again.`;
 
 /**
  * The system blocks, with a 1 hour cache breakpoint on the last one. They hold what every answer needs; the rules of a

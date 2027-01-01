@@ -249,7 +249,7 @@ export const PAGE_COMMANDS = [
   { name: 'chat', also: ['new-chat'], line: 'New chat' },
   { name: 'routines', also: ['my-routines'], line: 'What runs by itself' },
   { name: 'reminders', line: 'Your reminders' },
-  { name: 'settings', line: 'Settings' },
+  { name: 'settings', line: 'My profile' },
   { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Everything Rais can do' },
 ];
 

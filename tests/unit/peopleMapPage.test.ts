@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement, type FakeEvent } from '../helpers/fakeDom';
 import type { OpenOptions, Page } from '../helpers/miniApp';
-import { backName, chat, EXEC, isOpen, ok } from '../helpers/tasksPage';
+import { backName, chat, EXEC, isOpen, ok, toPeople } from '../helpers/tasksPage';
 
 // The map of the People page: the real page, switched to it from the list, over a server that answers as its calls do.
 
@@ -39,10 +39,7 @@ const app = async (data: object = directory(), options: OpenOptions = {}): Promi
     true,
     options,
   );
-  await page.click(page.byId('menubtn'));
-  await page.click(page.find('.merow'));
-  await page.click(page.find('.stpage').querySelector('[data-id="people"]')!);
-  return page;
+  return toPeople(page);
 };
 
 const list = (page: Page) => page.find('.ppage');
@@ -79,7 +76,7 @@ describe('the map of the People page', () => {
     const switched = shownAs();
     await page.back();
     await page.back();
-    await page.click(page.find('.stpage').querySelector('[data-id="people"]')!);
+    await toPeople(page);
 
     expect([first, switched, shownAs()]).toEqual([
       [true, false],
@@ -219,7 +216,7 @@ describe('the map of the People page', () => {
     const again = where();
     await page.back();
 
-    expect([branch, all, global, again, isOpen(page, '.ppage')]).toEqual([['UzSU', true, false], ['Settings', false, true], ['UzSU', true, false], ['Settings', false, true], false]);
+    expect([branch, all, global, again, isOpen(page, '.ppage')]).toEqual([['UzSU', true, false], ['Chat', false, true], ['UzSU', true, false], ['Chat', false, true], false]);
   });
 
   it('moves only the one layer of the map by a drag, two fingers, the wheel, the buttons and the keys', async () => {

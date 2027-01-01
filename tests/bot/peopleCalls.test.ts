@@ -102,6 +102,19 @@ describe('who reads the People page', () => {
     expect((await call(started, NODIR, 'people'))[0]).toBe(200);
   });
 
+  it('tells the settings of somebody with a position their own key, position and picture, and nothing of anybody else', async () => {
+    const started = await start();
+    await started.h.rawStore.pictures.put(RUSTAM.id, { avatar: 'melon' }, started.h.now.value);
+    const version = await started.h.rawStore.pictures.put(MALIKA.id, photo, started.h.now.value);
+    const { key } = (await listed(started, OWNER)).Malika!;
+    const own = async (who: { id: number }) => (await call(started, who, 'settings'))[1] as { people?: boolean; me?: unknown };
+
+    expect((await own(MALIKA)).me).toEqual({ key, role: 'Finance officer, Germany', face: { photo: version } });
+    // An officer of the exec group without a position reads the page and has no picture of their own.
+    expect(await own(KAMILA)).toMatchObject({ people: true });
+    expect([(await own(KAMILA)).me, (await own(SABINA)).me]).toEqual([undefined, undefined]);
+  });
+
   it.each([
     ['people', 60],
     ['people_person', 60],

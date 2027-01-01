@@ -56,6 +56,13 @@ export const chat = (serve: Serve = {}, feedback = true, options: OpenOptions = 
     ...options,
   });
 
+/** The People page, from its row in the menu. */
+export const toPeople = async (page: Page): Promise<Page> => {
+  await page.click(page.byId('menubtn'));
+  await page.click(page.find('.peoplerow'));
+  return page;
+};
+
 /** The My tasks page, from its row in the menu. */
 export const toTasks = async (page: Page): Promise<Page> => {
   await page.click(page.byId('menubtn'));

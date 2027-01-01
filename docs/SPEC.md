@@ -2161,13 +2161,15 @@ field.
 A switched off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief`
 still answers who has switched the morning message off.
 
-**The calls of the Settings page.** All are POST with `initData`, for every tier, checked fresh. Apart from `on` of
+**The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
+menu, which shows the person's picture and "Profile and settings". On top stand the picture, the name and, for a person who
+holds a position, "<position>, <country>" and the camera button that opens the sheet of the own picture. All are POST with `initData`, for every tier, checked fresh. Apart from `on` of
 `stickerswitch` they read nothing of the body, so they act and answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
 `src/web/settingsCalls.ts`; `tasks` is in `src/web/taskCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills, stickers? }`. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
 | `stickerswitch` | `on` | `{ on }`. See "Stickers". |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
@@ -2189,7 +2191,9 @@ the reader to `others` while the row is in review or done and `rest` is true, an
 second line. The parts of all main issues in the list are read with one `listPartsOf` for each workspace that has any; when
 that fails the list stands without the counts. The main task is never a row.
 
-**The rows of the side menu.** The app's menu has "Notion pages" and below it "My tasks" with the number of open tasks. The
+**The rows of the side menu.** From the top the app's menu has "People", "My tasks" with the number of open tasks, "Notion
+pages", "Questions", the main chat, the other chats and at the bottom the own row. "People" stands as the call `settings`
+says, and its page goes back to the chat. The
 answer of `conversations` carries `pages: true` for a person who reads Notion pages and `tasks: true` for one `taskOwner`
 finds in Linear, from the cached list of Linear users, and for one with no linked Linear account, who reaches "Ask to be
 linked" there (the same rule as `nolink` of `board_teams`); either is left out otherwise, also when Linear is silent.

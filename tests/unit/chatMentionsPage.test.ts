@@ -404,7 +404,7 @@ describe('the "/" list', () => {
       ['/summary', 'Sum up a chat', ''],
       ['/memory', 'What Rais remembers', ''],
       ['/chat', 'New chat', ''],
-      ['/settings', 'Settings', ''],
+      ['/settings', 'My profile', ''],
       ['Routines', '', ''],
       ['Reminders', '', ''],
       ['New skill', '', ''],

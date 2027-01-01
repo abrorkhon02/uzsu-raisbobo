@@ -3,8 +3,8 @@ import { fire } from '../helpers/fakeDom';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 import { ok, EXEC, MEMBER, chat, toTasks, command, isOpen, backName } from '../helpers/tasksPage';
 
-// The Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages of its
-// rows on top of it, the details form among them.
+// My profile, the Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages
+// of its rows on top of it, the details form among them.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -61,10 +61,18 @@ describe('the Settings page', () => {
     await flush();
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
-      menuRow: 'LLenaSettings',
-      before: ['# Runs by itself', 'waiting', 'waiting', 'Reminders', '# About you', 'Memory', 'My details', '# More', 'Skills', 'What Rais can do', 'My feedback', 'Give feedback'],
-      after: ['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'Skills: 3', 'What Rais can do', 'My feedback', 'Give feedback'],
+      menuRow: 'LLenaProfile and settings',
+      before: ['# About you', 'My details', 'Memory', '# Runs by itself', 'waiting', 'waiting', 'Reminders', '# More', 'Skills', 'What Rais can do', 'My feedback', 'Give feedback'],
+      after: ['# About you', 'My details', 'Memory: 4 notes', '# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# More', 'Skills: 3', 'What Rais can do', 'My feedback', 'Give feedback'],
     });
+  });
+
+  it('is reached from the own row at the bottom of the menu, under People, My tasks, Notion pages, Questions and Main chat', async () => {
+    const page = await chat({ '/api/chat/settings': () => ok({ ...EXEC, people: true }), '/api/chat/conversations': () => ok({ conversations: [], pages: true, tasks: true, questions: true }) });
+
+    await page.click(page.byId('menubtn'));
+
+    expect(page.byId('drawer').children.map((node) => node.className)).toEqual(['searchslot', 'peoplerow', 'tasksrow', 'pagesrow', 'questionsrow', 'mainrow on', 'dlist', 'merow']);
   });
 
   it('shows a member only what a member has, opened by /settings', async () => {
@@ -72,10 +80,10 @@ describe('the Settings page', () => {
 
     await command(page, '/settings');
 
-    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details', '# More', 'Skills: 1', 'What Rais can do']]);
+    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['# About you', 'My details', 'Memory: Off', '# Runs by itself', 'Reminders: 1', '# More', 'Skills: 1', 'What Rais can do']]);
   });
 
-  it('goes back one step to Settings by the button, Telegram’s Back and Escape, and names it', async () => {
+  it('goes back one step to My profile by the button, Telegram’s Back and Escape, and names it', async () => {
     const page = await fromMenu(await chat());
     const steps: unknown[] = [];
     const ways = [
@@ -97,12 +105,12 @@ describe('the Settings page', () => {
 
     expect([steps, isOpen(page, '.stpage')]).toEqual([
       [
-        ['memory', 'Settings', true, false, false, true],
-        ['reminders', 'Settings', true, false, false, true],
-        ['cases', 'Settings', true, false, false, true],
-        ['feedback', 'Settings', true, false, false, true],
-        ['skills', 'Settings', true, false, false, true],
-        ['cando', 'Settings', true, false, false, true],
+        ['memory', 'My profile', true, false, false, true],
+        ['reminders', 'My profile', true, false, false, true],
+        ['cases', 'My profile', true, false, false, true],
+        ['feedback', 'My profile', true, false, false, true],
+        ['skills', 'My profile', true, false, false, true],
+        ['cando', 'My profile', true, false, false, true],
       ],
       false,
     ]);
@@ -189,7 +197,7 @@ describe('the Settings page', () => {
     reminders = 2;
     await page.back();
 
-    expect(shown(page)[3]).toBe('Reminders: 2');
+    expect(shown(page)[6]).toBe('Reminders: 2');
   });
 
   it('goes to My details and back from it to Settings, keeping nothing of an empty field', async () => {
@@ -232,7 +240,7 @@ describe('the Settings page', () => {
 
     await page.click(page.find('.merow'));
 
-    expect(shown(page)).toEqual(['# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details', '# More', 'Skills: 1', 'What Rais can do']);
+    expect(shown(page)).toEqual(['# About you', 'My details', 'Memory: Off', '# Runs by itself', 'Reminders: 1', '# More', 'Skills: 1', 'What Rais can do']);
   });
 
   it('lists every sentence of What Rais can do under its heading, without the place for a link', async () => {

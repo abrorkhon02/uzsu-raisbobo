@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type FakeElement } from '../helpers/fakeDom';
 import { flush, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
-import { chat, EXEC, ok } from '../helpers/tasksPage';
+import { chat, EXEC, ok, toPeople } from '../helpers/tasksPage';
 
 // Inviting from the People page: the real page over a server that answers as the calls of the invites do. Everyone here
 // is invented.
@@ -50,9 +50,7 @@ const app = async ({ may = BRANCH, invites = [] }: World = {}, serve: Serve = {}
   const page = await chat({ '/api/chat/settings': () => ok({ ...EXEC, people: true }), '/api/chat/people': directory, ...serve }, true, options);
   const telegram: string[] = [];
   Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openTelegramLink: (url: string) => telegram.push(url) });
-  await page.click(page.byId('menubtn'));
-  await page.click(page.find('.merow'));
-  await page.click(page.find('.stpage').querySelector('[data-id="people"]')!);
+  await toPeople(page);
   return { page, telegram, world };
 };
 

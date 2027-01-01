@@ -14,7 +14,7 @@ import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 
-const AVATAR_SRC = '/a/assets/rais.png?v=5aefdc30220a';
+const AVATAR_SRC = '/a/assets/rais.png?v=670f9e33f46a';
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc, node) {

@@ -25,23 +25,23 @@ import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=7895797ed0c4';
-import { settingsPage } from './settings.js?v=f431bafd0c69';
+import { settingsPage } from './settings.js?v=1c5dc4592406';
 import { pagesPage } from './pages.js?v=5d6a90c85f46';
 import { tasksPage } from './tasks.js?v=a4a25b0bae42';
 import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
-import { examplesPage, skillsPage } from './skills.js?v=e3410df6a7f4';
+import { examplesPage, skillsPage } from './skills.js?v=6d185dfe6d96';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=50c3dee832a3';
 import { briefBlocks, isBrief } from './brief.js?v=a46a60f59619';
 import { feedbackForm } from './feedbackForm.js?v=e14c83dd9228';
 import { feedbackCases } from './feedbackCases.js?v=33b0729dc241';
 import { questionCards } from './questionCard.js?v=0dbaa8708ddb';
 import { questionsPage } from './questions.js?v=838c529f0ed7';
-import { peoplePage } from './people.js?v=ffe86e213057';
+import { peoplePage } from './people.js?v=561190d4e7f4';
 import { chatCalls, conversationStore } from './conversations.js?v=a8f0a30c18d5';
 import { threadViews } from './thread.js?v=2c7a054e8180';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=2dde3f971b67';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=fa8950aeb156';
 import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
-import { DELETE_FAILED, navigation } from './menu.js?v=57ba8272573d';
+import { DELETE_FAILED, navigation } from './menu.js?v=07ebee0a0ba8';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c07ed2e1134';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -52,13 +52,13 @@ import { leavingSheet } from './leavingSheet.js?v=e9b54213e12d';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=e679dc2ee6fc';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=91435469d240';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
 export { quoteOf } from './quote.js?v=9ded935aea18';
 
-export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
+export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
@@ -4904,10 +4904,16 @@ function boot() {
     feedback: () => store.feedback() === true,
     plans: () => mayPlan,
     failed: () => menu?.tell('That did not work. Try again.'),
+    person: personOf(webApp),
+    initData: webApp?.initData ?? '',
+    webApp,
+    tell: (words) => menu?.tell(words),
+    // The menu shows the row People and the picture.
+    learned: () => menu?.draw(),
+    pictured: (key, face, files) => people.pictured(key, face, files),
     go: (name, row) => {
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails({ fromSettings: true });
-      if (name === 'people') return people.open();
       if (name === 'skills') return ownSkills.open();
       if (name === 'cando') return canDo.open();
       if (name === 'cases') return cases.open({ from: row });
@@ -4926,11 +4932,11 @@ function boot() {
     },
     focusElse: toMenuButton,
   });
-  /** What the other pages slide over: the chat, and Settings when it lies there. */
+  /** What the other pages slide over: the chat, and My profile when it lies there. */
   const underPages = [root.querySelector('.hdr'), stage, composer, settings.node].filter((node) => node !== null);
   /** What a page's way back is named after. */
-  const home = () => (settings.isOpen() ? 'Settings' : 'Chat');
-  /** Where the focus goes when a page has nothing of its own to give it back to: the Settings row, else `elsewhere`. */
+  const home = () => (settings.isOpen() ? 'My profile' : 'Chat');
+  /** Where the focus goes when a page has nothing of its own to give it back to: the row of My profile, else `elsewhere`. */
   const elseTo = (elsewhere) => () => (settings.isOpen() ? settings.refocus() : elsewhere());
   /** Follows every change of what a page shows. */
   const pageMoved = () => {
@@ -5040,7 +5046,7 @@ function boot() {
     leaving: leavers,
     root,
     behind: underPages,
-    home,
+    ownPictured: settings.pictured,
     initData: webApp?.initData ?? '',
     api: calls,
     viewer,
@@ -5051,8 +5057,12 @@ function boot() {
       closeSmall();
       clear(people);
     },
-    moved: () => pageMoved(),
-    focusElse: elseTo(toMenuButton),
+    // The row in the menu shows whether People is open.
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
   });
 
   positions = positionCards({
@@ -5234,15 +5244,24 @@ function boot() {
    * when one of them asks first, and runs `then` once it has gone.
    */
   const clear = (keep, then) => fullPages.filter((page) => page !== keep && (page !== settings || keep === null)).every((page) => page.close({ refocus: false, then }) !== false);
-  /** What a choice in the side menu opens and leaves: Settings, and the pages over it. */
+  /** What a choice in the side menu opens and leaves: My profile, and the pages over it. */
   const pages = {
+    hasPeople: settings.hasPeople,
+    fill: settings.fill,
     isOpen: () => settings.isOpen(),
     open: (from) => {
       if (clear(settings, () => pages.open(from))) settings.open(from);
     },
     close: ({ then } = {}) => clear(null, then),
   };
-  /** The Notion pages row of the side menu: its page takes the place of whatever lies over the chat. */
+  /** The People row of the side menu: its page takes the place of whatever lies over the chat. */
+  const peopleList = {
+    isOpen: () => people.isOpen(),
+    open: () => {
+      if (clear(null, () => peopleList.open())) people.open();
+    },
+  };
+  /** The Notion pages row, in the same way. */
   const library = {
     isOpen: () => notionPages.isOpen(),
     open: () => {
@@ -5389,9 +5408,9 @@ function boot() {
   menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: () => {
       refreshList();
       if (store.hasTasks()) void myTasks.read();
-      // The person's row in the menu leads to Settings.
+      // The person's row in the menu leads to My profile; a read that failed at the start is asked again.
       if (personOf(webApp) !== null) settings.ahead();
-    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, taskList, questionList, keepingPlace: reading.across });
+    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, peopleList, library, taskList, questionList, keepingPlace: reading.across });
 
   linksInApp = linkChoice({ api: calls, webApp, open: openTarget });
   const sourcesLayer = sourceLayers({
@@ -6125,6 +6144,8 @@ function boot() {
   void loaded.then(() => {
     if (threads.isThread(entry)) redraw();
     refreshList();
+    // For the row People and the own picture, so that the menu has them when it opens.
+    if (personOf(webApp) !== null) settings.ahead();
   });
   document.addEventListener('visibilitychange', () => !hidden() && refreshList());
   webApp?.onEvent?.('activated', refreshList);

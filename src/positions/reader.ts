@@ -5,10 +5,12 @@ import type { Clock } from '../clock';
 import type { Logger } from '../logger';
 import type { AnswerRank, Store } from '../store/types';
 import { telegramUser, type TelegramUser } from '../telegramUser';
-import { cachedNames, listedPositions, namesOf, peopleDirectory, personKey, type DirectorySources, type PeopleDirectory } from './directory';
+import { cachedNames, firstPlace, listedPositions, namesOf, peopleDirectory, personKey, type DirectorySources, type PeopleDirectory } from './directory';
 import type { LivePositions } from './live';
 import { mayDecide, standing, wasRemoved, type PositionHolder } from './rules';
 import type { Position } from './types';
+import { COUNTRY_NAMES } from './words';
+import type { Face } from '../pictures/types';
 
 export interface PeopleReaderDeps extends Pick<DirectorySources, 'people' | 'departments' | 'botToken'> {
   store: DirectorySources['store'] & Pick<Store, 'pictures' | 'listMembershipsOf'>;
@@ -37,6 +39,18 @@ export class PeopleReader {
     const own = await this.deps.positions.of(userId);
     const holds = standing(this.holder(userId, own)).length > 0;
     return { reads: holds || userId === this.deps.owner || (rank !== 'member' && !own.some(wasRemoved)), holds };
+  }
+
+  /**
+   * What somebody who may have a picture is shown of themselves: their key on the People page, their first place there in
+   * words and their picture. Null for anybody else.
+   */
+  async own(userId: number): Promise<{ key: string; role: string; face: Face | null } | null> {
+    const held = standing(this.holder(userId, await this.deps.positions.of(userId)));
+    const place = held.length === 0 ? undefined : await firstPlace({ ...this.deps, telegramName: this.telegramName }, userId, held);
+    if (place === undefined) return null;
+    const faces = await this.deps.store.pictures.faces();
+    return { key: this.keyOf(userId), role: `${place.title}, ${COUNTRY_NAMES[place.country]}`, face: faces.get(userId) ?? null };
   }
 
   async directory(viewer: number): Promise<PeopleDirectory> {

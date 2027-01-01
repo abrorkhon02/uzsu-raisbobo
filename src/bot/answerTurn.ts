@@ -62,7 +62,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 }
 
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
-  /** A sticker pack is configured, so Settings has a switch for its stickers. */
+  /** A sticker pack is configured, so My profile has a switch for its stickers. */
   stickers?: boolean;
   /** Claims and decides positions, and says what the app shows of them. */
   positionService: PositionService;
@@ -79,7 +79,7 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   structure: PeopleReader;
   /** The Berlin hour the morning brief comes at, which the app shows. */
   briefHour?: number;
-  /** What finds a person's open Linear tasks, for the Settings page. */
+  /** What finds a person's open Linear tasks, for My profile. */
   tasks: TaskReads;
   /** The reminders of tasks, for the app; null while reminders are off. */
   nudges?: () => Nudges | null;

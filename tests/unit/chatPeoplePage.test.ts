@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
 import { flush, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
-import { backName, chat, EXEC, isOpen, ok } from '../helpers/tasksPage';
+import { backName, chat, EXEC, isOpen, ok, toPeople } from '../helpers/tasksPage';
 
-// The People page: the real page opens it from its row of Settings, over a server that answers as its calls do.
+// The People page: the real page opens it from its row in the menu, over a server that answers as its calls do.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -34,17 +34,9 @@ const directory = (people: object[] = [TIMUR, LENA, MALIKA, RUSTAM]) => ({
 
 type Serve = NonNullable<OpenOptions['serve']>;
 
-const toSettings = async (page: Page): Promise<void> => {
-  await page.click(page.byId('menubtn'));
-  await page.click(page.find('.merow'));
-};
-const peopleRow = (page: Page): FakeElement | null => page.find('.stpage').querySelector('[data-id="people"]');
-
 const app = async (serve: Serve = {}, people: () => Reply = () => ok(directory())): Promise<Page> => {
   const page = await chat({ '/api/chat/settings': () => ok({ ...EXEC, people: true }), '/api/chat/people': people, ...serve });
-  await toSettings(page);
-  await page.click(peopleRow(page)!);
-  return page;
+  return toPeople(page);
 };
 
 const list = (page: Page) => page.find('.ppage');
@@ -53,7 +45,7 @@ const openOne = (page: Page, key: string) => page.click(page.find(`[data-action=
 const chip = (page: Page, id: string) => page.click(page.find(`.tkopt[data-id="${id}"]`, list(page)));
 const reopen = async (page: Page): Promise<void> => {
   await page.click(page.find('.mback', list(page)));
-  await page.click(peopleRow(page)!);
+  await toPeople(page);
 };
 
 /** The headings and rows of the list, top to bottom. */
@@ -68,12 +60,12 @@ const shown = (page: Page): string[] =>
 const names = (page: Page): string[] => list(page).querySelectorAll('.tkname').map((node) => node.textContent);
 
 describe('the People page', () => {
-  it('has its row in Settings only when the settings answer says so', async () => {
+  it('has its row in the menu only when the settings answer says so', async () => {
     const rows: boolean[] = [];
     for (const answer of [EXEC, { ...EXEC, people: true }]) {
       const page = await chat({ '/api/chat/settings': () => ok(answer) });
-      await toSettings(page);
-      rows.push(peopleRow(page) !== null);
+      await page.click(page.byId('menubtn'));
+      rows.push(page.doc.body.querySelector('.peoplerow') !== null);
     }
 
     expect(rows).toEqual([false, true]);
@@ -116,7 +108,7 @@ describe('the People page', () => {
     const inList = [page.find('.tkname', row).textContent, page.find('.tkline', row).textContent, row.querySelectorAll('img, b').length];
 
     await openOne(page, 'x');
-    const profile = page.find('.ppprofile');
+    const profile = page.find('.ppprofile', personPage(page));
 
     expect([inList, page.find('h1', profile).textContent, page.find('p', profile).textContent, profile.querySelectorAll('img, b').length]).toEqual([[name, title, 0], name, title, 0]);
   });
@@ -156,9 +148,9 @@ describe('the People page', () => {
     fail(rowFace('mk'));
     await openOne(page, 'lw');
     await flush();
-    fail(page.find('.ppbig'));
+    fail(page.find('.ppbig', personPage(page)));
 
-    expect([circle(rowFace('lw')), circle(rowFace('mk')), circle(page.find('.ppbig'))]).toEqual(['LW', 'MK', 'LW']);
+    expect([circle(rowFace('lw')), circle(rowFace('mk')), circle(page.find('.ppbig', personPage(page)))]).toEqual(['LW', 'MK', 'LW']);
   });
 
   it('shows only the failure on a first read that fails, and keeps the last list when a later one does', async () => {
@@ -229,7 +221,7 @@ describe('the People page', () => {
     expect([...kept, ...page.storage].filter((entry) => /lena|timur|malika|rustam/i.test(entry.join(' ')))).toEqual([]);
   });
 
-  it('goes back from a person to the list and from the list to Settings', async () => {
+  it('goes back from a person to the list and from the list to the chat', async () => {
     const page = await app({ '/api/chat/people_person': () => ok({ username: null }) });
     await openOne(page, 'lw');
     const named = [backName(page, '.ppperson'), backName(page, '.ppage')];
@@ -243,11 +235,11 @@ describe('the People page', () => {
     steps.push(where());
 
     expect([named, steps, focused]).toEqual([
-      ['People', 'Settings'],
+      ['People', 'Chat'],
       [
         [true, false, false],
         [false, true, false],
-        [false, false, true],
+        [false, false, false],
       ],
       'lw',
     ]);

@@ -168,7 +168,6 @@ const routinesJs = stamped(read(ROUTINES_JS), leaves);
 const briefJs = stamped(read(BRIEF_JS), leaves);
 const feedbackSharedJs = stamped(read(FEEDBACK_SHARED_JS), leaves);
 const feedbackPages = { ...leaves, 'feedbackShared.js': hash(feedbackSharedJs) };
-const settingsJs = stamped(read(SETTINGS_JS), { ...feedbackPages, 'routines.js': hash(routinesJs) });
 const skillsJs = stamped(read(SKILLS_JS), feedbackPages);
 const feedbackFormJs = stamped(read(FEEDBACK_FORM_JS), feedbackPages);
 const feedbackCasesJs = stamped(read(FEEDBACK_CASES_JS), feedbackPages);
@@ -229,6 +228,7 @@ const faces = readdirSync(path.join(root, 'chat/assets'))
   .sort()
   .map((name) => `${name}:${hash(readFileSync(path.join(root, 'chat/assets', name)))}`);
 const pictureSheetJs = stamped(read(PICTURE_SHEET_JS), { ...formPages, 'motion.js': motion }).replace(/const FACES = '[0-9a-f]{12}'/, `const FACES = '${hash(faces.join(' '))}'`);
+const settingsJs = stamped(read(SETTINGS_JS), { ...feedbackPages, 'routines.js': hash(routinesJs), 'formSheet.js': hash(formSheetJs), 'pictureSheet.js': hash(pictureSheetJs) });
 const inviteBase = { ...feedbackPages, 'formSheet.js': hash(formSheetJs), 'taskParts.js': hash(taskPartsJs), 'formRules.js': hash(read(FORM_RULES_JS)) };
 const inviteSheetJs = stamped(read(INVITE_SHEET_JS), { ...inviteBase, 'pickList.js': hash(pickListJs) });
 const invitePageJs = stamped(read(INVITE_PAGE_JS), { ...inviteBase, 'inviteSheet.js': hash(inviteSheetJs) });
