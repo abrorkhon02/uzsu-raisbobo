@@ -141,11 +141,9 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
     failed = false;
     shape = '';
     back.textContent = home();
-    page.hidden = false;
-    page.inert = false;
     draw();
-    body.scrollTop = 0;
     const run = slide(page, true);
+    body.scrollTop = 0;
     moved();
     there = arrival(page, run, title);
     void read();

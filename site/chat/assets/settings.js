@@ -38,8 +38,9 @@ function nextOf(iso, active) {
   const due = berlin(iso);
   if (due === null) return ['', active > 0 ? 'Due now' : 'None'];
   const away = dayOf(new Date(iso)) - dayOf(Date.now());
-  if (away === 0) return ['Next', due.time];
-  return ['Next', away > 0 && away < 7 ? due.weekday : due.day];
+  // A phone whose clock runs ahead is already in the next day.
+  if (away <= 0) return ['Next', due.time];
+  return ['Next', away < 7 ? due.weekday : due.day];
 }
 
 /**

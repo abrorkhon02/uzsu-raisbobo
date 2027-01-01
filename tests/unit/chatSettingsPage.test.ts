@@ -77,6 +77,7 @@ describe('the Settings page', () => {
 
   it.each([
     ['the time of one that comes later today', { nextReminder: TODAY_AT_SIX }, 'Reminders: Next 18:00'],
+    ['the time of one the clock of the phone has already left behind', { nextReminder: '2026-12-31T22:58:00.000Z' }, 'Reminders: Next 23:58'],
     ['the day of one just past midnight in Berlin', { nextReminder: '2027-01-01T23:30:00.000Z' }, 'Reminders: Next Sat'],
     ['the day of one six days on', { nextReminder: '2027-01-07T08:00:00.000Z' }, 'Reminders: Next Thu'],
     ['the date of one a week on, whose weekday is today’s', { nextReminder: '2027-01-08T08:00:00.000Z' }, 'Reminders: Next 8 Jan'],
