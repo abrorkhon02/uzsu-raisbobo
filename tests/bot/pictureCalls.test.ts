@@ -286,7 +286,8 @@ it('writes nothing about a picture or a person to the log but that a call was ma
   h.logs.length = 0;
   await call(started, FARIDA, 'picture_avatar', { avatar: 'samovar' });
   await call(started, FARIDA, 'picture_remove', { person: key });
-  const log = h.logs.join('\n');
+  // The clock of a line can hold the digits of an id by chance.
+  const log = h.logs.join('\n').replace(/"time":\d+,/g, '');
   expect(log).toContain('"action":"picture_remove"');
   for (const personal of ['samovar', 'melon', key, String(MALIKA.id), 'Malika']) expect([personal, log.includes(personal)]).toEqual([personal, false]);
 });
