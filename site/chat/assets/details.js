@@ -1,6 +1,6 @@
 // The "Your details" form of the Telegram Mini App. A controller holds the state and makes the two calls; `detailsForm`
 // builds the form in a host's page and paints the state into it, never from a string of markup. The page served at
-// /app/details is its first host.
+// /app/details hosts it here, and the app as a page of its own (detailsView.js).
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 // With the code of an invite behind the "#" it is that invite's form; the code is held in memory and nowhere else.
 
@@ -305,8 +305,9 @@ function formNodes() {
  * "Your details" in a page: the form is added after what `page` holds. `page` is a `.vp` that is a `.ui` or stands in
  * one. The host gives `api` (get() and save(values), as `createDetails` takes it), `head` (the page's header),
  * `say(line)` for its live region, `openChat()` for "Open chat", `closeApp()`, and where it has them `webApp`,
- * `invited`, `draftWaiting()` and `changed()`, which runs when a choice list opens or closes. `close()` takes out all
- * that was added, with its listeners and timers; a call on its way still ends in `api`.
+ * `invited`, `draftWaiting()` and `changed()`, which runs when a choice list opens or closes. `stop()` ends its listeners
+ * and timers and leaves it painted, for a page that still slides away; `close()` takes out all that was added as well.
+ * A call on its way still ends in `api`.
  */
 export function detailsForm(page, { api, head, say, openChat, closeApp, webApp = null, invited = false, draftWaiting = () => false, changed = () => {} }) {
   const nodes = formNodes();
@@ -545,7 +546,8 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
       say('');
       // Only where focus opens no keyboard: on a phone it would cover the title before anything was tapped.
       const first = shownFields(state).find((key) => (state.picks[key] ?? inputs[key].value.trim()) === '');
-      if (first !== undefined && matches('(hover:hover) and (pointer:fine)')) inputs[first].focus();
+      // Without a scroll of its own: a page that still slides in would be pulled into view at once.
+      if (first !== undefined && matches('(hover:hover) and (pointer:fine)')) inputs[first].focus({ preventScroll: true });
     }
     const ended = { answering, sent, in: done }[state.phase];
     if (turned && ended !== undefined) {
@@ -642,21 +644,26 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
 
   void details.load();
 
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    unsubscribe();
+    window.clearTimeout(returnTimer);
+    hideToast();
+    list.close();
+    globalThis.visualViewport?.removeEventListener('resize', fit);
+    globalThis.visualViewport?.removeEventListener('scroll', fit);
+    webApp?.offEvent?.('viewportChanged', fit);
+    page.removeEventListener('focusin', focused);
+    page.removeEventListener('click', pressed);
+  };
+
   return {
     listOpen: () => list.isOpen(),
     closeList: () => list.close(),
+    stop,
     close() {
-      if (closed) return;
-      closed = true;
-      unsubscribe();
-      window.clearTimeout(returnTimer);
-      hideToast();
-      list.close();
-      globalThis.visualViewport?.removeEventListener('resize', fit);
-      globalThis.visualViewport?.removeEventListener('scroll', fit);
-      webApp?.offEvent?.('viewportChanged', fit);
-      page.removeEventListener('focusin', focused);
-      page.removeEventListener('click', pressed);
+      stop();
       for (const node of nodes) node.remove();
       page.classList.remove('dform', 'gate', 'kb');
       page.style.removeProperty('--page-h');
@@ -695,17 +702,10 @@ function boot() {
     changed: () => syncBack(),
   });
 
-  // The way back out: an open list first, then, where the form was opened from Settings, back to it. It is by the button,
-  // Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
-  const toSettings = () => location.replace(`/app?open=settings${location.hash}`);
-  const fromSettings = new globalThis.URLSearchParams(location.search).get('from') === 'settings';
-  if (fromSettings) {
-    const back = mount(document, el('button', { class: 'mback', type: 'button' }, icon('back'), el('span', null, 'Settings')));
-    back.addEventListener('click', toSettings);
-    head.append(back);
-  }
-  syncBack = backSteps({ layers: [{ open: form.listOpen, close: form.closeList }, { open: () => fromSettings, close: toSettings }], webApp });
+  // An open list closes by Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
+  syncBack = backSteps({ layers: [{ open: form.listOpen, close: form.closeList }], webApp });
   syncBack();
 }
 
-if (typeof document !== 'undefined' && document.getElementById('page') !== null) boot();
+// Not inside the app, which has a `#root` and opens the form itself.
+if (typeof document !== 'undefined' && document.getElementById('page') !== null && document.getElementById('root') === null) boot();

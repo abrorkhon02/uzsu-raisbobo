@@ -272,8 +272,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     if (kept === null) void load({ join: true });
   };
 
-  /** `still` shows the page at once, for a launch that names it. */
-  const open = (from = null, { still = false } = {}) => {
+  const open = (from = null) => {
     if (state.open) return;
     opened();
     // Opened by a typed command, the focus goes back to the field only with a mouse: a phone would bring its keyboard up.
@@ -284,8 +283,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     for (const [at, url] of photos) if (url === null) photos.delete(at);
     draw();
     body.scrollTop = 0;
-    if (still) Object.assign(page, { hidden: false, inert: false });
-    else slide(page, true);
+    slide(page, true);
     moved();
     title.focus({ preventScroll: true });
     void load({ join: true });

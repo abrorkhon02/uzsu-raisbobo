@@ -291,3 +291,6 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
 }
 
 export type Page = Awaited<ReturnType<typeof openPage>>;
+
+/** Whether the details form stands as a page of the app. */
+export const formOpen = (page: { doc: FakeDocument }): boolean => page.doc.body.querySelector('.dtpage') !== null;

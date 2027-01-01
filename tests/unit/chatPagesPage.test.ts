@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pageHoldsQuote } from '../../src/format/quotedWords.js';
 import { type FakeElement, type FakeNode, FakeRange, FakeSelection, FakeText, fire } from '../helpers/fakeDom';
-import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply, formOpen } from '../helpers/miniApp';
 
 // The Pages page: the Notion pages of the person's branches, opened from the row in the menu that the conversations
 // carry, with the front, groups, search and the pages themselves over it.
@@ -623,6 +623,36 @@ describe('the Pages page', () => {
     expect([textOf(page, topLayer(page), '.pgwhy'), page.find('.pgfield textarea', topLayer(page)).value, sends(page).length]).toEqual([why, 'Is this right?', 0]);
   });
 
+  it('puts a question that waited for the details into the field once they are saved, without a load', async () => {
+    let owed = true;
+    const page = await onStart({
+      '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, details: owed }),
+      '/api/chat/send': () => new Promise<Reply>(() => {}),
+      '/api/details/get': () => ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: false, place: { country: 'DE', team: 'it', position: 'member', title: '' } }),
+      // A question asked in Telegram waits too, which alone would close the form by itself.
+      '/api/details/save': () => {
+        owed = false;
+        return ok({ state: 'saved', waiting: true });
+      },
+    });
+    select(page, 'Pack', 'Pack');
+    await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
+    await ask(page, 'What is this?');
+    await page.click(page.find('[data-action="ask-chat"]', topLayer(page)));
+    const held = page.byId('waiting').querySelector('.wt')?.textContent;
+
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('.merow'));
+    await page.click(page.find('[data-action="st-open"][data-id="details"]'));
+    await page.click(page.byId('submit'));
+    expect(page.byId('done').hidden).toBe(false);
+    await page.click(page.find('button', page.byId('done')));
+
+    expect([held, formOpen(page), page.byId('waiting').querySelector('.wt'), page.byId('text').value, page.navigations, sends(page).length]).toEqual(['What is this?', false, null, 'What is this?', [], 0]);
+    await page.click(page.byId('go'));
+    expect(sends(page)).toEqual([{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'Pack' }, mentions: [{ kind: 'page', id: START }] }]);
+  });
+
   it('takes a question asked before the details form through the form, with its quote', async () => {
     const storage = new Map<string, string>();
     const owed = () => ok({ rows: [], mark: 'm', answering: false, details: true });
@@ -634,13 +664,13 @@ describe('the Pages page', () => {
     await before.click(before.find('[data-action="ask-chat"]', topLayer(before)));
     const held = before.byId('waiting').querySelector('.wt')?.textContent;
     await before.click(before.byId('go'));
-    const toForm = [sends(before).length, before.navigations, before.byId('text').value];
+    const toForm = [sends(before).length, before.navigations, formOpen(before), before.byId('text').value];
 
     const after = await chat({ '/api/chat/send': () => new Promise<Reply>(() => {}) }, { storage });
     const back = [after.byId('text').value, after.byId('reply').querySelector('.rb-t')?.textContent];
     await after.click(after.byId('go'));
 
-    expect([onPage, held, toForm]).toEqual([['Not sentOpen chat', 0], 'What is this?', [1, ['/app/details#tgWebAppData=TEST'], 'What is this?']]);
+    expect([onPage, held, toForm]).toEqual([['Not sentOpen chat', 0], 'What is this?', [1, [], true, 'What is this?']]);
     expect(back).toEqual(['What is this?', 'Pack']);
     expect(sends(after)).toEqual([{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'Pack' }, mentions: [{ kind: 'page', id: START }] }]);
   });

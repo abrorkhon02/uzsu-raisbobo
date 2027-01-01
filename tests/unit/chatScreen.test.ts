@@ -229,6 +229,7 @@ describe('chat screen: history', () => {
       'closePicker',
       'closeSheet',
       'detailsFirst',
+      'detailsSaved',
       'dropPage',
       'editWaiting',
       'emptied',

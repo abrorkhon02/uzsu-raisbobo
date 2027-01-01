@@ -37,9 +37,9 @@ describe('node site/stamp.mjs', () => {
     ['a writing run', []],
   ])('fails in %s on a stamp it does not write itself that is not the hash of its file', (_name, args) => {
     const dir = site();
-    appendFileSync(path.join(dir, 'chat/assets/sync.js'), "// import './fold.js?v=000000000000';\n");
+    appendFileSync(path.join(dir, 'chat/assets/sync.js'), "// import './fold.js?v=000000000000';\n// import './motion.js?v=0';\n");
     const run = stamp(...args);
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain('chat/assets/sync.js -> fold.js');
+    expect(run.stderr).toContain('chat/assets/sync.js -> fold.js, chat/assets/sync.js -> motion.js');
   });
 });

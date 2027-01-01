@@ -17,7 +17,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=0ca179e81501';
-import { messageJump, startAddress, startHandOver, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=95f6bbfc09df';
+import { messageJump, startAddress, startHandOver, startQuestion, takePlace, startPosition, takeTarget } from './launchPlace.js?v=3c11991c77a6';
 import { positionCards, positionSlot } from './positionCard.js?v=0912999debb6';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
@@ -25,7 +25,8 @@ import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=7895797ed0c4';
-import { settingsPage } from './settings.js?v=1c5dc4592406';
+import { detailsView } from './detailsView.js?v=d3b80f4cb1b2';
+import { settingsPage } from './settings.js?v=fd2ff12b2627';
 import { pagesPage } from './pages.js?v=5d6a90c85f46';
 import { tasksPage } from './tasks.js?v=a4a25b0bae42';
 import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
@@ -59,7 +60,7 @@ export { icon } from './common.js?v=4c34d4c7f64a';
 export { quoteOf } from './quote.js?v=9ded935aea18';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
-/** The details form, a page of its own, and the start parameter that asks for it. */
+/** Where the details form stands on its own, and the start parameter that asks for it at the launch. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
 const MEMORY_PARAM = 'memory';
@@ -930,7 +931,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       file.status = 'gone';
       const tray = state.tray.filter((item) => item !== file);
       // The form comes first: a waiting question goes with it, whichever file was refused, else the composer's text stays as typed.
-      if (state.pending?.uploading === true) return withdraw({ draft: null, form: { text: state.pending.text, ...picksOf(state.pending.mentions) }, tray });
+      if (state.pending?.uploading === true) return withdraw({ draft: null, details: true, form: { text: state.pending.text, ...picksOf(state.pending.mentions) }, tray });
       return set({ tray, waiting: waitingWithout(file), form: { text: '' } });
     }
     // The person cleared their uploads, from here or from another view of the chat.
@@ -1813,6 +1814,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sendWaiting,
     goOn,
     editWaiting,
+    /** The details were saved: nothing asks for them any more, and what waited for them goes back to the composer. */
+    detailsSaved: () => {
+      const owed = state.details;
+      set({ details: false, form: null });
+      if (owed && state.waiting?.stage === 'held') editWaiting();
+    },
     removeWaiting,
     removeUnsent,
     addUnsent,
@@ -2755,7 +2762,6 @@ function boot() {
   const toForm = handed?.feedback === true;
   let followUp = toForm ? null : handed;
   const named = takePlace(location, globalThis.history);
-  const toSettings = takeSettings(location, globalThis.history);
   const tapped = takeTarget(location, globalThis.history);
   const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
   if (target !== null && handed === null) {
@@ -4611,10 +4617,11 @@ function boot() {
     const start = item.start?.clientId ?? item.chat?.state.pending?.clientId;
     return { ...whereOf(item), ...(item.main || item.id !== null || start === undefined ? {} : { start }) };
   };
-  /** Leaves for the details form; what is written here is kept for the chat loaded after it. */
-  const toDetails = ({ fromSettings = false } = {}) => {
+  /** Opens the details form over what is on screen; what is written here is also kept, should the app be closed on it. */
+  const toDetails = () => {
     keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
-    location.assign(`${DETAILS_PATH}${fromSettings ? '?from=settings' : ''}${location.hash}`);
+    // Later, since a draw of the chat may be what asks for it.
+    globalThis.queueMicrotask(() => details.open());
   };
   /** What a main chat that refuses its reader holds unsent, for a later visit: its field and its questions do not show. */
   const lockedIn = (item) => {
@@ -4913,7 +4920,7 @@ function boot() {
     pictured: (key, face, files) => people.pictured(key, face, files),
     go: (name, row) => {
       if (name === 'memory') return notes.open(row);
-      if (name === 'details') return toDetails({ fromSettings: true });
+      if (name === 'details') return toDetails();
       if (name === 'skills') return ownSkills.open();
       if (name === 'cando') return canDo.open();
       if (name === 'cases') return cases.open({ from: row });
@@ -5063,6 +5070,42 @@ function boot() {
       pageMoved();
     },
     focusElse: toMenuButton,
+  });
+
+  const details = detailsView({
+    root,
+    behind: underPages,
+    home,
+    initData: webApp?.initData ?? '',
+    reduced,
+    webApp,
+    avatar: AVATAR_SRC,
+    say,
+    // A message that waits for the form counts as one not sent yet.
+    draftWaiting: () => Boolean(storage?.getItem(DRAFT_KEY)) || store.all().some((item) => item.chat?.state.details === true && item.chat.state.waiting !== null),
+    saved: () => {
+      for (const item of store.all()) item.chat?.detailsSaved();
+      chat.stale();
+      watch.check();
+      void positions.read();
+    },
+    openChat: () => clear(null),
+    // It lies over whatever was open, so that the way back leads there.
+    opened: () => closeSmall(),
+    moved: () => pageMoved(),
+    refocus: (opener) => {
+      // The Settings row: a tap leaves no focus on a button in every browser.
+      if (settings.isOpen()) return settings.refocus();
+      const fine = globalThis.matchMedia?.('(pointer:fine)').matches === true;
+      // By touch the field is not taken up again: its keyboard would open by itself.
+      const back = opener?.isConnected === true && opener !== document.body && (fine || opener !== text) ? opener : fine ? text : null;
+      back?.focus({ preventScroll: true });
+    },
+    // The copy kept for a closed app is in the field again; a question still at its uploads keeps its own.
+    left: () => {
+      if (draftOwner?.chat.state.pending?.uploading === true) keepDraft(storage, { ...draftOwner.chat.unsent(), ...homeOf(draftOwner) }, draftOwner.chat);
+      else takeDraft(storage);
+    },
   });
 
   positions = positionCards({
@@ -5237,7 +5280,7 @@ function boot() {
     if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
   };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, canDo, notionPages, people, settings];
+  const fullPages = [details, feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, canDo, notionPages, people, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
@@ -6150,8 +6193,6 @@ function boot() {
   document.addEventListener('visibilitychange', () => !hidden() && refreshList());
   webApp?.onEvent?.('activated', refreshList);
   store.main.chat.freeRoom();
-  // Opened last, so that nothing the launch still shows closes it.
-  if (toSettings) settings.open(null, { still: true });
   if (launchedFor(MEMORY_PARAM, webApp, storage)) notes.open(null);
   if (store.feedback() !== false && launchedFor(CASES_PARAM, webApp, storage)) cases.open({ from: null });
 }

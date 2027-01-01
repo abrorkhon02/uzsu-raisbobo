@@ -336,6 +336,8 @@ export interface ChatController {
   keepTyped(text: string): void;
   editWaiting(): void;
   detailsFirst(): boolean;
+  /** The details were saved: a message that waited for them goes back to the composer. */
+  detailsSaved(): void;
   sendVoice(recording: ChatRecording): Promise<void>;
   voiceNote(line: string): void;
   clearVoiceNote(): void;

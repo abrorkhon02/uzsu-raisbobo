@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire } from '../helpers/fakeDom';
-import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
+import { flush, type Page, type Reply, formOpen } from '../helpers/miniApp';
 import { ok, EXEC, MEMBER, chat, toTasks, command, isOpen, backName } from '../helpers/tasksPage';
 
 // My profile, the Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages
@@ -200,34 +200,43 @@ describe('the Settings page', () => {
     expect(shown(page)[6]).toBe('Reminders: 2');
   });
 
-  it('goes to My details and back from it to Settings, keeping nothing of an empty field', async () => {
-    const from = await fromMenu(await chat());
-    await from.click(row(from, 'details'));
+  it.each(['its button', 'Telegram’s Back', 'Escape'])('opens My details over Settings and goes back to it by %s, without a load', async (way) => {
+    const page = await fromMenu(await chat({ '/api/details/get': () => ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: true }) }));
+    await page.type(page.byId('text'), 'half a thought');
+    const pressed = row(page, 'details');
+    await page.click(pressed);
+    const form = page.find('.dtpage');
+    const there = [formOpen(page), page.find('.mback', form).textContent, page.find('#name', form).value];
 
-    const form = await openPage('details.html', { search: '?from=settings', replies: { '/api/details/get': [ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: true })] } });
-    const way = form.find('.mback').textContent;
-    await form.click(form.find('.mback'));
-    await form.back();
-    const escape = async (page: typeof form) => (fire(page.doc.body, 'keydown', { key: 'Escape' }), flush());
-    await escape(form);
-    const taken = [...form.navigations];
-    // Opened any other way, the form has nowhere to step back to.
-    const alone = await openPage('details.html', { replies: { '/api/details/get': [ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: true })] } });
-    await escape(alone);
+    if (way === 'its button') await page.click(page.find('.mback', form));
+    else if (way === 'Telegram’s Back') await page.back();
+    else {
+      fire(page.doc.body, 'keydown', { key: 'Escape' });
+      await flush();
+    }
 
-    const addresses: string[] = [];
-    vi.stubGlobal('history', { state: null, replaceState: (_state: unknown, _title: string, url: string) => addresses.push(url) });
-    const again = await chat({}, true, { search: '?open=settings' });
+    expect({
+      there,
+      open: formOpen(page),
+      settings: isOpen(page, '.stpage'),
+      focused: page.doc.activeElement === pressed,
+      field: page.byId('text').value,
+      kept: page.storage.has('rais.draft'),
+      loads: page.navigations,
+    }).toEqual({ there: [true, 'Settings', 'Lena'], open: false, settings: true, focused: true, field: 'half a thought', kept: false, loads: [] });
+  });
 
-    expect({ there: from.navigations, kept: from.storage.has('rais.draft'), way, back: taken, alone: alone.navigations, shown: isOpen(again, '.stpage'), addresses }).toEqual({
-      there: ['/app/details?from=settings#tgWebAppData=TEST'],
-      kept: false,
-      way: 'Settings',
-      back: ['/app?open=settings#tgWebAppData=TEST', '/app?open=settings#tgWebAppData=TEST', '/app?open=settings#tgWebAppData=TEST'],
-      alone: [],
-      shown: true,
-      addresses: ['/#tgWebAppData=TEST'],
-    });
+  it('opens My details anew each time, and leaves nothing listening behind', async () => {
+    const page = await fromMenu(await chat({ '/api/details/get': () => ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: true }) }));
+    const before = page.listening();
+    for (let i = 0; i < 10; i += 1) {
+      await page.click(row(page, 'details'));
+      await page.back();
+    }
+    const after = page.listening();
+    await page.click(row(page, 'details'));
+
+    expect([after - before, page.doc.body.querySelectorAll('.dtpage').length, page.find('#name').value]).toEqual([0, 1, 'Lena']);
   });
 
   it('has a member’s rows ready when the menu opens, so that no row waits and goes', async () => {

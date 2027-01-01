@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openPage, type Page, type Reply } from '../helpers/miniApp';
+import { flush, formOpen, openPage, type Page, type Reply } from '../helpers/miniApp';
+import { RETURN_MS } from '../../site/chat/assets/details.js';
 
-// The chat and the details form as one Mini App session: both pages boot from their real shells and share
-// sessionStorage, as they do in the WebView.
+// The chat and the details form as one Mini App session: the chat boots from its real shell and opens the form in
+// itself, and a second boot over the same sessionStorage is the app opened again.
 
 const HISTORY: Reply = { status: 200, body: { rows: [] } };
 const DETAILS_FIRST: Reply = { status: 409, body: { state: 'details' } };
+const FIRST_TIME: Reply = { status: 200, body: { name: 'Timur Saidov', email: 'timur.saidov@example.org', position: 'Treasurer', saved: false, place: { country: 'DE', team: 'finance-coop', position: 'officer', title: '' } } };
+const SAVED_WAITING: Reply = { status: 200, body: { state: 'saved', waiting: true } };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -37,29 +40,40 @@ async function refusedFollowUp() {
 }
 
 describe('chat and the details form', () => {
-  it('gives a message refused for the form back to the composer after the form is saved', async () => {
-    const storage = new Map<string, string>();
-    const chat = await openPage('index.html', { storage, replies: { '/api/chat/history': [HISTORY], '/api/chat/send': [DETAILS_FIRST] } });
-    await chat.type(chat.byId('text'), 'When is the next meeting?');
-    await chat.click(chat.byId('go'));
-    expect(chat.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
-
-    const form = await openPage('details.html', {
-      storage,
+  it('gives a message refused for the form back to the composer after the form is saved, in the same page', async () => {
+    const page = await openPage('index.html', {
       replies: {
-        '/api/details/get': [{ status: 200, body: { name: 'Timur Saidov', email: 'timur.saidov@example.org', position: 'Treasurer', saved: false } }],
-        '/api/details/save': [{ status: 200, body: { state: 'saved', waiting: true } }],
+        '/api/chat/history': [HISTORY],
+        '/api/chat/send': [DETAILS_FIRST],
+        '/api/details/get': [FIRST_TIME],
+        '/api/details/save': [SAVED_WAITING],
       },
     });
-    await form.click(form.byId('submit'));
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(form.closes()).toBe(0);
-    await form.click(form.find('button', form.byId('done')));
-    expect(form.navigations).toEqual(['/app#tgWebAppData=TEST']);
+    await page.type(page.byId('text'), 'When is the next meeting?');
+    await page.click(page.byId('go'));
+    expect([page.navigations, formOpen(page)]).toEqual([[], true]);
 
-    const back = await openPage('index.html', { storage, replies: { '/api/chat/history': [HISTORY] } });
-    expect(back.byId('text').value).toBe('When is the next meeting?');
-    expect([...storage.keys()]).toEqual([]);
+    await page.click(page.byId('submit'));
+    // A message that is not sent keeps the app open: the end screen leads to it.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([formOpen(page), page.byId('done').hidden]).toEqual([true, false]);
+    await page.click(page.find('button', page.byId('done')));
+
+    expect([formOpen(page), page.byId('text').value, [...page.storage.keys()], page.closes(), page.navigations]).toEqual([false, 'When is the next meeting?', [], 0, []]);
+  });
+
+  it('shows the chat, and closes nothing, once Rais is answering a question asked in Telegram', async () => {
+    const page = await openPage('index.html', { userId: 7, userName: 'Timur', replies: { '/api/chat/history': [HISTORY], '/api/details/get': [FIRST_TIME], '/api/details/save': [SAVED_WAITING] } });
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('.merow'));
+    await page.click(page.find('[data-action="st-open"][data-id="details"]'));
+
+    await page.click(page.byId('submit'));
+    expect([page.byId('answering').hidden, formOpen(page)]).toEqual([false, true]);
+    await vi.advanceTimersByTimeAsync(RETURN_MS);
+    await flush();
+
+    expect([formOpen(page), page.find('.stpage').hidden, page.closes(), page.navigations]).toEqual([false, true, 0, []]);
   });
 
   it('goes to the details form once for the start parameter details, so going back does not loop', async () => {

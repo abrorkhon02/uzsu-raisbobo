@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
-import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply, formOpen } from '../helpers/miniApp';
 
 // The cards about positions and the page that adjusts a claim: the real shell and modules over a server that answers
 // as the calls of the positions do. Invented people.
@@ -322,7 +322,10 @@ describe('the claimant’s own card', () => {
 
     await press(page, 'pos-add');
 
-    expect(page.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
+    expect([page.navigations, formOpen(page)]).toEqual([[], true]);
+    // The way back is to the chat, with the card still there.
+    await page.back();
+    expect([page.navigations, formOpen(page), card(page).textContent]).toEqual([[], false, 'Add your position so it can be confirmed.Add your position']);
   });
 });
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChat } from '../../site/chat/assets/chat.js';
 import { fire, type FakeElement } from '../helpers/fakeDom';
-import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply, formOpen } from '../helpers/miniApp';
 
 // Voice messages on the chat page: the real shell and module, with stand-ins for the recorder, the microphone, the
 // player and the upload request. The clock is faked, so a recording lasts as long as a test lets it.
@@ -483,7 +483,7 @@ describe('voice messages: a person who owes the details form', () => {
 
     await tapMic(page);
 
-    expect([page.navigations, asked, recording(page)]).toEqual([['/app/details#tgWebAppData=TEST'], 0, false]);
+    expect([page.navigations, formOpen(page), asked, recording(page)]).toEqual([[], true, 0, false]);
   });
 });
 
@@ -801,7 +801,7 @@ describe('voice messages: the details form flag', () => {
     await speak(page);
     await heard();
 
-    expect([page.navigations, [...page.storage.values()].map((value) => (JSON.parse(value) as { text: string }).text)]).toEqual([['/app/details#tgWebAppData=TEST'], ['where is the ladder?']]);
+    expect([page.navigations, formOpen(page), [...page.storage.values()].map((value) => (JSON.parse(value) as { text: string }).text)]).toEqual([[], true, ['where is the ladder?']]);
   });
 });
 

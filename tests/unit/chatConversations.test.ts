@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FakeElement, fire } from '../helpers/fakeDom';
-import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply, formOpen } from '../helpers/miniApp';
 
 // The chat screen's menu and its separate chats: the real page over a server that holds several conversations.
 
@@ -749,7 +749,7 @@ describe('what the browser keeps', () => {
     const before = await open(server, { storage });
     await goTo(before, 'Budget');
     await ask(before, 'And the fees?');
-    expect(before.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
+    expect([before.navigations, formOpen(before)]).toEqual([[], true]);
     expect(JSON.parse(storage.get('rais.draft')!)).toEqual({ text: 'And the fees?', reply: null, pageId: null, conversation: 'c1' });
 
     const after = await open(server, { storage });

@@ -186,18 +186,15 @@ describe('details page: choices', () => {
     expect(page.byId('menu').hidden).toBe(true);
   });
 
-  it.each(['Telegram’s Back', 'Escape'])('closes an open list on %s before it leaves for Settings', async (way) => {
-    const page = await open([stored({}, true)], [], { search: '?from=settings' });
-    const back = async (): Promise<void> => (way === 'Escape' ? press(page.byId('team'), 'Escape') : page.back());
+  it.each(['Telegram’s Back', 'Escape'])('closes an open list on %s, and stays on the form', async (way) => {
+    const page = await open([stored({}, true)]);
     await page.click(page.byId('team'));
 
-    await back();
-    expect(page.byId('menu').hidden).toBe(true);
-    expect(chosen(page, 'team')).toBe('Finance');
-    expect(page.navigations).toEqual([]);
+    if (way === 'Escape') press(page.byId('team'), 'Escape');
+    else await page.back();
+    await flush();
 
-    await back();
-    expect(page.navigations).toEqual(['/app?open=settings#tgWebAppData=TEST']);
+    expect([page.byId('menu').hidden, chosen(page, 'team'), page.navigations, page.doc.body.querySelector('.mback')]).toEqual([true, 'Finance', [], null]);
   });
 });
 
