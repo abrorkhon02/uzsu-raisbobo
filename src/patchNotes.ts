@@ -631,6 +631,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'If your account is not linked to Linear yet, ask for it under My tasks.',
     ],
   },
+  {
+    id: '2027-01-01-2',
+    version: '0.55',
+    date: '2027-01-01',
+    title: 'New Mosh pictures',
+    items: ['The eight profile pictures of Mosh are new. If you picked one, it changes by itself.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

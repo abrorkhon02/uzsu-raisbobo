@@ -12,7 +12,7 @@ import { invitePage } from './invitePage.js?v=1cf6f779948e';
 import { inviteSheet } from './inviteSheet.js?v=0640c9a02027';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { peopleMap } from './peopleMap.js?v=f17b2bf7a4a1';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=821c0d4d9053';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 /** The branches in the order the page names them. */
