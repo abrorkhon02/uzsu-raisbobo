@@ -404,6 +404,15 @@ describe('My details that comes by itself', () => {
     expect([formOpen(page), page.find('.mback', page.find('.dtpage')).textContent]).toEqual([true, 'Chat']);
   });
 
+  it('comes when a rename is left by a click on the chat already on screen', async () => {
+    const page = await refusedWhileRenaming();
+    expect(formOpen(page)).toBe(false);
+
+    await page.click(page.find('[data-nav="main"]', page.byId('drawer')));
+
+    expect([formOpen(page), page.byId('drawer').querySelectorAll('.rin').length]).toEqual([true, 0]);
+  });
+
   it('leaves a half written report and My profile alone, and comes at the chat', async () => {
     const page = await refusedBehindReport();
     expect([formOpen(page), isOpen(page, '.fbpage'), page.find('.fbta').value]).toEqual([false, true, 'The heating']);

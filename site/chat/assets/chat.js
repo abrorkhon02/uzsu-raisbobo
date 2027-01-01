@@ -42,7 +42,7 @@ import { chatCalls, conversationStore } from './conversations.js?v=a8f0a30c18d5'
 import { threadViews } from './thread.js?v=2c7a054e8180';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=fa8950aeb156';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=07ebee0a0ba8';
+import { DELETE_FAILED, navigation } from './menu.js?v=2055d9053300';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c07ed2e1134';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -5102,7 +5102,7 @@ function boot() {
     draftWaiting: () =>
       store.all().some((item) => {
         const state = item.chat?.state;
-        return state?.details === true && (state.waiting !== null || state.pending !== null || state.tray.length > 0 || untaken(item) || (item === entry ? text.value : item.draft).trim() !== '');
+        return state?.details === true && (state.waiting !== null || state.pending !== null || state.tray.some(goesAlong) || untaken(item) || (item === entry ? text.value : item.draft).trim() !== '');
       }),
     saved: () => {
       for (const item of store.all()) item.chat?.detailsSaved({ untaken: untaken(item) });

@@ -918,8 +918,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       void closeMenu(false);
       return false;
     }
+    const renamed = renaming !== null;
     renaming = null;
     closePop();
+    if (renamed) draw();
     return true;
   };
 
