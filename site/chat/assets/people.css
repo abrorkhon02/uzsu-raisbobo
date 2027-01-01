@@ -144,6 +144,13 @@ html:not([data-scheme="dark"]) .ppchart:is(.ppg-ochre,.ppg-sage,.ppg-sand){--w:c
 .ppbandsum{font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums}
 .ppband>.ppobj{flex:none;width:88px;max-width:clamp(0px,(24px - 1em) * 999,88px);height:88px;margin:0;object-position:center;filter:drop-shadow(0 3px 4px rgba(0,0,0,.2))}
 
+/* A band with no room for both, as on a phone at 200 % zoom, gives up its object, and the name stays in whole words. */
+@container ppchart (max-width:21.99em){
+  .ppband{padding-right:12px;padding-left:12px}
+  .ppband>.ppobj{display:none}
+  .ppbandname{font-size:min(28px,13.5cqw);line-height:1.21}
+}
+
 .ppage :is(.pptree,.pptree ul){margin:0;padding:0;list-style:none}
 .pptree li{position:relative;min-width:0}
 .ui .ppage .pptree .pprow{gap:0 10px;min-height:48px}
@@ -332,6 +339,8 @@ html:not([data-scheme="dark"]) .ppchart:is(.ppg-ochre,.ppg-sage,.ppg-sand){--w:c
   }
   .ui .ppage .ppfill{right:20px;bottom:20px;left:20px}
   .ui .ppage .pplead>.ppfill{right:auto}
+  /* The pill stands higher from this width, and keeps clear of the empty circle above it. */
+  .ui .ppage .pplead.ppfilling>.pptile{padding-bottom:62px}
   .ui .ppage .ppteams .ppfill{margin:0 8px 32px 90px}
 
   /* A team's page says its name in the band. */
@@ -344,7 +353,8 @@ html:not([data-scheme="dark"]) .ppchart:is(.ppg-ochre,.ppg-sage,.ppg-sand){--w:c
     .ui .ppage .ppfan .ppchief>.pprow,.ui .ppage .ppfan .ppoffices>li>.pprow{width:25em;margin-right:auto;margin-left:auto}
     .ppfan .pptree ul.ppbranchlist{position:relative;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,17em));justify-content:center;column-gap:8px;padding-top:32px}
     .ppfan .pptree ul.ppbranchlist::before{content:"";position:absolute;top:0;left:calc(50% - 12.5em + 27px);width:2px;height:18px;background:var(--w)}
-    .ppfan .pptree ul.ppbranchlist>li{margin:0;padding:0}
+    /* Named by class, which outranks the gap between two officers one under another. */
+    .ppfan .pptree ul.ppbranchlist>li:is(.ppofficer,.ppregion){margin:0;padding:0}
     .ppfan .pptree ul.ppbranchlist>li>.pptag::before,.ppfan .pptree ul.ppbranchlist>li>.pprow>.ppopen::before{top:-16px;left:19px;width:0;height:calc(50% + 16px);border-width:0 0 0 2px;border-radius:0}
     .ppfan .pptree ul.ppbranchlist>li>.pptag::before{height:16px}
     .ppfan .pptree ul.ppbranchlist>li:not(:last-child)::after{top:-16px;right:-29px;bottom:auto;left:19px;width:auto;height:2px}
@@ -358,16 +368,25 @@ html:not([data-scheme="dark"]) .ppchart:is(.ppg-ochre,.ppg-sage,.ppg-sand){--w:c
     .ui .ppage .ppfan .pptree ul.ppleaves .ppinv{margin:2px auto 0 0}
     .ui .ppage .ppfan .pptree ul.ppbranchlist .ppinv{padding:0 12px}
     /* In a column "You" goes under the words and leaves them their width. */
-    .ui .ppage .ppfan .pptree .ppofficer>.pprow>.ppopen{flex-wrap:wrap;align-content:center;row-gap:2px}
+    /* Side by side the faces hang from the line at one height, however many lines the words under one of them take. */
+    .ui .ppage .ppfan .pptree .ppofficer>.pprow>.ppopen{flex-wrap:wrap;align-content:flex-start;align-items:flex-start;row-gap:2px}
+    .ppfan .pptree ul.ppbranchlist>li.ppofficer>.pprow>.ppopen::before{height:36px}
     .ui .ppage .ppfan .pptree .ppofficer .pptext{flex-basis:calc(100% - 50px)}
     .ppfan .pptree .ppofficer .ppyou{margin-left:50px}
   }
-  /* Five and six branches side by side need more room than this: two rows of three, joined by a rail on the left. */
-  @container ppchart (min-width:40em) and (max-width:52.99em){
+  /* Five and six branches stand in one row only where each column has the room it has in a window 1280 wide, about 144px.
+     Below that they are two rows of three, joined by a rail on the left. Six need more width than five. */
+  @container ppchart (min-width:40em) and (max-width:57.99em){
     .ui .ppage .ppfold .pptree ul.ppbranchlist{grid-template-columns:repeat(3,minmax(0,17em));row-gap:32px;padding-left:12px}
     .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:last-child)::after{left:-12px}
     .ppfold .pptree ul.ppbranchlist>li:nth-child(3n)::after{display:none}
     .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:nth-last-child(-n+3))::before{content:"";position:absolute;top:-16px;bottom:-18px;left:-12px;width:2px;background:var(--w)}
+  }
+  @container ppchart (min-width:58em) and (max-width:69.49em){
+    .ui .ppage .ppfold.ppsix .pptree ul.ppbranchlist{grid-template-columns:repeat(3,minmax(0,17em));row-gap:32px;padding-left:12px}
+    .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:last-child)::after{left:-12px}
+    .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n)::after{display:none}
+    .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:nth-last-child(-n+3))::before{content:"";position:absolute;top:-16px;bottom:-18px;left:-12px;width:2px;background:var(--w)}
   }
 
   .ui .rtpage.ppv-person .mbody,.ppv-person .ppfoot{padding-right:max(24px,calc((100% - 520px) / 2));padding-left:max(24px,calc((100% - 520px) / 2))}

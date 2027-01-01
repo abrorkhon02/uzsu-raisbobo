@@ -4026,32 +4026,35 @@ most three claims in seven days.
 unless a position was taken from the person, and by the owner. It starts at UzSU
 with a tile for each branch and a search by name over all of them. A branch
 shows its leadership as one tile over a tile for each team. A team's tile shows
-faces and no name: whoever leads it, ringed, then all of up to three others, from
-four on two and the number of the rest; its spoken name says name, role and how
-many. An empty place is a dashed circle with a question mark, on a tile and on a
-page; a team's tile prints no word for it, its spoken name says Vacant, and
-Invite stands beside the circle in place of the other faces. It shows the
-vacancy (a team without an executive, Strategy with no Head of
-Strategy either, a branch without leadership, also one whose only leader stands
-in Strategy); a confirmed leadership position titled Head or Director of
+faces and no name: whoever leads it, ringed where they are on Rais, then all of
+up to three others, from four on two and the number of the rest; its spoken name
+says name, role and how many. An empty place is a dashed circle with a question
+mark, on a tile and on a page; a team's tile prints no word for it, its spoken
+name says Vacant, and Invite stands beside the circle in place of the other
+faces. It shows the vacancy (a team without an executive, Strategy with no Head
+of Strategy either, a branch without leadership, also one whose only leader
+stands in Strategy); a confirmed leadership position titled Head or Director of
 Strategy, or a deputy of either, stands in Strategy where no row of that country
-says otherwise, and a deputy does not fill its vacancy. A decorative object leads
-a team's tile and stands in the band of its page (a clipboard for
-Operations, a megaphone for InfoCom, coins for Finance, a laptop for IT, a
-compass for Strategy), and a faint ship's wheel is on the leadership's tile. With
-large text the object stays on a team's tile and leaves the lone last tile, the
-leadership's tile and the page. The leadership and each
-team have a page of their own: a band with name and number, then their people as
-nested lists with lines, the executive first, the Head of Office under them, then
-the officers and each region with its number. Few branches stand side by side in
-a wide window. A leader who is not on Rais
-is invited to the leadership, a chairperson as "Something else" with the title.
-An Invite beside a name fills in the first name; while an invite of that place
-and first name is open, for a leader's role in their own words with that title,
-it reads "Invited" and opens it, and that invite is listed nowhere else in the
-country. A person's page shows the picture, each place with team, country and date, and a button to write on
-Telegram. A picture is an own photo, made small in the page before it is sent,
-or one of the avatars.
+says otherwise, and a deputy does not fill its vacancy: the place stays empty,
+on the tile and on the page, and the deputy stands below it with the others. A
+decorative object leads a team's tile and stands in the band of its page (a
+clipboard for Operations, a megaphone for InfoCom, coins for Finance, a laptop
+for IT, a compass for Strategy), and a faint ship's wheel is on the leadership's
+tile. With large text the object stays on a team's tile and leaves the lone last
+tile, the leadership's tile and the page. The leadership and each team have a
+page of their own: a band with name and number, then their people as nested
+lists with lines, the executive first, the Head of Office under them, then the
+officers and each region with its number. Few branches stand side by side in a
+wide window; five or six fold into two rows where a column would be narrower
+than in a window 1280 wide. On a very narrow screen, as a phone at 200 % zoom,
+the object leaves the band. A leader who is not on Rais is invited to the
+leadership, a chairperson as "Something else" with the title. An Invite beside a
+name fills in the first name; while an invite of that place and first name is
+open, for a leader's role in their own words with that title, it reads "Invited"
+and opens it, and that invite is listed nowhere else in the country. A person's
+page shows the picture, each place with team, country and date, and a button to
+write on Telegram. A picture is an own photo, made small in the page before it
+is sent, or one of the avatars.
 
 **Invites.** Leadership and executives invite somebody to a place below their own
 with a first name, the place and, where known, an e-mail address. A link works

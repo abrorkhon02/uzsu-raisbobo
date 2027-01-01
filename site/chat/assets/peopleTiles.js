@@ -4,7 +4,7 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, branchesOf, countryCount, everybody, firstFaces, firstNameOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=63b0ed982378';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, branchesOf, countryCount, everybody, firstFaces, firstNameOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=b669a6c9bc62';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const EMBLEMS = {
@@ -166,14 +166,17 @@ const cell = (view, tile, cls = '') => make('div', { class: `ppcell${cls}${view.
 
 function leadershipTile(data, view) {
   const ground = slotGround(LEADERSHIP);
-  const one = (entry, at) => {
-    const picture = face(entry, at === 0 ? 72 : 56, ground, data.me);
-    if (at === 0) picture.classList.add('ppboss');
-    const said = span('ppsaid', span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
-    return span('ppone', span('ppstage', picture), said);
+  const one = (picture, ...said) => span('ppone', span('ppstage', picture), span('ppsaid', ...said));
+  const leader = (entry) => {
+    const first = entry === view.top;
+    const picture = face(entry, first ? 72 : 56, ground, data.me);
+    if (first) picture.classList.add('ppboss');
+    return one(picture, span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
   };
-  const inside = view.top !== null ? [span('pptwo', ...view.all.map(one))] : view.vacant ? [emptyFace(72), span('ppnm', 'Vacant')] : [];
-  const cls = `pptile ppleads ppg-${ground}${view.all.length > 2 ? ' ppmany' : ''}`;
+  // A vacant place comes first, before whoever is a deputy there.
+  const ones = [...(view.vacant && view.count > 0 ? [one(emptyFace(72), span('ppnm', 'Vacant'))] : []), ...view.all.map(leader)];
+  const inside = ones.length > 0 ? [span('pptwo', ...ones)] : view.vacant ? [emptyFace(72), span('ppnm', 'Vacant')] : [];
+  const cls = `pptile ppleads ppg-${ground}${ones.length > 2 ? ' ppmany' : ''}`;
   return cell(view, control(cls, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside, ...objectOf(LEADERSHIP)), ' pplead');
 }
 
@@ -278,7 +281,7 @@ export function teamNodes(data, country, slot) {
   const named = new Set(everybody(data).flatMap((entry) => entry.places.filter((place) => place.country === country).map((place) => inviteFor(data, country, slotOf(place), { ...entry, place })?.id)));
   const invites = invitesIn(data, country, slot).filter((invite) => !named.has(invite.id));
   const { tree, fan, columns } = treeOf(data, view, inFoot);
-  const chart = make('div', { class: `ppchart ppg-${slotGround(slot)}${fan ? ' ppfan' : ''}${fan && columns > 4 ? ' ppfold' : ''}` }, band(view), ...tree);
+  const chart = make('div', { class: `ppchart ppg-${slotGround(slot)}${fan ? ' ppfan' : ''}${fan && columns > 4 ? ' ppfold' : ''}${fan && columns > 5 ? ' ppsix' : ''}` }, band(view), ...tree);
   chart.setAttribute('style', `--cols:${columns}`);
   if (invites.length > 0) chart.append(make('div', { class: 'pprows ppwaiting' }, ...invites.map((invite) => invitedRow(invite, roleOfInvite(invite), 40))));
   if (view.count === 0 && invites.length === 0) chart.append(make('p', { class: 'ppnobody' }, 'Nobody here yet'));

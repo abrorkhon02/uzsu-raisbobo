@@ -10,8 +10,8 @@ import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { invitePage } from './invitePage.js?v=cb7dcc40eee2';
 import { inviteSheet } from './inviteSheet.js?v=ba6d3680c3a6';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=63b0ed982378';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=2996cacf6f91';
+import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=b669a6c9bc62';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=e6fb4d3aaf34';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 

@@ -115,16 +115,17 @@ export function inviteFor(data, country, slot, entry) {
 }
 
 /**
- * One team of a branch, or its leadership. `top` is whoever leads it: the executive or a leader, else null. `vacant` is
- * what the answer says of the place, and `invite` says that the reader may fill it.
+ * One team of a branch, or its leadership. `vacant` is what the answer says of the lead's place, and `invite` says that the
+ * reader may fill it. `top` is whoever leads it: the executive or a leader, else null. Nobody stands in a vacant place, so a
+ * deputy there is one of the others.
  */
 export function slotView(data, country, slot) {
   const all = members(data, country, slot);
-  const leads = slot === LEADERSHIP || (slot !== 'other' && all.length > 0 && LEVELS.indexOf(levelOf(all[0].place)) <= LEVELS.indexOf('executive'));
-  const top = leads ? (all[0] ?? null) : null;
   const rank = slot === LEADERSHIP ? LEADERSHIP : 'executive';
   const team = slot === LEADERSHIP ? null : slot;
   const vacant = slot !== 'other' && data.vacancies.some((each) => each.country === country && each.team === team);
+  const leads = !vacant && (slot === LEADERSHIP || (slot !== 'other' && all.length > 0 && LEVELS.indexOf(levelOf(all[0].place)) <= LEVELS.indexOf('executive')));
+  const top = leads ? (all[0] ?? null) : null;
   const invite = vacant && offers(data, country, slot, rank);
   return { country, slot, all, top, rest: all.filter((entry) => entry !== top), count: all.length, vacant, invite };
 }

@@ -154,14 +154,15 @@ describe('the People page', () => {
     ]);
   });
 
-  it('shows faces and no name on a team: up to three beside its executive, from four on two and the number of the rest', async () => {
-    const officer = (key: string, name: string, team: string) => person(key, name, [place('DE', team, 'officer', 'Officer')]);
-    const four = (team: string) => ['Aziz Nur', 'Bek Olim', 'Dil Rano', 'Eli Sobir'].map((name, at) => officer(`${team}${at}`, name, team));
+  it('shows faces and no name on a team: up to three beside its executive, from four on two and the number of the rest, with and without a picture in turn', async () => {
+    const officer = (key: string, name: string, team: string, face: object | null = null) => person(key, name, [place('DE', team, 'officer', 'Officer')], face);
+    // By name the two without a picture come first.
+    const four = (team: string) => ['Aziz Nur', 'Bek Olim', 'Dil Rano', 'Eli Sobir'].map((name, at) => officer(`${team}${at}`, name, team, at < 2 ? null : { photo: 1 }));
     const people = [
       KAMOLA,
       // Three beside the executive, one of them not on Rais.
       DILNOZA,
-      officer('mk', 'Malika Karimova', 'operations'),
+      officer('mk', 'Malika Karimova', 'operations', { photo: 1 }),
       LENA,
       ...four('finance-coop'),
       ...four('infocom'),
@@ -173,10 +174,10 @@ describe('the People page', () => {
     await press(page, 'pp-country', 'DE');
 
     expect(texts(top(page), '.ppteams .ppteam')).toEqual([
-      'Operations4KYDAMKUT',
+      'Operations4KYMKDAUT',
       // A vacant place is nobody: four others are four.
-      'InfoCom4?ANBO+2',
-      'Finance5LWANBO+2',
+      'InfoCom4?DRAN+2',
+      'Finance5LWDRAN+2',
       // With an Invite at the vacant place, its button takes the line of the others.
       'IT4?',
     ]);
@@ -737,9 +738,21 @@ describe('somebody named who has an open invite', () => {
 });
 
 describe('the picture of a vacant place', () => {
-  it('is a question mark on a tile and a page, whether or not the viewer may invite there', async () => {
-    const page = await app({}, () => ok(directory({ may: { invite: [{ country: 'DE', team: 'infocom', rank: 'executive' }] } })));
+  it('is a question mark on a tile and a page, whether or not the viewer may invite there, with a deputy below it and not in it', async () => {
+    const deputies = [
+      named('Bek Umarov', false, place('UK', null, 'branch-leadership', 'Deputy Secretary General')),
+      named('Dil Karimov', false, place('UK', 'strategy', 'branch-leadership', 'Deputy Head of Strategy')),
+    ];
+    const vacancies = [...directory().vacancies, { country: 'UK', team: 'strategy', rank: 'executive' }];
+    const may = {
+      invite: [
+        { country: 'DE', team: 'infocom', rank: 'executive' },
+        { country: 'UK', team: 'strategy', rank: 'executive' },
+      ],
+    };
+    const page = await app({}, () => ok(directory({ others: [...OTHERS, ...deputies], vacancies, may })));
     const marks = () => texts(top(page), '.ppf.ppempty');
+    const below: unknown[] = [];
 
     await press(page, 'pp-country', 'DE');
     // InfoCom with its Invite, then IT without one.
@@ -751,8 +764,32 @@ describe('the picture of a vacant place', () => {
     const head = marks();
     await reopen(page);
     await press(page, 'pp-country', 'UK');
+    const britain = [marks(), tiles(page), texts(top(page), '.ppleads .ppf'), texts(top(page), '.ppteam[data-id="UK_strategy"] .ppf')];
+    for (const team of ['leadership', 'strategy']) {
+      await press(page, 'pp-team', `UK_${team}`);
+      below.push([words(page.find('.ppband', top(page)), '.ppbandsum'), outline(page.find('.pptree', top(page)))]);
+      if (team === 'leadership') await page.back();
+    }
+    const offered = top(page).querySelector('.ppvacant .ppfill')?.getAttribute('aria-label');
 
-    expect([germany, asking, head, marks()]).toEqual([['?', '?'], ['?'], ['?'], ['?']]);
+    expect([germany, asking, head]).toEqual([['?', '?'], ['?'], ['?']]);
+    expect(britain).toEqual([
+      ['?', '?'],
+      [
+        'Leadership / 1 / Vacant / Bek Umarov / Deputy Secretary General',
+        'IT, 1 person, Anvar Xoʻjayev, IT executive, Not on Rais yet',
+        'Strategy, 1 person, Vacant / Invite',
+      ],
+      ['?', 'BU'],
+      ['?'],
+    ]);
+    expect([below, offered]).toEqual([
+      [
+        ['1 person', [['Vacant', ['Bek Umarov / Deputy Secretary General / Not on Rais yet']]]],
+        ['1 person', [['Vacant / Strategy Executive', ['Dil Karimov / Deputy Head of Strategy / Not on Rais yet']]]],
+      ],
+      'Invite Strategy executive, UK',
+    ]);
   });
 });
 
