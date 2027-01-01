@@ -1758,3 +1758,11 @@ Rulings of the orchestrator: departments, countries and My profile carry the sam
 Overrules: the flat look of the menu rows (D-235 keeps their order and what lives where) and the grouping of My tasks by status.
 Rules out: two tiles side by side in the menu; covers in What's new.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-237 2027-01-02 A map of a country beside the tiles
+Decision: a country on People can be shown as a map: UzSU Global on top, the leadership under it, the departments under that, joined by lines in their colours. A department opens in place into the people of its page, one at a time on the phone and several on a computer, where the departments stand in one row. The tiles stay; a sign in the head switches between the two and the choice is remembered. The gate and Big Ben only stand before the title.
+Decided by: owner on 2027-01-01 ("I'd still add a map/graph version too, upgraded if possible"; "let the hierarchy lines for 4 departments go straight into leadership => leadership into UzSU Global"; computer version 2, one row, chosen).
+Rulings of the orchestrator: same answer, same access and same rows as the tiles and department pages, no new right or field. Leadership is light sand with dark words, as on the tiles. No map of all three countries on the UzSU page: none is drawn or approved.
+Overrules: D-231 in that a map stands beside the tiles again. D-211's map with grey circles, zoom and plus and minus buttons stays gone.
+Rules out: large portraits in rows.
+Status: built, goes live with the next release. Status of the decision: active.

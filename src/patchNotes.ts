@@ -695,6 +695,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'People shows UzSU as tiles: open a country to see each team by its picture and faces, then a team to see who works under whom, region by region.',
       'Roles come from the Structure pages in Notion. People who are not on Rais yet are shown too.',
       'Ask Rais who does what in a team, and he answers the same as the page.',
+      'The sign at the top of a country shows it as a map, where each department opens into its people.',
     ],
   },
   {

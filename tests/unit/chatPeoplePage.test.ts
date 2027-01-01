@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
-import { flush, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, windowOf, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 import { slides } from '../helpers/slides';
 import { chat, EXEC, isOpen, ok, toPeople } from '../helpers/tasksPage';
 
@@ -106,6 +106,21 @@ const outline = (list: FakeElement): unknown[] =>
     return below === undefined ? line : [line, outline(below)];
   });
 const found = (page: Page): string[] => top(page).querySelectorAll('.pprow').map((node) => words(node, '.ppnm', '.pprole', '.ppquiet'));
+/** The device's storage for the next page opened. */
+const device = (kept = new Map<string, string>()): Map<string, string> => {
+  vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) });
+  return kept;
+};
+/** The departments that stand open on the map, by their headings. */
+const opened = (page: Page): string[] => texts(top(page), '.ppmtitle span');
+/** Germany as a map, reached from UzSU by the tile and the sign in the head. */
+const toMap = async (page: Page, country = 'DE'): Promise<void> => {
+  await press(page, 'pp-country', country);
+  await press(page, 'pp-view');
+};
+/** Whoever a panel or a department page lists, by full name, in its order. */
+const listed = (within: FakeElement): string[] => within.querySelectorAll('.pprow').map((row) => words(row, '.ppnm', '.pprole', '.ppquiet', '.ppinv').replace(/ You(?= \/|$)/, ''));
+
 const search = async (page: Page, typed: string): Promise<string[]> => {
   await page.type(page.find('input', top(page)), typed);
   return found(page);
@@ -614,7 +629,8 @@ describe('the People page', () => {
     expect(opened).toEqual(['https://t.me/lena_w']);
   });
 
-  it('takes every name off the page, and keeps none for the next opening, once the server refuses the reader', async () => {
+  it.each(['tiles', 'map'])('takes every name off the page, and keeps none for the next opening, once the server refuses the reader, from the %s', async (view) => {
+    device(new Map(view === 'map' ? [['pp-view', 'map']] : []));
     let reads = 0;
     // The first read answers, the second refuses, and the third never comes.
     const page = await app({ '/api/chat/people_person': () => ({ status: 403, body: null }) }, () => {
@@ -627,7 +643,9 @@ describe('the People page', () => {
         .map((node) => node.textContent)
         .join(' ');
 
-    await openOne(page, 'finance-coop', 'lw');
+    await press(page, 'pp-country', 'DE');
+    await press(page, view === 'map' ? 'pp-open' : 'pp-team', 'DE_finance-coop');
+    await press(page, 'pp-person', 'lw');
     const refused = [onPage().includes('Lena'), top(page).textContent.includes('Not available'), isOpen(page, '.ppv-person')];
     await reopen(page);
     const afterwards = [await search(page, 'lena'), onPage().includes('Lena')];
@@ -646,6 +664,140 @@ describe('the People page', () => {
     await page.back();
 
     expect([...kept, ...page.storage].filter((entry) => /lena|timur|malika|rustam/i.test(entry.join(' ')))).toEqual([]);
+  });
+});
+
+describe('a country as a map', () => {
+  it('lists under each circle who the department’s page lists, with Invite only for the places the server named', async () => {
+    const may = [
+      { country: 'DE', team: 'operations', rank: 'officer' },
+      { country: 'DE', team: 'infocom', rank: 'executive' },
+    ];
+    const departments = ['leadership', 'operations', 'infocom', 'finance-coop', 'it', 'other'];
+    const seen: unknown[] = [];
+    for (const invite of [may, []]) {
+      const page = await app({}, () => ok(directory({ may: { invite } })));
+      await toMap(page);
+      // The Invite under a closed circle.
+      const atCircles = top(page).querySelectorAll('.ppmtree .ppfill').map((button) => button.getAttribute('aria-label'));
+      const onMap: string[][] = [];
+      for (const slot of departments) {
+        await press(page, 'pp-open', `DE_${slot}`);
+        onMap.push([...listed(page.find('.ppmpanel', top(page))), ...texts(page.find('.ppmpanel', top(page)), '.ppfill')]);
+      }
+      await press(page, 'pp-view');
+      const onPages: string[][] = [];
+      for (const slot of departments) {
+        await press(page, 'pp-team', `DE_${slot}`);
+        // A page with nobody on it has its Invite in the foot.
+        onPages.push([...listed(page.find('.ppchart', top(page))), ...texts(top(page), '.ppchart .ppfill'), ...texts(top(page), '.ppfoot .primary')]);
+        await page.back();
+      }
+      seen.push([atCircles, onMap, onPages.map((rows) => rows.map((row) => row.replace(/ \/ Regional Coordinator(?= \/|$)/, '')))]);
+    }
+
+    // Under a region's heading the map does not say "Regional Coordinator" again.
+    const rows = (invite: boolean) => {
+      const asked = invite ? ' / Invite' : '';
+      return [
+        ['Timur Rakhimov / President'],
+        [
+          'Kamola Yusupova / Operations executive',
+          `Bekzod Rahmatov / Head of Office / Not on Rais yet${asked}`,
+          `Umid Toshev / Officer / Not on Rais yet${asked}`,
+          'Aziza Nur',
+          'Dilnoza Aliyeva',
+          `Sherzod Mukhamedov / Not on Rais yet${asked}`,
+        ],
+        ['Vacant / InfoCom Executive', ...(invite ? ['Invite'] : [])],
+        ['Lena Weber / Finance executive', 'Malika Karimova / Officer'],
+        ['Vacant / IT Executive', 'Rustam Aliev / Officer'],
+        ['Nodira Sobirova / Adviser / Not on Rais yet'],
+      ];
+    };
+    expect(seen).toEqual([
+      [['Invite InfoCom executive, Germany'], rows(true), rows(true)],
+      [[], rows(false), rows(false)],
+    ]);
+  });
+
+  it('starts closed, has one department open at a time on a phone and several from a computer’s width', async () => {
+    const seen: unknown[] = [];
+    const size = windowOf(390, 800);
+    for (const width of [390, 1280]) {
+      await size.resize(width, 800);
+      const page = await app();
+      await toMap(page);
+      const steps = [opened(page)];
+      for (const slot of ['operations', 'it', 'it']) {
+        await press(page, 'pp-open', `DE_${slot}`);
+        steps.push(opened(page));
+      }
+      seen.push(steps);
+    }
+
+    expect(seen).toEqual([
+      [[], ['Operations'], ['IT'], []],
+      [[], ['Operations'], ['Operations', 'IT'], ['Operations']],
+    ]);
+  });
+
+  it('keeps a department open over a person’s card, its own page and a look at the tiles, with the focus on what was pressed', async () => {
+    const page = await app();
+    await toMap(page);
+    await press(page, 'pp-open', 'DE_operations');
+    const steps: unknown[] = [];
+
+    await press(page, 'pp-person', 'da');
+    const card = words(top(page), '.ppname');
+    await page.back();
+    steps.push([card, opened(page), page.doc.activeElement.dataset.id]);
+    await press(page, 'pp-team', 'DE_operations');
+    const band = words(page.find('.ppband', top(page)), '.ppbandname');
+    const way = page.find('.mback', top(page)).textContent;
+    await page.back();
+    steps.push([band, way, opened(page), page.doc.activeElement.dataset.action]);
+    // The tiles and back draw the map anew.
+    await press(page, 'pp-view');
+    await press(page, 'pp-view');
+    steps.push(opened(page));
+
+    expect(steps).toEqual([
+      ['Dilnoza Aliyeva', ['Operations'], 'da'],
+      ['Operations', 'Germany', ['Operations'], 'pp-team'],
+      ['Operations'],
+    ]);
+  });
+
+  it('goes up to UzSU by UzSU Global, onto the country it came from, and offers no map there', async () => {
+    const page = await app();
+    await toMap(page);
+
+    await press(page, 'pp-up', 'Global');
+
+    expect([words(top(page), '.pptitle h1'), page.doc.activeElement.dataset.id, page.find('[data-action="pp-view"]', top(page)).hidden]).toEqual(['UzSU', 'DE', true]);
+  });
+
+  it('is what a country shows next time once chosen, until the tiles are chosen again', async () => {
+    const kept = device();
+    const shown = (page: Page) => [top(page).querySelectorAll('.ppmap').length, top(page).querySelectorAll('.ppteams').length, page.find('[data-action="pp-view"]', top(page)).getAttribute('aria-label'), kept.get('pp-view') ?? null];
+    const seen: unknown[] = [];
+
+    await toMap(await app());
+    const again = await app();
+    await press(again, 'pp-country', 'UK');
+    seen.push(shown(again));
+    await press(again, 'pp-view');
+    seen.push(shown(again));
+    const last = await app();
+    await press(last, 'pp-country', 'DE');
+    seen.push(shown(last));
+
+    expect(seen).toEqual([
+      [1, 0, 'Show as tiles', 'map'],
+      [0, 1, 'Show as map', null],
+      [0, 1, 'Show as map', null],
+    ]);
   });
 });
 

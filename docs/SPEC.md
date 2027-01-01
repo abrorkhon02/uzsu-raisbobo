@@ -4140,6 +4140,33 @@ page shows the picture, each place with team, country and date, and a button to
 write on Telegram. A picture is an own photo, made small in the page before it
 is sent, or one of the avatars.
 
+**The map.** A country's page is tiles or a map, switched in place by a sign beside
+Invite; the choice is kept on the device (`pp-view`), which holds nothing about
+anybody. The map reads the same answer through the same views as the tiles and
+the department pages, so it shows nobody and offers nothing that they do not.
+From the top it has UzSU Global, which leads up to the UzSU page, then the
+leadership, then a round picture for each department with its number: whoever
+leads it ringed on the edge, a question mark where the lead's place is vacant
+with Invite for whoever may fill it, and "You" on the viewer's own. Lines in the
+departments' colours run from the leadership to each; they are decoration. The
+country's landmark stands before the title only, and Global has none, its globe
+being on top of the map. Every department starts closed. A press opens it into a
+panel of its colour, one shape with its circle, with the people of its page in
+the same order: executive, Head of Office, those without a region, each region,
+open invites. The panel's title leads to the department page. Below 1024 px one
+panel is open at a time, officers stand in two columns under their first names
+where those fit and tell apart, and a coordinator under a region's heading has no
+role line. From 1024 px several may be open, the departments stand in one row
+that scrolls sideways, and a department that is wholly off a side shows its name
+there as a button. Opening takes 250 ms and the pressed circle stays where it
+was; with reduced motion, and from the keyboard, it opens at once. Where a panel
+closes above the pressed circle and nothing is left to scroll back, the map is
+held down and the space above it is given back once it is scrolled past. Below
+about 270 px of map, as on a phone at 200 % zoom, it is one column with the
+lines down the left side. What is open stays open over a person's card and a
+department page. The map is a nested list in reading order. The UzSU start page
+has no map.
+
 **Invites.** Leadership and executives invite somebody to a place below their own
 with a first name, the place and, where known, an e-mail address. A link works
 once, ends after seven days and can be withdrawn; a new link for the same invite

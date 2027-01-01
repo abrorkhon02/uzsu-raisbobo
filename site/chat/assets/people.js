@@ -1,7 +1,8 @@
 // The People page, opened from the menu. It starts at UzSU with a tile for each branch and a search over all of them;
 // a branch, a team, the leadership and one person are each a page over the one before, and the way back is one step.
-// Whoever may invite finds Invite at the head and at a vacant place. peopleData.js reads the answer and peopleTiles.js
-// draws it. The last answer and the pictures read are held while the page is open and stored nowhere.
+// Whoever may invite finds Invite at the head and at a vacant place. peopleData.js reads the answer, peopleTiles.js
+// draws it and peopleMap.js draws a branch as a map, whichever was chosen last. The last answer and the pictures read
+// are held while the page is open and stored nowhere.
 
 import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
@@ -11,7 +12,8 @@ import { invitePage } from './invitePage.js?v=d51eee06f403';
 import { inviteSheet } from './inviteSheet.js?v=9fb23f2c7941';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=65987f6647d9';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=64056cb2b778';
+import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=0d2dd2c137f0';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=291a15890795';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
 import { initials } from './taskParts.js?v=e35178db8616';
 
@@ -20,6 +22,24 @@ const FACE_BATCH = 50;
 const AVATAR_KEY = /^[a-z0-9-]{1,32}$/;
 const USERNAME = /^[A-Za-z0-9_]{4,32}$/;
 const KINDS = ['start', 'country', 'team', 'person'];
+/** Set where a branch was last shown as a map: the one thing of this page kept on the device, and about no one. */
+const VIEW_KEY = 'pp-view';
+const keptMap = () => {
+  try {
+    return globalThis.localStorage?.getItem(VIEW_KEY) === 'map';
+  } catch {
+    return false;
+  }
+};
+const keepMap = (map) => {
+  try {
+    if (map) globalThis.localStorage?.setItem(VIEW_KEY, 'map');
+    else globalThis.localStorage?.removeItem(VIEW_KEY);
+  } catch {
+    // A webview that refuses storage forgets the choice with the page.
+  }
+};
+const wideNow = () => globalThis.matchMedia?.(WIDE_MAP).matches === true;
 
 /** What tells one control of a page from every other. */
 const controlKey = ({ dataset: { action, id, n } }) => ({ action, id, n });
@@ -34,6 +54,8 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
   const sheetsAt = [];
   /** What is open, the start first, as `{ kind, country, slot, key, from }`. */
   let stack = [];
+  /** Whether a branch is shown as the map and not as tiles. */
+  let asMap = keptMap();
 
   let listOpen = false;
   /** The last answer of `people`; it stays when a later read fails. */
@@ -206,7 +228,12 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
   };
 
   /** The name and number of a page in the head, which a wide window shows in place of the title under it. */
-  const headTitle = (sheet, name, count) => sheet.top.replaceChildren(name, ...(count === null ? [] : [make('i', {}, String(count))]));
+  const headTitle = (sheet, name, count, before = []) => sheet.top.replaceChildren(...before, name, ...(count === null ? [] : [make('i', {}, String(count))]));
+
+  const dropMap = (sheet) => {
+    sheet.map?.dispose();
+    sheet.map = null;
+  };
 
   const drawStart = (sheet, stale) => {
     const count = data === null || gone ? null : totalCount(data);
@@ -220,8 +247,25 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
   };
 
   const drawCountry = (sheet, view, stale) => {
-    headTitle(sheet, COUNTRY_NAMES[view.country], countryCount(data, view.country));
-    sheet.body.replaceChildren(...stale, ...countryNodes(data, view.country));
+    const count = countryCount(data, view.country);
+    dropMap(sheet);
+    headTitle(sheet, COUNTRY_NAMES[view.country], count, asMap ? landmark(view.country) : []);
+    if (!asMap) return void sheet.body.replaceChildren(...stale, ...countryNodes(data, view.country));
+    const title = titleRow(COUNTRY_NAMES[view.country], count);
+    title.prepend(...landmark(view.country));
+    sheet.map = mapView({
+      data,
+      country: view.country,
+      open: view.open,
+      wide: wideNow(),
+      scroller: sheet.body,
+      reduced,
+      filled: fillFaces,
+      left: view.left,
+      scrolledTo: (left) => (view.left = left),
+    });
+    sheet.body.replaceChildren(...stale, title, ...sheet.map.nodes);
+    sheet.map.shown();
   };
 
   const drawTeam = (sheet, view, stale) => {
@@ -248,7 +292,13 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     const sheet = sheetsAt[depth];
     sheet.label.textContent = depth === 0 ? 'Chat' : nameOf(stack[depth - 1]);
     sheet.invite.hidden = view.kind === 'person' || data === null || gone || !mayInviteAnywhere(data);
-    const shape = JSON.stringify([view.kind, view.country, view.slot, view.key, view.ends, data, failed, gone, view.kind === 'start' ? typed() : null]);
+    sheet.swap.hidden = view.kind !== 'country' || data === null || gone;
+    if (!sheet.swap.hidden) {
+      sheet.swap.replaceChildren(glyph(asMap ? 'tiles' : 'map', 22));
+      sheet.swap.setAttribute('aria-label', asMap ? 'Show as tiles' : 'Show as map');
+    }
+    sheet.node.classList.toggle('ppm-on', view.kind === 'country' && asMap);
+    const shape = JSON.stringify([view.kind, view.country, view.slot, view.key, view.ends, data, failed, gone, view.kind === 'start' ? typed() : null, view.kind === 'country' ? [asMap, wideNow()] : null]);
     if (shape === sheet.shape) return;
     sheet.shape = shape;
     const active = document.activeElement;
@@ -337,6 +387,7 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
       release();
       for (const sheet of sheetsAt) {
         sheet.shape = '';
+        dropMap(sheet);
         if (sheet !== start) sheet.body.replaceChildren();
         sheet.foot.replaceChildren();
         sheet.top.replaceChildren();
@@ -356,7 +407,15 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     if (action === 'pp-back') {
       if (stack.length === 1) close();
       else pop();
-    } else if (action === 'pp-country') push({ kind: 'country', country: id }, target);
+    } else if (action === 'pp-country') push({ kind: 'country', country: id, open: new Set(), left: null }, target);
+    else if (action === 'pp-view') {
+      asMap = !asMap;
+      keepMap(asMap);
+      render(view, stack.length - 1);
+      topSheet().body.scrollTop = 0;
+    } else if (action === 'pp-open') topSheet().map?.toggle(target, event.detail !== 0);
+    else if (action === 'pp-peek') topSheet().map?.reveal(id);
+    else if (action === 'pp-up') pop();
     else if (action === 'pp-team') openTeam(id.slice(0, id.indexOf('_')), id.slice(id.indexOf('_') + 1), target);
     else if (action === 'pp-person') push({ kind: 'person', key: id }, target);
     else if (action === 'pp-invite') openSheet(target);
@@ -389,17 +448,23 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     const top = make('span', { class: 'pptop', 'aria-hidden': 'true' });
     const invite = make('button', { class: 'ppinvite-head', type: 'button', 'data-action': 'pp-invite' }, 'Invite');
     invite.hidden = true;
+    const swap = make('button', { class: 'ppview', type: 'button', 'data-action': 'pp-view' });
+    swap.hidden = true;
     const body = make('div', { class: 'mbody' });
     const foot = make('div', { class: 'ppfoot' });
     foot.hidden = true;
-    const node = make('section', { class: 'rtpage tkpage ppage', tabindex: '-1' }, make('header', { class: 'mhead' }, back, top, invite), body, foot);
+    const node = make('section', { class: 'rtpage tkpage ppage', tabindex: '-1' }, make('header', { class: 'mhead' }, back, top, swap, invite), body, foot);
     node.hidden = true;
     node.addEventListener('click', pressed);
-    body.addEventListener('scroll', () => node.classList.toggle('scrolled', body.scrollTop > 0));
+    const sheet = { node, back, label, top, swap, invite, body, foot, slide: null, there: () => true, shape: '', map: null };
+    body.addEventListener('scroll', () => {
+      node.classList.toggle('scrolled', body.scrollTop > 0);
+      sheet.map?.scrolled();
+    });
     const { slide } = movement({ behind: depth === 0 ? behind : [sheetsAt[depth - 1].node], reduced });
     // Right over the page below, and under whatever came to the window since, such as the page of an invite.
     if (depth > 0) root.insertBefore(node, sheetsAt[depth - 1].node.nextElementSibling);
-    return { node, back, label, top, invite, body, foot, slide, there: () => true, shape: '' };
+    return Object.assign(sheet, { slide });
   };
 
   /** Makes a sheet the page of a view. */
@@ -407,6 +472,7 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     for (const kind of KINDS) sheet.node.classList.toggle(`ppv-${kind}`, kind === view.kind);
     sheet.node.setAttribute('aria-label', view.kind === 'person' ? 'Person' : view.kind === 'start' ? 'People' : nameOf(view));
     sheet.node.classList.remove('scrolled');
+    dropMap(sheet);
     sheet.shape = '';
     if (view.kind !== 'start') {
       sheet.body.replaceChildren();
@@ -426,6 +492,8 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     const run = sheet.slide(sheet.node, true);
     // Only a shown page takes a scroll place; a used one would keep its last.
     sheet.body.scrollTop = 0;
+    // And only a shown one can be measured.
+    sheet.map?.settle();
     sheetsAt[depth - 1].node.inert = true;
     moved();
     sheet.there = arrival(sheet.node, run, sheet.back);
@@ -582,6 +650,8 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
 
   const start = build(0);
   sheetsAt.push(start);
+  // Over the computer's width the map is another one.
+  globalThis.matchMedia?.(WIDE_MAP).addEventListener?.('change', () => draw());
   const title = make('h1', { tabindex: '-1' }, 'UzSU');
   const total = make('span', { class: 'ppcount' });
   const field = make('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search people', autocomplete: 'off', enterkeyhint: 'search' });

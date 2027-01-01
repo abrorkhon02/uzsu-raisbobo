@@ -422,6 +422,195 @@ html:not([data-scheme="dark"]) .ppchart.ppg-lead{--w:color-mix(in oklab,var(--g)
   }
 }
 
+/* A branch as a map: UzSU Global, under it the leadership, under that the departments. A department is a round picture
+   that opens into its panel, which is one shape with it. The lines lie under everything and are decoration. */
+.pptitle>.ppmland,.pptop>.ppmland{flex:none;align-self:center;width:40px;height:40px;object-fit:contain;pointer-events:none}
+/* As on a phone at 200 % zoom, the landmark gives way to the word. */
+@media (max-width:299.98px){.pptitle>.ppmland{display:none}}
+.ui .ppage .ppview{display:grid;flex:none;place-items:center;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:50%;background:none;color:var(--ink);cursor:pointer}
+.ui .ppage .ppview[hidden]{display:none}
+.ui .ppage .ppview:not([hidden])~.ppinvite-head{margin-left:0}
+.ppage.ppm-on .mbody{overflow-anchor:none}
+.ppmap{--d:96px;--e:80px;--g1:34px;--g2:28px;--between:28px;--ppm-fade:.28;position:relative;margin-top:6px;font-family:var(--sans)}
+html[data-scheme="dark"] .ppmap{--ppm-fade:.58}
+.ppm-many{--d:86px;--g1:18px;--g2:16px;--between:16px}
+@media (max-width:379.98px){
+  .ppmap:not(.ppm-many){--d:92px}
+  .ppmap .ppmname{font-size:15px}
+}
+@media (max-width:339.98px){.ppmap,.ppmap.ppm-many{--d:80px;--e:72px}}
+.ppmworld{position:relative;padding-top:4px}
+.ppmlines{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.ppage :is(.ppmtree,.ppmtree ul){margin:0;padding:0;list-style:none}
+.ppmtree li{position:relative;min-width:0}
+
+/* The lines: each department in its colour, lifted on black so that navy and green still read. */
+.ppmlines path{--line:var(--g);fill:none}
+.ppmlines .ppmspine{--line:#9c7b38;stroke:var(--line);stroke-width:4}
+.ppmlines .ppmstrand{stroke:var(--line);stroke-width:3.2;stroke-linejoin:round;transition:opacity .25s ease-in-out}
+.ppm-many .ppmlines .ppmstrand{stroke-width:2.6}
+.ppm-wide .ppmlines .ppmstrand{stroke-width:4}
+.ppmlines .ppmshape{fill:var(--g)}
+html[data-scheme="dark"] .ppmlines .ppmspine{--line:#e6c793}
+html[data-scheme="dark"] .ppmlines path.ppg-green{--line:#488d74}
+html[data-scheme="dark"] .ppmlines path.ppg-brick{--line:#df6a55}
+html[data-scheme="dark"] .ppmlines path.ppg-ochre{--line:#d4994f}
+html[data-scheme="dark"] .ppmlines path.ppg-navy{--line:#4e649a}
+html[data-scheme="dark"] .ppmlines path.ppg-sage{--line:#8ea789}
+html[data-scheme="dark"] .ppmlines path.ppg-slate{--line:#72787e}
+
+.ui .ppage :is(.ppmnode,.ppmglobe){position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-width:44px;margin:0 auto;padding:0;border:0;border-radius:16px;background:none;color:var(--text);font-family:var(--sans);cursor:pointer}
+.ui .ppage :is(.ppmnode,.ppmglobe):focus-visible{outline:0}
+.ui .ppage .ppmnode:focus-visible>.ppmmed,.ui .ppage .ppmglobe:focus-visible>.ppmemblem{outline:2px solid var(--accent);outline-offset:3px;border-radius:50%}
+.ui .ppage .ppmnode{width:100%}
+.ppmmed{display:flex;flex:none;align-items:center;justify-content:center;width:var(--d);height:var(--d);border-radius:50%;background:var(--g);box-shadow:inset 0 0 0 1px var(--hair);color:var(--on);transition:opacity .25s ease-in-out}
+.ppmobj{width:68%;height:68%;object-fit:contain;filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))}
+.ppmobj-leadership{width:72%;height:72%}
+.ppmfaces>.ppf+.ppf{margin-left:-10px}
+.ppmmed>.ppf{background:color-mix(in srgb,#000 24%,var(--g));box-shadow:0 0 0 2px var(--g)}
+.ppmmed>.ppf.ppabsent{border-color:var(--on);color:var(--on)}
+.ppmname{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:5px;max-width:100%;margin-top:8px;font:600 16px/22px var(--sans);text-align:center;transition:opacity .25s ease-in-out,visibility .25s}
+.ppmname>span{min-width:0}
+.ppmnum{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
+.ppmnum i{font:500 15px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.ppmname svg{flex:none;color:var(--muted)}
+/* Whoever leads the department, on the lower edge of its circle, ringed as on the tiles; an empty place is a question
+   mark there. */
+.ppmedge{position:absolute;top:calc(var(--d) * .855 - 13px);left:calc(50% + var(--d) * .355 - 13px);display:flex;border-radius:50%;box-shadow:0 0 0 2px var(--g),0 0 0 3.5px var(--on);transition:opacity .25s ease-in-out,visibility .25s}
+.ppmedge>.ppf{background:color-mix(in srgb,#000 24%,var(--g));color:var(--on);font-size:11px}
+.ppmedge>.ppf.ppabsent{border-color:var(--on);background:var(--g)}
+.ppmedge>.ppf.ppempty{border:0;background:var(--g);color:var(--on);font-size:14px}
+.ppg-lead.ppmedge>.ppf{background:color-mix(in srgb,#fff 34%,var(--g))}
+.ppmyou{position:absolute;top:-3px;left:calc(50% + var(--d) * .2);padding:0 6px;border-radius:9px;background:var(--ground);box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--text);font:600 12px/17px var(--sans);white-space:nowrap;transition:opacity .25s ease-in-out,visibility .25s}
+.ppmneck{position:absolute;top:calc(var(--d) - 2px);left:50%;display:flex;translate:-50% 0;color:var(--on);visibility:hidden;opacity:0;transition:opacity .25s ease-in-out,visibility .25s}
+.ppmneck svg{rotate:180deg}
+.ppm-open>.ppmnode>.ppmmed{box-shadow:none}
+.ppm-open>.ppmnode>.ppmneck{visibility:visible;opacity:1}
+/* What the panel takes the place of fades with it, both ways. */
+.ppm-open>.ppmnode>:is(.ppmedge,.ppmyou,.ppmname){visibility:hidden;opacity:0}
+/* The others step back: the picture fades, the words stay readable. */
+.ppmap .ppm-dim>.ppmmed{opacity:.8}
+html[data-scheme="dark"] .ppmap .ppm-dim>.ppmmed{opacity:.42}
+.ppm-dim>.ppmname{color:var(--muted)}
+.ppm-dim>.ppmedge{opacity:0}
+.ui .ppage .ppm-dim>.ppmyou{box-shadow:inset 0 0 0 1.5px var(--edge);color:var(--muted)}
+
+/* The names of UzSU Global and the leadership stand beside their circles, so that no line passes through a word. */
+.ui .ppage .ppmglobe{width:var(--e);min-height:var(--e);margin-bottom:var(--g1)}
+/* The stand of the globe is a little left of the middle of its picture, and stands on the axis. */
+.ppmemblem{width:var(--e);height:var(--e);translate:4.3% 0;object-fit:contain}
+.ppmglobe>.ppmname,.ppmlead>.ppmnode>.ppmname{position:absolute;flex-wrap:wrap;justify-content:flex-start;margin:0;text-align:left;translate:0 -50%}
+.ppmglobe>.ppmname{top:calc(var(--e) / 2);left:var(--e);flex-wrap:nowrap;white-space:nowrap}
+.ui .ppage .ppmlead>.ppmnode{width:var(--d);min-height:var(--d)}
+.ppmlead>.ppmnode>.ppmname{top:calc(var(--d) / 2);left:calc(100% + 6px);width:max-content;max-width:calc(50cqw - var(--d) / 2 + 6px)}
+.ppmworld{container-type:inline-size}
+.ppmlead>.ppmbox{position:relative;z-index:2}
+.ppmteams{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;row-gap:var(--between);padding-top:var(--g2)!important}
+.ppm-open.ppmlead>.ppmteams{padding-top:calc(var(--g2) + 10px)!important}
+.ppmdept:last-child:nth-child(odd){grid-column:1/-1;width:50%;justify-self:center}
+.ppmdept>.ppmbox{position:absolute;z-index:2;overflow:hidden;pointer-events:none}
+.ppmbox{overflow:hidden}
+.ppmpanel{pointer-events:auto}
+.ui .ppage .ppmtree .ppfill{position:relative;z-index:1;display:flex;inset:auto;width:max-content;min-width:64px;height:32px;min-height:32px;margin:8px auto 4px;padding:0 14px;border-radius:16px;background:var(--g);color:var(--on);font:600 14px/18px var(--sans)}
+.ui .ppage .ppmtree .ppfill::after{content:"";position:absolute;inset:-6px -4px}
+.ui .ppage .ppmtree .ppm-dim+.ppfill{background:var(--surface);color:var(--muted)}
+/* The lines leave the leadership downwards, so its Invite stands beside its circle, on the side without the name. */
+.ui .ppage .ppmtree .ppmlead>.ppfill{position:absolute;top:calc(var(--d) / 2 - 16px);right:calc(50% + var(--d) / 2 + 10px);margin:0}
+
+/* A panel: the ground of its department, its ink, and its people in the order of its page. */
+.ppmpanel{padding:12px;border-radius:24px;background:var(--g);color:var(--on);text-align:left;container-type:normal}
+.ppage .ppmpanel h2{margin:0 0 4px;font:700 20px/24px var(--sans);letter-spacing:-.01em}
+.ui .ppage .ppmtitle{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;min-width:44px;min-height:44px;max-width:100%;padding:0 4px;border:0;border-radius:14px;background:none;color:var(--on);font:inherit;letter-spacing:inherit;text-align:left;cursor:pointer}
+.ppmtitle span{min-width:0;overflow-wrap:anywhere}
+.ppmtitle i{color:color-mix(in srgb,var(--on) 90%,var(--g));font:500 17px/22px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.ppmtitle svg{flex:none}
+.ppage ul.ppmpeople{margin:0;padding:0;list-style:none}
+.ppage ul.ppmpeople ul{margin:0;padding:0;list-style:none}
+.ui .ppage .ppmpanel .pprow{gap:2px 8px;min-height:44px}
+.ui .ppage .ppmpanel .ppopen{flex:1 1 100%;gap:8px;min-height:44px;padding:0 4px;border-radius:12px;color:var(--on)}
+.ui .ppage .ppmpanel button.ppopen[data-press="down"]{background:color-mix(in srgb,#000 18%,var(--g))}
+.ui .ppage .ppg-lead.ppmpanel button.ppopen[data-press="down"]{background:color-mix(in srgb,#fff 40%,var(--g))}
+.ui .ppage .ppmpanel .pptext{padding:4px 0}
+.ui .ppage .ppmpanel .ppopen .ppnm{color:var(--on);font:500 15px/18px var(--sans);overflow-wrap:anywhere}
+/* Ochre and sage are the lightest grounds: their quiet words are lighter, to stay at 4.5:1. */
+.ui .ppage :is(.ppg-ochre,.ppg-sage).ppmpanel :is(.pprole,.ppquiet,.ppsent,.ppmtitle i,h3){color:color-mix(in srgb,var(--on) 97%,var(--g))}
+.ui .ppage .ppmpanel .ppmboss .ppnm{font-weight:600}
+.ui .ppage .ppmpanel .ppopen :is(.pprole,.ppquiet),.ui .ppage .ppmpanel .ppsent{color:color-mix(in srgb,var(--on) 90%,var(--g));font:400 13px/17px var(--sans)}
+.ui .ppage .ppmpanel .ppgo{display:none}
+.ui .ppage .ppmpanel .pprow .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,var(--shade,#000) 24%,var(--g));color:var(--on);box-shadow:none}
+.ui .ppage .ppmpanel .pprow .ppf:is(.ppabsent,.ppempty){border-color:var(--on);color:var(--on);box-shadow:none}
+.ui .ppage .ppmpanel .ppmboss .ppf:not(.ppabsent,.ppempty){margin:0 2px;box-shadow:0 0 0 2px var(--g),0 0 0 3.5px var(--on)}
+.ui .ppage .ppmpanel .tkpill.ppyou{display:inline-block;margin:0;padding:0 6px;border-radius:9px;background:var(--on);color:var(--g);font:600 12px/17px var(--sans);vertical-align:1px}
+.ui .ppage .ppmpanel :is(.ppinv,.ppfill){position:relative;inset:auto;display:inline-flex;align-items:center;flex:none;width:auto;height:32px;min-height:32px;margin:6px 0 8px 48px;padding:0 14px;border:0;border-radius:16px;background:var(--on);color:var(--g);font:600 14px/18px var(--sans);cursor:pointer}
+.ui .ppage .ppmpanel :is(.ppinv,.ppfill)::after{content:"";position:absolute;inset:-6px -4px}
+.ui .ppage .ppmpanel .ppmboss{margin-bottom:2px}
+.ui .ppage .ppmpanel .ppg-lead .tkpill.ppyou{color:var(--g)}
+.ppmpeople.ppmrest{margin-top:6px}
+.ppmpeople.ppmtwo{columns:2;column-gap:8px}
+.ppmpeople.ppmrest>li{break-inside:avoid}
+.ppmtwo .ppmregion{padding-bottom:10px}
+.ppmregion{break-inside:avoid}
+.ppage .ppmpanel h3{margin:6px 0 2px;padding:0 4px;color:color-mix(in srgb,var(--on) 92%,var(--g));font:600 13px/18px var(--sans);overflow-wrap:anywhere}
+.ppmtwo .ppmregion h3{margin-top:0}
+.ui .ppage .ppmpanel .ppmtwo :is(.ppinv,.ppfill){margin-left:48px}
+.ui .ppage .ppmnobody{margin:0;padding:8px 4px 12px;color:var(--on)}
+
+/* The narrowest map, as on a phone at 200 % zoom: one column, the lines down the left side. */
+.ppm-rail{--d:72px;--e:64px;margin-inline:-6px}
+.ppm-rail .ppmtree{padding-left:28px!important}
+.ui .ppage .ppm-rail .ppmtree .ppmlead>.ppfill{position:relative;top:auto;right:auto;margin:8px auto 4px}
+.ppm-rail .ppmteams{display:flex;flex-direction:column;align-items:stretch}
+.ppm-rail .ppmdept:last-child:nth-child(odd){width:auto;align-self:stretch}
+.ppm-rail .ppmdept>.ppmbox{position:relative}
+.ui .ppage .ppm-rail .ppmglobe{display:flex;flex-direction:column-reverse;width:max-content;max-width:100%;margin-bottom:18px}
+.ppm-rail .ppmglobe>.ppmname,.ppm-rail .ppmlead>.ppmnode>.ppmname{position:static;width:auto;max-width:100%;margin:4px 0 0;justify-content:center;text-align:center;translate:none;white-space:normal}
+.ui .ppage .ppm-rail .ppmlead>.ppmnode{width:100%}
+.ppm-rail .ppmlead>.ppmnode>.ppmneck{top:calc(var(--d) - 2px)}
+.ppm-rail .ppm-open.ppmlead>.ppmnode>.ppmname{visibility:hidden}
+.ppm-rail :is(.ppmlead,.ppmdept)>.ppmbox{width:calc(100% + 28px);margin-left:-28px}
+.ppm-rail .ppmpanel{padding:10px 6px}
+.ui .ppage .ppm-rail .ppmpanel .ppopen .ppnm{font-size:14px}
+.ui .ppage .ppm-rail .ppmpanel .ppopen{padding:0 2px}
+.ppm-rail .ppmpanel .pprow .ppf{display:none}
+.ppm-rail .ppmpeople.ppmtwo{columns:1}
+.ppm-rail .ppmpanel .ppsr{position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:normal}
+.ui .ppage .ppm-rail .ppmpanel :is(.ppinv,.ppfill){margin-left:4px}
+
+/* From a computer's width: the departments in one row, several open at once, scrolling sideways where the row is wider
+   than the window. */
+.ppm-wide{--d:88px;--e:80px;--g1:16px}
+.ppm-wide .ppmscroll{overflow-x:auto;overflow-y:hidden;scroll-padding-inline:64px;padding-bottom:12px;scrollbar-width:thin}
+.ppm-wide .ppmscroll.ppm-more-r{mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent)}
+.ppm-wide .ppmscroll.ppm-more-l{mask-image:linear-gradient(90deg,transparent,#000 56px)}
+.ppm-wide .ppmscroll.ppm-more-l.ppm-more-r{mask-image:linear-gradient(90deg,transparent,#000 56px,#000 calc(100% - 56px),transparent)}
+.ppm-wide .ppmworld{box-sizing:content-box;width:max-content;min-width:100%;container-type:normal}
+.ppm-wide .ppmlead>.ppmnode>.ppmname{max-width:16em}
+.ppm-wide .ppmlead>.ppmbox{display:flex;justify-content:center}
+.ppm-wide .ppmteams{display:flex;justify-content:center;align-items:flex-start;gap:16px;padding:52px 12px 0!important}
+.ppm-wide .ppmdept{flex:0 1 192px;min-width:148px}
+.ppm-wide .ppmdept:last-child:nth-child(odd){width:auto}
+.ppm-wide .ppmdept>.ppmbox{position:relative;display:flex;align-items:flex-start;width:100%}
+.ui .ppage .ppm-wide .ppmdept>.ppmnode{margin-inline:auto}
+.ppm-wide .ppmpanel{flex:none;width:max-content;min-width:100%;max-width:18em;padding:16px;border-radius:20px}
+.ppm-wide .ppmpanel.ppmbroad{max-width:34em}
+.ppm-wide .ppmlead>.ppmbox>.ppmpanel{min-width:16em;max-width:min(44em,100%)}
+.ppm-wide .ppmleaders{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 24px}
+.ppage .ppm-wide .ppmpanel h2{font-size:17px;line-height:22px}
+.ui .ppage .ppm-wide .ppmpanel .ppopen .ppnm{font-size:14px}
+.ui .ppage .ppm-wide .ppmpanel .ppopen :is(.pprole,.ppquiet){font-size:12px;line-height:15px}
+.ui .ppage .ppm-wide .ppmpanel .pprow{min-height:36px}
+.ui .ppage .ppm-wide .ppmpanel .ppopen{min-height:44px}
+.ppm-wide .ppmpeople.ppmtwo{column-gap:16px}
+/* The two at the head stand in the same columns as the people below them. */
+.ppm-wide .ppmbroad>ul.ppmpeople:first-of-type{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;column-gap:16px}
+.ui .ppage .ppmap .ppmpeek{position:absolute;z-index:3;display:flex;align-items:center;gap:4px;min-height:44px;padding:0 10px;border:0;border-radius:22px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair),0 2px 8px rgba(0,0,0,.3);font:600 14px/18px var(--sans);cursor:pointer}
+.ui .ppage .ppmap .ppmpeek[hidden]{display:none}
+.ppmpeek.ppm-l>svg:last-child,.ppmpeek.ppm-r>svg:first-child{display:none}
+
+@media (prefers-reduced-motion:reduce){
+  .ui .ppage .ppmap :is(.ppmmed,.ppmname,.ppmedge,.ppmyou,.ppmneck,.ppmstrand){transition:none}
+}
+
 /* The sheet of one's picture: the preview and the two buttons stand still, the avatars scroll, Save stays in reach. */
 /* A strip of the dimmed page stays above it to tap. */
 .ui .sheet.skill.pics{height:min(728px,calc(100% - var(--kb) - 44px));padding:8px 0 calc(20px + var(--safe));border-radius:26px 26px 0 0}

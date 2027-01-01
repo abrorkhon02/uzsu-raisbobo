@@ -19,10 +19,10 @@ const twoLines = (name) => {
 };
 const sinceOf = (day) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', year: 'numeric' }).format(new Date(`${day}T00:00:00Z`));
 /** The role of an invite's place; its words end on the country. */
-const roleOfInvite = ({ words }) => words.slice(0, words.lastIndexOf(' · '));
+export const roleOfInvite = ({ words }) => words.slice(0, words.lastIndexOf(' · '));
 
 /** A person's circle: their picture once it is read, initials on the ground until then, dashed without an account. */
-function face({ key, name, other }, size, ground, me) {
+export function face({ key, name, other }, size, ground, me) {
   const absent = notOnRais({ other });
   const mine = key !== null && key === me;
   const node = span(`ppf ${absent ? 'ppabsent' : `ppg-${ground}`}${mine ? ' ppmine' : ''}`, initials(name));
@@ -34,7 +34,7 @@ function face({ key, name, other }, size, ground, me) {
 }
 
 /** The picture of a vacant place: a question mark. */
-const emptyFace = (size) => {
+export const emptyFace = (size) => {
   const node = span('ppf ppempty', '?');
   node.setAttribute('aria-hidden', 'true');
   node.setAttribute('style', `--s:${size}px`);
@@ -66,7 +66,7 @@ export const titleRow = (name, count) =>
   make('div', { class: 'pptitle' }, make('h1', { tabindex: '-1' }, name), ...(count === null ? [] : [span('ppcount', String(count))]));
 
 /** The Invite of a vacant place. Its id names what the sheet fills in. */
-const fillButton = ({ country, slot }) => {
+export const fillButton = ({ country, slot }) => {
   const what = slot === LEADERSHIP ? 'leadership' : `${slotName(slot)} executive`;
   const button = control(`ppfill ppg-${slotGround(slot)}`, 'pp-invite', `${country}_${slot}_${slot === LEADERSHIP ? 0 : 'executive'}`, 'Invite');
   button.setAttribute('aria-label', `Invite ${what}, ${COUNTRY_NAMES[country]}`);
@@ -87,7 +87,7 @@ function inviteButton(data, entry, country, slot, at) {
   return [button];
 }
 
-const words = (name, line, ...more) => span('pptext', span('ppnm', name), ...(line === '' ? [] : [span('pprole', line)]), ...more);
+const words = (name, line, ...more) => span('pptext', span('ppnm', ...[name].flat()), ...(line === '' ? [] : [span('pprole', line)]), ...more);
 const youPill = (entry, me) => (entry.key !== null && entry.key === me ? [span('tkpill ppyou', 'You')] : []);
 const quietLine = (entry) => (notOnRais(entry) ? [span('ppquiet', 'Not on Rais yet')] : []);
 
@@ -98,9 +98,12 @@ const goOn = () => {
   return node;
 };
 
-/** One person of a team: a way to their page for somebody listed, words alone for somebody only named. */
-function personRow(data, entry, view, size, line) {
-  const parts = [face(entry, size, slotGround(view.slot), data.me), words(entry.name, line, ...quietLine(entry))];
+/**
+ * One person of a team: a way to their page for somebody listed, words alone for somebody only named. `shown` is what
+ * stands for the name where not all of it does.
+ */
+export function personRow(data, entry, view, size, line, shown = entry.name) {
+  const parts = [face(entry, size, slotGround(view.slot), data.me), words(shown, line, ...quietLine(entry))];
   if (entry.person !== undefined) return make('div', { class: 'pprow' }, control('ppopen', 'pp-person', entry.key, ...parts, ...youPill(entry, data.me), goOn()));
   const at = view.all.indexOf(entry);
   // With an open invite the whole row leads to it.
@@ -113,7 +116,7 @@ function personRow(data, entry, view, size, line) {
   return make('div', { class: notOnRais(entry) ? 'pprow ppgone' : 'pprow' }, make('div', { class: 'ppopen' }, ...parts), ...inviteButton(data, entry, view.country, view.slot, at));
 }
 
-const invitedRow = (invite, line, size = 56) =>
+export const invitedRow = (invite, line, size = 56) =>
   make(
     'div',
     { class: 'pprow ppinvited' },
@@ -238,9 +241,15 @@ const band = ({ slot, count }) =>
   );
 
 /** The place of whoever should lead the team, without anybody in it. */
-function vacantRow(view, filled) {
+export function vacantRow(view, filled, size = 56) {
   const line = view.slot === LEADERSHIP ? '' : `${slotName(view.slot)} Executive`;
-  return make('div', { class: 'pprow ppvacant' }, make('div', { class: 'ppopen' }, emptyFace(56), words('Vacant', line)), ...(view.invite && !filled ? [fillButton(view)] : []));
+  return make('div', { class: 'pprow ppvacant' }, make('div', { class: 'ppopen' }, emptyFace(size), words('Vacant', line)), ...(view.invite && !filled ? [fillButton(view)] : []));
+}
+
+/** The open invites of a team that no name says already, on whichever page of the country. */
+export function waitingInvites(data, country, slot) {
+  const named = new Set(everybody(data).flatMap((entry) => entry.places.filter((place) => place.country === country).map((place) => inviteFor(data, country, slotOf(place), { ...entry, place })?.id)));
+  return invitesIn(data, country, slot).filter((invite) => !named.has(invite.id));
 }
 
 const list = (cls, items, attrs = {}) => make('ul', { class: cls, role: 'list', ...attrs }, ...items);
@@ -279,9 +288,7 @@ function treeOf(data, view, inFoot) {
 export function teamNodes(data, country, slot) {
   const view = slotView(data, country, slot);
   const inFoot = view.invite && view.count === 0 && slot !== LEADERSHIP;
-  // An invite that a name already says, on whichever page of the country, is not listed a second time.
-  const named = new Set(everybody(data).flatMap((entry) => entry.places.filter((place) => place.country === country).map((place) => inviteFor(data, country, slotOf(place), { ...entry, place })?.id)));
-  const invites = invitesIn(data, country, slot).filter((invite) => !named.has(invite.id));
+  const invites = waitingInvites(data, country, slot);
   const { tree, fan, columns } = treeOf(data, view, inFoot);
   const chart = make('div', { class: `ppchart ppg-${slotGround(slot)}${fan ? ' ppfan' : ''}${fan && columns > 4 ? ' ppfold' : ''}${fan && columns > 5 ? ' ppsix' : ''}` }, band(view), ...tree);
   chart.setAttribute('style', `--cols:${columns}`);
