@@ -681,6 +681,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'A reaction now sits on the corner of its message.',
     ],
   },
+  {
+    id: '2027-01-01-7',
+    version: '0.60',
+    date: '2027-01-01',
+    title: 'Feedback and Skills have moved',
+    items: [
+      'Give feedback and My feedback are now in My profile, under Feedback, and typing /feedback works as before.',
+      'Skills, with What Rais can do, is in My profile under Skills, and Morning brief is the first row of Routines.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

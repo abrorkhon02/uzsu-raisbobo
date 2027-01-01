@@ -380,6 +380,7 @@ const FEEDBACK = ok({ conversations: [], feedback: true });
 const toForm = async (page: Page): Promise<void> => {
   await toProfile(page);
   await page.click(page.find('[data-action="st-open"][data-id="feedback"]'));
+  await page.click(page.find('[data-action="fbc-give"]'));
   await page.type(page.find('.fbta'), 'The heating');
 };
 /** A question refused for the form while a half written report stands on My profile. */
@@ -430,6 +431,8 @@ describe('My details that comes by itself', () => {
   it('leaves a half written report and My profile alone, and comes at the chat', async () => {
     const page = await refusedBehindReport();
     expect([formOpen(page), isOpen(page, '.fbpage'), page.find('.fbta').value]).toEqual([false, true, 'The heating']);
+    // The form lies over the page Feedback, which lies over My profile.
+    await page.back();
     await page.back();
     expect([formOpen(page), isOpen(page, '.fbpage'), isOpen(page, '.stpage')]).toEqual([false, false, true]);
 
@@ -442,6 +445,7 @@ describe('My details that comes by itself', () => {
 
   it('opens at a tap on My details while it waits, and does not ask again', async () => {
     const page = await refusedBehindReport();
+    await page.back();
     await page.back();
     expect(formOpen(page)).toBe(false);
 
@@ -459,7 +463,7 @@ describe('My details that comes by itself', () => {
     const page = await timur({ '/api/chat/send': [refused.call], '/api/chat/conversations': [FEEDBACK], '/api/chat/feedback': [ok({ cases: [mine] }), ok({ state: 'done', case: { ...mine, entries: [] } })] });
     await say(page, 'Hello');
     await toProfile(page);
-    await page.click(page.find('[data-action="st-open"][data-id="cases"]'));
+    await page.click(page.find('[data-action="st-open"][data-id="feedback"]'));
     await page.click(page.find('[data-action="fbc-case"]'));
     await page.type(page.find('.fbans input'), 'More details');
     await page.back();

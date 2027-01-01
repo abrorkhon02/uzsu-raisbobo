@@ -244,21 +244,22 @@ export function skillItems(skills, q) {
 /** The commands the page answers itself by opening a page or the list: nothing of them is sent. The server keeps their names, `also` included, from skills. */
 export const PAGE_COMMANDS = [
   { name: 'feedback', line: 'Give feedback' },
-  { name: 'my_feedback', also: ['my-feedback', 'cases', 'my-cases', 'my_cases', 'mycases'], line: 'Your feedback' },
-  { name: 'memory', also: ['my-memory'], line: 'What Rais remembers' },
+  { name: 'my_feedback', also: ['my-feedback', 'cases', 'my-cases', 'my_cases', 'mycases'], line: 'My feedback', was: 'Your feedback' },
+  { name: 'memory', also: ['my-memory'], line: 'Memory', was: 'What Rais remembers' },
   { name: 'chat', also: ['new-chat'], line: 'New chat' },
-  { name: 'routines', also: ['my-routines'], line: 'What runs by itself' },
-  { name: 'reminders', line: 'Your reminders' },
+  { name: 'routines', also: ['my-routines'], line: 'Routines' },
+  { name: 'reminders', line: 'Reminders' },
   { name: 'settings', line: 'My profile' },
-  { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Everything Rais can do' },
+  { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Skills', was: 'Everything Rais can do' },
 ];
 
 /** The page's own commands in the "/" list, of those in `open`. Routines and Reminders have their place under the list, and `/skills` is the list itself. */
 export function pageItems(open, q) {
   const wanted = typedName(q);
-  return PAGE_COMMANDS.filter(({ name, also = [], line }) => {
+  return PAGE_COMMANDS.filter(({ name, also = [], line, was = '' }) => {
     if (!open.includes(name) || name === 'routines' || name === 'reminders' || (name === 'skills' && wanted === '')) return false;
-    return wanted === '' || [name, ...also].some((word) => word.startsWith(wanted)) || ` ${typedName(line)}`.includes(` ${wanted}`);
+    // `was` is the line of before the places got one name each, whose words still find the command.
+    return wanted === '' || [name, ...also].some((word) => word.startsWith(wanted)) || [line, was].some((words) => ` ${typedName(words)}`.includes(` ${wanted}`));
   }).map(({ name, line }) => ({ type: 'page', page: name, name: `/${name}`, meta: line, group: 'Built in' }));
 }
 
@@ -420,9 +421,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   text.setAttribute('aria-haspopup', 'listbox');
 
   const item = (action, name, label) => make('button', { role: 'menuitem', type: 'button', 'data-mention': action }, glyph(name, 22), make('span', {}, label));
-  const skillsItem = item('skills', 'slash', 'Skills');
-  const mentionItem = item('mention', 'at', 'Add a page');
-  attach.append(make('hr'), skillsItem, mentionItem);
+  const mentionItem = item('mention', 'at', 'Page');
+  // What goes into the message stands between the files and what the plus starts.
+  const starts = attach.querySelector('[data-action="task-new"]');
+  attach.insertBefore(make('hr'), starts);
+  attach.insertBefore(mentionItem, starts);
 
   const tell = (line) => {
     if (line !== told && line !== '') say(line);
@@ -1047,10 +1050,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     untag();
     dismissed = null;
     const value = text.value;
-    if (menu.dataset.mention === 'skills') {
-      if (value !== '' && value !== '/') return;
-      text.value = '/';
-    } else text.value = `${value}${value !== '' && !/\s$/.test(value) ? ' ' : ''}@`;
+    text.value = `${value}${value !== '' && !/\s$/.test(value) ? ' ' : ''}@`;
     text.focus({ preventScroll: true });
     caretEnd();
     change();
@@ -1192,6 +1192,20 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       put(words, words.length);
       change();
     },
+    /**
+     * Puts `words` at the start of the field, with the caret behind them; what was typed stays behind them. A draft that
+     * begins with a command stays as it is: behind other words it would be sent to the chat, a private one too.
+     */
+    lead: (words) => {
+      untag();
+      const typed = text.value.trim() === '' ? '' : text.value;
+      if (typed.trimStart().startsWith('/')) return;
+      const leads = typed.toLowerCase().startsWith(words.toLowerCase());
+      if (!leads && typed.length + words.length > text.maxLength) return;
+      stem = null;
+      put(leads ? typed : `${words}${typed}`, words.length);
+      change();
+    },
     /** Puts the name of a skill into the empty field, ready to send; a draft that stands there stays as it is. */
     stand: (name) => {
       if (text.value.trim() !== '') return;
@@ -1220,12 +1234,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (card !== null && !card.anchor.isConnected) closeCard();
       if (panel !== null || off()) update();
     },
-    /** The plus menu is about to open: a list closes, and Skills waits for an empty field. */
+    /** The plus menu is about to open: a list closes, and the row of the "@" list is named for whom the person may name. */
     menuOpens: () => {
       if (panel !== null) dismiss();
       closeCard();
-      skillsItem.disabled = text.value !== '' && text.value !== '/';
-      mentionItem.lastChild.textContent = members === false ? 'Add a person or page' : 'Add a page';
+      mentionItem.lastChild.textContent = members === false ? 'Person or page' : 'Page';
       void learn();
     },
     /** Takes the lists off the screen and leaves the field as it is, for a recording. */

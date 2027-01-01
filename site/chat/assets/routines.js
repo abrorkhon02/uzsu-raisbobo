@@ -398,7 +398,7 @@ export function remindersPage({ api, sheet, gone, ...options }) {
         ),
       fresh: ({ close, write }) => {
         close({ refocus: false });
-        write('Remind me every ');
+        write('Remind me ');
       },
     },
     options,

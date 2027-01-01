@@ -66,6 +66,7 @@ async function mountChat(options: MountOptions = {}): Promise<Mounted> {
   pill.appendChild(doc.make('button', { id: 'add', type: 'button' }));
   const attach = doc.make('div', { id: 'attach', hidden: '' });
   attach.appendChild(doc.make('button', { type: 'button', 'data-action': 'attach-camera' }));
+  attach.appendChild(doc.make('button', { type: 'button', 'data-action': 'task-new', hidden: '' }));
   pill.appendChild(attach);
   pill.appendChild(doc.make('button', { id: 'mic', type: 'button', hidden: '' }));
   const rec = doc.make('div', { id: 'rec', hidden: '' });

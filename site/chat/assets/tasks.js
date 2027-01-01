@@ -125,9 +125,9 @@ const noMatch = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing foun
 
 /**
  * `api.routine` posts the calls, and `changed()` follows every answer of `tasks` and every change of a task. `toast`
- * also offers Undo. The rest is as for the other pages.
+ * also offers Undo. `follow(task)` opens a task just made from the chat. The rest is as for the other pages.
  */
-export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved: told, focusElse, toast, say, uuid, ask, avatar, tellRais }) {
+export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved: told, focusElse, toast, say, uuid, ask, avatar, tellRais, follow }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage tkpage', 'aria-labelledby': 'tktitle' }));
@@ -193,6 +193,10 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   const spots = new Map();
   /** The teams a new task may be made in; none for somebody who may not. */
   let teams = [];
+  /** The read of them for the chat, kept once it was answered. */
+  let teamsAsked = null;
+  /** What the New task sheet of the chat was opened from, which gets the focus back. */
+  let fromChat = null;
   /** Mosh while he is there (petMosh.js). */
   let pet = null;
   const moved = () => {
@@ -500,11 +504,25 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     return pending;
   };
 
+  /** False when no answer came. */
   const readTeams = async () => {
     const reply = await api.routine('task_teams', {});
-    if (reply.status !== 200 || reply.body?.state !== 'ok') return;
+    if (reply.status !== 200 || reply.body?.state !== 'ok') return false;
     teams = reply.body.teams;
     draw();
+    return true;
+  };
+
+  const askTeams = () =>
+    (teamsAsked ??= readTeams().then((answered) => {
+      if (!answered) teamsAsked = null;
+    }));
+
+  /** The New task sheet over the chat, with the pages closed. */
+  const create = (from) => {
+    if (teams.length === 0) return;
+    fromChat = from;
+    forms.create({ teams, under: root.querySelector('.pane'), back: () => from.focus({ preventScroll: true }) });
   };
 
   /** Forgets an answer that listed nothing to keep on screen, so that the wait for the next one shows. */
@@ -723,6 +741,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
 
   const openNew = () => {
     if (teams.length === 0) return;
+    fromChat = null;
     forms.create({ teams, under: page, back: () => (addButton.hidden || tools.hidden ? title : addButton).focus({ preventScroll: true }) });
   };
 
@@ -732,6 +751,17 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     if (board.isOpen()) {
       board.made({ ...made, id });
       return void reread();
+    }
+    // Made from the chat, or left before the answer: the person stays where they are, with a way to the task.
+    if (!open) {
+      reread();
+      const words = assignee === null || assignee.me === true ? 'Task created' : `Task created for ${assignee.name}`;
+      toast.tell(words, { done: true, act: { label: 'Open', run: () => follow({ id, title: name }) } });
+      // Back to the plus, but not out of the field the person went on to.
+      const at = document.activeElement;
+      if (at === null || at === document.body || at.closest?.('.sk-layer')) fromChat?.focus({ preventScroll: true });
+      fromChat = null;
+      return;
     }
     if (assignee?.me !== true) {
       reread();
@@ -929,6 +959,10 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     close,
     isOpen: () => open,
     read,
+    /** Reads the teams for the New task of the chat, where no answer came yet. */
+    askTeams,
+    mayCreate: () => teams.length > 0,
+    create,
     /** The last answer about this person's tasks, with what was changed since; null before the first one. */
     answer: () => adjusted(),
     /** The controls of the sheet that is open over the list or a task, for the page to hold Tab inside. */

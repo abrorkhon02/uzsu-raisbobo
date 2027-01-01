@@ -42,7 +42,7 @@ const blank = () => ({ text: '', kind: 'FEEDBACK', country: null, persons: [], g
  * once it has gone; `covered` is whether another page holds unsent words; `moved` follows every change of what is open
  * here.
  */
-export function feedbackForm({ root, behind, home, api, reduced, toast, mine, opened, covered, moved, focusElse }) {
+export function feedbackForm({ root, behind, home, api, reduced, toast, mine, listed, opened, covered, moved, focusElse }) {
   const webApp = globalThis.Telegram?.WebApp ?? null;
   const { layer, slide: slidePage } = movement({ behind, reduced });
   const call = caller(api);
@@ -560,7 +560,8 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, op
     fresh();
     if (typeof key !== 'string') {
       if (state.open) hide(true);
-      toast('Sent', { done: true, act: { label: 'My feedback', run: mine } });
+      // Over the page Feedback there is no way to offer: the person is back on it.
+      toast('Sent', { done: true, ...(listed() ? {} : { act: { label: 'My feedback', run: mine } }) });
       return;
     }
     // The key is shown once, so the page comes back for it if it was left while the send ran. Unsent words on another

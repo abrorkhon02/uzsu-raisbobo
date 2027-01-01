@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PATCH_NOTES } from '../../src/patchNotes';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, TG } from '../helpers/harness';
@@ -27,11 +28,27 @@ describe('the tiles and rows of the Settings page', () => {
     const server = await start({ ...withBrief, linearClient });
     await fill(server, AMINA);
 
-    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 1, reminders: 1, nextReminder: '2026-11-10T17:00:00.000Z', notes: { enabled: true, count: 0 }, skills: 2, people: true }]);
+    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 2, reminders: 1, nextReminder: '2026-11-10T17:00:00.000Z', notes: { enabled: true, count: 0 }, skills: 2, people: true }]);
     expect([...de.reads, ...uk.reads]).toEqual([]);
 
     await server.h.rawStore.routines.setBriefOn(AMINA, false);
-    expect(await settings(server)).toMatchObject([200, { brief: { on: false } }]);
+    // The morning brief is the first of the routines, and the tile counts it while it is on.
+    expect(await settings(server)).toMatchObject([200, { brief: { on: false }, routines: 1 }]);
+  });
+
+  it('give every release note, newest first, to whoever has a tier, and nothing to a stranger', async () => {
+    const server = await start();
+    const news = async (userId: number) => outcome(await call(server, 'news', {}, userId)) as [number, { notes?: { version: string; date: string; title: string; items: string[] }[] }];
+
+    const [status, { notes }] = await news(MEMBER);
+
+    expect([status, notes!.length, notes![0]!.version, notes!.at(-1)]).toEqual([
+      200,
+      PATCH_NOTES.length,
+      '0.60',
+      { version: '0.1', date: '9 Dec 2026', title: 'The member chat door', items: [expect.stringContaining('member chat door') as string] },
+    ]);
+    expect(await news(7999999)).toEqual([403, { state: 'not_available' }]);
   });
 
   it('say when the soonest of the own reminders that are on comes, and no time without one', async () => {

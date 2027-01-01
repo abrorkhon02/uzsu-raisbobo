@@ -1178,6 +1178,46 @@ describe('the My tasks page', () => {
     });
   });
 
+  const EVENTS = { state: 'ok', teams: [{ id: 'DE:team', name: 'Events', workspace: 'Germany' }] };
+  const taskRow = async (page: Page): Promise<FakeElement> => {
+    await page.click(page.byId('add'));
+    return page.find('[data-action="task-new"]', page.byId('attach'));
+  };
+
+  it.each([
+    ['somebody with New task on My tasks', EVENTS, true, false],
+    ['somebody with no team to make one in', { state: 'ok', teams: [] }, true, true],
+    ['somebody without My tasks', EVENTS, false, true],
+  ])('offers Task in the plus or not to %s', async (_, teams, tasks, hidden) => {
+    const page = await chat({ '/api/chat/task_teams': () => ok(teams), '/api/chat/conversations': () => ok({ conversations: [], tasks }) });
+
+    expect((await taskRow(page)).hidden).toBe(hidden);
+  });
+
+  it('makes a task from the plus over the chat, stays there and offers the way to it', async () => {
+    const page = await chat({
+      '/api/chat/task_teams': () => ok(EVENTS),
+      '/api/chat/task_choices': () => ok(CHOICES),
+      '/api/chat/task_create': () => ok({ state: 'ok', id: 'DE:new' }),
+      '/api/chat/task': () => ok(taskRead(null)),
+    });
+    await page.type(page.byId('text'), 'half a thought');
+
+    await page.click(await taskRow(page));
+    const over = [page.find('.sheet h2').textContent, isOpen(page, '.tkpage')];
+    await page.type(page.find('.ta-form input'), 'Order the stage lights');
+    fire(page.find('.ta-form'), 'submit');
+    await flush();
+    const after = { toast: page.byId('toastw').textContent, list: isOpen(page, '.tkpage'), field: page.byId('text').value, focused: page.doc.activeElement === page.byId('add') };
+    await page.click(page.find('.toast .onward'));
+
+    expect({ over, after, opened: writes(page, '/api/chat/task').map((body) => (body as { id: string }).id) }).toEqual({
+      over: ['New task', false],
+      after: { toast: 'Task createdOpen', list: false, field: 'half a thought', focused: true },
+      opened: ['DE:new'],
+    });
+  });
+
   it('makes one task from two presses, keeps the words when it fails and sends the same id again', async () => {
     const answers: Array<(reply: Reply) => void> = [];
     let listing: unknown = TASKS;

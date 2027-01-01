@@ -48,10 +48,10 @@ const onFriday = (): void => {
 };
 const TODAY_AT_SIX = '2027-01-01T17:00:00.000Z';
 const A_MEMBER = { ...MEMBER, nextReminder: TODAY_AT_SIX };
-/** What Rais can do, top to bottom: each heading and each sentence. */
+/** What Rais can do, as it stands on the Skills page: each heading and each sentence. */
 const sentences = (page: Page): string[] =>
   page
-    .find('.cdpage')
+    .find('.skpage')
     .querySelectorAll('.sthead, .strow')
     .map((node) => (node.classList.contains('sthead') ? `# ${node.textContent}` : node.textContent));
 
@@ -69,9 +69,9 @@ describe('the Settings page', () => {
     await flush();
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
-      menuRow: 'LLenaProfile and settings',
-      before: ['My details', 'waiting', 'Reminders', 'Memory', 'Skills', 'What Rais can do', 'waiting', 'waiting', 'My feedback', 'Give feedback'],
-      after: ['My details', 'Routines: 2 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'What Rais can do', 'Morning brief: Daily 9:00', 'Stickers from Rais', 'My feedback', 'Give feedback'],
+      menuRow: 'LLenaMy profile',
+      before: ['My details', 'waiting', 'Reminders', 'Memory', 'Skills', 'waiting', 'Feedback', 'What’s new'],
+      after: ['My details', 'Routines: 2 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'Stickers from Rais', 'Feedback', 'What’s new'],
     });
   });
 
@@ -104,7 +104,8 @@ describe('the Settings page', () => {
 
     await command(page, '/settings');
 
-    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What Rais can do']]);
+    // Feedback is off here, so its row is not there either.
+    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What’s new']]);
   });
 
   it('goes back one step to My profile by the button, Telegram’s Back and Escape, and names it', async () => {
@@ -113,10 +114,9 @@ describe('the Settings page', () => {
     const ways = [
       ['memory', '.mempage', () => page.click(page.find('[data-action="mem-back"]'))],
       ['reminders', '.rmpage', () => page.back()],
-      ['cases', '.fbmine', async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush())],
-      ['feedback', '.fbpage', () => page.back()],
+      ['feedback', '.fbmine', async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush())],
       ['skills', '.skpage', () => page.click(page.find('[data-action="sk-back"]', page.find('.skpage')))],
-      ['cando', '.cdpage', () => page.back()],
+      ['news', '.nwpage', () => page.back()],
     ] as const;
 
     for (const [name, selector, back] of ways) {
@@ -131,10 +131,9 @@ describe('the Settings page', () => {
       [
         ['memory', 'My profile', true, false, false, true],
         ['reminders', 'My profile', true, false, false, true],
-        ['cases', 'My profile', true, false, false, true],
         ['feedback', 'My profile', true, false, false, true],
         ['skills', 'My profile', true, false, false, true],
-        ['cando', 'My profile', true, false, false, true],
+        ['news', 'My profile', true, false, false, true],
       ],
       false,
     ]);
@@ -157,7 +156,7 @@ describe('the Settings page', () => {
     const page = await fromMenu(await chat());
     const focused: unknown[] = [];
 
-    for (const [name, selector] of [['routines', '.rnpage'], ['memory', '.mempage'], ['feedback', '.fbpage']] as const) {
+    for (const [name, selector] of [['routines', '.rnpage'], ['memory', '.mempage'], ['feedback', '.fbmine'], ['news', '.nwpage']] as const) {
       await page.click(row(page, name));
       await page.back();
       focused.push([name, page.doc.activeElement === row(page, name), isOpen(page, selector)]);
@@ -167,6 +166,7 @@ describe('the Settings page', () => {
       ['routines', true, false],
       ['memory', true, false],
       ['feedback', true, false],
+      ['news', true, false],
     ]);
   });
 
@@ -176,7 +176,7 @@ describe('the Settings page', () => {
 
     await page.click(page.find('[data-action="rt-new"]'));
 
-    expect([isOpen(page, '.rmpage'), isOpen(page, '.stpage'), page.byId('text').value, page.doc.activeElement === page.byId('text')]).toEqual([false, false, 'Remind me every ', true]);
+    expect([isOpen(page, '.rmpage'), isOpen(page, '.stpage'), page.byId('text').value, page.doc.activeElement === page.byId('text')]).toEqual([false, false, 'Remind me ', true]);
   });
 
   it('takes no file dropped on the pages over the chat, and takes one once they are gone', async () => {
@@ -274,13 +274,13 @@ describe('the Settings page', () => {
 
     await page.click(page.find('.merow'));
 
-    expect(shown(page)).toEqual(['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What Rais can do']);
+    expect(shown(page)).toEqual(['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What’s new']);
   });
 
-  it('lists every sentence of What Rais can do under its heading, without the place for a link', async () => {
+  it('lists every sentence of what Rais can do on the Skills page under its heading, without the place for a link', async () => {
     const page = await fromMenu(await chat({ '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }) }));
 
-    await page.click(row(page, 'cando'));
+    await page.click(row(page, 'skills'));
 
     expect(sentences(page)).toEqual([
       '# Tasks',
@@ -303,13 +303,54 @@ describe('the Settings page', () => {
     ]);
   });
 
+  it('stands the person’s own skills above what Rais can do', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/skills': () => ok({ skills: [{ id: 's1', name: 'monday', text: 'Write my update.' }], examples: EXAMPLES.slice(0, 1) }) }));
+
+    await page.click(row(page, 'skills'));
+
+    expect(page.find('.skpage').querySelectorAll('.rname, .sthead, .stex').map((node) => node.textContent)).toEqual(['/monday', 'UzSU', 'What is UzSU?']);
+  });
+
+  it('lists the release notes on What’s new, each under its version and date', async () => {
+    const notes = [
+      { version: '0.2', date: '2 Jan 2027', title: 'Second', items: ['One thing.', 'Another thing.'] },
+      { version: '0.1', date: '1 Jan 2027', title: 'First', items: ['A start.'] },
+    ];
+    const page = await fromMenu(await chat({ '/api/chat/news': () => ok({ notes }) }));
+
+    await page.click(row(page, 'news'));
+
+    expect(page.find('.nwpage').querySelectorAll('h2, h3, p, li').map((node) => node.textContent)).toEqual([
+      'What’s new',
+      'Rais 0.2 · 2 Jan 2027',
+      'Second',
+      'One thing.',
+      'Another thing.',
+      'Rais 0.1 · 1 Jan 2027',
+      'First',
+      'A start.',
+    ]);
+  });
+
+  it('says that What’s new could not be read, and reads it at a press on Try again', async () => {
+    let online = false;
+    const page = await fromMenu(await chat({ '/api/chat/news': () => (online ? ok({ notes: [{ version: '0.1', date: '1 Jan 2027', title: 'First', items: [] }] }) : { status: 0, body: null }) }));
+    await page.click(row(page, 'news'));
+    const offline = page.find('.nwpage .mbody').textContent;
+
+    online = true;
+    await page.click(page.find('[data-action="sk-retry"]', page.find('.nwpage')));
+
+    expect([offline, page.find('.nwpage h3').textContent]).toEqual(['Couldn’t load what’s new', 'Rais 0.1 · 1 Jan 2027']);
+  });
+
   it('writes a tapped sentence into the empty field and sends nothing, and leaves a draft as it is', async () => {
     const page = await chat({ '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }) });
     const tapped = async (words: string) => {
       await fromMenu(page);
-      await page.click(row(page, 'cando'));
-      await page.click(page.find('.cdpage').querySelectorAll('.strow').find((node) => node.textContent === words)!);
-      return [page.byId('text').value, isOpen(page, '.cdpage'), isOpen(page, '.stpage')];
+      await page.click(row(page, 'skills'));
+      await page.click(page.find('.skpage').querySelectorAll('.strow').find((node) => node.textContent === words)!);
+      return [page.byId('text').value, isOpen(page, '.skpage'), isOpen(page, '.stpage')];
     };
 
     const empty = await tapped('Summarise this doc:');
@@ -407,9 +448,9 @@ describe('My profile and its pages while they slide in', () => {
     ['Reminders', 'reminders', '.rmpage', '[data-action="rt-back"]', '[data-action="rt-new"]', (page) => !isOpen(page, '.rmpage')],
     ['Memory', 'memory', '.mempage', '[data-action="mem-back"]', '[data-action="mem-pop"]', (page) => !page.find('.mempop').hidden],
     ['Skills', 'skills', '.skpage', '[data-action="sk-back"]', '[data-action="sk-new"]', (page) => page.doc.body.querySelector('.sk-form') !== null],
-    ['What Rais can do', 'cando', '.cdpage', '[data-action="sk-back"]', '.strow', (page) => !isOpen(page, '.cdpage')],
-    ['My feedback', 'cases', '.fbmine', '[data-action="fbc-back"]', '[data-action="fbc-key"]', (page) => within(page, '.fbmine', 'h2').textContent !== 'My feedback'],
-    ['Give feedback', 'feedback', '.fbpage', '[data-action="fb-back"]', '[data-action="fb-anon"]', (page) => within(page, '.fbpage', '[data-action="fb-anon"]').getAttribute('aria-checked') === 'true'],
+    ['What Rais can do', 'skills', '.skpage', '[data-action="sk-back"]', '.strow', (page) => !isOpen(page, '.skpage')],
+    ['What’s new', 'news', '.nwpage', '[data-action="sk-back"]', '[data-action="sk-retry"]', (page) => page.requests.filter(({ path }) => path === '/api/chat/news').length > 2],
+    ['Feedback', 'feedback', '.fbmine', '[data-action="fbc-back"]', '[data-action="fbc-key"]', (page) => within(page, '.fbmine', 'h2').textContent !== 'Feedback'],
   ];
 
   it.each(PAGES)('%s takes no press but Back until it has arrived, and holds the focus itself', async (_, tile, selector, back, control, changed) => {

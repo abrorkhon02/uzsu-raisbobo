@@ -26,27 +26,27 @@ import { pictureViewer } from './viewer.js?v=26bfa5077820';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=c005bab87513';
 import { detailsView } from './detailsView.js?v=aa61044db1b7';
-import { settingsPage } from './settings.js?v=d71e0471f81b';
+import { settingsPage } from './settings.js?v=8b7acf595d74';
 import { pagesPage } from './pages.js?v=cb19647ac92f';
-import { tasksPage } from './tasks.js?v=2fb3e622b654';
-import { remindersPage, routinesPage } from './routines.js?v=2e365fe0381c';
-import { examplesPage, skillsPage } from './skills.js?v=4aac292bddd9';
+import { tasksPage } from './tasks.js?v=80fcb63b306e';
+import { remindersPage, routinesPage } from './routines.js?v=1a9ffd10fe8e';
+import { newsPage, skillsPage } from './skills.js?v=bb0f2bb7314b';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=016a2914f9dc';
 import { briefBlocks, isBrief } from './brief.js?v=69167e7fe837';
-import { feedbackForm } from './feedbackForm.js?v=91e0ee8cdb47';
-import { feedbackCases } from './feedbackCases.js?v=9a053f7d0e1e';
+import { feedbackForm } from './feedbackForm.js?v=571c53c8a027';
+import { feedbackCases } from './feedbackCases.js?v=343dd2c87e33';
 import { questionCards } from './questionCard.js?v=6d45b2b7875c';
 import { questionsPage } from './questions.js?v=80e6922d6b33';
 import { peoplePage } from './people.js?v=b051160523b6';
 import { chatCalls, conversationStore } from './conversations.js?v=5ee14f06ec0a';
 import { threadViews } from './thread.js?v=047f33907ca9';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=ed6daef5542a';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=11e49841f629';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=b4bed438f54f';
+import { DELETE_FAILED, navigation } from './menu.js?v=e856f5eff99f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=23d3c02a455b';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=7e7a182155d3';
+import { cardsView } from './cards.js?v=842760651f48';
 import { passOn as sendInvite } from './inviteSheet.js?v=fccbdf647948';
 import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=cd40738d8343';
 import { leavingSheet } from './leavingSheet.js?v=a5ee72324da3';
@@ -54,7 +54,7 @@ import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, ne
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { faceView } from './face.js?v=67044adfb23f';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=0d02b5587563';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=1820d9e26a0c';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=4b1d9381fa9a';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
@@ -3145,6 +3145,7 @@ function boot() {
       chat.closeMenu();
       chat.closePicker();
       mention.menuOpens();
+      offerTask();
     },
     changed: () => syncBack?.(),
   });
@@ -4810,19 +4811,23 @@ function boot() {
       if (item.id !== null && item !== entry) refreshList();
     });
   };
-  /** The plus: shut with the field, but past the daily limit it still leads to feedback, and to nothing else. */
+  /** The plus: shut with the field. */
   const syncPlus = (state) => {
     for (const node of attach.querySelectorAll('button')) if (node.dataset.action?.startsWith('attach-')) node.disabled = state.limit;
-    add.disabled = state.phase !== 'ready' || (state.limit && store.feedback() !== true) || unnamed();
+    add.disabled = state.phase !== 'ready' || state.limit || unnamed();
   };
-  /** The plus menu offers feedback and the cases only while the server says it is on. */
-  const offerFeedback = () => {
-    for (const node of root.querySelectorAll('[data-action="feedback-open"], [data-action="cases-open"]')) node.hidden = store.feedback() !== true;
-    if (chat !== null) syncPlus(chat.state);
+  /**
+   * Task stands in the plus for whoever has New task on My tasks: who has that page, and a team a task may be made in.
+   * The teams are read where no answer about them came yet.
+   */
+  const offerTask = () => {
+    const show = () => (attach.querySelector('[data-action="task-new"]').hidden = !(store.hasTasks() && myTasks.mayCreate()));
+    show();
+    if (store.hasTasks()) void myTasks.askTeams().then(show);
   };
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
-      offerFeedback();
+      offerTask();
       store.all().forEach(seek);
       noteOpen();
       menu?.draw();
@@ -4992,10 +4997,8 @@ function boot() {
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails();
       if (name === 'skills') return ownSkills.open();
-      if (name === 'cando') return canDo.open();
-      if (name === 'cases') return cases.open({ from: row });
-      if (name === 'feedback') return feedback.open({ from: row });
-      // The morning brief is the first of the routines.
+      if (name === 'feedback') return cases.open({ from: row });
+      if (name === 'news') return news.open();
       return (name === 'reminders' ? reminders : routines).open();
     },
     opened: () => {
@@ -5018,6 +5021,7 @@ function boot() {
   /** Follows every change of what a page shows. */
   const pageMoved = () => {
     settings.cover(fullPages.some((page) => page !== settings && page.isOpen()));
+    cases.cover(feedback.isOpen());
     holdPage?.();
     syncBack?.();
   };
@@ -5049,6 +5053,7 @@ function boot() {
     uuid,
     avatar: AVATAR_SRC,
     ask: ({ id, title, url }) => askAbout({ kind: 'task', id, name: title, url }),
+    follow: (task) => openTarget({ kind: 'task', ...task }, document.getElementById('add')),
     // Words the app itself puts to Rais: sent at once where the chat can take them, else left at the field.
     tellRais: (words) => {
       clear(null);
@@ -5256,6 +5261,12 @@ function boot() {
     text.focus({ preventScroll: true });
     if (text.value.trim() === '') mention.write(words);
   };
+  /** "Remind me " ahead of what stands in the field, which stays, with the caret behind those words. */
+  const remind = () => {
+    clear(null);
+    text.focus({ preventScroll: true });
+    mention.lead('Remind me ');
+  };
   /** What the Routines page and the Reminders page are both given. */
   const listed = (page) => ({
     root,
@@ -5283,8 +5294,8 @@ function boot() {
     }),
   });
   const routines = routinesPage({ ...listed(() => routines), fresh: NEW_ROUTINE, full: ROUTINES_FULL, planned });
-  const reminders = remindersPage(listed(() => reminders));
-  /** What the Skills page and What Rais can do are both given. */
+  const reminders = remindersPage({ ...listed(() => reminders), write: remind });
+  /** What the Skills page and What's new are both given. */
   const answered = (page) => ({
     root,
     behind: underPages,
@@ -5298,16 +5309,19 @@ function boot() {
     moved: () => pageMoved(),
     focusElse: elseTo(toMenuButton),
   });
-  const ownSkills = skillsPage({ ...answered(() => ownSkills), sheet: () => skill });
-  const canDo = examplesPage({ ...answered(() => canDo), write: writeInField });
+  const ownSkills = skillsPage({ ...answered(() => ownSkills), sheet: () => skill, write: writeInField });
+  const news = newsPage(answered(() => news));
+  /** What the form slides over: also the page Feedback, when it was opened from there. */
+  const underForm = [...underPages];
   const feedback = feedbackForm({
     root,
-    behind: underPages,
-    home,
+    behind: underForm,
+    home: () => (cases.isOpen() ? 'Feedback' : home()),
     api: calls,
     reduced,
     toast: (words, options) => menu?.tell(words, options),
     mine: () => cases.open({ from: document.getElementById('add') }),
+    listed: () => cases.isOpen(),
     opened: (then) => {
       closeSmall();
       menu?.passed();
@@ -5330,7 +5344,9 @@ function boot() {
     },
     moved: () => pageMoved(),
     focusElse: elseTo(toMenuButton),
+    give: (from) => feedback.open({ from }),
   });
+  underForm.push(cases.node);
   const notionPages = pagesPage({
     root,
     behind: underPages,
@@ -5372,13 +5388,14 @@ function boot() {
     if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
   };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [details, feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, canDo, notionPages, people, settings];
+  const fullPages = [details, feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, news, notionPages, people, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
-   * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
-   * when one of them asks first, and runs `then` once it has gone.
+   * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it, and for
+   * the page Feedback under its form. False when one of them asks first, and runs `then` once it has gone.
    */
-  const clear = (keep, then) => fullPages.filter((page) => page !== keep && (page !== settings || keep === null)).every((page) => page.close({ refocus: false, then }) !== false);
+  const stays = (page, keep) => page === keep || (keep !== null && (page === settings || (page === cases && keep === feedback)));
+  const clear = (keep, then) => fullPages.filter((page) => !stays(page, keep)).every((page) => page.close({ refocus: false, then }) !== false);
   /** What a choice in the side menu opens and leaves: My profile, and the pages over it. */
   const pages = {
     hasPeople: settings.hasPeople,
@@ -5941,12 +5958,12 @@ function boot() {
     } else if (action === 'delete') deleteMessage(id, keyboard);
     else if (action === 'memory-undo') await undoLine(id, keyboard);
     else if (action === 'memory-open') notes.open(target);
-    else if (action === 'feedback-open') {
+    else if (action === 'task-new') {
       plusMenu.close();
-      feedback.open({ from: document.getElementById('add') });
-    } else if (action === 'cases-open') {
+      myTasks.create(document.getElementById('add'));
+    } else if (action === 'remind-me') {
       plusMenu.close();
-      cases.open({ from: document.getElementById('add') });
+      remind();
     }
     else if (action === 'thread-retry') void reloading(target, () => threads.reread(entry), () => msgs.querySelector('[data-action="thread-retry"]')?.focus({ preventScroll: true }));
     else if (action === 'attach') {

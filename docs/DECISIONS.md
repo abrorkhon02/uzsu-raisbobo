@@ -1742,3 +1742,11 @@ Decision: a reaction in the web chat stands as a circle on the upper corner of i
 Decided by: owner on 2027-01-01 ("new trend, let's put emojis on top left and rights"), with a drawing.
 Overrules: D-058 and D-061 in the place of the chip under the bubble, which is gone. The rest of both stands.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-235 2027-01-01 What lives where in the app
+Decision: the side menu keeps its four entries, and the own row reads "My profile". The plus holds Photo, Camera and File, then Person or page, Task and Reminder. My profile has the tiles My details, Routines, Reminders, Memory and Skills and the rows Stickers from Rais, Feedback and What's new. Feedback is one page with "Give feedback" above the person's own cases. The Skills page takes over What Rais can do, the Routines page the morning brief.
+Decided by: owner on 2027-01-01 ("places-all.png approved").
+Rulings of the orchestrator: no right widens; Task follows the rule of the button on My tasks. Old in-app addresses and the typed commands, with their old words, still work.
+Overrules: D-229 in the rows of My profile.
+Rules out: a Help row; anything shown for the later Events.
+Status: built, goes live with the next release. Status of the decision: active.

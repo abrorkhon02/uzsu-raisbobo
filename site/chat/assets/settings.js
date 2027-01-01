@@ -8,20 +8,18 @@ import { arrival, movement } from './feedbackShared.js?v=d7fc2d3e6142';
 import { make as element } from './formSheet.js?v=4f20a49ffc70';
 import { mount } from './markdown.js?v=ec39611b2643';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=b6ad1abbe5b0';
-import { berlin, whenOf } from './routines.js?v=2e365fe0381c';
+import { berlin } from './routines.js?v=1a9ffd10fe8e';
 
 /** The large tiles as [name, glyph, label], line by line; a tile left alone on its line takes all of it. */
 const TILES = [
   [['details', 'person', 'My details']],
   [['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']],
   [['memory', 'page', 'Memory'], ['skills', 'bolt', 'Skills']],
-  [['cando', 'spark', 'What Rais can do']],
 ];
 
 /** The quiet rows under the tiles, card by card. */
 const CARDS = [
-  [['brief', 'sun', 'Morning brief'], ['stickers', null, 'Stickers from Rais']],
-  [['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']],
+  [['stickers', 'smile', 'Stickers from Rais'], ['feedback', 'flag', 'Feedback'], ['news', 'idea', 'What’s new']],
 ];
 
 const AVATAR_KEY = /^[a-z0-9-]{1,32}$/;
@@ -44,11 +42,10 @@ function nextOf(iso, active) {
 }
 
 /**
- * What a tile or row says of itself, from the answer of the call `settings`; one without an entry says nothing. A tile
- * says [words before, the large part, words after].
+ * What a tile says of itself, from the answer of the call `settings`, as [words before, the large part, words after]; one
+ * without an entry says nothing.
  */
 const VALUES = {
-  brief: ({ brief }) => (brief.on ? whenOf(brief.days, brief.time) : 'Off'),
   routines: ({ routines }) => ['', String(routines), 'on'],
   reminders: ({ nextReminder, reminders }) => nextOf(nextReminder, reminders),
   skills: ({ skills }) => ['', String(skills)],
@@ -73,9 +70,7 @@ const tileTree = ([name, glyph, label], waiting) => {
 
 const rowTree = ([name, glyph, label], waiting) => {
   const toggle = name === 'stickers';
-  const content = toggle
-    ? [el('span', { class: 'stname' }, label), el('span', { class: 'sw', 'aria-hidden': 'true' })]
-    : [icon(glyph, 22, '2'), el('span', { class: 'sttext' }, el('span', { class: 'stname' }, label), el('span', { class: 'stval' })), icon('chevron', 16, '2')];
+  const content = [icon(glyph, 22, '2'), el('span', { class: 'stname' }, label), toggle ? el('span', { class: 'sw', 'aria-hidden': 'true' }) : icon('chevron', 16, '2')];
   if (waiting) return waitTree('strow', content);
   return el('button', { class: 'strow', type: 'button', ...(toggle ? { role: 'switch' } : {}), 'data-action': toggle ? 'st-switch' : 'st-open', 'data-id': name }, ...content);
 };
@@ -83,7 +78,7 @@ const rowTree = ([name, glyph, label], waiting) => {
 /**
  * `api.routine('settings')` is the call; `behind` what the page slides over; `feedback()` whether feedback is on;
  * `plans()` what the server last said of this person planning routines, null while it has not; `go(name, row)` opens
- * the page of a row. `person` is the name and initials of whoever opened the app, `initData` signs the read of their
+ * the page of a tile or row. `person` is the name and initials of whoever opened the app, `initData` signs the read of their
  * photo, `learned()` runs when an answer or their picture arrived, `pictured(key, face, files)` when they changed it here,
  * and `tell(words)` says a line. `opened`, `moved` and `focusElse` are as for the other pages.
  */
@@ -263,12 +258,12 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
 
   /** 'there', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
-    if (name === 'cases' || name === 'feedback') return feedback() ? 'there' : null;
+    if (name === 'feedback') return feedback() ? 'there' : null;
     // There is a switch only where the server has stickers, which all but a bare one does.
     if (name === 'stickers') return typeof kept?.stickers === 'boolean' ? 'there' : kept === null && !state.failed ? 'wait' : null;
-    if (name !== 'brief' && name !== 'routines') return 'there';
+    if (name !== 'routines') return 'there';
     if (kept !== null) return kept[name] === undefined ? null : 'there';
-    if (state.failed) return name === 'routines' && plans() === true ? 'there' : null;
+    if (state.failed) return plans() === true ? 'there' : null;
     return plans() === false ? null : 'wait';
   };
 
@@ -284,9 +279,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     return el('div', { class: waits ? 'stgrid mloading' : 'stgrid', ...(waits ? { 'aria-busy': 'true' } : {}) }, ...trees);
   };
 
-  /** A value as it stands in a tile or row. */
+  /** A value as it stands in a tile. */
   const said = (value) => {
-    if (typeof value === 'string') return [value];
     const [before, large, after] = value;
     return [
       ...(before ? [make(el('span', { class: 'stpre' }, before)), ' '] : []),
@@ -314,8 +308,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   };
 
   const valueOf = (name) => {
-    if (kept !== null) return said(VALUES[name]?.(kept) ?? '');
-    return VALUES[name] === undefined ? [] : room(name).map(make);
+    if (VALUES[name] === undefined) return [];
+    return kept === null ? room(name).map(make) : said(VALUES[name](kept));
   };
 
   /** Shown as pressed at once; put back, and said, when the server did not take it. */

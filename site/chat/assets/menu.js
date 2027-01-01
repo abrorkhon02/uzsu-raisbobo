@@ -402,7 +402,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
             'button',
             { class: 'merow', type: 'button', 'data-nav': 'settings' },
             make('span', { class: 'pic', 'aria-hidden': 'true' }, person.initials),
-            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Profile and settings')),
+            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'My profile')),
             glyph('chevron', 18),
           ),
         );

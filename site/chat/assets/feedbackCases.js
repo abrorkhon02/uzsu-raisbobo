@@ -1,5 +1,5 @@
-// "My cases": the list of what a person sent under their name, one case, and the way back to an anonymous report by its
-// access key. One page over the chat that goes from the list to a case and back. Case texts and keys live in memory only,
+// The page Feedback: the way to give some, the list of what a person sent under their name, one case, and the way back to
+// an anonymous report by its access key. One page over the chat that goes from the list to a case and back. Case texts and keys live in memory only,
 // while their view is open: none is stored, logged or put into the address, and they reach the page only as a field value
 // or a text node.
 
@@ -33,8 +33,9 @@ const caseOf = (reply) => (reply.status === 200 && reply.body?.state === 'done' 
 /**
  * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `toast` says words in the app's one toast; `opened` closes what else stands open, and
  * is false when that asks first and runs `then` once it has gone; `moved` follows every change of what is open here.
+ * `give(from)` opens the form, which lies over this page.
  */
-export function feedbackCases({ root, behind, home, api, reduced, toast, opened, moved, focusElse }) {
+export function feedbackCases({ root, behind, home, api, reduced, toast, opened, moved, focusElse, give }) {
   const { layer, slide, swap } = movement({ behind, reduced });
   const call = caller(api);
   const wide = () => globalThis.matchMedia?.('(min-width: 872px)').matches === true;
@@ -46,7 +47,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   ask.hidden = true;
   page.append(
     make(pageHead('fbc-back', 'fbctitle')),
-    make(el('div', { class: 'fbbody' }, el('div', { class: 'fblist' }), el('div', { class: 'fbcaseview' }), el('div', { class: 'fbkeyin' }))),
+    make(el('div', { class: 'fbbody' }, button('mb pri fbgive', 'fbc-give', [icon('flag', 18), el('span', null, 'Give feedback')]), el('div', { class: 'fblist' }), el('div', { class: 'fbcaseview' }), el('div', { class: 'fbkeyin' }))),
     make(el('div', { class: 'fbfoot' })),
   );
   root.append(page);
@@ -59,6 +60,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   const body = page.querySelector('.fbbody');
   const views = { list: page.querySelector('.fblist'), case: page.querySelector('.fbcaseview'), key: page.querySelector('.fbkeyin') };
   const foot = page.querySelector('.fbfoot');
+  const giveButton = page.querySelector('.fbgive');
 
   const sendButton = (cls, action, children, attrs) => make(button(cls, action, [...children, el('span', { class: 'spin', 'aria-hidden': 'true' })], attrs));
 
@@ -99,6 +101,8 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     withdrawing: false,
     footError: null,
     asking: false,
+    /** The form lies over the page. */
+    covered: false,
   };
   let opener = null;
   /** Whether the page has arrived. */
@@ -202,7 +206,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   const focusOn = (mark) => ((mark.action === undefined ? null : controlOf(mark)) ?? title).focus({ preventScroll: true });
 
   const headOf = () => {
-    if (view() === 'list') return 'My feedback';
+    if (view() === 'list') return 'Feedback';
     if (view() === 'key') return 'Open with a key';
     return state.proof?.reference === undefined ? 'Anonymous report' : `Feedback ${state.proof.reference}`;
   };
@@ -212,8 +216,9 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     if (at === null) return;
     title.textContent = headOf();
     page.setAttribute('aria-label', headOf());
-    backName.textContent = { list: 'My feedback', key: 'Back' }[state.trail.at(-2)] ?? state.home;
+    backName.textContent = { list: 'Feedback', key: 'Back' }[state.trail.at(-2)] ?? state.home;
     for (const [name, node] of Object.entries(views)) node.hidden = name !== at;
+    giveButton.hidden = at !== 'list';
 
     line(keyError, state.keyError);
     keyField.setAttribute('aria-invalid', String(state.keyError === NO_REPORT));
@@ -477,6 +482,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   /** Brings the page in on `trail`. */
   const show = (trail, from) => {
     state.open = true;
+    state.covered = false;
     opener = from ?? null;
     state.home = home();
     state.trail = trail;
@@ -566,6 +572,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
 
   const actions = {
     'fbc-back': () => back(),
+    'fbc-give': (id, target) => give(target),
     'fbc-reload': (id, target) => reloading(target, () => loadList(true)),
     'fbc-again': (id, target) => reloading(target, () => loadCase(true)),
     'fbc-case': (id) => openCase(id),
@@ -616,6 +623,17 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     close,
     back,
     isOpen: () => state.open,
+    node: page,
+    /** The form lies on top, and this page takes no part; once it has gone, the list is read again, with what was sent. */
+    cover: (covered) => {
+      if (!state.open || covered === state.covered) return;
+      state.covered = covered;
+      page.inert = covered || state.asking;
+      if (!covered)
+        globalThis.queueMicrotask(() => {
+          if (state.open && !state.covered && view() === 'list') void loadList();
+        });
+    },
     holds: unsent,
     /** The controls of the question while it is up, which holds Tab and the page behind it. */
     stops: () => (state.asking ? [...ask.querySelectorAll('button')] : null),

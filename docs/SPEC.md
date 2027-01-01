@@ -976,18 +976,18 @@ Then, always:
 
 **Storage.** `feedback_cases` (with the Telegram ids of the persons concerned, whether one is not known, and their common country, and at most five names as the sender wrote them, for persons whose account is not known; only the readers see these), `feedback_senders`, `feedback_events`, `feedback_copies` and `feedback_notices`.
 
-**The pages of the Mini App.** The plus menu holds "Feedback" and "My feedback" while `conversations` answers `feedback: true` (`site/chat/assets/feedbackForm.js`, `feedbackCases.js`, `feedbackShared.js`).
-- The form asks for text, kind, whom it is about, who sees it and whether it is anonymous. `/feedback` typed in the field opens it with the words behind the command, and nothing goes to the chat. While the form holds other words or a key, or something of it is being sent, the words of the command stay in the field and the form opens as it was. The server knows the command in every form as well, a spoken one included, and answers `{state: 'feedback'}`: nothing is stored, no model is asked, and the page opens the form. The answer page leads to the chat with the form open and empty, and the words stay in its own field. After "Send" a named case ends in a toast that leads to "My feedback". An anonymous one ends on a page headed "Sent" that offers its access key as an optional extra, "Want to read replies? Keep this key.", shown once, with "Copy key" and "Done" (D-129).
+**The pages of the Mini App.** While `conversations` answers `feedback: true`, My profile has a row "Feedback" (D-235). It opens the page "Feedback" with the button "Give feedback" and below it the person's own cases (`site/chat/assets/feedbackCases.js`, `feedbackForm.js`, `feedbackShared.js`). The form opens over that page and "Back" returns to it. While feedback is off, neither the row nor the page is there.
+- The form asks for text, kind, whom it is about, who sees it and whether it is anonymous. `/feedback` typed in the field opens it with the words behind the command, and nothing goes to the chat. While the form holds other words or a key, or something of it is being sent, the words of the command stay in the field and the form opens as it was. The server knows the command in every form as well, a spoken one included, and answers `{state: 'feedback'}`: nothing is stored, no model is asked, and the page opens the form. The answer page leads to the chat with the form open and empty, and the words stay in its own field. After "Send" a named case ends in a toast whose "My feedback" opens the Feedback page; when that page already lies under the form, the toast has no button. An anonymous one ends on a page headed "Sent" that offers its access key as an optional extra, "Want to read replies? Keep this key.", shown once, with "Copy key" and "Done" (D-129).
 - "Seen by" shortens the entries to first names only when the server says `named: true`, which it does when every entry is a person's name.
 - Leaving asks first while an anonymous text or added details are not sent. A key that was not copied asks nothing and does not hold Telegram (D-129). This holds for the back button, Escape, Telegram's own back button and another page or conversation from the menu. While something could be lost, a send runs or a key waits that was not on the page yet, Telegram asks before it closes the app and vertical swipes are off. A send that runs asks nothing inside the app, and the key of its case is offered when it arrives.
-- While a page of feedback is open, a pasted or dropped file is not taken. Past the daily limit of questions the plus menu still leads to "Feedback" and "My feedback".
+- While a page of feedback is open, a pasted or dropped file is not taken. Past the daily limit of questions the plus and the field are shut, and My profile still leads to "Feedback".
 - Every filled-in form has a random request id. A retry of the same report keeps it, so a lost answer never makes two cases; an edited report gets a new one.
-- "My feedback" lists the named cases. "Open with a key" opens an anonymous one. Both allow details, answers and "Withdraw". A change that fails after its case was left is said in a toast, unless the offer to undo a delete stands there.
+- The Feedback page lists the named cases. "Open with a key" opens an anonymous one. Both allow details, answers and "Withdraw". A change that fails after its case was left is said in a toast, unless the offer to undo a delete stands there.
 - An access key typed as a chat message is answered with `{state: 'access_key', keys}` and stored nowhere. `keys` says where each key starts and ends in the trimmed text, so the page never guesses; it is left out when the look failed, and the message then goes back whole. The page takes the message off the list and opens the key entry with the first key. Other words of the message go back into the field with the quoted reply. When a page of feedback is open by then, a toast offers the key entry instead.
 - An access key that is spoken gets the same answer, and the held recording and its transcript are let go. One in a note is refused with `note_refused` and the reason `secret`, one in the title of a chat with the refusal of `rename`; nothing of either is stored. A look that fails counts as a key.
 - Text, names, references and keys stay in the memory of the page, never in its storage, its address or the console. Text shaped like an access key is not saved as a draft or a waiting message either (`keyShaped` in `site/chat/assets/handoff.js`), and neither are the words that came back from a refused message. The answer page hands a follow-up to the chat through storage, so it first asks the server (`op: 'check'`) about text of that shape, and keeps it in its field when it holds a key or no answer comes. Ordinary words of that shape, such as two times of day, are not kept as a draft in the chat. A key the page does not recognise can still be in a saved draft until the server has refused it. A half-written named report survives closing the page until a reload; an anonymous one and a key are cleared when their page closes.
 
-**The Mini App call.** `POST /api/chat/feedback` serves the form and "My feedback", with `op` in the body saying what is asked (`src/web/feedbackCalls.ts`). The tier is checked fresh, and somebody without one gets the one refusal, as does everybody while feedback is off. The rules and the daily limit are those of the private chat, counted together. The readers the page showed come back as a seal, and when the readers of now are not the ones sealed, nothing is stored and the new ones are shown. A send that stored a case gives the same outcome to the same request id for 10 minutes, held in memory without who asked. An anonymous send answers with the key only. A wrong key or reference and one of somebody else get the one answer. The request line says event, action and status only.
+**The Mini App call.** `POST /api/chat/feedback` serves the form and the Feedback page, with `op` in the body saying what is asked (`src/web/feedbackCalls.ts`). The tier is checked fresh, and somebody without one gets the one refusal, as does everybody while feedback is off. The rules and the daily limit are those of the private chat, counted together. The readers the page showed come back as a seal, and when the readers of now are not the ones sealed, nothing is stored and the new ones are shown. A send that stored a case gives the same outcome to the same request id for 10 minutes, held in memory without who asked. An anonymous send answers with the key only. A wrong key or reference and one of somebody else get the one answer. The request line says event, action and status only.
 
 ## Discussion memory
 
@@ -2082,7 +2082,7 @@ typed behind the name added to it: `/monday only UK`. The code is `src/skills/` 
 
 **Everything in the "/" list.** The list also holds what the app does without the model: `/feedback`, `/my_feedback`, `/memory`,
 `/chat`, `/routines` and `/skills`. `/my_feedback`, `/cases`, `/my-cases` and spellings like them open the person's own
-feedback, and `/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message.
+feedback, and `/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message. The lines of the list read "My feedback", "Memory" and "Skills", and the rows under it "Routines" and "Reminders" (D-234). The words a line of the list had before still find its command.
 Under the rows of the list stand "Routines" (leadership, outside threads) and "Reminders", which open those two pages.
 `/reminders` itself is the built-in skill that asks for the reminders.
 In the private Telegram chat `/skills` answers with the list as text: the person's own skills first, then the built-in
@@ -2175,22 +2175,38 @@ the text changes.
 form: "What should Rais do?" (the skill's name for a skill routine, nothing for the brief), the days, the time, "Only when
 it matters" (not for the brief), Save, and a bin with Undo (not for the brief). "New routine" opens the same form empty,
 with three ideas. The Reminders page lists the private reminders, each with a switch; a row shows the whole text and
-Delete, which can be undone until the offer closes, and "New reminder" starts the sentence "Remind me every " in the
-field.
+Delete, which can be undone until the offer closes, and "New reminder" starts the sentence "Remind me " in the
+field, as "Reminder" in the plus does.
 
 A switched off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief`
 still answers who has switched the morning message off.
 
+**Where things live (D-235).** The side menu holds its four entries, the chats and the own row, whose second line is
+"My profile". The plus holds "Photo", "Camera" (touch devices), "File", a line, "Person or page" ("Page" for a person
+without people), "Task" and "Reminder".
+- "Task" stands for who gets the button on My tasks, a person `task_teams` names a team for. It opens the New task sheet
+  over the chat. After the save the chat is still there, and the toast "Task created" has "Open".
+- "Reminder" writes "Remind me " into the field with the cursor behind it. A draft stays behind these words, and a draft
+  that starts with "/" is left as it is.
+- My profile has the tiles "My details", "Routines", "Reminders", "Memory" and "Skills" and the rows "Stickers from
+  Rais", "Feedback" and "What's new".
+- The Skills page lists the own skills and below them the example requests under the headings of what Rais can do. A
+  press on an example writes it into an empty field.
+- The morning brief is the first row of the Routines page and counts in its tile while it is on. Who gets it is leadership
+  and so has that tile.
+- The page "What's new" lists every patch note of `src/patchNotes.ts`, newest first, the notes `/whatsnew` answers with.
+
 **The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
-menu, which shows the person's picture and "Profile and settings". On top stand the picture, the name and, for a person who
+menu, which shows the person's picture and "My profile". On top stand the picture, the name and, for a person who
 holds a position, "<position>, <country>" and the camera button that opens the sheet of the own picture. All are POST with `initData`, for every tier, checked fresh. Apart from `on` of
 `stickerswitch` they read nothing of the body, so they act and answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
 `src/web/settingsCalls.ts`; `tasks` is in `src/web/taskCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, nextReminder?, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `nextReminder` is when the soonest own private reminder that is on and still to come, by the server's clock, comes, absent without one; the page says its time in Berlin where that is today, else its weekday within a week, else its date. Without one it says "Due now" while `reminders` is above 0, since what is counted is then past due and waits for its delivery, else "None". `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, nextReminder?, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on (`routines` counts the morning brief too while it is on), `skills` that of the own ones. `nextReminder` is when the soonest own private reminder that is on and still to come, by the server's clock, comes, absent without one; the page says its time in Berlin where that is today, else its weekday within a week, else its date. Without one it says "Due now" while `reminders` is above 0, since what is counted is then past due and waits for its delivery, else "None". `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
 | `stickerswitch` | `on` | `{ on }`. See "Stickers". |
+| `news` | none | `{ notes: [{ version, date, title, items }] }`, every patch note, newest first, for every tier. `date` is written as `/whatsnew` writes it. |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
@@ -3485,7 +3501,7 @@ Rais sends stickers of his own pack at fixed moments that code decides, never th
 - `peek`: once, after the private word that a newly confirmed person, known to no file and with no earlier position, has their position.
 - `reminder`, `sleeping`, `thinking` and `no_connection` are reserved.
 
-A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" in Settings, on by default, counts for private chats and for groups. The same switch is read and set by asking Rais (`sticker_switch`, every tier, without a card, only while a sticker is configured): only in the main private chat or a chat of the app, and it changes only on the person's own words, not in a turn with a file, a mail or words of others. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
+A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" on My profile, on by default, counts for private chats and for groups. The same switch is read and set by asking Rais (`sticker_switch`, every tier, without a card, only while a sticker is configured): only in the main private chat or a chat of the app, and it changes only on the person's own words, not in a turn with a file, a mail or words of others. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
 
 ## Polls and pins
 

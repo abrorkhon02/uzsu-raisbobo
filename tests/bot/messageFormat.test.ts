@@ -309,7 +309,7 @@ describe('the private command menus', () => {
     expect(written).toBe(true);
     expect(h.tg.commands.all_private_chats).toEqual([
       { command: 'start', description: 'Meet RaisBobo' },
-      { command: 'skills', description: 'Everything Rais can do' },
+      { command: 'skills', description: 'Skills' },
       { command: 'whatsnew', description: 'What is new in Rais' },
     ]);
     expect(h.tg.commands.all_group_chats).toEqual([{ command: 'whatsnew', description: 'What is new in Rais' }]);
@@ -320,7 +320,7 @@ describe('the private command menus', () => {
       { command: 'deep', description: 'Think harder, slower' },
       { command: 'brief', description: 'Morning brief now' },
       { command: 'tasks', description: 'Your open tasks' },
-      { command: 'skills', description: 'Everything Rais can do' },
+      { command: 'skills', description: 'Skills' },
       { command: 'whatsnew', description: 'What is new in Rais' },
       { command: 'help', description: 'What I can do' },
     ]);

@@ -402,7 +402,7 @@ describe('the "/" list', () => {
       ['/monday', 'Write my update from monday to friday.', 'Edit /monday'],
       ['/remind', 'Set a reminder', ''],
       ['/summary', 'Sum up a chat', ''],
-      ['/memory', 'What Rais remembers', ''],
+      ['/memory', 'Memory', ''],
       ['/chat', 'New chat', ''],
       ['/settings', 'My profile', ''],
       ['Routines', '', ''],
@@ -432,6 +432,19 @@ describe('the "/" list', () => {
     }
 
     expect(offered).toEqual([['/monday'], ['/monday'], ['/chat', '/summary'], ['/summary']]);
+  });
+
+  it('still finds a command of the page by the words its line had before', async () => {
+    const page = await server(withOwn).open();
+    const offered: string[][] = [];
+
+    for (const typed of ['/remembers', '/everything']) {
+      await page.type(field(page), typed);
+      await flush();
+      offered.push(rows(page));
+    }
+
+    expect(offered).toEqual([['/memory'], ['/skills']]);
   });
 
   /** Own skills whose sentences hold the names of the page's commands and of a built-in skill. */

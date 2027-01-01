@@ -141,7 +141,7 @@ describe('a named case', () => {
   it.each(['/cases', '/my-cases', '/my_feedback', '/my-feedback', `/cases@${BOT_INFO.username}`])('is found by %s in the private chat, without a model call', async (typed) => {
     const h = await world();
     await h.send(privateText(TG.dilnoza, typed));
-    expect(sentTo(h, TG.dilnoza.id)).toEqual(['Your feedback is in the app: press +, then My feedback.']);
+    expect(sentTo(h, TG.dilnoza.id)).toEqual(['Your feedback is in the app: open My profile, then Feedback.']);
     expect(h.model.requests).toEqual([]);
   });
 

@@ -59,10 +59,9 @@ const press = (page: Page, selector: string): Promise<void> => page.click(page.f
 const act = (page: Page, action: string): Promise<void> => press(page, `[data-action="${action}"]`);
 const said = (page: Page, selector: string): string => page.find(selector).textContent;
 
-/** The plus menu of the composer, then one of its entries. */
-async function fromMenu(page: Page, action: 'feedback-open' | 'cases-open'): Promise<void> {
-  await press(page, '#add');
-  await act(page, action);
+/** The form or the page Feedback over the chat, by its typed command, which leaves the field empty. */
+async function fromChat(page: Page, to: 'form' | 'list'): Promise<void> {
+  await sendText(page, to === 'form' ? '/feedback' : '/my_feedback');
 }
 
 const write = (page: Page, text: string): Promise<void> => page.type(page.find('.fbta'), text);
@@ -99,7 +98,7 @@ describe('the feedback pages', () => {
       send: () => ok({ state: 'sent', reference: 'F-12' }),
       cases: () => ok({ cases: [{ reference: 'F-12', kind: 'IDEA', status: 'RECEIVED', text: 'A shared calendar', day: '2026-03-10' }] }),
     });
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await pick(page, 'fb-kind', 'fb-set-kind', 'IDEA');
     await act(page, 'fb-about');
     await page.type(page.find('.fbfind'), 'Dilnoza');
@@ -128,13 +127,13 @@ describe('the feedback pages', () => {
 
     await press(page, '.toast .onward');
 
-    expect([page.find('.fbmine').hidden, said(page, '.fbmine h2'), said(page, '.fbch')]).toEqual([false, 'My feedback', 'A shared calendar']);
+    expect([page.find('.fbmine').hidden, said(page, '.fbmine h2'), said(page, '.fbch')]).toEqual([false, 'Feedback', 'A shared calendar']);
   });
 
   it('says Sent after an anonymous report, offers the key, closes on Done without asking, and keeps neither the key nor the text', async () => {
     const page = await open({ send: () => ok({ state: 'sent', key: KEY }) });
     const held = telegramHolds();
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await act(page, 'fb-anon');
     await write(page, 'The treasurer signs alone');
     await act(page, 'fb-send');
@@ -178,7 +177,7 @@ describe('the feedback pages', () => {
 
   it('turns the Anonymous switch where it stands, so that it moves rather than jumps', async () => {
     const page = await open();
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     const standing = page.find('[data-action="fb-anon"]');
 
     await act(page, 'fb-anon');
@@ -189,7 +188,7 @@ describe('the feedback pages', () => {
   it('shows the new readers when they changed, and sends again only on a second press', async () => {
     const replies = [ok({ state: 'readers_changed', readers: ['Cara Diaz'], named: true, shown: 'shown-2' }), ok({ state: 'sent', reference: 'F-13' })];
     const page = await open({ send: () => replies.shift()! });
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await write(page, 'The room is double booked');
 
     await act(page, 'fb-send');
@@ -208,13 +207,13 @@ describe('the feedback pages', () => {
     expect(said(page, '.toast span')).toBe('Sent');
 
     // The word about the last report does not stand over the next one.
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     expect([page.find('.fbpage').hidden, page.doc.body.querySelectorAll('.toast').filter((node) => !node.classList.contains('leaving')).length]).toEqual([false, 0]);
   });
 
   it('repeats the request id after a lost answer, and takes a new one once the text is edited', async () => {
     const page = await open({ send: () => Promise.reject(new Error('offline')) });
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await write(page, 'The heating is off');
 
     await act(page, 'fb-send');
@@ -238,7 +237,7 @@ describe('the feedback pages', () => {
     const page = await open({
       readers: ({ kind }) => (kind === 'IDEA' ? slow : kind === 'COMPLIANCE' ? ok({ readers: ['Cara Diaz'], named: true, shown: 'shown-3' }) : READERS),
     });
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await pick(page, 'fb-kind', 'fb-set-kind', 'IDEA');
     await pick(page, 'fb-kind', 'fb-set-kind', 'COMPLIANCE');
 
@@ -257,7 +256,7 @@ describe('the feedback pages', () => {
       details: () => ok({ state: 'done', case: added }),
       withdraw: () => ok({ state: 'done', case: { ...added, status: 'WITHDRAWN' } }),
     });
-    await fromMenu(page, 'cases-open');
+    await fromChat(page, 'list');
     await act(page, 'fbc-key');
     await page.type(page.find('.fbkeyf'), KEY);
 
@@ -310,20 +309,50 @@ describe('the feedback pages', () => {
     expect(JSON.stringify([[...behind.storage], [...local]])).not.toContain('K7QM');
   });
 
-  it('offers Feedback and My feedback in the menu only while the server says feedback is on', async () => {
-    const hidden = (page: Page): boolean[] => ['feedback-open', 'cases-open'].map((action) => page.find(`[data-action="${action}"]`).hidden);
+  it('offers the row Feedback of My profile, and nothing of it in the plus, only while the server says feedback is on', async () => {
+    const offered = async (page: Page): Promise<number[]> => {
+      await sendText(page, '/settings');
+      return [page.find('.stpage').querySelectorAll('[data-id="feedback"]').length, page.byId('attach').querySelectorAll('button').filter((node) => /feedback/i.test(node.textContent)).length];
+    };
 
-    const on = await open();
-    expect(hidden(on)).toEqual([false, false]);
+    expect(await offered(await open())).toEqual([1, 0]);
+    expect(await offered(await open({}, { '/api/chat/conversations': () => ok({ conversations: [] }) }))).toEqual([0, 0]);
+  });
 
-    const off = await open({}, { '/api/chat/conversations': () => ok({ conversations: [] }) });
-    expect(hidden(off)).toEqual([true, true]);
+  it('lays the form over the page Feedback and goes back to it, where what was sent is listed', async () => {
+    const cases: unknown[] = [];
+    const page = await open({
+      cases: () => ok({ cases }),
+      send: () => {
+        cases.push({ reference: 'F-15', kind: 'IDEA', status: 'RECEIVED', text: 'A quiet room', day: '2026-03-10' });
+        return ok({ state: 'sent', reference: 'F-15' });
+      },
+    });
+    const standing = () => [page.find('.fbpage').hidden, page.find('.fbmine').hidden, page.find('.fbmine').inert, said(page, '.fbmine h2')];
+    await sendText(page, '/settings');
+    await act(page, 'st-open"][data-id="feedback');
+
+    await act(page, 'fbc-give');
+    const over = [...standing(), said(page, '.fbpage .mback')];
+    await page.back();
+    const returned = standing();
+    await act(page, 'fbc-give');
+    await write(page, 'A quiet room');
+    await act(page, 'fb-send');
+
+    expect({ over, returned, sent: standing(), listed: said(page, '.fbch'), toast: [said(page, '.toast span'), page.doc.body.querySelector('.toast .onward')] }).toEqual({
+      over: [false, false, true, 'Feedback', 'Feedback'],
+      returned: [true, false, false, 'Feedback'],
+      sent: [true, false, false, 'Feedback'],
+      listed: 'A quiet room',
+      toast: ['Sent', null],
+    });
   });
 
   it('leaves words of the command in the chat while the form holds others, and sends new words on their own', async () => {
     const replies: Reply[] = [{ status: 500, body: null }, ok({ state: 'sent', reference: 'F-14' })];
     const page = await open({ send: () => replies.shift()! });
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await write(page, 'The heating');
     await act(page, 'fb-send');
     await act(page, 'fb-back');
@@ -394,7 +423,7 @@ describe('the feedback pages', () => {
     });
     const held = telegramHolds();
     const question = (id: string): string | null => (page.find(`#${id}`)?.closest('.fbdlg')?.hidden === false ? said(page, `#${id}`) : null);
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await act(page, 'fb-anon');
     await write(page, 'The door');
     expect(held).toEqual({ closing: true, swipes: false });
@@ -407,7 +436,7 @@ describe('the feedback pages', () => {
     await act(page, 'fb-discard');
     expect([page.find('.fbpage').hidden, page.find('.fbta').value, held]).toEqual([true, '', { closing: false, swipes: true }]);
 
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await act(page, 'fb-anon');
     await write(page, 'The window');
     await act(page, 'fb-send');
@@ -415,7 +444,7 @@ describe('the feedback pages', () => {
     await page.back();
     expect([page.find('.fbpage').hidden, question('fbasktitle')]).toEqual([true, null]);
 
-    await fromMenu(page, 'cases-open');
+    await fromChat(page, 'list');
     await press(page, '[data-action="fbc-case"]');
     await page.type(page.find('.fbans input'), 'It is broken again');
     expect(held).toEqual({ closing: true, swipes: false });
@@ -427,7 +456,7 @@ describe('the feedback pages', () => {
     await act(page, 'fbc-discard');
     expect([page.find('.fbmine').hidden, held]).toEqual([true, { closing: false, swipes: true }]);
 
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await act(page, 'fb-anon');
     await write(page, 'The roof');
     await act(page, 'fb-send');
@@ -439,7 +468,7 @@ describe('the feedback pages', () => {
     await vi.advanceTimersByTimeAsync(600);
     await act(page, 'fb-done');
 
-    await fromMenu(page, 'cases-open');
+    await fromChat(page, 'list');
     await press(page, '[data-action="fbc-case"]');
     await page.type(page.find('.fbans input'), 'Still broken');
     await act(page, 'fbc-more');
@@ -467,12 +496,12 @@ describe('the feedback pages', () => {
       case: () => ok({ state: 'done', case: { ...mine, entries: [] } }),
     });
     const held = telegramHolds();
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await act(page, 'fb-anon');
     await write(page, 'The roof');
     await act(page, 'fb-send');
     await page.back();
-    await fromMenu(page, 'cases-open');
+    await fromChat(page, 'list');
     await press(page, '[data-action="fbc-case"]');
     await page.type(page.find('.fbans input'), 'It is broken again');
     release(ok({ state: 'sent', key: KEY }));
@@ -526,7 +555,7 @@ describe('the feedback pages', () => {
     let answer: (reply: Reply) => void = () => {};
     const page = await open({}, { '/api/chat/send': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     await sendText(page, KEY);
-    await fromMenu(page, 'feedback-open');
+    await fromChat(page, 'form');
     await write(page, 'Half written');
 
     answer(refusedFor(KEY, KEY));
@@ -550,7 +579,7 @@ describe('the feedback pages', () => {
     const unaware = { '/api/chat/conversations': () => ok({ conversations: [] }), '/api/chat/send': () => new Promise<Reply>((resolve) => (late = resolve)) };
     const busy = await open({}, unaware);
     await sendText(busy, '/feedback the lift');
-    await fromMenu(busy, 'feedback-open');
+    await fromChat(busy, 'form');
     await write(busy, 'Half written');
     late(ok({ state: 'feedback' }));
     await flush();
@@ -604,21 +633,22 @@ describe('the feedback pages', () => {
     expect([offered, offered.includes('/cases'), calls(page, 'cases').length]).toEqual([['/my_feedback'], false, 1]);
   });
 
-  it('opens My feedback for the start_param cases', async () => {
+  it('opens the page Feedback for the start_param cases, which buttons sent earlier carry', async () => {
     const page = await open({ cases: () => ok({ cases: [] }) }, {}, { startParam: 'cases', authDate: '1773144000' });
     await flush();
 
-    expect(calls(page, 'cases')).toHaveLength(1);
+    expect([page.find('.fbmine').hidden, said(page, '.fbmine h2'), calls(page, 'cases').length]).toEqual([false, 'Feedback', 1]);
   });
 
-  it('keeps Feedback and My feedback in the plus menu past the daily limit', async () => {
-    const page = await open({}, { '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, limit: true }) });
-    const shut = (action: string): boolean => page.find(`[data-action="${action}"]`).disabled;
+  it('shuts the plus past the daily limit and still gives feedback under My profile', async () => {
+    const page = await open({ cases: () => ok({ cases: [] }) }, { '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, limit: true }) }, { userId: 7, userName: 'Lena' });
 
-    expect(page.byId('add').disabled).toBe(false);
-    await press(page, '#add');
-    expect(['attach-photo', 'attach-file', 'attach-camera', 'feedback-open', 'cases-open'].map(shut)).toEqual([true, true, true, false, false]);
-    await act(page, 'feedback-open');
-    expect(page.find('.fbpage').hidden).toBe(false);
+    expect(page.byId('add').disabled).toBe(true);
+    await press(page, '#menubtn');
+    await press(page, '.merow');
+    await act(page, 'st-open"][data-id="feedback');
+    await act(page, 'fbc-give');
+
+    expect([page.find('.fbpage').hidden, page.find('.fbta').disabled]).toEqual([false, false]);
   });
 });

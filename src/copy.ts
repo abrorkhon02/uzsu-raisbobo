@@ -621,14 +621,14 @@ export function allSkills(own: readonly { name: string; text: string }[], builtI
   const rows = (list: readonly { name: string; line: string }[]): string => list.map(({ name, line }) => `/${escapeHtml(name)}: ${escapeHtml(truncate(line, 80))}`).join('\n');
   const commands = [
     ...builtIn,
-    ...(withFeedback ? [{ name: 'feedback', line: 'Give feedback' }, { name: 'my_feedback', line: 'Your feedback' }] : []),
+    ...(withFeedback ? [{ name: 'feedback', line: 'Give feedback' }, { name: 'my_feedback', line: 'My feedback' }] : []),
   ];
   return [...(own.length === 0 ? [] : [`<b>Yours</b>\n${rows(own.map(({ name, text }) => ({ name, line: text })))}`]), `<b>Built in</b>\n${rows(commands)}`].join('\n\n');
 }
 
 /** Where /cases leads in the private chat (Telegram HTML): a link that opens them, or the way there without one. */
 export const casesHint = (url: string | undefined, inApp: boolean): string =>
-  url === undefined || !inApp ? 'Your feedback is in the app: press +, then My feedback.' : `<a href="${url}?startapp=cases">Open your feedback</a>`;
+  url === undefined || !inApp ? 'Your feedback is in the app: open My profile, then Feedback.' : `<a href="${url}?startapp=cases">Open your feedback</a>`;
 
 /** The first words of the live status while Rais starts working; one is picked. */
 export const statusIntro = [

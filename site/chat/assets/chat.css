@@ -1274,7 +1274,7 @@ button.cmdtag:active{transform:scale(.97)}
 /* Focused by the page alone, for a screen reader, when a page opens */
 .ui .mhead h2:focus-visible{outline:0}
 .mempage.scrolled .mhead{box-shadow:0 1px 0 var(--line)}
-.ui .mback{justify-self:start;display:inline-flex;align-items:center;height:44px;padding:0 10px 0 2px;border:0;border-radius:12px;background:none;color:var(--ink);font:500 15px/20px var(--sans);cursor:pointer}
+.ui .mback{justify-self:start;display:inline-flex;align-items:center;height:44px;padding:0 10px 0 2px;border:0;border-radius:12px;background:none;color:var(--ink);font:500 15px/20px var(--sans);white-space:nowrap;cursor:pointer}
 .mmore{position:relative;justify-self:end;display:grid;place-items:center;width:36px;height:36px;margin-right:4px;padding:0;border:0;border-radius:50%;background:var(--box);color:var(--muted);cursor:pointer}
 .mmore::after{content:"";position:absolute;inset:-4px}
 .mmore.ghost{visibility:hidden}
@@ -1363,7 +1363,6 @@ button.cmdtag:active{transform:scale(.97)}
 .atpanel .atfoot .opt>.to{display:grid;margin-left:auto}
 
 /* Rows in groups: Settings, What Rais can do, an invite. */
-.cdpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
 .ui .sthead{margin:16px 6px 6px;color:var(--muted);font:600 13px/18px var(--sans)}
 .ui .sthead:first-child{margin-top:0}
 .stcard{overflow:hidden;border-radius:16px;background:var(--card)}
@@ -1400,7 +1399,6 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
 .stt-reminders{--g:#dc9c42;--on:#1d1201}
 .stt-memory{--g:#6d3d5e;--on:#ffffff}
 .stt-skills{--g:#253359;--on:#ffffff}
-.stt-cando{--g:#8f3b32;--on:#ffffff}
 .ui .sttile.stwait{--g:var(--surface)}
 .stpage .stwait{position:relative}
 .stpage .stwait>:not(.stbar){visibility:hidden}
@@ -1413,7 +1411,6 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
 .sttile.stt-memory strong:empty::after{content:"00"}
 .sttile.stt-routines .stunit:empty::after{content:" on"}
 .sttile.stt-memory .stunit:empty::after{content:" notes"}
-.strow.stwait .stval::after{content:"Weekdays 00:00"}
 .ui :is(.stt-routines,.stt-reminders){min-height:146px}
 .stth{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;align-self:stretch;gap:8px}
 .sttile .stname{flex:0 1 auto;min-width:0;overflow-wrap:break-word;font:inherit}
@@ -1425,23 +1422,20 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
 .sttile:not(:only-child) .stpre{display:block;margin-bottom:-2px}
 /* A tile alone on its line: the glyph, the label, then its state or the way in. */
 .ui .sttile:only-child{flex-direction:row;flex-wrap:wrap;align-content:center;align-items:center;gap:4px 14px;min-height:80px;padding:8px 20px}
-.ui .stt-cando:only-child{min-height:68px}
 .sttile:only-child>.stth{display:contents}
 .sttile:only-child .stth>svg{order:-1}
 .sttile:only-child .stname{flex:1 1 auto}
-.sttile:only-child:not(.stt-cando) .stname{font-size:20px;line-height:26px}
+.sttile:only-child .stname{font-size:20px;line-height:26px}
 /* Without a state the glyph and the way in stay beside the label, which takes the lines it needs. */
-.ui :is(.stt-details,.stt-cando):only-child{flex-wrap:nowrap}
-:is(.stt-details,.stt-cando):only-child .stname{flex:1 1 0}
+.ui .stt-details:only-child{flex-wrap:nowrap}
+.stt-details:only-child .stname{flex:1 1 0}
 .sttile:only-child strong{font-size:36px;line-height:40px}
 .stpage .stcard{display:flex;flex-direction:column;gap:8px;border-radius:24px;background:var(--surface)}
 .stpage .stcard>.strow{gap:12px;min-height:56px;padding:8px 20px;border-radius:24px}
 .stpage .strow+.strow::before{content:none}
 .stpage .strow>svg{margin:0;color:inherit}
 .stpage .strow>svg:last-child{color:var(--muted)}
-.sttext{display:flex;flex:1;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 12px;min-width:0}
 .stpage .strow .stname{flex:1 1 auto;min-width:0;overflow-wrap:break-word;font:500 17px/22px var(--sans)}
-.stpage .strow .stval{overflow:visible;font:500 15px/20px var(--sans);text-overflow:clip}
 @media (hover:hover) and (pointer:fine){
   .ui button.sttile:hover{filter:brightness(1.08)}
   .ui .stpage button.strow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
@@ -1459,15 +1453,22 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
   .stgrid:only-child{grid-column:1/-1;justify-self:center;width:100%;max-width:520px}
 }
 
-/* Skills: a row for each, its sentence on one line. */
+/* Skills: a row for each, its sentence on one line. Below them what Rais can do, a sentence to a row, on as many lines as
+   it takes. */
 .ui .skpage .ropen{padding-right:var(--s3)}
 .skpage .rline>span{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
-
-/* What Rais can do: a sentence to a row, on as many lines as it takes. */
-.cdpage .strow{min-height:48px}
-.cdpage .strow+.strow::before{left:42px}
+.skpage .rempty{min-height:0;padding:var(--s5) 0 var(--s2)}
+.skpage .strow{min-height:48px}
+.skpage .strow+.strow::before{left:42px}
 .stico{display:grid;flex:none;color:var(--ink)}
 .stex{flex:1;min-width:0;font:400 15px/20px var(--sans);overflow-wrap:anywhere}
+
+/* What's new: a card for each release under its version and date. */
+.nwnote{padding:var(--s3)}
+.ui .nwnote p{margin:0;font:600 16px/22px var(--sans)}
+.ui .nwnote ul{margin:var(--s2) 0 0;padding-left:18px}
+.nwnote li{font:400 15px/21px var(--sans);overflow-wrap:anywhere}
+.nwnote li+li{margin-top:var(--s1)}
 
 /* My tasks and one task. Colour stands only in the status marks, the progress line and what is late or urgent. */
 .ui{--tk-progress:#b86e0c;--tk-review:#2c7d46;--tk-todo:#6b7280;--tk-backlog:#8a8f98;--tk-done:#1a64a5;--tk-face:#dfe3e8}
@@ -1820,6 +1821,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui[data-side="open"]>:is(.fbpage,.fbscrim,.fbpick,.fbdlg){left:312px}
 .ui[data-side="closed"]>.fbpage .mhead{grid-template-columns:192px minmax(0,1fr) 192px}
 .ui[data-side="closed"]>.fbpage .mback{margin-left:96px}
+/* The form lies over the page Feedback, which comes after it in the document. */
+.ui:has(>.fbmine:not([hidden]))>.fbpage:not(.fbmine){z-index:5}
+.ui .fbmine .fbgive{display:flex;width:100%;height:48px;margin-bottom:var(--s4);border-radius:24px}
 .fbdlg .dlg p{margin-top:var(--s2);text-align:center;color:var(--muted);font:400 15px/21px var(--sans);text-wrap:balance}
 .fbbody{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:var(--s2) max(16px,calc((100% - 560px) / 2)) var(--s4)}
 .fbbody::-webkit-scrollbar{display:none}

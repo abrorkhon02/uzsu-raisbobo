@@ -1,5 +1,6 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { logError } from '../logger';
+import { latestNotes, formatNoteDate, PATCH_NOTES } from '../patchNotes';
 import { briefState } from '../skills/briefRoutine';
 import { clockTime } from '../skills/due';
 import type { AnswerRank } from '../store/types';
@@ -13,11 +14,11 @@ export interface SettingsCallDeps {
   mayCall: (userId: number) => boolean;
 }
 
-export const SETTINGS_ACTIONS = ['settings', 'stickerswitch'] as const;
+export const SETTINGS_ACTIONS = ['settings', 'stickerswitch', 'news'] as const;
 export type SettingsAction = (typeof SETTINGS_ACTIONS)[number];
 export const isSettingsAction = (action: string): action is SettingsAction => (SETTINGS_ACTIONS as readonly string[]).includes(action);
 
-/** The calls of My profile, the Settings page. Each acts on the signed-in person only. */
+/** The calls of My profile, the Settings page, and of What's new under it. Each acts for the signed-in person only. */
 export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<SettingsAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, store, clock, logger, structure, stickers } = answer;
 
@@ -61,7 +62,8 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
           kind: 'ok',
           body: {
             ...(brief === undefined ? {} : { brief: { on: brief.on, days: brief.days, time: clockTime(brief.minuteOfDay) } }),
-            ...(routines === undefined ? {} : { routines: routines.filter((routine) => routine.enabled).length }),
+            // The morning brief is the first row of the Routines page, so the tile counts it.
+            ...(routines === undefined ? {} : { routines: routines.filter((routine) => routine.enabled).length + (brief?.on === true ? 1 : 0) }),
             reminders: active.length,
             ...(next === undefined ? {} : { nextReminder: next.dueAt.toISOString() }),
             notes: { enabled, count: notes.length },
@@ -70,6 +72,13 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
             ...(off === undefined ? {} : { stickers: !off }),
           },
         };
+      }),
+    /** The release notes, newest first: all of them, as `/whatsnew` gives them to anyone who asks. */
+    news: (userId) =>
+      admitted(access, userId, () => {
+        if (!mayCall(userId)) return Promise.resolve({ kind: 'limited' });
+        const notes = latestNotes(PATCH_NOTES.length).map(({ version, date, title, items }) => ({ version, date: formatNoteDate(date), title, items }));
+        return Promise.resolve({ kind: 'ok', count: notes.length, body: { notes } });
       }),
     /** The switch "Stickers from Rais". */
     async stickerswitch(userId, { on }) {
