@@ -165,11 +165,11 @@ const leaves = {
   'steps.js': hash(read(STEPS_JS)),
 };
 const pickListJs = stamped(read(PICK_LIST_JS), leaves);
-const notesJs = stamped(read(NOTES_JS), leaves);
-const routinesJs = stamped(read(ROUTINES_JS), leaves);
-const briefJs = stamped(read(BRIEF_JS), leaves);
 const feedbackSharedJs = stamped(read(FEEDBACK_SHARED_JS), leaves);
 const feedbackPages = { ...leaves, 'feedbackShared.js': hash(feedbackSharedJs) };
+const notesJs = stamped(read(NOTES_JS), feedbackPages);
+const routinesJs = stamped(read(ROUTINES_JS), feedbackPages);
+const briefJs = stamped(read(BRIEF_JS), leaves);
 const skillsJs = stamped(read(SKILLS_JS), feedbackPages);
 const feedbackFormJs = stamped(read(FEEDBACK_FORM_JS), feedbackPages);
 const feedbackCasesJs = stamped(read(FEEDBACK_CASES_JS), feedbackPages);
@@ -233,20 +233,21 @@ const settingsJs = stamped(read(SETTINGS_JS), { ...feedbackPages, 'routines.js':
 const inviteBase = { ...feedbackPages, 'formSheet.js': hash(formSheetJs), 'taskParts.js': hash(taskPartsJs), 'formRules.js': hash(read(FORM_RULES_JS)) };
 const inviteSheetJs = stamped(read(INVITE_SHEET_JS), { ...inviteBase, 'pickList.js': hash(pickListJs) });
 const invitePageJs = stamped(read(INVITE_PAGE_JS), { ...inviteBase, 'inviteSheet.js': hash(inviteSheetJs) });
-// The objects of the teams, each under the hash of its own bytes.
-const objects = ['leadership', 'operations', 'infocom', 'finance-coop', 'it', 'strategy'].map((slot) => `team-${slot}.webp`);
-const peopleDataJs = stamped(read(PEOPLE_DATA_JS), { ...inviteBase, ...Object.fromEntries(objects.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))])) });
 // The painted emblems of the branches, each under the hash of its own bytes.
 const emblems = ['emblem-global.webp', 'emblem-germany.webp', 'emblem-uk.webp'];
 const emblemStamps = Object.fromEntries(emblems.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
-const peopleTilesJs = stamped(read(PEOPLE_TILES_JS), { ...inviteBase, 'peopleData.js': hash(peopleDataJs), ...emblemStamps });
+// The objects of the teams, each under the hash of its own bytes.
+const objects = ['leadership', 'operations', 'infocom', 'finance-coop', 'it', 'strategy'].map((slot) => `team-${slot}.webp`);
+const objectStamps = Object.fromEntries(objects.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
+const peopleDataJs = stamped(read(PEOPLE_DATA_JS), { ...inviteBase, ...emblemStamps, ...objectStamps });
+const peopleTilesJs = stamped(read(PEOPLE_TILES_JS), { ...inviteBase, 'peopleData.js': hash(peopleDataJs) });
 const peopleJs = stamped(read(PEOPLE_JS), { ...inviteBase, 'pictureSheet.js': hash(pictureSheetJs), 'peopleData.js': hash(peopleDataJs), 'peopleTiles.js': hash(peopleTilesJs), 'inviteSheet.js': hash(inviteSheetJs), 'invitePage.js': hash(invitePageJs) });
 const skillSheetJs = stamped(read(SKILL_SHEET_JS), formPages);
 const routineSheetJs = stamped(read(ROUTINE_SHEET_JS), formPages);
 const positionCardJs = stamped(read(POSITION_CARD_JS), { ...taskBase, 'formRules.js': hash(read(FORM_RULES_JS)) });
 const leavingCardJs = stamped(read(LEAVING_CARD_JS), { ...formPages, 'taskParts.js': hash(taskPartsJs) });
 const leavingSheetJs = stamped(read(LEAVING_SHEET_JS), { ...taskBase, 'pickList.js': hash(pickListJs), 'leavingCard.js': hash(leavingCardJs) });
-const detailsJs = stamped(read(DETAILS_JS), { ...leaves, 'formRules.js': hash(read(FORM_RULES_JS)), 'peopleData.js': hash(peopleDataJs), ...emblemStamps });
+const detailsJs = stamped(read(DETAILS_JS), { ...leaves, 'formRules.js': hash(read(FORM_RULES_JS)), 'peopleData.js': hash(peopleDataJs) });
 const detailsViewJs = stamped(read(DETAILS_VIEW_JS), { ...leaves, 'details.js': hash(detailsJs), 'feedbackShared.js': hash(feedbackSharedJs), 'pictureSheet.js': hash(pictureSheetJs) });
 const chatJs = stamped(read(CHAT_JS), { ...answering, 'micAccess.js': hash(micAccessJs), 'skillSheet.js': hash(skillSheetJs), 'formSheet.js': hash(formSheetJs), 'routineSheet.js': hash(routineSheetJs), 'notes.js': hash(notesJs), 'routines.js': hash(routinesJs), 'settings.js': hash(settingsJs), 'detailsView.js': hash(detailsViewJs), 'tasks.js': hash(tasksJs), 'pages.js': hash(pagesJs), 'skills.js': hash(skillsJs), 'brief.js': hash(briefJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'viewer.js': hash(viewerJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs), 'linkChoice.js': hash(linkChoiceJs), 'questionCard.js': hash(questionCardJs), 'questions.js': hash(questionsJs), 'people.js': hash(peopleJs), 'positionCard.js': hash(positionCardJs), 'leavingCard.js': hash(leavingCardJs), 'leavingSheet.js': hash(leavingSheetJs), 'inviteSheet.js': hash(inviteSheetJs) });
 const pageJs = stamped(read(PAGE_JS), { ...answering, 'rais.png': hash(readFileSync(path.join(root, 'answer-page/rais.png'))) });

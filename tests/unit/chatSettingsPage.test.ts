@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire } from '../helpers/fakeDom';
 import { flush, type Page, type Reply, formOpen } from '../helpers/miniApp';
+import { slides } from '../helpers/slides';
 import { ok, EXEC, MEMBER, chat, toTasks, command, isOpen, backName } from '../helpers/tasksPage';
 
 // My profile, the Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages
@@ -75,14 +76,15 @@ describe('the Settings page', () => {
   });
 
   it.each([
-    ['the time of one that comes later today', TODAY_AT_SIX, 'Reminders: Next 18:00'],
-    ['the day of one just past midnight in Berlin', '2027-01-01T23:30:00.000Z', 'Reminders: Next Sat'],
-    ['the day of one six days on', '2027-01-07T08:00:00.000Z', 'Reminders: Next Thu'],
-    ['the date of one a week on, whose weekday is today’s', '2027-01-08T08:00:00.000Z', 'Reminders: Next 8 Jan'],
-    ['None without one', undefined, 'Reminders: None'],
-  ])('says on the tile Reminders %s', async (_, nextReminder, said) => {
+    ['the time of one that comes later today', { nextReminder: TODAY_AT_SIX }, 'Reminders: Next 18:00'],
+    ['the day of one just past midnight in Berlin', { nextReminder: '2027-01-01T23:30:00.000Z' }, 'Reminders: Next Sat'],
+    ['the day of one six days on', { nextReminder: '2027-01-07T08:00:00.000Z' }, 'Reminders: Next Thu'],
+    ['the date of one a week on, whose weekday is today’s', { nextReminder: '2027-01-08T08:00:00.000Z' }, 'Reminders: Next 8 Jan'],
+    ['Due now where the active ones are all past due', { reminders: 1 }, 'Reminders: Due now'],
+    ['None without an active one', { reminders: 0 }, 'Reminders: None'],
+  ])('says on the tile Reminders %s', async (_, answered, said) => {
     onFriday();
-    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, nextReminder }) }));
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, ...answered }) }));
 
     expect(shown(page)[2]).toBe(said);
   });
@@ -390,5 +392,58 @@ describe('the switch Stickers from Rais', () => {
     await page.click(toggle(page));
 
     expect(checked(page)).toBe('true');
+  });
+});
+
+describe('My profile and its pages while they slide in', () => {
+  const SAVED = { name: 'Lena Weber', email: 'lena@example.org', position: 'Volunteer', saved: true, place: { country: 'DE', team: 'it', position: 'member', title: '' } };
+  const within = (page: Page, selector: string, what: string) => page.find(what, page.find(selector));
+  /** Each page with its way back, one thing to press on it, and what that press changes. */
+  const PAGES: Array<[string, string | null, string, string, string, (page: Page) => unknown]> = [
+    ['My profile', null, '.stpage', '[data-action="st-back"]', '[data-id="memory"]', (page) => isOpen(page, '.mempage')],
+    ['My details', 'details', '.dtpage', '.mback', '[data-value="officer"]', (page) => within(page, '.dtpage', '[data-value="officer"]').getAttribute('aria-checked') === 'true'],
+    ['Routines', 'routines', '.rnpage', '[data-action="rt-back"]', '[data-action="rt-new"]', (page) => page.doc.body.querySelector('.sk-form') !== null],
+    ['Reminders', 'reminders', '.rmpage', '[data-action="rt-back"]', '[data-action="rt-new"]', (page) => !isOpen(page, '.rmpage')],
+    ['Memory', 'memory', '.mempage', '[data-action="mem-back"]', '[data-action="mem-pop"]', (page) => !page.find('.mempop').hidden],
+    ['Skills', 'skills', '.skpage', '[data-action="sk-back"]', '[data-action="sk-new"]', (page) => page.doc.body.querySelector('.sk-form') !== null],
+    ['What Rais can do', 'cando', '.cdpage', '[data-action="sk-back"]', '.strow', (page) => !isOpen(page, '.cdpage')],
+    ['My feedback', 'cases', '.fbmine', '[data-action="fbc-back"]', '[data-action="fbc-key"]', (page) => within(page, '.fbmine', 'h2').textContent !== 'My feedback'],
+    ['Give feedback', 'feedback', '.fbpage', '[data-action="fb-back"]', '[data-action="fb-anon"]', (page) => within(page, '.fbpage', '[data-action="fb-anon"]').getAttribute('aria-checked') === 'true'],
+  ];
+
+  it.each(PAGES)('%s takes no press but Back until it has arrived, and holds the focus itself', async (_, tile, selector, back, control, changed) => {
+    const moving = slides();
+    const page = await chat({
+      '/api/details/get': () => ok(SAVED),
+      '/api/chat/notes': () => ok({ enabled: true, notes: [{ id: 'n1', text: 'Answers in Uzbek', at: '2026-12-01T10:00:00.000Z' }] }),
+      '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }),
+    });
+    const enter = async (): Promise<void> => {
+      if (tile === null) {
+        await page.click(page.byId('menubtn'));
+        await page.click(page.find('.merow'));
+        return;
+      }
+      await page.click(row(page, tile));
+    };
+    if (tile !== null) {
+      await page.click(page.byId('menubtn'));
+      await page.click(page.find('.merow'));
+      await moving.arrive();
+    }
+
+    await enter();
+    await page.click(within(page, selector, back));
+    const left = !isOpen(page, selector) || page.find(selector).inert === true;
+    await moving.arrive();
+
+    await enter();
+    const focused = page.doc.activeElement === page.find(selector);
+    await page.click(within(page, selector, control));
+    const early = changed(page);
+    await moving.arrive();
+    await page.click(within(page, selector, control));
+
+    expect({ left, focused, early, late: changed(page) }).toEqual({ left: true, focused: true, early: false, late: true });
   });
 });

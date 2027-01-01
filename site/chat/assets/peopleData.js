@@ -13,6 +13,13 @@ const NAMES = { [LEADERSHIP]: 'Leadership', operations: 'Operations', infocom: '
 export const slotName = (slot) => NAMES[slot];
 const SLOTS = Object.keys(NAMES).slice(1);
 
+/** The painted emblem of each branch. */
+export const EMBLEMS = {
+  Global: '/app/assets/emblem-global.webp?v=42685a0ecaaf',
+  DE: '/app/assets/emblem-germany.webp?v=94f780882591',
+  UK: '/app/assets/emblem-uk.webp?v=fe66bc23374c',
+};
+
 /** The grounds of the painted pictures: a branch and a team each have their own. */
 export const COUNTRY_GROUNDS = { Global: 'blue', DE: 'walnut', UK: 'plum' };
 const GROUNDS = { [LEADERSHIP]: 'sand', operations: 'green', infocom: 'brick', 'finance-coop': 'ochre', it: 'navy', strategy: 'sage', other: 'blue' };

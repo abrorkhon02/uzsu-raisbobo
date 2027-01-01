@@ -4,14 +4,9 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=f190bb8f2adc';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, EMBLEMS, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=e8be3cc72210';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
-const EMBLEMS = {
-  Global: '/app/assets/emblem-global.webp?v=42685a0ecaaf',
-  DE: '/app/assets/emblem-germany.webp?v=94f780882591',
-  UK: '/app/assets/emblem-uk.webp?v=fe66bc23374c',
-};
 /** From this size a face shows the large photo, not the thumbnail. */
 const LARGE_PX = 96;
 

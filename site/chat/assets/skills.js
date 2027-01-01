@@ -3,7 +3,7 @@
 // nothing of them is stored or logged.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=d1b6d7fa44f7';
+import { arrival, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { mount } from './markdown.js?v=2406815bce6b';
 
 /** Each heading of What Rais can do with its glyph and the server's groups that stand under it. */
@@ -65,6 +65,8 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: `rtpage ${spec.cls}`, 'aria-labelledby': `${spec.cls}-title` }));
   page.hidden = true;
+  // Holds the focus while it slides in.
+  page.setAttribute('tabindex', '-1');
   page.append(
     make(el('header', { class: 'mhead' }, button('mback', 'sk-back', [icon('back'), el('span', null, 'My profile')]), el('h2', { id: `${spec.cls}-title` }, spec.title))),
     make(el('div', { class: 'mbody' })),
@@ -77,6 +79,8 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
   const back = page.querySelector('.mback span');
 
   let open = false;
+  /** Whether the page has arrived. */
+  let there = () => true;
   /** The items of the last answer, shown at once on the next opening while it is read anew. */
   let kept = null;
   /** The last read got no answer. */
@@ -141,9 +145,9 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
     page.inert = false;
     draw();
     body.scrollTop = 0;
-    slide(page, true);
+    const run = slide(page, true);
     moved();
-    title.focus({ preventScroll: true });
+    there = arrival(page, run, title);
     void read();
   };
 
@@ -161,6 +165,7 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
     const target = event.target.closest('[data-action]');
     const name = target?.dataset.action;
     if (name === 'sk-back') close();
+    else if (!there()) return;
     else if (name === 'sk-retry') void reloading(target, read, () => title.focus({ preventScroll: true }));
     else if (target !== null) {
       const id = target.dataset.id;

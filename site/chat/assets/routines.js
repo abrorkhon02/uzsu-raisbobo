@@ -3,6 +3,7 @@
 // nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { arrival } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { CALM_MS, CURVE } from './motion.js?v=ffc0f527e727';
 
@@ -93,6 +94,8 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
   page.hidden = true;
   page.append(make(el('header', { class: 'mhead' }, button('mback', 'rt-back', [icon('back'), el('span', null, 'Chat')]), el('h2', { id: `${spec.cls}-title` }, spec.title))), make(el('div', { class: 'mbody' })));
   root.append(page);
+  // Holds the focus while it slides in.
+  page.setAttribute('tabindex', '-1');
   const title = page.querySelector('h2');
   // Focused when the page comes in, and left out of Tab's round.
   title.setAttribute('tabindex', '-1');
@@ -114,6 +117,8 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
   let shape = '';
   /** The row whose sheet was opened. */
   let pressed = null;
+  /** Whether the page has arrived. */
+  let there = () => true;
 
   const control = (act, key) => [...body.querySelectorAll(`[data-action="${act}"]`)].find((node) => node.dataset.id === key);
 
@@ -219,10 +224,11 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
       done();
       running.cancel();
     };
-    if (calm) return;
+    if (calm) return running;
     const under = { transform: `translateX(-${UNDER * 100}%)`, filter: SHADED };
     const flat = { transform: 'none', filter: 'none' };
     for (const node of behind) node.animate(coming ? [flat, under] : [under, flat], timing);
+    return running;
   };
 
   const open = () => {
@@ -238,9 +244,9 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
     page.inert = false;
     draw();
     body.scrollTop = 0;
-    slide(true);
+    const run = slide(true);
     moved();
-    title.focus({ preventScroll: true });
+    there = arrival(page, run, title);
     void load();
   };
 
@@ -267,6 +273,7 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
     const target = event.target.closest('[data-action]');
     const name = target?.dataset.action;
     if (name === 'rt-back') close();
+    else if (!there()) return;
     else if (name === 'rt-switch') void flip(target.dataset.id);
     else if (name === 'rt-open') {
       const item = itemOf(target.dataset.id);

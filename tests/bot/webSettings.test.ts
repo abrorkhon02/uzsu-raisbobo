@@ -44,10 +44,16 @@ describe('the tiles and rows of the Settings page', () => {
     await rawStore.switchPrivateReminder(AMINA, await add(AMINA, '2026-11-09T09:00:00.000Z'), null, 20);
     const before = await next();
 
+    // Past due and still waiting for their delivery, to the very moment: active, and not next.
+    await add(AMINA, new Date(now.value.getTime() - 60_000).toISOString());
+    await add(AMINA, now.value.toISOString());
+    const due = await settings(server);
+
     await add(AMINA, '2026-11-12T08:00:00.000Z');
     await add(AMINA, '2026-11-10T17:00:00.000Z');
 
-    expect([before, await next()]).toEqual(['no time', '2026-11-10T17:00:00.000Z']);
+    expect([before, due, await next()]).toMatchObject(['no time', [200, { reminders: 2 }], '2026-11-10T17:00:00.000Z']);
+    expect((due as [number, object])[1]).not.toHaveProperty('nextReminder');
   });
 
   it('are those a person has: no brief for an exec who gets none, and no brief, routines or People for a member', async () => {

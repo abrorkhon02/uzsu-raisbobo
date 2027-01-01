@@ -58,6 +58,8 @@ export interface DetailsHost {
   invited?: boolean;
   /** The host's header names the page, so the form brings no heading. */
   titled?: boolean;
+  /** False while the host's page still slides in: it takes no press then. */
+  there?: () => boolean;
   draftWaiting?: () => boolean;
   picture?: DetailsPicture | null;
 }

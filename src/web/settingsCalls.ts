@@ -54,15 +54,16 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
           ownPlace(userId, rank),
           stickers === true ? store.stickers.isOff(userId) : undefined,
         ]);
-        // Soonest first, as the store lists them.
-        const coming = reminders.filter(({ status }) => status === 'active');
+        // Soonest first, as the store lists them. One past due that still waits for its delivery is counted, but is not next.
+        const active = reminders.filter(({ status }) => status === 'active');
+        const next = active.find(({ dueAt }) => dueAt > clock());
         return {
           kind: 'ok',
           body: {
             ...(brief === undefined ? {} : { brief: { on: brief.on, days: brief.days, time: clockTime(brief.minuteOfDay) } }),
             ...(routines === undefined ? {} : { routines: routines.filter((routine) => routine.enabled).length }),
-            reminders: coming.length,
-            ...(coming[0] === undefined ? {} : { nextReminder: coming[0].dueAt.toISOString() }),
+            reminders: active.length,
+            ...(next === undefined ? {} : { nextReminder: next.dueAt.toISOString() }),
             notes: { enabled, count: notes.length },
             skills: skills.length,
             ...own,

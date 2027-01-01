@@ -5,7 +5,7 @@
 
 import { el, icon, keepsOpen, keepsVertical } from './common.js?v=4c34d4c7f64a';
 import {
-  button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
+  arrival, button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
 } from './feedbackShared.js?v=d1b6d7fa44f7';
 
 const FIND_AFTER_MS = 300;
@@ -63,6 +63,8 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, op
   const title = page.querySelector('h2');
   // Focused when the page comes in, and left out of Tab's round.
   title.setAttribute('tabindex', '-1');
+  // Holds the focus while it slides in.
+  page.setAttribute('tabindex', '-1');
   const body = page.querySelector('.fbbody');
   const formView = page.querySelector('.fbform');
   const keyView = page.querySelector('.fbkey');
@@ -98,6 +100,8 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, op
     findError: null,
   };
   let opener = null;
+  /** Whether the page has arrived. */
+  let there = () => true;
   /** Each question about the readers has its turn, so that a late answer to an older one is dropped. */
   let readersTurn = 0;
   let findTurn = 0;
@@ -463,18 +467,20 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, op
     return true;
   };
 
+  /** Returns the run of the page's movement. */
   const show = (from) => {
-    if (state.open) return;
+    if (state.open) return undefined;
     state.open = true;
     opener = from ?? null;
     page.querySelector('.mback span').textContent = home();
     // Opened by a typed command, the page gives the focus back to the field only with a mouse: a phone would bring its keyboard up.
     if (opener?.matches?.('textarea') && globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) opener = null;
     paint();
-    slide(true);
+    const run = slide(true);
     moved();
     grow();
     body.scrollTop = 0;
+    return run;
   };
 
   /** Opens the form, with `text` in it when words are given, which `free` allows. */
@@ -488,10 +494,9 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, op
     }
     if (area.value !== state.form.text) area.value = state.form.text;
     const wasOpen = state.open;
-    show(from);
+    const run = show(from);
     if (wasOpen) return;
-    if (globalThis.matchMedia?.('(min-width: 872px)').matches) area.focus({ preventScroll: true });
-    else title.focus({ preventScroll: true });
+    there = arrival(page, run, globalThis.matchMedia?.('(min-width: 872px)').matches ? area : title);
     if (state.setup === null) loadSetup();
     else if (!state.busy) askReaders();
   };
@@ -668,6 +673,8 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, op
   const onClick = (event) => {
     const target = event.target.closest('[data-action]');
     if (target === null || target.getAttribute('aria-disabled') === 'true') return;
+    // A page still sliding in takes no press but Back; what lies over it is not the page.
+    if (page.contains(target) && target.dataset.action !== 'fb-back' && !there()) return;
     actions[target.dataset.action]?.(target.dataset.id);
   };
   for (const node of [page, scrim, sheet, ask]) node.addEventListener('click', onClick);

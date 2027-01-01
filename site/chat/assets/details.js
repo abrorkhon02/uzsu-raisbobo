@@ -10,7 +10,7 @@ import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { announcer, backSteps } from './layers.js?v=18e5f0c1c4dc';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { COUNTRY_GROUNDS, slotGround } from './peopleData.js?v=f190bb8f2adc';
+import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, slotGround } from './peopleData.js?v=e8be3cc72210';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen among radios. */
 const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];
@@ -20,7 +20,6 @@ const LABELS = { name: 'Full name', email: 'Email', country: 'Country', team: 'T
 const EMPTY = { name: 'Enter your full name', email: 'Enter your email', country: 'Choose a country', team: 'Choose a team', position: 'Choose a position', title: 'Enter your title' };
 const BAD = { name: 'Check your name', email: 'Check this email address', country: EMPTY.country, team: EMPTY.team, position: EMPTY.position, title: 'Check your title' };
 // The choices as [sent value, shown name], as the server takes them.
-const COUNTRIES = [['Global', 'Global'], ['DE', 'Germany'], ['UK', 'UK']];
 const TEAMS = [['operations', 'Operations'], ['infocom', 'InfoCom'], ['finance-coop', 'Finance'], ['it', 'IT'], ['strategy', 'Strategy'], ['leadership', 'Leadership'], ['none', 'No team']];
 const OTHER = ['other', 'Something else'];
 const IN_TEAM = [['executive', 'Executive'], ['officer', 'Officer'], ['member', 'Member'], OTHER];
@@ -41,18 +40,12 @@ function shownFields({ invite, changing, picks }) {
 }
 const wordOf = (list, value) => list.find(([listed]) => listed === value)?.[1] ?? '';
 /** Position, team and country in one line, as far as they are chosen. The leadership's own positions name no team. */
-function roleLine({ country, team, position }, title) {
+function cardLine({ country, team, position }, title) {
   const inTeam = team !== '' && team !== 'none';
   const role = !inTeam ? '' : position === 'other' ? title : wordOf(choices('position', team), position);
   const named = inTeam && !(team === 'leadership' && role !== '') ? wordOf(TEAMS, team) : '';
   return [role, named, wordOf(COUNTRIES, country)].filter(Boolean).join(', ');
 }
-/** The emblems of the People page. */
-const EMBLEMS = {
-  Global: '/app/assets/emblem-global.webp?v=42685a0ecaaf',
-  DE: '/app/assets/emblem-germany.webp?v=94f780882591',
-  UK: '/app/assets/emblem-uk.webp?v=fe66bc23374c',
-};
 /** What an arrow does among the radios of one field. */
 const ARROWS = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 /** What a claim can come to, and the icon that stands over its text. */
@@ -328,12 +321,12 @@ function formNodes({ invited, titled }) {
  * "Your details" in a page: the form is added after what `page` holds. `page` is a `.vp` that is a `.ui` or stands in
  * one. The host gives `api` (get() and save(values), as `createDetails` takes it), `head` (the page's header),
  * `say(line)` for its live region, `openChat()` for "Open chat", `closeApp()`, and where it has them `webApp`,
- * `invited`, `titled` when the header names the page, `draftWaiting()` and `picture`: `may()` whether the person may
+ * `invited`, `titled` when the header names the page, `there()` false while it still slides in, `draftWaiting()` and `picture`: `may()` whether the person may
  * change their own, `src()` its address or null, `open()` the sheet of pictures. `repaint()` draws the card anew, for a
  * picture that arrived. `stop()` ends its listeners and timers and leaves it painted, for a page that still slides
  * away. A call on its way still ends in `api`.
  */
-export function detailsForm(page, { api, head, say, openChat, closeApp, webApp = null, invited = false, titled = false, draftWaiting = () => false, picture = null }) {
+export function detailsForm(page, { api, head, say, openChat, closeApp, webApp = null, invited = false, titled = false, there = () => true, draftWaiting = () => false, picture = null }) {
   page.classList.add('dform');
   page.append(...formNodes({ invited, titled }));
   const byId = (id) => page.querySelector(`#${id}`);
@@ -437,7 +430,8 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
   /** Which fields stand. While loading it holds their places. */
   const paintFields = (state) => {
     const loading = state.phase === 'loading';
-    const shown = !invited ? asked(state.picks) : loading ? ['name', 'email'] : shownFields(state);
+    // Somebody with a saved team has a position: its place is there before the answer. An invite's card holds it instead.
+    const shown = !invited ? (loading ? FIELDS.filter((key) => key !== 'title') : asked(state.picks)) : loading ? ['name', 'email'] : shownFields(state);
     for (const key of FIELDS) byId(`${key}-f`).hidden = !shown.includes(key);
   };
 
@@ -469,7 +463,7 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     const words = byId('card-name');
     words.replaceChildren(...(name === '' ? ['Your name'] : space < 0 ? [name] : [make('span', {}, name.slice(0, space + 1)), make('span', {}, name.slice(space + 1))]));
     words.className = name === '' ? 'ghost' : space < 0 ? '' : 'two';
-    byId('card-line').textContent = offered ? invite.words : roleLine(picks, inputs.title.value.trim());
+    byId('card-line').textContent = offered ? invite.words : cardLine(picks, inputs.title.value.trim());
     const email = offered && invite.saved ? invite.email : '';
     byId('card-email').textContent = email;
     byId('card-email').hidden = email === '';
@@ -665,6 +659,8 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     if (message !== '') say(`${LABELS[key]}. ${message}`);
   });
   const pressed = (event) => {
+    // A page still sliding in takes no press, so that a second tap neither chooses nor sends.
+    if (!there()) return void event.preventDefault();
     const chosen = event.target.closest('[role="radio"]');
     const key = chosen === null ? undefined : keyOf(chosen);
     if (key !== undefined) return void take(key, chosen);

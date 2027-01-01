@@ -4,7 +4,7 @@
 // or a text node.
 
 import { el, icon, keepsOpen, keepsVertical, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=d1b6d7fa44f7';
+import { arrival, FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=d1b6d7fa44f7';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {
@@ -53,6 +53,8 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
 
   const title = page.querySelector('h2');
   title.setAttribute('tabindex', '-1');
+  // Holds the focus while it slides in.
+  page.setAttribute('tabindex', '-1');
   const backName = page.querySelector('.mback span');
   const body = page.querySelector('.fbbody');
   const views = { list: page.querySelector('.fblist'), case: page.querySelector('.fbcaseview'), key: page.querySelector('.fbkeyin') };
@@ -99,6 +101,8 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     asking: false,
   };
   let opener = null;
+  /** Whether the page has arrived. */
+  let there = () => true;
   /** Each question has its turn, and leaving its view ends it, so that a late answer changes nothing. */
   let listTurn = 0;
   let caseTurn = 0;
@@ -328,11 +332,9 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     loadCase();
   };
 
-  const focusKey = () => {
-    if (keyField.value !== '') keyOpen.focus({ preventScroll: true });
-    else if (wide()) keyField.focus({ preventScroll: true });
-    else title.focus({ preventScroll: true });
-  };
+  /** What takes the focus on the key entry: a phone's keyboard stays away until the field is tapped. */
+  const keyStop = () => (keyField.value !== '' ? keyOpen : wide() ? keyField : title);
+  const focusKey = () => keyStop().focus({ preventScroll: true });
 
   const submitKey = async () => {
     if (state.keyBusy) return;
@@ -480,9 +482,10 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     state.trail = trail;
     marks.length = 0;
     paint();
-    slide(page, true);
+    const run = slide(page, true);
     moved();
     body.scrollTop = 0;
+    return run;
   };
 
   const forget = () => {
@@ -535,8 +538,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   /** Opens the list. */
   const open = ({ from = document.activeElement } = {}) => {
     if (state.open || !opened(() => open({ from }))) return;
-    show(['list'], from);
-    title.focus({ preventScroll: true });
+    there = arrival(page, show(['list'], from), title);
     loadList();
   };
 
@@ -549,7 +551,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     views.case.replaceChildren();
     dropKey();
     keyField.value = key;
-    if (!state.open) show(['key'], from);
+    if (!state.open) there = arrival(page, show(['key'], from), keyStop());
     else {
       // What was on screen gives way; the list stays underneath.
       state.trail = state.trail.filter((name) => name === 'list');
@@ -558,8 +560,8 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
       paint();
       swap([body, foot], 1);
       moved();
+      focusKey();
     }
-    focusKey();
   };
 
   const actions = {
@@ -582,6 +584,8 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   const onClick = (event) => {
     const target = event.target.closest('[data-action]');
     if (target === null || target.getAttribute('aria-disabled') === 'true') return;
+    // A page still sliding in takes no press but Back; what lies over it is not the page.
+    if (page.contains(target) && target.dataset.action !== 'fbc-back' && !there()) return;
     actions[target.dataset.action]?.(target.dataset.id, target);
   };
   for (const node of [page, ask]) node.addEventListener('click', onClick);

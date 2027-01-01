@@ -4,11 +4,11 @@
 // nowhere. The menu shows that picture from here.
 
 import { el, icon } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=d1b6d7fa44f7';
+import { arrival, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { make as element } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
-import { berlin, whenOf } from './routines.js?v=5d41bf049262';
+import { berlin, whenOf } from './routines.js?v=0f7a2b1fd5f0';
 
 /** The large tiles as [name, glyph, label], line by line; a tile left alone on its line takes all of it. */
 const TILES = [
@@ -30,10 +30,13 @@ const BERLIN_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin'
 /** The number of the day an instant falls on in Berlin. */
 const dayOf = (instant) => Date.parse(BERLIN_DATE.format(instant)) / 86_400_000;
 
-/** The time of the next reminder where it comes today, its weekday within the week, else its date. */
-function nextOf(iso) {
+/**
+ * The time of the next reminder where it comes today, its weekday within the week, else its date. With none to come,
+ * an active one is past due and waits for its delivery.
+ */
+function nextOf(iso, active) {
   const due = berlin(iso);
-  if (due === null) return ['', 'None'];
+  if (due === null) return ['', active > 0 ? 'Due now' : 'None'];
   const away = dayOf(new Date(iso)) - dayOf(Date.now());
   if (away === 0) return ['Next', due.time];
   return ['Next', away > 0 && away < 7 ? due.weekday : due.day];
@@ -46,7 +49,7 @@ function nextOf(iso) {
 const VALUES = {
   brief: ({ brief }) => (brief.on ? whenOf(brief.days, brief.time) : 'Off'),
   routines: ({ routines }) => ['', String(routines), 'on'],
-  reminders: ({ nextReminder }) => nextOf(nextReminder),
+  reminders: ({ nextReminder, reminders }) => nextOf(nextReminder, reminders),
   skills: ({ skills }) => ['', String(skills)],
   memory: ({ notes }) => (notes.enabled ? ['', String(notes.count), notes.count === 1 ? 'note' : 'notes'] : ['', 'Off']),
 };
@@ -88,6 +91,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage stpage', 'aria-labelledby': 'sttitle' }));
   page.hidden = true;
+  // Holds the focus while it slides in.
+  page.setAttribute('tabindex', '-1');
   page.append(
     make(el('header', { class: 'mhead' }, el('button', { class: 'mback', type: 'button', 'data-action': 'st-back' }, icon('back'), el('span', null, 'Chat')), el('h2', { id: 'sttitle' }, 'My profile'))),
     make(el('div', { class: 'mbody' })),
@@ -106,6 +111,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   /** What is drawn: tiles and rows are only built anew when others stand there, so that the pressed one stays the same node. */
   let shape = '';
   let opener = null;
+  /** Whether the page has arrived. */
+  let there = () => true;
   /** The tile or row whose page was opened. */
   let pressed = null;
   /** The own photo as addresses the page holds, by size and version; null while read. */
@@ -282,7 +289,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     const [before, large, after] = value;
     return [
       ...(before ? [make(el('span', { class: 'stpre' }, before)), ' '] : []),
-      make(el('strong', null, large)),
+      make(el('strong', large.includes(' ') ? { class: 'stwords' } : null, large)),
       ...(after ? [' ', make(el('span', null, after))] : []),
     ];
   };
@@ -363,9 +370,9 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     missed.clear();
     draw();
     body.scrollTop = 0;
-    slide(page, true);
+    const run = slide(page, true);
     moved();
-    title.focus({ preventScroll: true });
+    there = arrival(page, run, title);
     void load({ join: true });
   };
 
@@ -385,6 +392,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     event.stopPropagation();
     const target = event.target.closest('[data-action]');
     if (target?.dataset.action === 'st-back') close();
+    else if (!there()) return;
     else if (target?.dataset.action === 'st-switch') void flip();
     else if (target?.dataset.action === 'st-picture') pictures.open(kept.me, () => top.querySelector('.mechange'));
     else if (target?.dataset.action === 'st-open') {

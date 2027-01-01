@@ -2,8 +2,8 @@
 // sheet of pictures for whoever may change theirs.
 
 import { caller, el, icon } from './common.js?v=4c34d4c7f64a';
-import { detailsForm } from './details.js?v=f20d52ef784d';
-import { movement } from './feedbackShared.js?v=d1b6d7fa44f7';
+import { detailsForm } from './details.js?v=0205455c249d';
+import { arrival, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { pictureSheet } from './pictureSheet.js?v=f5f674425b19';
 
@@ -57,6 +57,7 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, say
     back.addEventListener('click', () => close());
     say('Loading your details');
     let held = false;
+    let there = () => true;
     const form = detailsForm(page, {
       api: {
         get: () => call('/api/details/get', {}),
@@ -74,6 +75,7 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, say
       closeApp: openChat,
       webApp,
       titled: true,
+      there: () => there(),
       draftWaiting: () => held,
       picture: {
         may: () => picture.me() !== null,
@@ -83,9 +85,9 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, say
     });
     current = { page, form, opener };
     picture.read();
-    slide(page, true);
+    const run = slide(page, true);
     moved();
-    page.focus({ preventScroll: true });
+    there = arrival(page, run, page);
   };
 
   const close = ({ refocus = true } = {}) => {

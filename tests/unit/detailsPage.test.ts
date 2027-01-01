@@ -65,6 +65,15 @@ describe('details page: loading', () => {
     expect(page.byId('submit').disabled).toBe(false);
   });
 
+  it.each([
+    ['holds the place of the position while it loads, so that nothing below jumps', {}, ['name', 'email', 'country', 'team', 'position']],
+    ['keeps an invite to its two fields while it loads', { hash: `#invite=${'A'.repeat(43)}` }, ['name', 'email']],
+  ])('%s', async (_, options, fields) => {
+    const page = await open([new Promise<Reply>(() => {}) as never], [], options);
+
+    expect(['name', 'email', 'country', 'team', 'position', 'title'].filter((key) => !page.byId(`${key}-f`).hidden)).toEqual(fields);
+  });
+
   it('keeps the words of the button as they are while a typed field is left, so that the press on it lands', async () => {
     const page = await open([stored(titled('Budget lead'), true)]);
     const words = page.byId('label').childNodes[0];

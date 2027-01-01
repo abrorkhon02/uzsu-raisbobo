@@ -87,7 +87,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 @keyframes icOut{from{opacity:1}to{opacity:0}}
 .ui :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* Only the code moves focus to a card or an answer, so nothing was chosen there to mark */
-.ui div[tabindex="-1"]:focus-visible{outline:0}
+.ui :is(div,section)[tabindex="-1"]:focus-visible{outline:0}
 
 /* Messages: one scroller, bottom anchored; older ones slide under the header */
 .stage{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
@@ -1383,9 +1383,11 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
 .ui :is(.stt-routines,.stt-reminders){min-height:146px}
 .stth{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;align-self:stretch;gap:8px}
 .sttile .stname{flex:0 1 auto;min-width:0;overflow-wrap:break-word;font:inherit}
-.sttile .stval{overflow:visible;color:inherit;font:inherit;text-overflow:clip;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sttile .stval{overflow:visible;color:inherit;font:inherit;text-overflow:clip;white-space:normal;font-variant-numeric:tabular-nums}
 .sttile strong{font:700 36px/40px var(--sans);letter-spacing:-.02em}
 :is(.stt-routines,.stt-reminders) strong{font-size:44px;line-height:48px}
+/* A date or words, unlike a time, are set smaller, so that they stand in half a phone's width. */
+.sttile strong.stwords{font-size:30px}
 .sttile:not(:only-child) .stpre{display:block;margin-bottom:-2px}
 /* A tile alone on its line: the glyph, the label, then its state or the way in. */
 .ui .sttile:only-child{flex-direction:row;flex-wrap:wrap;align-content:center;align-items:center;gap:4px 14px;min-height:80px;padding:8px 20px}
@@ -1394,7 +1396,6 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
 .sttile:only-child .stth>svg{order:-1}
 .sttile:only-child .stname{flex:1 1 auto}
 .sttile:only-child:not(.stt-cando) .stname{font-size:20px;line-height:26px}
-.sttile:only-child .stval{white-space:normal}
 /* Without a state the glyph and the way in stay beside the label, which takes the lines it needs. */
 .ui :is(.stt-details,.stt-cando):only-child{flex-wrap:nowrap}
 :is(.stt-details,.stt-cando):only-child .stname{flex:1 1 0}
