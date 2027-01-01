@@ -4,7 +4,7 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=f190bb8f2adc';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=0e0b61069782';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const EMBLEMS = {
@@ -39,8 +39,8 @@ function face({ key, name, other }, size, ground, me) {
 }
 
 /** The picture of a vacant place: a plus for whoever may fill it, else the outline of a person. */
-const emptyFace = (size, invite) => {
-  const node = span('ppf ppempty', glyph(invite ? 'plus' : 'person', Math.round(size * 0.3)));
+const emptyFace = (size, invite, part = 0.3) => {
+  const node = span('ppf ppempty', glyph(invite ? 'plus' : 'person', Math.round(size * part)));
   node.setAttribute('aria-hidden', 'true');
   node.setAttribute('style', `--s:${size}px`);
   return node;
@@ -174,36 +174,47 @@ const cell = (view, tile, cls = '') => make('div', { class: `ppcell${cls}${view.
 function leadershipTile(data, view) {
   const ground = slotGround(LEADERSHIP);
   const one = (entry, at) => {
-    const size = at === 0 ? 112 : 88;
+    const picture = face(entry, at === 0 ? 72 : 56, ground, data.me);
+    if (at === 0) picture.classList.add('ppboss');
     const said = span('ppsaid', span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
-    return span('ppone', span('ppstage', face(entry, size, ground, data.me)), said);
+    return span('ppone', span('ppstage', picture), said);
   };
-  const inside = view.top !== null ? [span('pptwo', ...view.all.map(one))] : view.vacant ? [emptyFace(88, view.invite), span('ppnm', 'Vacant')] : [];
+  const inside = view.top !== null ? [span('pptwo', ...view.all.map(one))] : view.vacant ? [emptyFace(72, view.invite), span('ppnm', 'Vacant')] : [];
   const cls = `pptile ppleads ppg-${ground}${view.all.length > 2 ? ' ppmany' : ''}`;
   return cell(view, control(cls, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside, ...objectOf(LEADERSHIP)), ' pplead');
 }
 
+/** The number of people who have no face on a tile. */
+const moreBubble = (count) => {
+  const node = span('ppf ppmore', `+${count}`);
+  node.setAttribute('aria-hidden', 'true');
+  node.setAttribute('style', '--s:28px');
+  return node;
+};
+
+/** A team's tile shows faces and no name, so the words of whoever leads it are in the spoken name of the control. */
 function teamTile(data, view, wide) {
   const ground = slotGround(view.slot);
-  const { top } = view;
-  const more = view.invite ? [] : moreFaces(view);
-  const lead =
-    top !== null
-      ? [span('ppwho', ...twoLines(top.name)), span('pprole ppdesk', roleLine(top.place, { short: false })), ...quietLine(top)]
-      : view.vacant
-        ? [span('ppwho', 'Vacant')]
-        : [];
-  const picture = top !== null ? face(top, 80, ground, data.me) : view.vacant ? emptyFace(80, view.invite) : null;
-  const said = [...lead, ...(more.length === 0 ? [] : [stack(more, ground, data.me, 32)])];
+  const { top, invite } = view;
+  const open = top === null && view.vacant;
+  const boss = top !== null ? face(top, 44, ground, data.me) : open && !invite ? emptyFace(44, false, 0.5) : null;
+  boss?.classList.add('ppboss');
+  // The Invite of a vacant place takes the line of the others.
+  const { shown, more } = invite ? { shown: [], more: 0 } : moreFaces(view);
+  const faces = [...(boss === null ? [] : [boss]), ...shown.map((entry) => face(entry, 28, ground, data.me)), ...(more === 0 ? [] : [moreBubble(more)])];
+  const crew = faces.length === 0 ? [] : [span(shown.length === 0 ? 'ppcrew ppalone' : 'ppcrew', span('ppfaces', ...faces), ...(open ? [span('ppwho', 'Vacant')] : []))];
+  const object = objectOf(view.slot);
   const tile = control(
     `pptile ppteam ppg-${ground}`,
     'pp-team',
     `${view.country}_${view.slot}`,
     tileHead(slotName(view.slot), view.count),
-    ...(picture === null ? [] : [beside(view.slot, picture)]),
-    // The words and the faces are one block beside the picture of a wide tile; elsewhere the block leaves no box.
-    ...(said.length === 0 ? [] : [span('ppsay', ...said)]),
+    ...(open && invite ? [span('ppwho', 'Vacant')] : []),
+    ...(object.length === 0 ? [] : [span('ppmiddle', ...object)]),
+    ...crew,
   );
+  const leader = top !== null ? [top.name, roleLine(top.place, { short: false }), ...(notOnRais(top) ? ['Not on Rais yet'] : [])] : open ? ['Vacant'] : [];
+  tile.setAttribute('aria-label', [slotName(view.slot), `${view.count} ${view.count === 1 ? 'person' : 'people'}`, ...leader].join(', '));
   return cell(view, tile, wide ? ' ppwide' : '');
 }
 
@@ -212,7 +223,7 @@ export function countryNodes(data, country) {
   return [
     titleRow(COUNTRY_NAMES[country], countryCount(data, country)),
     leadershipTile(data, slotView(data, country, LEADERSHIP)),
-    // An odd last tile takes the whole row of the phone.
+    // An odd last tile takes a whole row wherever it stands alone in one.
     make('div', { class: 'ppteams' }, ...teams.map((view, at) => teamTile(data, view, teams.length % 2 === 1 && at === teams.length - 1))),
   ];
 }

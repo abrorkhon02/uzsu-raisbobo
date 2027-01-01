@@ -4025,16 +4025,19 @@ most three claims in seven days.
 **People page.** Read by whoever holds a confirmed position, by the exec groups
 unless a position was taken from the person, and by the owner. It starts at UzSU
 with a tile for each branch and a search by name over all of them. A branch
-shows its leadership as one tile over a tile for each team, with whoever leads
-the team or the vacancy (a team without an executive, Strategy with no Head of
+shows its leadership as one tile over a tile for each team. A team's tile shows
+faces and no name: whoever leads it, ringed, then all of up to three others, from
+four on two and the number of the rest; its spoken name says name, role and how
+many. It shows the vacancy (a team without an executive, Strategy with no Head of
 Strategy either, a branch without leadership, also one whose only leader stands
 in Strategy); a confirmed leadership position titled Head or Director of
 Strategy, or a deputy of either, stands in Strategy where no row of that country
-says otherwise, and a deputy does not fill its vacancy. A decorative object stands
-beside the leader's picture on a team's tile and page (a clipboard for Operations,
-a megaphone for InfoCom, coins for Finance, a laptop for IT, a compass for
-Strategy) and a faint ship's wheel on the leadership's tile, each left out where
-there is no room for it or the text is large. The leadership and each
+says otherwise, and a deputy does not fill its vacancy. A decorative object leads
+a team's tile and stands beside the leader's picture on its page (a clipboard for
+Operations, a megaphone for InfoCom, coins for Finance, a laptop for IT, a
+compass for Strategy), and a faint ship's wheel is on the leadership's tile. With
+large text the object stays on a team's tile and leaves the lone last tile, the
+leadership's tile and the page. The leadership and each
 team have a page of their own with their people, those of a region under its name. A leader who is not on Rais
 is invited to the leadership, a chairperson as "Something else" with the title.
 An Invite beside a name fills in the first name; while an invite of that place

@@ -655,7 +655,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     date: '2027-01-01',
     title: 'People, team by team',
     items: [
-      'People shows UzSU as tiles: open a country, then a team with its own picture, and see who does what and in which region.',
+      'People shows UzSU as tiles: open a country to see each team by its picture and faces, then a team to see who does what and in which region.',
       'Roles come from the Structure pages in Notion. People who are not on Rais yet are shown too.',
       'Ask Rais who does what in a team, and he answers the same as the page.',
     ],

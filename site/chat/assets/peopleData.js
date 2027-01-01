@@ -20,12 +20,12 @@ export const slotGround = (slot) => GROUNDS[slot];
 
 /** The object of the leadership and of each team, a picture with a clear ground; `other` has none. */
 export const SLOT_OBJECTS = {
-  [LEADERSHIP]: '/app/assets/team-leadership.webp?v=b01f5249f002',
-  operations: '/app/assets/team-operations.webp?v=938c9b96c20b',
-  infocom: '/app/assets/team-infocom.webp?v=4e3d35c54cf7',
-  'finance-coop': '/app/assets/team-finance-coop.webp?v=34c9ecf7d5e8',
-  it: '/app/assets/team-it.webp?v=bcd11e971910',
-  strategy: '/app/assets/team-strategy.webp?v=00a5d5539dd0',
+  [LEADERSHIP]: '/app/assets/team-leadership.webp?v=cf72dbeb15d4',
+  operations: '/app/assets/team-operations.webp?v=c72bb41666c9',
+  infocom: '/app/assets/team-infocom.webp?v=2142d92509a6',
+  'finance-coop': '/app/assets/team-finance-coop.webp?v=6edb56faf541',
+  it: '/app/assets/team-it.webp?v=9c02b4cd35cf',
+  strategy: '/app/assets/team-strategy.webp?v=594d89ea9c32',
 };
 
 /** The highest first. */
@@ -144,15 +144,19 @@ export function firstFaces(data, country) {
   return listed(SLOTS.flatMap((slot) => members(data, country, slot))).slice(0, 2);
 }
 
-/** Up to five faces of a team beside its executive, those with a picture and those without in turn. */
+/**
+ * The faces beside a team's executive: all of up to three, from four on two of them and the number not shown. Those
+ * with an account come first, with a picture and without one in turn.
+ */
 export function moreFaces({ rest }) {
   const listed = rest.filter((entry) => entry.person !== undefined);
   const pictured = listed.filter((entry) => entry.person.face !== null);
   const plain = listed.filter((entry) => entry.person.face === null);
-  return Array.from({ length: listed.length }, (_, at) => [pictured[at], plain[at]])
+  const inTurn = Array.from({ length: listed.length }, (_, at) => [pictured[at], plain[at]])
     .flat()
-    .filter((entry) => entry !== undefined)
-    .slice(0, 5);
+    .filter((entry) => entry !== undefined);
+  const shown = [...inTurn, ...rest.filter((entry) => entry.person === undefined)].slice(0, rest.length > 3 ? 2 : 3);
+  return { shown, more: rest.length - shown.length };
 }
 
 /** A role as it stands under its team's name, which says the team already; `region: false` under a region's heading. */

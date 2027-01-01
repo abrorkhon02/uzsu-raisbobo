@@ -84,10 +84,10 @@ const texts = (within: FakeElement, selector: string): string[] => within.queryS
 const words = (node: FakeElement, ...selectors: string[]): string => selectors.flatMap((selector) => texts(node, selector)).join(' / ');
 /** The branch tiles of the start. */
 const branches = (page: Page): string[] => top(page).querySelectorAll('.ppbranch').map((tile) => words(tile, 'b', 'small'));
-/** The tiles of a country, the leadership first. */
+/** The tiles of a country, the leadership first: what it shows, and a team by its spoken name, since it shows no name. */
 const tiles = (page: Page): string[] => [
   ...top(page).querySelectorAll('.ppleads').map((tile) => words(tile, '.pph span', '.pph i', '.ppnm', '.pprole')),
-  ...top(page).querySelectorAll('.ppteams .ppcell').map((cell) => words(cell, '.pph span', '.pph i', '.ppwho', '.ppfill')),
+  ...top(page).querySelectorAll('.ppteams .ppcell').map((cell) => [page.find('.ppteam', cell).getAttribute('aria-label'), ...texts(cell, '.ppfill')].join(' / ')),
 ];
 const heroOf = (page: Page): string => words(page.find('.pphero', top(page)), '.pph span', '.pph i', '.ppbig', '.ppsub');
 /** The rows under a team's executive, top to bottom, with their region headings. */
@@ -135,13 +135,41 @@ describe('the People page', () => {
     expect([germany, tiles(page)]).toEqual([
       [
         'Leadership / 1 / Timur Rakhimov / President',
-        'Operations / 6 / Kamola Yusupova',
-        'InfoCom / 0 / Vacant',
-        'Finance / 2 / Lena Weber',
-        'IT / 1 / Vacant',
-        'Other / 1',
+        'Operations, 6 people, Kamola Yusupova, Operations executive',
+        'InfoCom, 0 people, Vacant',
+        'Finance, 2 people, Lena Weber, Finance executive',
+        'IT, 1 person, Vacant',
+        'Other, 1 person',
       ],
-      ['Leadership / 0 / Vacant', 'IT / 1 / Anvar Xoʻjayev'],
+      ['Leadership / 0 / Vacant', 'IT, 1 person, Anvar Xoʻjayev, IT executive, Not on Rais yet'],
+    ]);
+  });
+
+  it('shows faces and no name on a team: up to three beside its executive, from four on two and the number of the rest', async () => {
+    const officer = (key: string, name: string, team: string) => person(key, name, [place('DE', team, 'officer', 'Officer')]);
+    const four = (team: string) => ['Aziz Nur', 'Bek Olim', 'Dil Rano', 'Eli Sobir'].map((name, at) => officer(`${team}${at}`, name, team));
+    const people = [
+      KAMOLA,
+      // Three beside the executive, one of them not on Rais.
+      DILNOZA,
+      officer('mk', 'Malika Karimova', 'operations'),
+      LENA,
+      ...four('finance-coop'),
+      ...four('infocom'),
+      ...four('it'),
+    ];
+    const others = [named('Umid Toshev', false, place('DE', 'operations', 'officer', 'Officer'))];
+    const page = await app({}, () => ok(directory({ people, others, may: { invite: [{ country: 'DE', team: 'it', rank: 'executive' }] } })));
+
+    await press(page, 'pp-country', 'DE');
+
+    expect(texts(top(page), '.ppteams .ppteam')).toEqual([
+      'Operations4KYDAMKUT',
+      // A vacant place is nobody: four others are four.
+      'InfoCom4ANBO+2Vacant',
+      'Finance5LWANBO+2',
+      // With an Invite at the vacant place, its button takes the line of the others.
+      'IT4Vacant',
     ]);
   });
 
@@ -242,7 +270,7 @@ describe('the People page', () => {
     expect(seen).toEqual([
       [
         true,
-        ['InfoCom / 0 / Vacant / Invite'],
+        ['InfoCom, 0 people, Vacant / Invite'],
         [
           'Bekzod Rahmatov / Head of Office / Not on Rais yet / Invite',
           'Umid Toshev / Officer / Not on Rais yet / Invite',
@@ -330,7 +358,7 @@ describe('the People page', () => {
     while (words(top(page), '.pptitle h1') !== 'UzSU') await page.back();
     await press(page, 'pp-country', 'UK');
 
-    expect([germany.slice(2, 5), it, tiles(page)[0]]).toEqual([['InfoCom / 0 / Vacant', 'Finance / 2 / Lena Weber', 'IT / 1'], 'IT / 1', 'Leadership / 0']);
+    expect([germany.slice(2, 5), it, tiles(page)[0]]).toEqual([['InfoCom, 0 people, Vacant', 'Finance, 2 people, Lena Weber, Finance executive', 'IT, 1 person'], 'IT / 1', 'Leadership / 0']);
   });
 
   it('invites a leader who is not on Rais to the leadership, from the team they head too', async () => {
@@ -666,13 +694,17 @@ describe('the picture of a vacant place', () => {
         .map((use) => use.getAttribute('href'));
 
     await press(page, 'pp-country', 'DE');
+    // A team with an Invite shows the button and no circle.
     const germany = icons();
+    await press(page, 'pp-team', 'DE_infocom');
+    const asking = icons();
+    await page.back();
     await press(page, 'pp-team', 'DE_it');
     const head = icons();
     await reopen(page);
     await press(page, 'pp-country', 'UK');
 
-    expect([germany, head, icons()]).toEqual([['#i-plus', '#i-person'], ['#i-person'], ['#i-person']]);
+    expect([germany, asking, head, icons()]).toEqual([['#i-person'], ['#i-plus'], ['#i-person'], ['#i-person']]);
   });
 });
 
