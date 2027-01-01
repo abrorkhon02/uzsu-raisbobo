@@ -64,13 +64,13 @@ describe('the Settings page', () => {
 
     await page.click(page.find('.merow'));
     const before = shown(page);
-    answer(ok({ ...EXEC, nextReminder: TODAY_AT_SIX }));
+    answer(ok({ ...EXEC, nextReminder: TODAY_AT_SIX, stickers: true }));
     await flush();
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
       menuRow: 'LLenaProfile and settings',
-      before: ['My details', 'waiting', 'Reminders', 'Memory', 'Skills', 'What Rais can do', 'waiting', 'My feedback', 'Give feedback'],
-      after: ['My details', 'Routines: 2 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'What Rais can do', 'Morning brief: Daily 9:00', 'My feedback', 'Give feedback'],
+      before: ['My details', 'waiting', 'Reminders', 'Memory', 'Skills', 'What Rais can do', 'waiting', 'waiting', 'My feedback', 'Give feedback'],
+      after: ['My details', 'Routines: 2 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'What Rais can do', 'Morning brief: Daily 9:00', 'Stickers from Rais', 'My feedback', 'Give feedback'],
     });
   });
 

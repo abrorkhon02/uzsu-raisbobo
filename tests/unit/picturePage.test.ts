@@ -274,7 +274,7 @@ describe('the own picture on My profile and in the menu', () => {
     vi.restoreAllMocks();
   });
 
-  it('gives somebody without a position no camera button and no second line, and asks for no picture', async () => {
+  it('gives somebody without a position no camera button and an empty line that keeps its room, and asks for no picture', async () => {
     const page = await opened({ '/api/chat/settings': () => ok(EXEC) });
 
     await toProfile(page);
@@ -283,7 +283,7 @@ describe('the own picture on My profile and in the menu', () => {
       head: page.find('.metop').children.filter((node) => !node.hidden).map((node) => node.textContent),
       camera: page.doc.body.querySelectorAll('[aria-label="Change picture"]').length,
       asked: page.requests.filter(({ path }) => /people|picture/.test(path)),
-    }).toEqual({ head: ['L', 'Lena'], camera: 0, asked: [] });
+    }).toEqual({ head: ['L', 'Lena', ''], camera: 0, asked: [] });
   });
 });
 

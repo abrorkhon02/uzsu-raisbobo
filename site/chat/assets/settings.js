@@ -51,20 +51,29 @@ const VALUES = {
   memory: ({ notes }) => (notes.enabled ? ['', String(notes.count), notes.count === 1 ? 'note' : 'notes'] : ['', 'Off']),
 };
 
+/** The lines a tile's value takes, with nothing in them while it is not read. */
+const room = (name) => [
+  ...(name === 'reminders' ? [el('span', { class: 'stpre' })] : []),
+  el('strong', null),
+  ...(name === 'routines' || name === 'memory' ? [el('span', { class: 'stunit' })] : []),
+];
+
+/** The place kept for a tile or row: what it will hold, unseen, so that it takes the same room, under a bar. */
+const waitTree = (cls, content) => el('span', { class: `${cls} stwait`, 'aria-hidden': 'true' }, ...content, el('span', { class: 'stbar' }));
+
 const tileTree = ([name, glyph, label], waiting) => {
-  if (waiting) return el('span', { class: `sttile stt-${name} stwait`, 'aria-hidden': 'true' }, el('span', { class: 'stbar' }));
-  return el(
-    'button',
-    { class: `sttile stt-${name}`, type: 'button', 'data-action': 'st-open', 'data-id': name },
-    el('span', { class: 'stth' }, el('span', { class: 'stname' }, label), icon(glyph, 24, '2')),
-    VALUES[name] === undefined ? icon('chevron', 16, '2.25') : el('span', { class: 'stval' }),
-  );
+  const head = el('span', { class: 'stth' }, el('span', { class: 'stname' }, label), icon(glyph, 24, '2'));
+  if (waiting) return waitTree(`sttile stt-${name}`, [head, el('span', { class: 'stval' }, ...room(name))]);
+  return el('button', { class: `sttile stt-${name}`, type: 'button', 'data-action': 'st-open', 'data-id': name }, head, VALUES[name] === undefined ? icon('chevron', 16, '2.25') : el('span', { class: 'stval' }));
 };
 
 const rowTree = ([name, glyph, label], waiting) => {
-  if (waiting) return el('span', { class: 'strow stwait', 'aria-hidden': 'true' }, el('span', { class: 'stbar' }));
-  if (name === 'stickers') return el('button', { class: 'strow', type: 'button', role: 'switch', 'data-action': 'st-switch', 'data-id': name }, el('span', { class: 'stname' }, label), el('span', { class: 'sw', 'aria-hidden': 'true' }));
-  return el('button', { class: 'strow', type: 'button', 'data-action': 'st-open', 'data-id': name }, icon(glyph, 22, '2'), el('span', { class: 'sttext' }, el('span', { class: 'stname' }, label), el('span', { class: 'stval' })), icon('chevron', 16, '2'));
+  const toggle = name === 'stickers';
+  const content = toggle
+    ? [el('span', { class: 'stname' }, label), el('span', { class: 'sw', 'aria-hidden': 'true' })]
+    : [icon(glyph, 22, '2'), el('span', { class: 'sttext' }, el('span', { class: 'stname' }, label), el('span', { class: 'stval' })), icon('chevron', 16, '2')];
+  if (waiting) return waitTree('strow', content);
+  return el('button', { class: 'strow', type: 'button', ...(toggle ? { role: 'switch' } : {}), 'data-action': toggle ? 'st-switch' : 'st-open', 'data-id': name }, ...content);
 };
 
 /**
@@ -198,10 +207,9 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       top.insertBefore(face, change);
       change.remove();
     }
+    // The line keeps its room also where there is no position: nothing below moves when the answer comes.
     const line = me?.role ?? '';
     if (role.textContent !== line) role.textContent = line;
-    // Its height is kept only until the place is known.
-    role.hidden = kept !== null && line === '';
     fill(face, 'large');
   };
 
@@ -248,8 +256,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   /** 'there', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
     if (name === 'cases' || name === 'feedback') return feedback() ? 'there' : null;
-    // Shown only once the server says so, without a placeholder: there is a switch only once there are stickers.
-    if (name === 'stickers') return typeof kept?.stickers === 'boolean' ? 'there' : null;
+    // There is a switch only where the server has stickers, which all but a bare one does.
+    if (name === 'stickers') return typeof kept?.stickers === 'boolean' ? 'there' : kept === null && !state.failed ? 'wait' : null;
     if (name !== 'brief' && name !== 'routines') return 'there';
     if (kept !== null) return kept[name] === undefined ? null : 'there';
     if (state.failed) return name === 'routines' && plans() === true ? 'there' : null;
@@ -292,13 +300,14 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       body.scrollTop = scrolled;
       if (held !== null) (rowOf(held) ?? title).focus({ preventScroll: true });
     }
-    for (const node of body.querySelectorAll('[data-action="st-open"]')) node.querySelector('.stval')?.replaceChildren(...said(valueOf(node.dataset.id)));
+    for (const node of body.querySelectorAll('[data-action="st-open"]')) node.querySelector('.stval')?.replaceChildren(...valueOf(node.dataset.id));
     body.querySelector('[data-action="st-switch"]')?.setAttribute('aria-checked', String(kept?.stickers === true));
     drawTop();
   };
 
   const valueOf = (name) => {
-    return kept === null ? '' : (VALUES[name]?.(kept) ?? '');
+    if (kept !== null) return said(VALUES[name]?.(kept) ?? '');
+    return VALUES[name] === undefined ? [] : room(name).map(make);
   };
 
   /** Shown as pressed at once; put back, and said, when the server did not take it. */

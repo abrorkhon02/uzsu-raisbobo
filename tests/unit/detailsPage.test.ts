@@ -361,6 +361,7 @@ describe('details page: saving', () => {
     await submit(page);
 
     expect(shown(page)).toEqual(['answering']);
+    expect(page.byId('head').classList.contains('thinking')).toBe(true);
     expect(screen(page, 'answering')).toEqual(['Rais is answering your question', 'Back to chat']);
     await vi.advanceTimersByTimeAsync(1999);
     expect(page.closes()).toBe(0);
@@ -561,6 +562,14 @@ describe('details page: validation', () => {
     await submit(page);
 
     expect(page.doc.activeElement === radio(page, 'country', 'Global')).toBe(true);
+    const unasked = [errorOf(page, 'country'), errorOf(page, 'team'), page.byId('position-f').hidden];
+
+    await pick(page, 'country', 'Germany');
+    await pick(page, 'team', 'IT');
+    const asked = page.byId('position-f').hidden;
+    await submit(page);
+
+    expect([unasked, asked, errorOf(page, 'position'), page.doc.activeElement === radio(page, 'position', 'Executive')]).toEqual([['Choose a country', 'Choose a team', true], false, 'Choose a position', true]);
   });
 
   it('leaves an empty field passed over unmarked until the button is pressed', async () => {

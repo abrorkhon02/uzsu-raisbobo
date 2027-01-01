@@ -71,7 +71,9 @@ describe('chat and the details form', () => {
     await page.click(page.find('[data-action="st-open"][data-id="details"]'));
 
     await page.click(page.byId('submit'));
+    const head = page.find('.mhead', page.find('.dtpage'));
     expect([page.byId('answering').hidden, formOpen(page)]).toEqual([false, true]);
+    expect([head.children.map((node) => node.textContent), head.className]).toEqual([['My profile', 'My details'], 'mhead']);
     await vi.advanceTimersByTimeAsync(RETURN_MS);
     await flush();
 

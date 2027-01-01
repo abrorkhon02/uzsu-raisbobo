@@ -551,7 +551,8 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     done.hidden = state.phase !== 'in';
     gate.hidden = !gated;
     page.classList.toggle('gate', blocked);
-    head.classList.toggle('thinking', state.phase === 'answering');
+    // Only a header of its own has Rais's picture, which the ring goes round.
+    if (!titled) head.classList.toggle('thinking', state.phase === 'answering');
 
     form.classList.toggle('load', loading);
     for (const key of TEXTS) inputs[key].readOnly = loading || state.saving;
