@@ -139,6 +139,20 @@ describe('details page: choices', () => {
     ]);
   });
 
+  it('shows the object of its team on each team choice, as decoration, and none on No team', async () => {
+    const page = await open([stored()]);
+
+    expect(radios(page, 'team').map((node) => [node.textContent, node.querySelectorAll('img').map((img) => [img.getAttribute('src')!.split('?')[0], img.getAttribute('alt')])])).toEqual([
+      ['Operations', [['/app/assets/team-operations.webp', '']]],
+      ['InfoCom', [['/app/assets/team-infocom.webp', '']]],
+      ['Finance', [['/app/assets/team-finance-coop.webp', '']]],
+      ['IT', [['/app/assets/team-it.webp', '']]],
+      ['Strategy', [['/app/assets/team-strategy.webp', '']]],
+      ['Leadership', [['/app/assets/team-leadership.webp', '']]],
+      ['No team', []],
+    ]);
+  });
+
   it('brings the positions only once there is a team', async () => {
     const page = await open([stored({ place: null })]);
     const before = [page.byId('position-f').hidden, chosen(page, 'country'), chosen(page, 'team')];

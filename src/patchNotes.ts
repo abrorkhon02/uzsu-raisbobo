@@ -660,6 +660,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Ask Rais who does what in a team, and he answers the same as the page.',
     ],
   },
+  {
+    id: '2027-01-01-5',
+    version: '0.58',
+    date: '2027-01-01',
+    title: 'Your profile in tiles',
+    items: [
+      'My profile is made of tiles, and the one for reminders shows your next one.',
+      'My details shows you on a card as you fill it in, and you pick your country and team by their pictures.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

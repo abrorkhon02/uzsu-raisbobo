@@ -10,7 +10,7 @@ import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { announcer, backSteps } from './layers.js?v=18e5f0c1c4dc';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, slotGround } from './peopleData.js?v=e8be3cc72210';
+import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, SLOT_OBJECTS, slotGround } from './peopleData.js?v=e8be3cc72210';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen among radios. */
 const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];
@@ -263,7 +263,9 @@ const radio = (value, cls, ...children) => make('button', { class: cls, type: 'b
 const tick = (size) => make('span', { class: 'mark', 'aria-hidden': 'true' }, mark('check', size));
 
 const countryRadio = ([value, name]) => radio(value, `choice country ppg-${COUNTRY_GROUNDS[value]}`, make('img', { src: EMBLEMS[value], alt: '', width: '48', height: '48' }), make('span', {}, name), tick(12));
-const teamRadio = ([value, name]) => radio(value, value === 'none' ? 'choice teamc none' : `choice teamc ppg-${slotGround(value)}`, make('span', {}, name), tick(12));
+/** The object of a team or of the leadership, above its name: decoration only. */
+const teamObject = (value) => (SLOT_OBJECTS[value] === undefined ? [] : [make('img', { src: SLOT_OBJECTS[value], alt: '', width: '35', height: '35' })]);
+const teamRadio = ([value, name]) => radio(value, value === 'none' ? 'choice teamc none' : `choice teamc ppg-${slotGround(value)}`, ...teamObject(value), make('span', {}, name), tick(12));
 const positionRadio = ([value, name]) => radio(value, 'pos', make('span', {}, tick(16), name));
 
 /**

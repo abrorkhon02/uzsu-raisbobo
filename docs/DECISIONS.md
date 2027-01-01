@@ -1724,3 +1724,8 @@ Rulings of the orchestrator: the rows are for display only, no right is read fro
 Overrules: D-211 for the map with lines, zoom and the List/Map switch; the own country opened first.
 Rules out: the drawing with large portraits in rows.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-232 2027-01-01 My profile as tiles and My details with a card
+Decision: My profile shows its places as tiles of different sizes (drawing Mosaic), and the tile of the reminders shows the next one still to come. My details has a card of the person that follows what is typed and chosen. Country and team are chosen on tiles, each with the emblem of its branch or the object of its team.
+Decided by: owner on 2027-01-01.
+Status: built, goes live with the next release. Status of the decision: active.

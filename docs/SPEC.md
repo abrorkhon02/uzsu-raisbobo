@@ -3925,7 +3925,8 @@ messages.
 
 **The page.** A card on top shows the person as the fields are filled: picture or
 initials, name, then position, team and country. Country, team and position are
-radios; a position is asked once a team is chosen. Inside the app the page is
+radios, a country with its emblem and a team with its object (no object with
+large text); a position is asked once a team is chosen. Inside the app the page is
 titled "My details", and for somebody who may have a picture the card's button
 opens the sheet of the own picture.
 
