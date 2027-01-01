@@ -14,7 +14,7 @@ import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
 import { taskPage } from './task.js?v=a7c8e9bd3340';
 import { taskActions } from './taskActions.js?v=181d7d183f89';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=9ce0a2350f94';
+import { taskForms } from './taskForms.js?v=ff1dcdff9782';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
 import { taskSurface } from './taskSurface.js?v=c13e4b167faf';
 

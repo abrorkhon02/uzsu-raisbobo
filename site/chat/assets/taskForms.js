@@ -211,6 +211,8 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     const mineDraft = draft;
     if (preset !== undefined && mineDraft.sending !== true && teams.some((one) => one.id === preset.team)) {
       if (mineDraft.team !== preset.team) Object.assign(mineDraft, { team: preset.team, state: null, assignee: null, labels: [] });
+      // A status that came from a column gives way to the column in sight now; one picked by hand stays.
+      if (mineDraft.state !== null && mineDraft.state === mineDraft.given) mineDraft.state = null;
       mineDraft.wanted = preset.state;
     } else delete mineDraft.wanted;
     const team = () => teams.find((one) => one.id === mineDraft.team) ?? teams.find((one) => one.id === lastTeam) ?? teams[0];
@@ -244,7 +246,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
           const ok = reply.status === 200 && reply.body?.state === 'ok';
           read.set(at, { data: ok ? reply.body : { failed: true, limited: reply.status === 429 } });
           // The column of the board it was opened from, once the team's columns are known.
-          if (ok && at === preset?.team && mineDraft.team === at && mineDraft.state === null) mineDraft.state = reply.body.states.find((one) => one.id === mineDraft.wanted) ?? null;
+          if (ok && at === preset?.team && mineDraft.team === at && mineDraft.state === null) mineDraft.given = mineDraft.state = reply.body.states.find((one) => one.id === mineDraft.wanted) ?? null;
           if (!here()) return;
           paint();
           surface.redraw();

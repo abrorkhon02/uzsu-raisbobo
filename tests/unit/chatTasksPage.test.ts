@@ -1757,6 +1757,34 @@ describe('a team’s board in Tasks', () => {
     expect({ again, other, afterOther, afterTeamLeft: held.has('rais.board') }).toEqual({ again: ['Scan the hall keys'], other: [], afterOther: false, afterTeamLeft: false });
   });
 
+  it('sets a new task of a phone to the column in sight each time, and keeps a status picked by hand', async () => {
+    device();
+    const board = { ...BOARD, tasks: [card('DE:7', 'Scan the hall keys', 'DE:s1'), card('DE:8', 'Print the badges', 'DE:s2')] };
+    const states = [{ id: 'DE:s1', name: 'In Progress', key: 'progress' }, { id: 'DE:s2', name: 'Done', key: 'done' }];
+    const present = { stateId: 'DE:s1', priority: 0, due: null, assigneeId: null, labels: [] };
+    const page = await toBoard(
+      await chat(serve({ '/api/chat/board': () => ok(board), '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:it', name: 'Germany IT', workspace: 'Germany' }] }), '/api/chat/task_choices': () => ok({ state: 'ok', states, labels: [], members: [], present }) })),
+    );
+    const sheet = () => page.doc.body.querySelectorAll('.ta-form').at(-1)!;
+    const status = () => page.find('.ta-chip[data-kind="state"]', sheet()).textContent;
+    const open = async (column: string) => {
+      await page.click(page.find(`[data-do="go"][data-col="${column}"]`));
+      await page.click(page.find('.bdpage').querySelectorAll('[data-do="new"]').at(-1)!);
+      await flush();
+      return status();
+    };
+
+    const seen = [await open('DE:s2')];
+    await page.back();
+    seen.push(await open('DE:s1'));
+    await page.click(page.find('.ta-chip[data-kind="state"]', sheet()));
+    await page.click(page.doc.body.querySelectorAll('.ta-item').filter((node) => node.getAttribute('data-value') === 'DE:s2').at(-1)!);
+    await page.back();
+    seen.push(await open('DE:s1'));
+
+    expect(seen).toEqual(['Done', 'In Progress', 'Done']);
+  });
+
   it('sends a status chosen twice once, and takes a refused one back with a word', async () => {
     device();
     const answers: Array<(reply: Reply) => void> = [];
