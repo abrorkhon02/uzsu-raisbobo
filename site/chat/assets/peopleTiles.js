@@ -38,9 +38,9 @@ function face({ key, name, other }, size, ground, me) {
   return node;
 }
 
-/** The picture of a vacant place: a plus for whoever may fill it, else the outline of a person. */
-const emptyFace = (size, invite, part = 0.3) => {
-  const node = span('ppf ppempty', glyph(invite ? 'plus' : 'person', Math.round(size * part)));
+/** The picture of a vacant place: a question mark. */
+const emptyFace = (size) => {
+  const node = span('ppf ppempty', '?');
   node.setAttribute('aria-hidden', 'true');
   node.setAttribute('style', `--s:${size}px`);
   return node;
@@ -172,7 +172,7 @@ function leadershipTile(data, view) {
     const said = span('ppsaid', span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
     return span('ppone', span('ppstage', picture), said);
   };
-  const inside = view.top !== null ? [span('pptwo', ...view.all.map(one))] : view.vacant ? [emptyFace(72, view.invite), span('ppnm', 'Vacant')] : [];
+  const inside = view.top !== null ? [span('pptwo', ...view.all.map(one))] : view.vacant ? [emptyFace(72), span('ppnm', 'Vacant')] : [];
   const cls = `pptile ppleads ppg-${ground}${view.all.length > 2 ? ' ppmany' : ''}`;
   return cell(view, control(cls, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside, ...objectOf(LEADERSHIP)), ' pplead');
 }
@@ -190,19 +190,18 @@ function teamTile(data, view, wide) {
   const ground = slotGround(view.slot);
   const { top, invite } = view;
   const open = top === null && view.vacant;
-  const boss = top !== null ? face(top, 44, ground, data.me) : open && !invite ? emptyFace(44, false, 0.5) : null;
+  const boss = top !== null ? face(top, 44, ground, data.me) : open ? emptyFace(44) : null;
   boss?.classList.add('ppboss');
   // The Invite of a vacant place takes the line of the others.
   const { shown, more } = invite ? { shown: [], more: 0 } : moreFaces(view);
   const faces = [...(boss === null ? [] : [boss]), ...shown.map((entry) => face(entry, 28, ground, data.me)), ...(more === 0 ? [] : [moreBubble(more)])];
-  const crew = faces.length === 0 ? [] : [span(shown.length === 0 ? 'ppcrew ppalone' : 'ppcrew', span('ppfaces', ...faces), ...(open ? [span('ppwho', 'Vacant')] : []))];
+  const crew = faces.length === 0 ? [] : [span(shown.length === 0 ? 'ppcrew ppalone' : 'ppcrew', span('ppfaces', ...faces))];
   const object = objectOf(view.slot);
   const tile = control(
     `pptile ppteam ppg-${ground}`,
     'pp-team',
     `${view.country}_${view.slot}`,
     tileHead(slotName(view.slot), view.count),
-    ...(open && invite ? [span('ppwho', 'Vacant')] : []),
     ...(object.length === 0 ? [] : [span('ppmiddle', ...object)]),
     ...crew,
   );
@@ -236,7 +235,7 @@ const band = ({ slot, count }) =>
 /** The place of whoever should lead the team, without anybody in it. */
 function vacantRow(view, filled) {
   const line = view.slot === LEADERSHIP ? '' : `${slotName(view.slot)} Executive`;
-  return make('div', { class: 'pprow ppvacant' }, make('div', { class: 'ppopen' }, emptyFace(56, view.invite, 0.5), words('Vacant', line)), ...(view.invite && !filled ? [fillButton(view)] : []));
+  return make('div', { class: 'pprow ppvacant' }, make('div', { class: 'ppopen' }, emptyFace(56), words('Vacant', line)), ...(view.invite && !filled ? [fillButton(view)] : []));
 }
 
 const list = (cls, items, attrs = {}) => make('ul', { class: cls, role: 'list', ...attrs }, ...items);

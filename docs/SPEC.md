@@ -4028,7 +4028,10 @@ with a tile for each branch and a search by name over all of them. A branch
 shows its leadership as one tile over a tile for each team. A team's tile shows
 faces and no name: whoever leads it, ringed, then all of up to three others, from
 four on two and the number of the rest; its spoken name says name, role and how
-many. It shows the vacancy (a team without an executive, Strategy with no Head of
+many. An empty place is a dashed circle with a question mark, on a tile and on a
+page; a team's tile prints no word for it, its spoken name says Vacant, and
+Invite stands beside the circle in place of the other faces. It shows the
+vacancy (a team without an executive, Strategy with no Head of
 Strategy either, a branch without leadership, also one whose only leader stands
 in Strategy); a confirmed leadership position titled Head or Director of
 Strategy, or a deputy of either, stands in Strategy where no row of that country

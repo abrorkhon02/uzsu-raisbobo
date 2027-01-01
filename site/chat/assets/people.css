@@ -44,6 +44,7 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .pptile:is(.ppg-ochre,.ppg-sage,.ppg-sand) .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,#fff 34%,var(--g))}
 .ppf.ppabsent,.ppf.ppempty{border:1.5px dashed var(--edge);background:none;color:var(--muted);font-weight:500}
 .ppf.ppabsent::after,.ppf.ppempty::after{content:none}
+.ppf.ppempty{font-size:calc(var(--s) * .48);font-weight:600}
 .pptile .ppf.ppabsent,.pptile .ppf.ppempty{border-color:var(--on);color:var(--on)}
 .pprow .ppf.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent)}
 
@@ -90,8 +91,7 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ppteams>.ppwide{flex-basis:100%;container:ppwide/inline-size}
 /* A team's tile: its object large in the middle, below it whoever leads the team and then the others. */
 .ui .ppage .ppteam{display:flex;flex-direction:column;min-height:226px;padding:14px 12px 12px}
-.ppteam>.pph,.ppteam>.ppwho{padding:0 2px}
-.ppteam>.ppwho{font:500 14px/18px var(--sans)}
+.ppteam>.pph{padding:0 2px}
 .ppmiddle{display:flex;flex:1;align-items:center;justify-content:center;padding:2px 0 20px}
 .ppmiddle.ppunpictured{padding:0}
 .ppmiddle>.ppobj{flex:none;width:118px;max-width:100%;height:118px;margin:0;object-position:center;filter:drop-shadow(0 3px 4px rgba(0,0,0,.2))}
@@ -106,8 +106,9 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ppfaces>.ppboss+.ppf{margin-left:0}
 .ppfaces>.ppf:is(.ppabsent,.ppempty){background:var(--g)}
 .ppfaces>.ppf.ppboss:is(.ppabsent,.ppempty){box-shadow:none}
+/* One mark, so its circle keeps its size with large text and Invite beside it keeps its place. */
+.ppfaces>.ppf.ppboss.ppempty{width:var(--d);height:var(--d);font-size:calc(var(--d) * .48)}
 .ui .ppage .ppfaces>.ppmore{width:auto;min-width:max(var(--d),2.5em);padding:0 3px;border-radius:999px;background:color-mix(in srgb,var(--on) 92%,var(--g));color:var(--g);font:700 11px/1 var(--sans);letter-spacing:-.02em}
-.ppcrew>.ppwho{font:600 14px/18px var(--sans)}
 @media (max-width:359.98px){
   .ui .ppage .ppteam{padding-right:10px;padding-left:10px}
   .ppfaces>.ppf{--d:26px}
@@ -115,20 +116,23 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 }
 /* A lone last tile over the whole row: the words and the faces on the left, the object on the right. */
 @container ppwide (min-width:280px){
-  .ui .ppage .ppwide>.ppteam{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr);column-gap:var(--s2);min-height:128px}
+  .ui .ppage .ppwide>.ppteam{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);column-gap:var(--s2);min-height:128px}
   .ppwide .pph{grid-column:1;flex-wrap:wrap;justify-content:flex-start;gap:var(--s2)}
-  .ppwide>.ppteam>.ppwho{grid-column:1}
-  .ppwide .ppcrew{grid-column:1;grid-row:3;align-self:end;margin-top:10px}
+  .ppwide .ppcrew{grid-column:1;grid-row:2;align-self:end;margin-top:10px}
   .ppwide .ppcrew.ppalone{flex-direction:row;align-items:center;gap:10px}
-  .ppwide .ppmiddle{grid-column:2;grid-row:1/4;padding:0 4px 0 0}
+  .ppwide .ppmiddle{grid-column:2;grid-row:1/3;padding:0 4px 0 0}
   .ppwide .ppmiddle>.ppobj{width:100px;max-width:clamp(0px,(24px - 1em) * 999,100px);height:100px}
 }
 .ui .ppage .ppfill{position:absolute;right:14px;bottom:14px;left:14px;display:flex;align-items:center;justify-content:center;height:44px;border:0;border-radius:22px;background:var(--on);color:var(--g);font:600 15px/20px var(--sans);cursor:pointer}
-.ui .ppage .ppfilling>.pptile{padding-bottom:66px}
 /* On a country the Invite is a small pill at the bottom left, pressed on 44px. */
 .ui .ppage :is(.ppteams .ppfill,.pplead>.ppfill){right:auto;height:auto;min-height:32px;padding:0 14px;border-radius:16px;font:600 14px/18px var(--sans)}
 .ui .ppage :is(.ppteams .ppfill,.pplead>.ppfill)::after{content:"";position:absolute;inset:-6px -4px}
-.ui .ppage :is(.ppteams>.ppfilling,.pplead.ppfilling)>.pptile{padding-bottom:54px}
+.ui .ppage .pplead.ppfilling>.pptile{padding-bottom:54px}
+/* On a team it stands beside the empty circle. It shares the tile's cell, so that with large text the tile is as wide
+   as both. */
+.ppteams>.ppcell>*{grid-area:1/1}
+.ui .ppage .ppteams .ppfill{position:relative;inset:auto;align-self:end;justify-self:start;margin:0 4px 20px 72px}
+@media (max-width:359.98px){.ui .ppage .ppteams .ppfill{margin-left:62px;padding:0 12px}}
 
 /* A team's page: its band, then who works under whom, as nested lists with lines drawn between them. */
 .ppchart{--w:color-mix(in oklab,var(--g) 55%,#fff);padding:4px 0 var(--s2);container:ppchart/inline-size;font:400 13px/17px var(--sans)}
@@ -327,7 +331,8 @@ html:not([data-scheme="dark"]) .ppchart:is(.ppg-ochre,.ppg-sage,.ppg-sand){--w:c
     .ppwide .ppmiddle>.ppobj{width:112px;max-width:clamp(0px,(24px - 1em) * 999,112px);height:112px}
   }
   .ui .ppage .ppfill{right:20px;bottom:20px;left:20px}
-  .ui .ppage :is(.ppteams .ppfill,.pplead>.ppfill){right:auto}
+  .ui .ppage .pplead>.ppfill{right:auto}
+  .ui .ppage .ppteams .ppfill{margin:0 8px 32px 90px}
 
   /* A team's page says its name in the band. */
   .ui .rtpage.ppv-team .pptop{display:none}

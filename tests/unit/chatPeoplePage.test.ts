@@ -175,10 +175,10 @@ describe('the People page', () => {
     expect(texts(top(page), '.ppteams .ppteam')).toEqual([
       'Operations4KYDAMKUT',
       // A vacant place is nobody: four others are four.
-      'InfoCom4ANBO+2Vacant',
+      'InfoCom4?ANBO+2',
       'Finance5LWANBO+2',
       // With an Invite at the vacant place, its button takes the line of the others.
-      'IT4Vacant',
+      'IT4?',
     ]);
   });
 
@@ -737,25 +737,22 @@ describe('somebody named who has an open invite', () => {
 });
 
 describe('the picture of a vacant place', () => {
-  it('shows the plus only to whoever may invite there, else the outline of a person', async () => {
+  it('is a question mark on a tile and a page, whether or not the viewer may invite there', async () => {
     const page = await app({}, () => ok(directory({ may: { invite: [{ country: 'DE', team: 'infocom', rank: 'executive' }] } })));
-    const icons = () =>
-      top(page)
-        .querySelectorAll('.ppf.ppempty use')
-        .map((use) => use.getAttribute('href'));
+    const marks = () => texts(top(page), '.ppf.ppempty');
 
     await press(page, 'pp-country', 'DE');
-    // A team with an Invite shows the button and no circle.
-    const germany = icons();
+    // InfoCom with its Invite, then IT without one.
+    const germany = marks();
     await press(page, 'pp-team', 'DE_infocom');
-    const asking = icons();
+    const asking = marks();
     await page.back();
     await press(page, 'pp-team', 'DE_it');
-    const head = icons();
+    const head = marks();
     await reopen(page);
     await press(page, 'pp-country', 'UK');
 
-    expect([germany, asking, head, icons()]).toEqual([['#i-person'], ['#i-plus'], ['#i-person'], ['#i-person']]);
+    expect([germany, asking, head, marks()]).toEqual([['?', '?'], ['?'], ['?'], ['?']]);
   });
 });
 
