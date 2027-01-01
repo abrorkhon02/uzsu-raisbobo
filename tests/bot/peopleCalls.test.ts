@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { checkPicture } from '../../src/pictures/check';
 import type { CheckedPhoto } from '../../src/pictures/types';
+import type { StructureRoleInput } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { GROUP_ID, testPrisma, usingPrisma } from '../helpers/harness';
 import { ask, BUSY, call, confirmed, ends, FARIDA, KAMILA, LENA, listed, MALIKA, MEMBERS, NODIR, OWNER, OYBEK, REFUSED, RUSTAM, SABINA, startPeople, STRANGER, UK_GROUP } from '../helpers/peopleWorld';
@@ -129,6 +130,46 @@ describe('who reads the People page', () => {
     expect(await asks(NODIR)).toBe(429);
     expect(await asks(MALIKA)).toBe(200);
   }, 30_000);
+});
+
+/** Stores these rows as the Structure page of Germany, after the register knows these accounts by name. */
+async function structureRows({ h }: Started, known: [{ id: number }, string][], ...rows: Omit<StructureRoleInput, 'toConfirm'>[]): Promise<void> {
+  for (const [{ id }, name] of known) expect(await h.rawStore.insertRegisterPerson({ name, telegramId: id, source: 'card', now: h.now.value })).not.toBeNull();
+  await h.rawStore.replaceStructureRoles('DE', rows.map((row) => ({ ...row, toConfirm: false })), h.now.value, h.now.value);
+}
+const financeExecutive = (name: string) => ({ name, branch: 'DE', team: 'finance-coop', level: 'executive', role: 'Finance Executive' }) as const;
+
+it('shows what a Structure row says of somebody and gives them no right by it', async () => {
+  const started = await start();
+  await structureRows(started, [[SABINA, 'Sabina Example'], [MALIKA, 'Malika Example']], financeExecutive('Sabina Example'), financeExecutive('Malika Example'));
+  await started.h.rawStore.pictures.put(NODIR.id, photo, started.h.now.value);
+
+  const [, page] = await call(started, MALIKA, 'people');
+  const { key } = (await listed(started, MALIKA)).Nodir!;
+
+  expect(((await call(started, MALIKA, 'settings'))[1] as { me: { role: string } }).me.role).toBe('Finance Executive, Germany');
+  expect((page as { may: unknown }).may).toEqual({ invite: [] });
+  expect((await listed(started, MALIKA)).Nodir!.mayRemove).toBe(false);
+  expect(await call(started, MALIKA, 'people_person', { person: key })).toEqual([200, { username: null }]);
+  expect(await call(started, MALIKA, 'picture_remove', { person: key })).toEqual(REFUSED);
+  expect(await everyCall(started, SABINA, key)).toEqual(refused);
+});
+
+it('answers somebody who holds no position with their name and places and nothing else', async () => {
+  const started = await start();
+  await structureRows(
+    started,
+    [[SABINA, 'Sabina Example']],
+    { name: 'Sabina Example', branch: 'DE', team: 'it', level: 'officer', role: 'IT Officer 2026-2027' },
+    { name: 'Bek Example @bek_secret 100000001', branch: 'UK', team: 'operations', level: 'officer', role: 'Regional Coordinator (London) bek@uzsu.example +44 (0) 20 0000-00.00' },
+  );
+
+  const [, body] = await call(started, OWNER, 'people');
+
+  expect((body as { others: unknown }).others).toStrictEqual([
+    { name: 'Bek Example', known: false, places: [{ country: 'UK', team: 'operations', level: 'officer', title: 'Regional Coordinator', region: 'London' }] },
+    { name: 'Sabina Example', known: true, places: [{ country: 'DE', team: 'it', level: 'officer', title: 'IT Officer 2026-2027', region: null }] },
+  ]);
 });
 
 describe('what the calls give away', () => {

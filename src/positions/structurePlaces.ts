@@ -1,0 +1,296 @@
+import { normalizeName } from '../people';
+import type { Store, StructureRole, StructureRoleLevel } from '../store/types';
+import type { DirectoryPerson, DirectoryPlace, PeopleDirectory, Vacancy } from './directory';
+import { POSITION_COUNTRIES, POSITION_TEAMS, type PositionCountry, type PositionRank, type PositionTeam } from './types';
+import { TEAM_NAMES } from './words';
+
+// Where the People page shows somebody according to the Structure pages. It is for display alone: no right is read from
+// these rows, and who was matched to which row by a name is neither stored nor used anywhere else.
+
+export type PlaceLevel = StructureRoleLevel | 'member';
+/** Null for the leadership; `other` for a role the Structure page puts in none of the teams. */
+export type ShownTeam = PositionTeam | 'other' | null;
+
+export interface OtherPlace {
+  country: PositionCountry;
+  team: ShownTeam;
+  level: PlaceLevel;
+  /** The role line. */
+  title: string;
+  region: string | null;
+}
+
+export interface ShownPlace extends OtherPlace {
+  rank: PositionRank;
+  since: DirectoryPlace['since'];
+}
+
+export interface ShownPerson extends Omit<DirectoryPerson, 'places'> {
+  /** The highest level first. */
+  places: ShownPlace[];
+}
+
+/** Somebody a Structure page names who holds no position that is listed. */
+export interface OtherPerson {
+  name: string;
+  /** Whether the register ties their row to a Telegram account. */
+  known: boolean;
+  places: OtherPlace[];
+}
+
+export interface PeoplePageAnswer extends Omit<PeopleDirectory, 'people'> {
+  people: ShownPerson[];
+  others: OtherPerson[];
+  /** False while no row of a Structure page is stored. */
+  structure: boolean;
+}
+
+/** The highest first. */
+const LEVELS: readonly PlaceLevel[] = ['chairperson', 'branch-leadership', 'executive', 'head-of-office', 'officer', 'member'];
+const RANK_OF_LEVEL: Readonly<Record<StructureRoleLevel, PositionRank>> = { chairperson: 'leadership', 'branch-leadership': 'leadership', executive: 'executive', 'head-of-office': 'officer', officer: 'officer' };
+
+/** Secretary General or chairperson, then the deputy, then the Head of Strategy, then any other leader. */
+export function leaderWord(title: string): number {
+  const words = title.toLowerCase();
+  if (words.includes('deputy')) return 1;
+  if (/secretary|chair/.test(words)) return 0;
+  return words.includes('strategy') ? 2 : 3;
+}
+
+/** Who was seen in groups and is in none of them now. */
+export function leftEveryGroup(memberships: readonly { telegramId: number; status: string }[]): Set<number> {
+  const inSome = new Set(memberships.filter(({ status }) => status === 'member').map(({ telegramId }) => telegramId));
+  return new Set(memberships.map(({ telegramId }) => telegramId).filter((userId) => !inSome.has(userId)));
+}
+
+const nameWords = (name: string): string[] => normalizeName(name.replace(/['`´ʻʼ‘’]/g, '')).split(' ');
+
+/** Two first names of which one only adds an ending to the other, as Javlon and Javlonbek do. */
+function endingApart(a: string, b: string): boolean {
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return short.length >= 4 && long.length - short.length <= 4 && long.startsWith(short);
+}
+
+function fullNamesFit(a: readonly string[], b: readonly string[]): boolean {
+  return a.length > 1 && a.length === b.length && a.slice(1).join(' ') === b.slice(1).join(' ') && (a[0] === b[0] || endingApart(a[0]!, b[0]!));
+}
+
+/** A listed person as the matching sees them. */
+export interface ListedPerson {
+  userId: number;
+  name: string;
+  places: readonly Pick<DirectoryPlace, 'country' | 'team' | 'rank'>[];
+}
+
+/** The rows of one person who is not listed, with the account the register ties them to. */
+export interface UnlistedRows {
+  account: number | null;
+  rows: StructureRole[];
+}
+
+const leading = (rank: PositionRank): boolean => rank === 'leadership' || rank === 'executive';
+
+function levelsAgree({ rank, team }: ListedPerson['places'][number], row: StructureRole): boolean {
+  if (leading(rank)) return leading(RANK_OF_LEVEL[row.level]);
+  return rank === 'officer' && RANK_OF_LEVEL[row.level] === 'officer' && team === row.team;
+}
+
+/** Whether a person and the rows of one name on the page of a country can be the same. */
+function fits(person: ListedPerson, country: PositionCountry, rows: readonly StructureRole[]): boolean {
+  const own = nameWords(person.name);
+  const theirs = nameWords(rows[0]!.name);
+  if (own.length > 1) return fullNamesFit(own, theirs);
+  return own[0] === theirs[0] && rows.some((row) => person.places.some((place) => place.country === country && levelsAgree(place, row)));
+}
+
+function grouped<K, V>(values: readonly V[], keyOf: (value: V) => K): Map<K, V[]> {
+  const groups = new Map<K, V[]>();
+  for (const value of values) {
+    const key = keyOf(value);
+    groups.set(key, [...(groups.get(key) ?? []), value]);
+  }
+  return groups;
+}
+
+/** Rows of one full name are one person's. A single first name does not say that, so each such row is its own. */
+function samePersonKey(row: StructureRole): string | StructureRole {
+  const words = nameWords(row.name);
+  return words.length > 1 ? words.join(' ') : row;
+}
+
+/**
+ * Whose each row is. The register's tie comes first. Without one, a listed person and a name on the page of a country are
+ * the same only where each fits nobody else there. A full name matched anywhere is the same person in every country,
+ * unless a namesake holds a position there.
+ */
+export function matchRows(listed: readonly ListedPerson[], rows: readonly StructureRole[], accounts: ReadonlyMap<string, number>): { theirs: Map<number, StructureRole[]>; rest: UnlistedRows[] } {
+  const owners = new Map<StructureRole, number>();
+  for (const row of rows) {
+    const account = row.registerPersonId === null ? undefined : accounts.get(row.registerPersonId);
+    if (account !== undefined) owners.set(row, account);
+  }
+  const inCountry = (person: ListedPerson, country: PositionCountry): boolean => person.places.some((place) => place.country === country);
+
+  for (const country of POSITION_COUNTRIES) {
+    const here = rows.filter((row) => row.branch === country);
+    const matched = new Set(here.map((row) => owners.get(row)));
+    const candidates = listed.filter((person) => !matched.has(person.userId) && inCountry(person, country));
+    const names = [...grouped(here.filter((row) => !owners.has(row)), samePersonKey).values()];
+    const pairs = names.flatMap((named) => candidates.filter((person) => fits(person, country, named)).map((person) => ({ person, named })));
+    for (const { person, named } of pairs) {
+      if (pairs.filter((pair) => pair.person === person).length > 1 || pairs.filter((pair) => pair.named === named).length > 1) continue;
+      for (const row of named) owners.set(row, person.userId);
+    }
+  }
+
+  const matched = [...owners];
+  for (const row of rows) {
+    const words = nameWords(row.name);
+    if (owners.has(row) || words.length < 2) continue;
+    const same = new Set(matched.filter(([other]) => nameWords(other.name).join(' ') === words.join(' ')).map(([, userId]) => userId));
+    const [only] = same;
+    if (same.size !== 1 || listed.some((person) => person.userId !== only && inCountry(person, row.branch) && fullNamesFit(nameWords(person.name), words))) continue;
+    owners.set(row, only!);
+  }
+
+  const onPage = new Set(listed.map(({ userId }) => userId));
+  const theirs = grouped(
+    rows.filter((row) => onPage.has(owners.get(row)!)),
+    (row) => owners.get(row)!,
+  );
+  const unlisted = rows.filter((row) => !onPage.has(owners.get(row)!));
+  const rest = [...grouped(unlisted, (row) => owners.get(row) ?? samePersonKey(row)).values()].map(
+    (own): UnlistedRows => ({ account: owners.get(own[0]!) ?? null, rows: own }),
+  );
+  return { theirs, rest };
+}
+
+/** A doubt somebody noted beside a role. */
+const DOUBT = /\s*[([][^()[\]]*\bconfirm(?:ed|ation)?\b[^()[\]]*[)\]]|[\s,;:\u2013\u2014-]*\bto (?:be )?confirm(?:ed)?\b/gi;
+/** A username, an address or a link written into a cell of the page. */
+const CONTACT = /\S*(?:@|\bt\.me\/)\S+/g;
+/** A run of digits, however it is spaced and bracketed. */
+const DIGITS = /[+([]*\d(?:[\d\s+().[\]\u2010-\u2013-]*\d)?[)\]]*/g;
+
+/** Seven digits or more are a phone number or an id, unless every group of them is a year. */
+function withoutNumber(run: string): string {
+  const groups = run.match(/\d+/g)!;
+  if (groups.join('').length < 7 || groups.every((group) => /^(?:19|20)\d\d$/.test(group))) return run;
+  // A bracket that closes or opens something outside the run stays.
+  return run.replace(/[^()[\]]/g, '').replace(/\(\)|\[\]/g, '');
+}
+
+const REGIONAL = /^[Rr]egional [Cc]oordinators?(?:\s*\(([^()]+)\)|\s*[,:\u2013\u2014-]\s*([^()]+)|\s+(\p{Lu}[^()]*))$/u;
+
+const cleaned = (text: string): string =>
+  text
+    .replace(DOUBT, '')
+    .replace(CONTACT, '')
+    .replace(DIGITS, withoutNumber)
+    .replace(/[([]\s*[)\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,;:\u2013\u2014-]+|[\s,;:\u2013\u2014-]+$/g, '');
+
+/** Whether the row of somebody below the leadership says no team. */
+const namesNoTeam = ({ level, team }: StructureRole): boolean => RANK_OF_LEVEL[level] !== 'leadership' && (team === 'leadership' || team === 'other');
+
+function teamOfRow({ level, team, role }: StructureRole): ShownTeam {
+  if (level === 'chairperson') return null;
+  if (level === 'branch-leadership') return team === 'strategy' || /head of strategy/i.test(role) ? 'strategy' : null;
+  return team === 'leadership' ? null : team;
+}
+
+function placeOfRow(row: StructureRole, team: ShownTeam): OtherPlace {
+  const rank = RANK_OF_LEVEL[row.level];
+  const role = cleaned(row.role) || (team === null || team === 'other' ? 'Leadership' : `${TEAM_NAMES[team]} ${rank}`);
+  const regional = REGIONAL.exec(role);
+  const region = regional ? (regional[1] ?? regional[2] ?? regional[3])!.trim() : null;
+  return { country: row.branch, team, level: row.level, title: regional ? 'Regional Coordinator' : role, region };
+}
+
+const heightOf = ({ level, title }: OtherPlace): number => LEVELS.indexOf(level) * 10 + (level === 'branch-leadership' ? leaderWord(title) : 0);
+const teamAt = (team: ShownTeam): number => [null, ...POSITION_TEAMS, 'other'].indexOf(team);
+const byHeight = (a: OtherPlace, b: OtherPlace): number => heightOf(a) - heightOf(b) || POSITION_COUNTRIES.indexOf(a.country) - POSITION_COUNTRIES.indexOf(b.country) || teamAt(a.team) - teamAt(b.team);
+
+/** In each team of a country the highest place, the highest first. */
+function onePerTeam<P extends OtherPlace>(places: readonly P[]): P[] {
+  const sorted = [...places].sort(byHeight);
+  return sorted.filter((place, at) => sorted.findIndex((other) => other.country === place.country && other.team === place.team) === at);
+}
+
+const asShown = ({ country, team, rank, title, since }: DirectoryPlace): ShownPlace => ({
+  country,
+  team,
+  rank,
+  level: rank !== 'leadership' ? rank : country === 'Global' ? 'chairperson' : 'branch-leadership',
+  title,
+  region: null,
+  since,
+});
+
+/** In a country with a row the rows say where somebody stands; elsewhere their positions do. */
+function placesWith(held: readonly ShownPlace[], rows: readonly StructureRole[]): ShownPlace[] {
+  const countries = new Set<PositionCountry>(rows.map(({ branch }) => branch));
+  const named = rows.map((row): ShownPlace => {
+    const there = held.filter(({ country }) => country === row.branch);
+    const team = (namesNoTeam(row) ? there.find((place) => place.team !== null)?.team : undefined) ?? teamOfRow(row);
+    // A position of the leadership may stand for any team: the lists it comes from know none.
+    const since = (there.find((place) => place.team === team) ?? there.find((place) => place.team === null))?.since ?? null;
+    return { ...placeOfRow(row, team), rank: RANK_OF_LEVEL[row.level], since };
+  });
+  return onePerTeam([...held.filter(({ country }) => !countries.has(country)), ...named]);
+}
+
+export type StructureStore = Pick<Store, 'listStructureRoles' | 'getRegisterPerson' | 'listGroupMemberships'>;
+
+/** The Telegram account of each register entry a row names, where that is proven. */
+async function tiedAccounts(store: StructureStore, rows: readonly StructureRole[]): Promise<Map<string, number>> {
+  const ids = [...new Set(rows.flatMap(({ registerPersonId }) => (registerPersonId === null ? [] : [registerPersonId])))];
+  const entries = await Promise.all(ids.map((id) => store.getRegisterPerson(id)));
+  return new Map(entries.flatMap((entry) => (entry === null || entry.telegramId === null || entry.telegramIdByUsername ? [] : [[entry.id, entry.telegramId] as const])));
+}
+
+const firstHeight = ({ places }: { places: readonly OtherPlace[] }): number => Math.min(...places.map(heightOf));
+const byStanding = (a: { name: string; places: OtherPlace[] }, b: { name: string; places: OtherPlace[] }): number => firstHeight(a) - firstHeight(b) || a.name.localeCompare(b.name, 'en');
+
+/**
+ * The page with the places of the Structure pages laid over the directory. `keys` says which account each listed key is.
+ * Without a stored row the page is the directory as it stands.
+ */
+export async function withStructure(store: StructureStore, directory: PeopleDirectory, keys: ReadonlyMap<string, number>): Promise<PeoplePageAnswer> {
+  const stored = await store.listStructureRoles();
+  const people = directory.people.map((person): ShownPerson => ({ ...person, places: person.places.map(asShown) }));
+  if (stored.length === 0) return { ...directory, people, others: [], structure: false };
+
+  const rows = stored.flatMap((row) => {
+    const name = cleaned(row.name);
+    return name === '' ? [] : [{ ...row, name }];
+  });
+  const listed = directory.people.flatMap(({ key, name, places }) => (keys.has(key) ? [{ userId: keys.get(key)!, name, places }] : []));
+  const { theirs, rest } = matchRows(listed, rows, await tiedAccounts(store, rows));
+  const gone = rest.some(({ account }) => account !== null) ? leftEveryGroup(await store.listGroupMemberships()) : new Set<number>();
+
+  const shown = people.map((person) => {
+    const own = theirs.get(keys.get(person.key)!);
+    return own === undefined ? person : { ...person, places: placesWith(person.places, own) };
+  });
+  shown.sort((a, b) => byStanding(a, b) || a.key.localeCompare(b.key, 'en'));
+  const others = rest
+    .filter(({ account }) => account === null || !gone.has(account))
+    .map(({ account, rows: own }): OtherPerson => ({ name: own[0]!.name, known: account !== null, places: onePerTeam(own.map((row) => placeOfRow(row, teamOfRow(row)))) }));
+  others.sort(byStanding);
+
+  const places = [...shown, ...others].flatMap((person): OtherPlace[] => person.places);
+  const teams = POSITION_COUNTRIES.flatMap((country) =>
+    POSITION_TEAMS.filter((team) => [...directory.teams, ...places].some((at) => at.country === country && at.team === team)).map((team) => ({ country, team })),
+  );
+  // A place stays vacant only when neither a position, which the directory counted, nor a row holds it.
+  const taken = ({ country, team }: Vacancy): boolean =>
+    places.some((place) => place.country === country && place.team === team && (team === null ? place.level === 'chairperson' || place.level === 'branch-leadership' : place.level === 'executive'));
+  const added = teams.filter((at) => !directory.teams.some((other) => other.country === at.country && other.team === at.team)).map(({ country, team }): Vacancy => ({ country, team, rank: 'executive' }));
+  const vacancies = [...directory.vacancies, ...added]
+    .filter((vacancy) => !taken(vacancy))
+    .sort((a, b) => POSITION_COUNTRIES.indexOf(a.country) - POSITION_COUNTRIES.indexOf(b.country) || teamAt(a.team) - teamAt(b.team));
+
+  return { ...directory, people: shown, others, teams, vacancies, structure: true };
+}

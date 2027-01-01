@@ -2,6 +2,7 @@ import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { logError } from '../logger';
 import { UNNAMED_PERSON, type PeopleDirectory } from '../positions/directory';
 import type { InviteSeen } from '../positions/inviteDesk';
+import { withStructure } from '../positions/structurePlaces';
 import { placeWords } from '../positions/words';
 import type { ChatOutcome } from './chat';
 import { asChosen } from './details';
@@ -71,7 +72,8 @@ export function peopleCalls({ answer, mayCall }: PeopleCallDeps): Record<PeopleA
     people: (userId) =>
       counted('people', userId, async () => {
         const directory = await structure.directory(userId);
-        return { kind: 'ok', body: { ...directory, ...(await invitesOnPage(answer, userId, directory)) } };
+        const page = await withStructure(store, directory, await structure.listed());
+        return { kind: 'ok', body: { ...page, ...(await invitesOnPage(answer, userId, directory)) } };
       }),
 
     people_person: (userId, { person }) =>

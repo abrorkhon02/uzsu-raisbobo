@@ -3,8 +3,9 @@ import { pino } from 'pino';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AccessGroup, AccessRegister } from '../../src/accessRegister';
 import { People } from '../../src/people';
-import { cachedNames, peopleDirectory, type DirectoryRequest, type DirectorySources } from '../../src/positions/directory';
+import { cachedNames, peopleDirectory, personKey, type DirectoryRequest, type DirectorySources } from '../../src/positions/directory';
 import { LivePositions } from '../../src/positions/live';
+import { withStructure, type PeoplePageAnswer } from '../../src/positions/structurePlaces';
 import type { Position, PositionCountry, PositionRank, PositionTeam } from '../../src/positions/types';
 import type { DepartmentsConfig } from '../../src/reminders/departments';
 import type { StructureRoleInput } from '../../src/store/types';
@@ -18,6 +19,8 @@ const AZIZ = 6_000_000_002;
 const NODIRA = 6_000_000_003;
 const SARDOR = 6_000_000_004;
 const LOLA = 6_000_000_005;
+const KAMILA = 6_000_000_006;
+const GONE = 6_000_000_007;
 
 let store: MemoryStore;
 let people: People;
@@ -372,5 +375,82 @@ describe('what the directory says about people', () => {
       { name: 'Aziz', face: null, mayRemove: false },
       { name: 'Malika', face: { photo: 3 }, mayRemove: true },
     ]);
+  });
+});
+
+/** The page as the app is answered: the directory with the rows of the Structure pages over it. */
+async function page(): Promise<PeoplePageAnswer> {
+  const positions = await live();
+  const directory = await peopleDirectory(sources(positions), { viewer: OWNER });
+  const ids = new Set(positions.confirmed().map(({ userId }) => userId));
+  return withStructure(store, directory, new Map([...ids].map((userId) => [personKey(TOKEN, userId), userId])));
+}
+
+describe('the page with the Structure pages', () => {
+  it('stands as the directory does while no row is stored', async () => {
+    await form(LOLA, 'Lola Karimova');
+    await position(LOLA, ['DE', 'leadership', null]);
+    await position(LOLA, ['DE', 'officer', 'it']);
+
+    const answer = await page();
+
+    expect(answer).toMatchObject({ structure: false, others: [] });
+    expect(answer.people.map(({ places }) => places)).toEqual([
+      [
+        { country: 'DE', team: null, rank: 'leadership', level: 'branch-leadership', title: 'Leadership', region: null, since: '2026-12-01' },
+        { country: 'DE', team: 'it', rank: 'officer', level: 'officer', title: 'IT officer', region: null, since: '2026-12-01' },
+      ],
+    ]);
+  });
+
+  it('places the people of a country by their rows and lists those without a position', async () => {
+    await form(LOLA, 'Lola Karimova');
+    await form(MALIKA, 'Malika Yusupova');
+    await form(AZIZ, 'Aziz Rashidov');
+    await form(NODIRA, 'Nodira Aliyeva');
+    await form(SARDOR, 'Sardor Umarov');
+    for (const userId of [LOLA, MALIKA, AZIZ]) await position(userId, ['DE', 'leadership', null]);
+    await position(NODIRA, ['DE', 'officer', 'it']);
+    await position(SARDOR, ['DE', 'officer', 'infocom']);
+    await entry(MALIKA, 'Malika Yusupova');
+    await entry(SARDOR, 'Sardor Umarov');
+    await entry(KAMILA, 'Kamila Example');
+    await entry(GONE, 'Gone Example');
+    await membership(GONE, -1001, 'left');
+    await roles(
+      role({ name: 'Lola Karimova', branch: 'DE', team: 'operations', level: 'executive', role: 'Operations Executive' }),
+      { ...role({ name: 'Malika Yusupova', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Secretary General (to confirm)' }), toConfirm: true },
+      role({ name: 'Aziz Rashidov', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Head of Strategy and Development' }),
+      role({ name: 'Sardor Umarov', branch: 'DE', team: 'it', level: 'officer', role: 'IT Officer' }),
+      role({ name: 'Sardor Umarov', branch: 'DE', team: 'it', level: 'head-of-office', role: 'Head of IT Office' }),
+      role({ name: 'Sardor Umarov', branch: 'Global', team: 'infocom', level: 'officer', role: 'Editor' }),
+      role({ name: 'Dilshod Example', branch: 'DE', team: 'operations', level: 'officer', role: 'Regional Coordinators Hessen' }),
+      role({ name: 'Kamila Example', branch: 'DE', team: 'finance-coop', level: 'executive', role: 'Finance Executive' }),
+      role({ name: 'Gone Example', branch: 'DE', team: 'it', level: 'executive', role: 'IT Executive' }),
+    );
+
+    const answer = await page();
+
+    const at = (country: PositionCountry, team: PositionTeam | null, level: string, title: string, region: string | null = null) => ({ country, team, level, title, region });
+    expect(answer.structure).toBe(true);
+    expect(answer.people.map(({ name, places }) => ({ name, places }))).toEqual([
+      { name: 'Malika Yusupova', places: [{ ...at('DE', null, 'branch-leadership', 'Secretary General'), rank: 'leadership', since: '2026-12-01' }] },
+      { name: 'Aziz Rashidov', places: [{ ...at('DE', 'strategy', 'branch-leadership', 'Head of Strategy and Development'), rank: 'leadership', since: '2026-12-01' }] },
+      { name: 'Lola Karimova', places: [{ ...at('DE', 'operations', 'executive', 'Operations Executive'), rank: 'executive', since: '2026-12-01' }] },
+      {
+        name: 'Sardor Umarov',
+        places: [
+          { ...at('DE', 'it', 'head-of-office', 'Head of IT Office'), rank: 'officer', since: null },
+          { ...at('Global', 'infocom', 'officer', 'Editor'), rank: 'officer', since: null },
+        ],
+      },
+      { name: 'Nodira Aliyeva', places: [{ ...at('DE', 'it', 'officer', 'IT officer'), rank: 'officer', since: '2026-12-01' }] },
+    ]);
+    expect(answer.others).toStrictEqual([
+      { name: 'Kamila Example', known: true, places: [at('DE', 'finance-coop', 'executive', 'Finance Executive')] },
+      { name: 'Dilshod Example', known: false, places: [at('DE', 'operations', 'officer', 'Regional Coordinator', 'Hessen')] },
+    ]);
+    expect(answer.teams.map(({ country, team }) => `${country} ${team}`)).toEqual(['DE operations', 'DE infocom', 'DE finance-coop', 'DE it', 'DE strategy', 'Global infocom']);
+    expect(answer.vacancies.map(({ country, team }) => `${country} ${team ?? 'leadership'}`)).toEqual(['DE infocom', 'DE it', 'DE strategy', 'UK leadership', 'Global leadership', 'Global infocom']);
   });
 });
