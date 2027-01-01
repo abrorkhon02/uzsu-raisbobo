@@ -56,12 +56,20 @@ export interface DetailsHost {
   closeApp(): void;
   webApp?: unknown;
   invited?: boolean;
+  /** The host's header names the page, so the form brings no heading. */
+  titled?: boolean;
   draftWaiting?: () => boolean;
-  changed?: () => void;
+  picture?: DetailsPicture | null;
+}
+/** The person's own picture, where the host has a sheet to change it. */
+export interface DetailsPicture {
+  may(): boolean;
+  src(): string | null;
+  open(): void;
 }
 export interface DetailsForm {
-  listOpen(): boolean;
-  closeList(): void;
+  /** Draws the card anew, for a picture that arrived. */
+  repaint(): void;
   stop(): void;
 }
 export function detailsForm(page: unknown, host: DetailsHost): DetailsForm;

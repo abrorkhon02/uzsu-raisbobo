@@ -22,18 +22,20 @@ const open = (get: Reply[], save: Array<Reply | Promise<Reply>> = [savedReply(fa
   openPage('details.html', { ...options, replies: { '/api/details/get': get, '/api/details/save': save } });
 
 const submit = (page: Page): Promise<void> => page.click(page.byId('submit'));
-const chosen = (page: Page, key: string): string => page.find('span', page.byId(key)).textContent;
+/** The radios of a field that are on the page. */
+const radios = (page: Page, key: string): FakeElement[] => page.byId(key).querySelectorAll('[role="radio"]').filter((node) => !node.hidden);
+const chosen = (page: Page, key: string): string => radios(page, key).find((node) => node.getAttribute('aria-checked') === 'true')?.textContent ?? '';
 const values = (page: Page): string[] => [page.byId('name').value, page.byId('email').value, chosen(page, 'country'), chosen(page, 'team'), chosen(page, 'position')];
 const PREFILLED = ['Madina Rashidova', 'madina.rashidova@example.org', 'Germany', 'Finance', 'Officer'];
-const options = (page: Page): FakeElement[] => page.byId('menu').querySelectorAll('[role="option"]');
-const names = (page: Page): string[] => options(page).map((option) => option.textContent);
-/** Opens a list and presses one of its choices. */
-const pick = async (page: Page, key: string, name: string): Promise<void> => {
-  await page.click(page.byId(key));
-  const option = options(page).find((row) => row.textContent === name);
-  if (option === undefined) throw new Error(`no choice ${name}`);
-  await page.click(option);
+const names = (page: Page, key: string): string[] => radios(page, key).map((node) => node.textContent);
+const radio = (page: Page, key: string, name: string): FakeElement => {
+  const found = radios(page, key).find((node) => node.textContent === name);
+  if (found === undefined) throw new Error(`no choice ${name}`);
+  return found;
 };
+const pick = (page: Page, key: string, name: string): Promise<void> => page.click(radio(page, key, name));
+/** What the card says: the name, the line under it and the letters in its circle. */
+const living = (page: Page): string[] => ['card-name', 'card-line', 'card-face'].map((id) => page.byId(id).textContent);
 const press = (element: FakeElement, key: string): void => fire(element, 'keydown', { key });
 const errorOf = (page: Page, key: string): string => page.byId(`${key}-e`).textContent;
 const saves = (page: Page): unknown[] => page.requests.filter((request) => request.path === '/api/details/save').map((request) => request.body);
@@ -58,7 +60,7 @@ describe('details page: loading', () => {
     expect(page.requests).toEqual([{ path: '/api/details/get', body: { initData: 'query_id=TEST' } }]);
     expect(values(page)).toEqual(PREFILLED);
     expect(page.byId('title-f').hidden).toBe(true);
-    expect(page.byId('invitee').hidden).toBe(true);
+    expect(page.byId('change').hidden).toBe(true);
     expect(page.byId('submit').textContent).toBe('Continue');
     expect(page.byId('submit').disabled).toBe(false);
   });
@@ -118,15 +120,23 @@ describe('details page: loading', () => {
 });
 
 describe('details page: choices', () => {
-  it('offers the lists in the order of the design', async () => {
+  it('offers the choices in the order of the design', async () => {
     const page = await open([stored()]);
 
-    await page.click(page.byId('country'));
-    expect(names(page)).toEqual(['Germany', 'UK', 'Global']);
-    await page.click(page.byId('team'));
-    expect(names(page)).toEqual(['Operations', 'InfoCom', 'Finance', 'IT', 'Strategy', 'Leadership', 'No team']);
-    await page.click(page.byId('position'));
-    expect(names(page)).toEqual(['Executive', 'Officer', 'Member', 'Something else']);
+    expect([names(page, 'country'), names(page, 'team'), names(page, 'position')]).toEqual([
+      ['Global', 'Germany', 'UK'],
+      ['Operations', 'InfoCom', 'Finance', 'IT', 'Strategy', 'Leadership', 'No team'],
+      ['Executive', 'Officer', 'Member', 'Something else'],
+    ]);
+  });
+
+  it('brings the positions only once there is a team', async () => {
+    const page = await open([stored({ place: null })]);
+    const before = [page.byId('position-f').hidden, chosen(page, 'country'), chosen(page, 'team')];
+
+    await pick(page, 'team', 'IT');
+
+    expect([before, page.byId('position-f').hidden, names(page, 'position')]).toEqual([[true, '', ''], false, ['Executive', 'Officer', 'Member', 'Something else']]);
   });
 
   it('follows the team with the positions, keeping only one the new team has', async () => {
@@ -140,8 +150,7 @@ describe('details page: choices', () => {
     await submit(page);
     expect(errorOf(page, 'position')).toBe('Choose a position');
     expect(saves(page)).toEqual([]);
-    await page.click(page.byId('position'));
-    expect(names(page)).toEqual(['Secretary General', 'Deputy', 'Head of Strategy', 'Something else']);
+    expect(names(page, 'position')).toEqual(['Secretary General', 'Deputy', 'Head of Strategy', 'Something else']);
   });
 
   it('asks for a title only for Something else, and sends it', async () => {
@@ -166,35 +175,85 @@ describe('details page: choices', () => {
     expect(saves(page)).toEqual([{ initData: 'query_id=TEST', ...PERSON, country: 'DE', team: 'none' }]);
   });
 
-  it('chooses with the keys and tells a screen reader where they are', async () => {
+  it('chooses with the arrows, round the ends, and leaves one radio of a field for Tab', async () => {
     const page = await open([stored()]);
-    const team = page.byId('team');
-    const at = (): string => options(page)[Number(team.getAttribute('aria-activedescendant')?.slice(4))]!.textContent;
+    const state = (): unknown[] => [chosen(page, 'team'), page.doc.activeElement.textContent, radios(page, 'team').filter((node) => node.getAttribute('tabindex') === '0').map((node) => node.textContent)];
+    const steps: unknown[] = [];
+    radio(page, 'team', 'Finance').focus();
 
-    press(team, 'ArrowDown');
-    expect(team.getAttribute('aria-expanded')).toBe('true');
-    expect(at()).toBe('Finance');
-    expect(options(page).map((option) => option.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false', 'false', 'false', 'false']);
-    press(team, 'ArrowDown');
-    expect(at()).toBe('IT');
-    press(team, 's');
-    expect(at()).toBe('Strategy');
-    press(team, 'Enter');
+    for (const key of ['ArrowRight', 'ArrowDown', 'End', 'ArrowRight', 'ArrowLeft', 'Home', 'ArrowUp']) {
+      press(page.doc.activeElement, key);
+      await flush();
+      steps.push(state());
+    }
 
-    expect(chosen(page, 'team')).toBe('Strategy');
-    expect(team.getAttribute('aria-expanded')).toBe('false');
-    expect(page.byId('menu').hidden).toBe(true);
+    expect(steps).toEqual(['IT', 'Strategy', 'No team', 'Operations', 'No team', 'Operations', 'No team'].map((name) => [name, name, [name]]));
+    expect(page.byId('team').getAttribute('role')).toBe('radiogroup');
   });
 
-  it.each(['Telegram’s Back', 'Escape'])('closes an open list on %s, and stays on the form', async (way) => {
-    const page = await open([stored({}, true)]);
-    await page.click(page.byId('team'));
+  it('names each field to a screen reader and lets Tab reach the first choice where none is made', async () => {
+    const page = await open([stored({ place: null })]);
 
-    if (way === 'Escape') press(page.byId('team'), 'Escape');
-    else await page.back();
-    await flush();
+    expect(['country', 'team'].map((key) => [page.byId(page.byId(key).getAttribute('aria-labelledby')!).textContent, radios(page, key).map((node) => node.getAttribute('tabindex'))])).toEqual([
+      ['Country', ['0', '-1', '-1']],
+      ['Team', ['0', '-1', '-1', '-1', '-1', '-1', '-1']],
+    ]);
+  });
+});
 
-    expect([page.byId('menu').hidden, chosen(page, 'team'), page.navigations, page.doc.body.querySelector('.mback')]).toEqual([true, 'Finance', [], null]);
+describe('details page: the card', () => {
+  it('fills in while the person types and chooses', async () => {
+    const page = await open([stored({ name: '', place: null })]);
+    const cards = [living(page)];
+    const grounds = [page.byId('card').className];
+    const look = (): void => {
+      cards.push(living(page));
+      grounds.push(page.byId('card').className);
+    };
+
+    await page.type(page.byId('name'), 'Madina Rashidova');
+    look();
+    await pick(page, 'country', 'Germany');
+    look();
+    await pick(page, 'team', 'Operations');
+    look();
+    await pick(page, 'position', 'Officer');
+    look();
+
+    expect([cards, grounds]).toEqual([
+      [
+        ['Your name', '', ''],
+        ['Madina Rashidova', '', 'MR'],
+        ['Madina Rashidova', 'Germany', 'MR'],
+        ['Madina Rashidova', 'Operations, Germany', 'MR'],
+        ['Madina Rashidova', 'Officer, Operations, Germany', 'MR'],
+      ],
+      ['idc', 'idc', 'idc', 'idc on ppg-green', 'idc on ppg-green'],
+    ]);
+  });
+
+  it('names no team beside a position of the leadership, uses the title of Something else and stands plain without a team', async () => {
+    const page = await open([stored()]);
+    const said: string[] = [];
+    const look = (): void => void said.push(`${page.byId('card-line').textContent} | ${page.byId('card').className}`);
+
+    await pick(page, 'team', 'Leadership');
+    await pick(page, 'position', 'Deputy');
+    look();
+    await pick(page, 'team', 'Finance');
+    await pick(page, 'position', 'Something else');
+    await page.type(page.byId('title'), 'Budget lead');
+    look();
+    await pick(page, 'team', 'No team');
+    look();
+
+    expect(said).toEqual(['Deputy, Germany | idc on ppg-sand', 'Budget lead, Finance, Germany | idc on ppg-ochre', 'Germany | idc']);
+  });
+
+  it('has no picture button on /app/details, where there is no sheet of pictures', async () => {
+    const page = await open([stored()]);
+
+    expect([page.byId('picture').hidden, page.byId('card-face').textContent]).toEqual([true, 'MR']);
   });
 });
 
@@ -218,8 +277,9 @@ describe('details page: saving', () => {
     await submit(page);
     expect(page.byId('submit').disabled).toBe(true);
     fire(page.byId('form'), 'submit');
+    await pick(page, 'team', 'IT');
 
-    expect(saves(page)).toHaveLength(1);
+    expect([saves(page).length, chosen(page, 'team')]).toEqual([1, 'Finance']);
   });
 
   it('names who confirms after a save that claims a position', async () => {
@@ -410,7 +470,7 @@ describe('details page: saving', () => {
 
     await submit(page);
     expect(errorOf(page, 'position')).toBe('Choose a position');
-    expect(page.doc.activeElement).toBe(page.byId('position'));
+    expect(page.doc.activeElement === radio(page, 'position', 'Officer')).toBe(true);
 
     await pick(page, 'position', 'Member');
     expect(errorOf(page, 'position')).toBe('');
@@ -485,10 +545,22 @@ describe('details page: validation', () => {
 
     await submit(page);
 
-    expect(['name', 'email', 'country', 'team', 'position'].map((key) => errorOf(page, key))).toEqual(['Enter your full name', 'Enter your email', 'Choose a country', 'Choose a team', 'Choose a position']);
-    expect(['country', 'team', 'position'].map((key) => page.byId(key).getAttribute('aria-describedby'))).toEqual(['country-e', 'team-e', 'position-e']);
+    expect(['name', 'email', 'country', 'team'].map((key) => errorOf(page, key))).toEqual(['Enter your full name', 'Enter your email', 'Choose a country', 'Choose a team']);
+    expect(['country', 'team'].map((key) => [page.byId(key).getAttribute('aria-invalid'), page.byId(key).getAttribute('aria-describedby')])).toEqual([['true', 'country-e'], ['true', 'team-e']]);
     expect(page.doc.activeElement).toBe(page.byId('name'));
-    expect(saves(page)).toEqual([]);
+
+    await pick(page, 'team', 'IT');
+    await submit(page);
+
+    expect([errorOf(page, 'position'), page.byId('position').getAttribute('aria-describedby'), saves(page)]).toEqual(['Choose a position', 'position-e', []]);
+  });
+
+  it('puts the focus on the radio Tab reaches where a choice is the first thing missing', async () => {
+    const page = await open([stored({ place: null })]);
+
+    await submit(page);
+
+    expect(page.doc.activeElement === radio(page, 'country', 'Global')).toBe(true);
   });
 
   it('leaves an empty field passed over unmarked until the button is pressed', async () => {
@@ -569,14 +641,13 @@ describe('details form: in a page of a host', () => {
     const left = (box: FakeElement) => [page.listening(), [...box.listeners.values()].flat().length, vi.getTimerCount()];
     const NOTHING = [0, 0, 0];
 
-    // Stopped while "Saved" stands and a list is open.
+    // Stopped while "Saved" stands.
     const saved = mountForm();
     await flush();
     await submit(page);
-    await page.click(page.byId('country'));
-    const during = [left(saved.box), saved.form.listOpen()];
+    const during = left(saved.box);
     saved.form.stop();
-    expect([during, saved.form.listOpen(), left(saved.box)]).toEqual([[[3, 2, 1], true], false, NOTHING]);
+    expect([during, left(saved.box)]).toEqual([[3, 1, 1], NOTHING]);
 
     // Stopped while the return to the chat is counting down.
     const answering = mountForm();
@@ -604,7 +675,7 @@ describe('details page: an invite', () => {
   const JOINED: Reply = { status: 200, body: { state: 'joined', text: 'You’re in. IT officer · Germany.', group: null } };
   /** As Telegram opens it: its own data behind the code. */
   const invited = (get: Reply[], save: Array<Reply | Promise<Reply>> = [JOINED], options: OpenOptions = {}): Promise<Page> => open(get, save, { hash: `#invite=${CODE}&tgWebAppData=TEST`, ...options });
-  const card = (page: Page): string[] => ['invitee-name', 'invitee-words', 'invitee-email'].filter((id) => !page.byId(id).hidden).map((id) => page.byId(id).textContent);
+  const card = (page: Page): string[] => ['card-name', 'card-line', 'card-email'].filter((id) => !page.byId(id).hidden).map((id) => page.byId(id).textContent);
   const fields = (page: Page): string[] => ['name', 'email', 'country', 'team', 'position', 'title'].filter((key) => !page.byId(`${key}-f`).hidden);
   const join = async (page: Page): Promise<void> => {
     await page.type(page.byId('name'), 'Bekzod Rahimov');
@@ -654,21 +725,33 @@ describe('details page: an invite', () => {
     expect([said, page.closes()]).toEqual([[['You’re in', 'Close'], false, 'Lena adds you to the IT group'], 1]);
   });
 
-  it('opens the three lists on Change, without "No team", and sends the place chosen there', async () => {
+  it('opens the three choices on Change, without "No team", and sends the place chosen there', async () => {
     const page = await invited([met()]);
 
     await page.click(page.byId('change'));
-    const opened = [page.byId('invitee').hidden, fields(page), page.doc.activeElement.id];
-    await page.click(page.byId('team'));
-    const teams = names(page);
-    await page.click(page.byId('team'));
+    const opened = [page.byId('change').hidden, fields(page), page.doc.activeElement.parentElement?.id, page.doc.activeElement.textContent];
+    const teams = names(page, 'team');
     await pick(page, 'team', 'Finance');
     await join(page);
 
     expect([opened, teams, saves(page)]).toEqual([
-      [true, ['name', 'email', 'country', 'team', 'position'], 'country'],
+      [true, ['name', 'email', 'country', 'team', 'position'], 'country', 'Germany'],
       ['Operations', 'InfoCom', 'Finance', 'IT', 'Strategy', 'Leadership'],
       [{ initData: 'query_id=TEST', invite: CODE, country: 'DE', team: 'finance-coop', position: 'officer', name: 'Bekzod Rahimov', email: 'bekzod.rahimov@example.org' }],
+    ]);
+  });
+
+  it('writes the name of an invited person on the card as they type it, and the chosen place after Change', async () => {
+    const page = await invited([met()]);
+    await page.type(page.byId('name'), 'Bekzod Rahimov');
+    const typed = card(page);
+
+    await page.click(page.byId('change'));
+    await pick(page, 'team', 'Finance');
+
+    expect([typed, card(page)]).toEqual([
+      ['Bekzod Rahimov', 'IT officer · Germany'],
+      ['Bekzod Rahimov', 'Officer, Finance, Germany'],
     ]);
   });
 

@@ -1,37 +1,70 @@
-// My profile, the Settings page: the person's picture, name and position, and a row for each thing Rais keeps or does for
-// them, with its state at the end. The page a row opens lies on top of this one, which stays underneath. It holds counts,
-// states and the person's own picture, stored and logged nowhere. The menu shows that picture from here.
+// My profile, the Settings page: the person's picture, name and position, a large tile for each thing Rais keeps or does
+// for them, with its state, and quiet rows under the tiles. The page a tile or row opens lies on top of this one, which
+// stays underneath. It holds counts, states, the time of the next reminder and the person's own picture, stored and logged
+// nowhere. The menu shows that picture from here.
 
 import { el, icon } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { make as element } from './formSheet.js?v=c06c213cca98';
 import { mount } from './markdown.js?v=2406815bce6b';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
-import { whenOf } from './routines.js?v=5d41bf049262';
+import { berlin, whenOf } from './routines.js?v=5d41bf049262';
 
-/** Each group with its rows as [name, glyph, label]. */
-const GROUPS = [
-  ['About you', [['details', 'person', 'My details'], ['memory', 'page', 'Memory']]],
-  ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders'], ['stickers', 'smile', 'Stickers from Rais']]],
-  ['More', [['skills', 'bolt', 'Skills'], ['cando', 'spark', 'What Rais can do'], ['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']]],
+/** The large tiles as [name, glyph, label], line by line; a tile left alone on its line takes all of it. */
+const TILES = [
+  [['details', 'person', 'My details']],
+  [['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']],
+  [['memory', 'page', 'Memory'], ['skills', 'bolt', 'Skills']],
+  [['cando', 'spark', 'What Rais can do']],
+];
+
+/** The quiet rows under the tiles, card by card. */
+const CARDS = [
+  [['brief', 'sun', 'Morning brief'], ['stickers', null, 'Stickers from Rais']],
+  [['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']],
 ];
 
 const AVATAR_KEY = /^[a-z0-9-]{1,32}$/;
 
-/** What the row says of itself, from the answer of the call `settings`; a row without one says nothing. */
+const BERLIN_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' });
+/** The number of the day an instant falls on in Berlin. */
+const dayOf = (instant) => Date.parse(BERLIN_DATE.format(instant)) / 86_400_000;
+
+/** The time of the next reminder where it comes today, its weekday within the week, else its date. */
+function nextOf(iso) {
+  const due = berlin(iso);
+  if (due === null) return ['', 'None'];
+  const away = dayOf(new Date(iso)) - dayOf(Date.now());
+  if (away === 0) return ['Next', due.time];
+  return ['Next', away > 0 && away < 7 ? due.weekday : due.day];
+}
+
+/**
+ * What a tile or row says of itself, from the answer of the call `settings`; one without an entry says nothing. A tile
+ * says [words before, the large part, words after].
+ */
 const VALUES = {
   brief: ({ brief }) => (brief.on ? whenOf(brief.days, brief.time) : 'Off'),
-  routines: ({ routines }) => `${routines} on`,
-  reminders: ({ reminders }) => String(reminders),
-  skills: ({ skills }) => String(skills),
-  memory: ({ notes }) => (notes.enabled ? `${notes.count} ${notes.count === 1 ? 'note' : 'notes'}` : 'Off'),
+  routines: ({ routines }) => ['', String(routines), 'on'],
+  reminders: ({ nextReminder }) => nextOf(nextReminder),
+  skills: ({ skills }) => ['', String(skills)],
+  memory: ({ notes }) => (notes.enabled ? ['', String(notes.count), notes.count === 1 ? 'note' : 'notes'] : ['', 'Off']),
+};
+
+const tileTree = ([name, glyph, label], waiting) => {
+  if (waiting) return el('span', { class: `sttile stt-${name} stwait`, 'aria-hidden': 'true' }, el('span', { class: 'stbar' }));
+  return el(
+    'button',
+    { class: `sttile stt-${name}`, type: 'button', 'data-action': 'st-open', 'data-id': name },
+    el('span', { class: 'stth' }, el('span', { class: 'stname' }, label), icon(glyph, 24, '2')),
+    VALUES[name] === undefined ? icon('chevron', 16, '2.25') : el('span', { class: 'stval' }),
+  );
 };
 
 const rowTree = ([name, glyph, label], waiting) => {
-  const tile = el('span', { class: 'rtile', 'aria-hidden': 'true' }, ...(waiting ? [] : [icon(glyph, 18, '2')]));
-  if (waiting) return el('span', { class: 'strow stwait', 'aria-hidden': 'true' }, tile, el('span', { class: 'stbar' }));
-  if (name === 'stickers') return el('button', { class: 'strow', type: 'button', role: 'switch', 'data-action': 'st-switch', 'data-id': name }, tile, el('span', { class: 'stname' }, label), el('span', { class: 'sw', 'aria-hidden': 'true' }));
-  return el('button', { class: 'strow', type: 'button', 'data-action': 'st-open', 'data-id': name }, tile, el('span', { class: 'stname' }, label), el('span', { class: 'stval' }), icon('chevron', 16, '2'));
+  if (waiting) return el('span', { class: 'strow stwait', 'aria-hidden': 'true' }, el('span', { class: 'stbar' }));
+  if (name === 'stickers') return el('button', { class: 'strow', type: 'button', role: 'switch', 'data-action': 'st-switch', 'data-id': name }, el('span', { class: 'stname' }, label), el('span', { class: 'sw', 'aria-hidden': 'true' }));
+  return el('button', { class: 'strow', type: 'button', 'data-action': 'st-open', 'data-id': name }, icon(glyph, 22, '2'), el('span', { class: 'sttext' }, el('span', { class: 'stname' }, label), el('span', { class: 'stval' })), icon('chevron', 16, '2'));
 };
 
 /**
@@ -61,10 +94,10 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   let reads = 0;
   /** The read of `settings` under way. */
   let pending = null;
-  /** What is drawn: rows are only built anew when others stand there, so that the pressed one stays the same node. */
+  /** What is drawn: tiles and rows are only built anew when others stand there, so that the pressed one stays the same node. */
   let shape = '';
   let opener = null;
-  /** The row whose page was opened. */
+  /** The tile or row whose page was opened. */
   let pressed = null;
   /** The own photo as addresses the page holds, by size and version; null while read. */
   const photos = new Map();
@@ -186,6 +219,12 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     if (pending !== null) void load();
   };
 
+  /** The own picture, or the initials, in the circle of a sheet of pictures. */
+  const preview = (node) => {
+    const src = source('large') ?? source('thumb');
+    node.replaceChildren(src === null ? person.initials : element('img', { src, alt: '' }));
+  };
+
   const pictures = pictureSheet({
     root,
     initData,
@@ -193,10 +232,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     reduced,
     webApp,
     tell,
-    preview: (node) => {
-      const src = source('large') ?? source('thumb');
-      node.replaceChildren(src === null ? person.initials : element('img', { src, alt: '' }));
-    },
+    preview,
     saved: (key, next, files) => {
       repicture(key, next, files);
       pictured(key, next, files);
@@ -209,42 +245,54 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
 
   const rowOf = (name) => [...body.querySelectorAll('[data-action]')].find((node) => node.dataset.id === name);
 
-  /** 'row', 'wait' while it is not known whether this person has it, or null. */
+  /** 'there', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
-    if (name === 'cases' || name === 'feedback') return feedback() ? 'row' : null;
+    if (name === 'cases' || name === 'feedback') return feedback() ? 'there' : null;
     // Shown only once the server says so, without a placeholder: there is a switch only once there are stickers.
-    if (name === 'stickers') return typeof kept?.stickers === 'boolean' ? 'row' : null;
-    if (name !== 'brief' && name !== 'routines') return 'row';
-    if (kept !== null) return kept[name] === undefined ? null : 'row';
-    if (state.failed) return name === 'routines' && plans() === true ? 'row' : null;
+    if (name === 'stickers') return typeof kept?.stickers === 'boolean' ? 'there' : null;
+    if (name !== 'brief' && name !== 'routines') return 'there';
+    if (kept !== null) return kept[name] === undefined ? null : 'there';
+    if (state.failed) return name === 'routines' && plans() === true ? 'there' : null;
     return plans() === false ? null : 'wait';
   };
 
-  const groupTrees = () =>
-    GROUPS.flatMap(([head, rows]) => {
-      const shown = rows.map((row) => [row, standing(row[0])]).filter(([, as]) => as !== null);
-      if (shown.length === 0) return [];
-      const waits = shown.some(([, as]) => as === 'wait');
-      return [
-        el('h3', { class: 'sthead' }, head),
-        el('div', { class: waits ? 'stcard mloading' : 'stcard', ...(waits ? { 'aria-busy': 'true' } : {}) }, ...shown.map(([row, as]) => rowTree(row, as === 'wait'))),
-      ];
-    });
+  const gridTree = () => {
+    let waits = false;
+    const blocks = (lines, cls, tree) =>
+      lines.flatMap((line) => {
+        const shown = line.map((entry) => [entry, standing(entry[0])]).filter(([, as]) => as !== null);
+        waits ||= shown.some(([, as]) => as === 'wait');
+        return shown.length === 0 ? [] : [el('div', { class: cls }, ...shown.map(([entry, as]) => tree(entry, as === 'wait')))];
+      });
+    const trees = [...blocks(TILES, 'stpair', tileTree), ...blocks(CARDS, 'stcard', rowTree)];
+    return el('div', { class: waits ? 'stgrid mloading' : 'stgrid', ...(waits ? { 'aria-busy': 'true' } : {}) }, ...trees);
+  };
+
+  /** A value as it stands in a tile or row. */
+  const said = (value) => {
+    if (typeof value === 'string') return [value];
+    const [before, large, after] = value;
+    return [
+      ...(before ? [make(el('span', { class: 'stpre' }, before)), ' '] : []),
+      make(el('strong', null, large)),
+      ...(after ? [' ', make(el('span', null, after))] : []),
+    ];
+  };
 
   const draw = () => {
     if (!state.open) return;
-    const next = JSON.stringify(GROUPS.flatMap(([, rows]) => rows.map(([name]) => standing(name))));
+    const next = JSON.stringify([...TILES, ...CARDS].flat().map(([name]) => standing(name)));
     if (next !== shape) {
       shape = next;
       const held = body.contains(document.activeElement) ? document.activeElement.dataset.id : null;
       const scrolled = body.scrollTop;
       // The head stays the same node, so that the picture on it is not drawn again.
       for (const node of [...body.children]) if (node !== top) node.remove();
-      body.append(...groupTrees().map(make));
+      body.append(make(gridTree()));
       body.scrollTop = scrolled;
       if (held !== null) (rowOf(held) ?? title).focus({ preventScroll: true });
     }
-    for (const row of body.querySelectorAll('[data-action="st-open"]')) row.querySelector('.stval').textContent = valueOf(row.dataset.id);
+    for (const node of body.querySelectorAll('[data-action="st-open"]')) node.querySelector('.stval')?.replaceChildren(...said(valueOf(node.dataset.id)));
     body.querySelector('[data-action="st-switch"]')?.setAttribute('aria-checked', String(kept?.stickers === true));
     drawTop();
   };
@@ -287,7 +335,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     return pending;
   };
 
-  /** Reads what has no answer yet, so that the first opening does not show rows that go away. */
+  /** Reads what has no answer yet, so that the first opening does not show tiles that go away. */
   const ahead = () => {
     if (state.open) return;
     missed.clear();
@@ -342,7 +390,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     close,
     isOpen: () => state.open,
     ahead,
-    /** For what a row says that arrives from elsewhere. */
+    /** For what a tile or row says that arrives from elsewhere. */
     draw,
     /** A page lies on top, and this one takes no part; once it has gone, what it may have changed is read again. */
     cover: (covered) => {
@@ -357,12 +405,16 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
           void load();
         });
     },
-    /** Back to the row whose page was open. */
+    /** Back to the tile or row whose page was open. */
     refocus: () => (rowOf(pressed) ?? title).focus({ preventScroll: true }),
     /** Whether the server said that the People page stands for this person. */
     hasPeople: () => kept?.people === true,
     /** Puts the own picture into a circle of the menu. */
     fill,
+    /** For My details: the own key and face where the picture may be changed, else null, and its address. */
+    me: () => kept?.me ?? null,
+    src: () => source('large') ?? source('thumb'),
+    preview,
     /** The picture was changed on another page. */
     pictured: repicture,
     /** The controls Tab goes round while the picture sheet is open. */

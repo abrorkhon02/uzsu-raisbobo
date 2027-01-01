@@ -1328,8 +1328,8 @@ button.cmdtag:active{transform:scale(.97)}
 .rempty .mb{padding:0 20px}
 .atpanel .atfoot .opt>.to{display:grid;margin-left:auto}
 
-/* Settings: rows in groups, each with its state at the end. */
-.stpage .mbody,.cdpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
+/* Rows in groups: Settings, What Rais can do, an invite. */
+.cdpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
 .ui .sthead{margin:16px 6px 6px;color:var(--muted);font:600 13px/18px var(--sans)}
 .ui .sthead:first-child{margin-top:0}
 .stcard{overflow:hidden;border-radius:16px;background:var(--card)}
@@ -1345,6 +1345,72 @@ button.cmdtag:active{transform:scale(.97)}
 .strow>svg{flex:none;margin-left:-6px;color:var(--muted)}
 .stbar{width:96px;height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 14%,var(--card))}
 @media (hover:hover) and (pointer:fine){.ui button.strow:hover{background:var(--hover)}}
+
+/* My profile: the picture and the name over large tiles, each with its state, and quiet rows under them. Heights are
+   least heights and a line of two tiles breaks where one no longer fits, so that large text only makes the page longer. */
+.stpage{--hair:rgba(0,0,0,.08)}
+html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
+.rtpage.stpage .mhead{height:auto;min-height:56px}
+.stpage .mbody{padding-top:0;padding-right:max(16px,calc((100% - 640px)/2));padding-left:max(16px,calc((100% - 640px)/2))}
+/* The line of the position keeps its room while nothing stands there, so that nothing below moves when it comes. */
+.stpage .metop{gap:0;padding:0 0 14px}
+.stpage .ppface.mepic{width:128px;height:128px;margin:0;background:#e6c793;color:#251904;font:600 41px/1 var(--sans)}
+.ui .stpage .metop .ppname{margin-top:10px;font:700 25px/30px var(--sans);letter-spacing:-.015em}
+.ui .stpage .metop p{min-height:22px;color:var(--muted);font:500 16px/22px var(--sans)}
+.stgrid{display:flex;flex-direction:column;gap:8px;min-width:0}
+.stpair{display:flex;flex-wrap:wrap;gap:8px}
+.ui .sttile{display:flex;flex:1 1 calc(50% - 4px);flex-direction:column;justify-content:space-between;align-items:flex-start;gap:8px;min-height:116px;padding:14px 16px 12px;border:0;border-radius:24px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair);text-align:left;font:600 17px/22px var(--sans)}
+.ui button.sttile{cursor:pointer}
+.stt-details{--g:#1d5247;--on:#ffffff}
+.stt-routines{--g:#466b92;--on:#ffffff}
+.stt-reminders{--g:#dc9c42;--on:#1d1201}
+.stt-memory{--g:#6d3d5e;--on:#ffffff}
+.stt-skills{--g:#253359;--on:#ffffff}
+.stt-cando{--g:#8f3b32;--on:#ffffff}
+.ui .sttile.stwait{--g:var(--surface);justify-content:center}
+.ui :is(.stt-routines,.stt-reminders){min-height:146px}
+.stth{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;align-self:stretch;gap:8px}
+.sttile .stname{flex:0 1 auto;min-width:0;overflow-wrap:break-word;font:inherit}
+.sttile .stval{overflow:visible;color:inherit;font:inherit;text-overflow:clip;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sttile strong{font:700 36px/40px var(--sans);letter-spacing:-.02em}
+:is(.stt-routines,.stt-reminders) strong{font-size:44px;line-height:48px}
+.sttile:not(:only-child) .stpre{display:block;margin-bottom:-2px}
+/* A tile alone on its line: the glyph, the label, then its state or the way in. */
+.ui .sttile:only-child{flex-direction:row;flex-wrap:wrap;align-content:center;align-items:center;gap:4px 14px;min-height:80px;padding:8px 20px}
+.ui .stt-cando:only-child{min-height:68px}
+.sttile:only-child>.stth{display:contents}
+.sttile:only-child .stth>svg{order:-1}
+.sttile:only-child .stname{flex:1 1 auto}
+.sttile:only-child:not(.stt-cando) .stname{font-size:20px;line-height:26px}
+.sttile:only-child .stval{white-space:normal}
+/* Without a state the glyph and the way in stay beside the label, which takes the lines it needs. */
+.ui :is(.stt-details,.stt-cando):only-child{flex-wrap:nowrap}
+:is(.stt-details,.stt-cando):only-child .stname{flex:1 1 0}
+.sttile:only-child strong{font-size:36px;line-height:40px}
+.stpage .stcard{display:flex;flex-direction:column;gap:8px;border-radius:24px;background:var(--surface)}
+.stpage .stcard>.strow{gap:12px;min-height:56px;padding:8px 20px;border-radius:24px}
+.stpage .strow+.strow::before{content:none}
+.stpage .strow>svg{margin:0;color:inherit}
+.stpage .strow>svg:last-child{color:var(--muted)}
+.sttext{display:flex;flex:1;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 12px;min-width:0}
+.stpage .strow .stname{flex:1 1 auto;min-width:0;overflow-wrap:break-word;font:500 17px/22px var(--sans)}
+.stpage .strow .stval{overflow:visible;font:500 15px/20px var(--sans);text-overflow:clip}
+@media (hover:hover) and (pointer:fine){
+  .ui button.sttile:hover{filter:brightness(1.08)}
+  .ui .stpage button.strow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
+}
+/* On a computer the person stands beside the tiles. */
+@media (min-width:1024px){
+  .stpage .mbody{display:grid;grid-template-columns:minmax(0,360fr) minmax(0,520fr);align-content:safe center;gap:8px;padding:8px max(16px,calc((100% - 888px)/2)) 40px}
+  .stpage .metop{align-content:center;padding:24px 16px;border-radius:28px;background:#1d5247;color:#ffffff}
+  .stpage .ppface.mepic{width:224px;height:224px;box-shadow:0 0 0 6px rgba(255,255,255,.2);font-size:72px}
+  .ui .stpage .metop .ppname{margin-top:28px;font-size:clamp(24px,2.35vw,30px);line-height:1.2}
+  .ui .stpage .metop p{margin-top:6px;color:inherit}
+  .stpage .mecam{right:10px;bottom:4px;box-shadow:0 0 0 3px #1d5247}
+  .ui .stpage :is(.stt-routines,.stt-reminders):not(:only-child){min-height:160px}
+  .ui .stpage :is(.stt-memory,.stt-skills){min-height:124px}
+  .stgrid:only-child{grid-column:1/-1;justify-self:center;width:100%;max-width:520px}
+}
 
 /* Skills: a row for each, its sentence on one line. */
 .ui .skpage .ropen{padding-right:var(--s3)}
@@ -1681,11 +1747,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 :is(.merow .pic,.ppface.mepic)>img.in{opacity:1}
 :is(.merow .pic,.ppface.mepic)>img.fresh{animation:mefade .2s ease-out}
 @keyframes mefade{from{opacity:0}}
-/* The head of My profile. Its line keeps its room while nothing stands there, so that nothing below moves when it comes. */
-.stpage .metop{padding:12px 0 20px}
-.stpage .metop p{min-height:24px}
 .ui .mechange{position:relative;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
-.mecam{position:absolute;right:-4px;bottom:-4px;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--accent);color:var(--on-accent);box-shadow:0 0 0 3px var(--ground)}
+.mecam{position:absolute;right:-6px;bottom:-4px;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--accent);color:var(--on-accent);box-shadow:0 0 0 3px var(--ground)}
 .merow b{font:500 16px/20px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .merow small{color:var(--muted);font:400 13px/18px var(--sans)}
 .merow>svg{color:var(--muted)}

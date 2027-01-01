@@ -638,3 +638,57 @@ describe('leaving My details', () => {
     expect([page.doc.body.querySelectorAll('.dtpage').length, page.doc.body.querySelectorAll('#name').length]).toEqual([1, 1]);
   });
 });
+
+/** What My profile says of somebody who has a position: they may change their picture. */
+const mine = (face: object | null = { avatar: 'cat-ginger' }) => ok({ reminders: 0, notes: { enabled: false, count: 0 }, skills: 0, me: { key: 'ts', role: 'Finance officer, Germany', face } });
+/** What the circle of the card shows: the file of the picture, or letters. */
+const onCard = (page: Page): string => /face-([a-z0-9-]+)\.webp/.exec(page.byId('card-face').querySelector('img')?.getAttribute('src') ?? '')?.[1] ?? page.byId('card-face').textContent;
+const pictureButton = (page: Page): boolean => !page.byId('picture').hidden;
+const sheetUp = (page: Page): boolean => page.doc.body.querySelectorAll('.sheet.pics').some((node) => !node.classList.contains('leaving'));
+
+describe('the own picture on My details', () => {
+  it('stands on the card under a page with its own title, and another is chosen from its button', async () => {
+    const page = await timur({ '/api/chat/settings': [mine()], '/api/chat/picture_avatar': [ok({ state: 'saved', face: { avatar: 'teapot' } })] });
+    await toDetails(page);
+    const before = [page.find('h2', page.find('.dtpage')).textContent, onCard(page), pictureButton(page)];
+
+    await page.click(page.byId('picture'));
+    fire(page.find('img', page.find('.popt[data-id="teapot"]')), 'load');
+    await page.click(page.find('.popt[data-id="teapot"]'));
+    await page.click(page.find('.primary', page.find('.sheet.pics')));
+
+    expect([before, onCard(page), sheetUp(page), focused(page)]).toEqual([['My details', 'cat-ginger', true], 'teapot', false, 'picture']);
+  });
+
+  it.each(['Telegram’s Back', 'Escape'])('closes the sheet of pictures first at %s, keeping the form and what was typed', async (way) => {
+    const page = await timur({ '/api/chat/settings': [mine()] });
+    await toDetails(page);
+    await page.type(page.byId('name'), 'Timur Karimov');
+    await page.click(page.byId('picture'));
+    const over = [sheetUp(page), page.find('.dtpage').inert];
+
+    if (way === 'Escape') fire(page.doc.body, 'keydown', { key: 'Escape' });
+    else await page.back();
+    await flush();
+
+    expect([over, sheetUp(page), page.find('.dtpage').inert, formOpen(page), page.byId('name').value]).toEqual([[true, true], false, false, true, 'Timur Karimov']);
+  });
+
+  it('has no picture button for somebody who has no position', async () => {
+    const page = await timur({ '/api/chat/settings': [ok({ reminders: 0, notes: { enabled: false, count: 0 }, skills: 0 })] });
+    await toDetails(page);
+
+    expect([onCard(page), pictureButton(page)]).toEqual(['TS', false]);
+  });
+
+  it('brings the picture and its button once they are known, with the form already open', async () => {
+    const asked = held();
+    const page = await timur({ '/api/chat/settings': [asked.call] });
+    await toDetails(page);
+    const before = [onCard(page), pictureButton(page)];
+
+    await asked.answer(mine());
+
+    expect([before, onCard(page), pictureButton(page)]).toEqual([['TS', false], 'cat-ginger', true]);
+  });
+});

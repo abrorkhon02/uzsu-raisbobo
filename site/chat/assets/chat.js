@@ -25,8 +25,8 @@ import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=7895797ed0c4';
-import { detailsView } from './detailsView.js?v=724ffcc89751';
-import { settingsPage } from './settings.js?v=a9a59e2743a8';
+import { detailsView } from './detailsView.js?v=38ecf0dce5b7';
+import { settingsPage } from './settings.js?v=9ffba8941365';
 import { pagesPage } from './pages.js?v=2b252152b2b2';
 import { tasksPage } from './tasks.js?v=7f6233052758';
 import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
@@ -4930,8 +4930,11 @@ function boot() {
     initData: webApp?.initData ?? '',
     webApp,
     tell: (words) => menu?.tell(words),
-    // The menu shows the row People and the picture.
-    learned: () => menu?.draw(),
+    // The menu shows the row People and the picture, My details the picture.
+    learned: () => {
+      menu?.draw();
+      details.repaint();
+    },
     pictured: (key, face, files) => people.pictured(key, face, files),
     go: (name, row) => {
       if (name === 'memory') return notes.open(row);
@@ -5096,8 +5099,21 @@ function boot() {
     initData: webApp?.initData ?? '',
     reduced,
     webApp,
-    avatar: AVATAR_SRC,
     say,
+    picture: {
+      api: calls,
+      tell: (words) => menu?.tell(words),
+      me: settings.me,
+      src: settings.src,
+      preview: settings.preview,
+      read: () => {
+        if (personOf(webApp) !== null) settings.ahead();
+      },
+      saved: (key, face, files) => {
+        settings.pictured(key, face, files);
+        people.pictured(key, face, files);
+      },
+    },
     // A message not sent yet, in a chat that owes the form: written, with its files, waiting or on its way.
     draftWaiting: () =>
       store.all().some((item) => {

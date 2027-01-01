@@ -10,9 +10,9 @@ import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { announcer, backSteps } from './layers.js?v=18e5f0c1c4dc';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { pickList } from './pickList.js?v=86348f596858';
+import { COUNTRY_GROUNDS, slotGround } from './peopleData.js?v=f190bb8f2adc';
 
-/** The fields in their order on the page. The text ones are typed, the others are chosen from a list. */
+/** The fields in their order on the page. The text ones are typed, the others are chosen among radios. */
 const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];
 const TEXTS = ['name', 'email', 'title'];
 const PICKS = ['country', 'team', 'position'];
@@ -20,15 +20,15 @@ const LABELS = { name: 'Full name', email: 'Email', country: 'Country', team: 'T
 const EMPTY = { name: 'Enter your full name', email: 'Enter your email', country: 'Choose a country', team: 'Choose a team', position: 'Choose a position', title: 'Enter your title' };
 const BAD = { name: 'Check your name', email: 'Check this email address', country: EMPTY.country, team: EMPTY.team, position: EMPTY.position, title: 'Check your title' };
 // The choices as [sent value, shown name], as the server takes them.
-const COUNTRIES = [['DE', 'Germany'], ['UK', 'UK'], ['Global', 'Global']];
+const COUNTRIES = [['Global', 'Global'], ['DE', 'Germany'], ['UK', 'UK']];
 const TEAMS = [['operations', 'Operations'], ['infocom', 'InfoCom'], ['finance-coop', 'Finance'], ['it', 'IT'], ['strategy', 'Strategy'], ['leadership', 'Leadership'], ['none', 'No team']];
 const OTHER = ['other', 'Something else'];
 const IN_TEAM = [['executive', 'Executive'], ['officer', 'Officer'], ['member', 'Member'], OTHER];
 const IN_LEADERSHIP = [...['Secretary General', 'Deputy', 'Head of Strategy'].map((name) => [name, name]), OTHER];
-/** The choices of one list; the positions follow the team. An invite is for a place, so it has no "No team". */
+/** The choices of one field; the positions follow the team. An invite is for a place, so it has no "No team". */
 const choices = (key, team, invited) => (key === 'country' ? COUNTRIES : key === 'team' ? (invited ? TEAMS.filter(([value]) => value !== 'none') : TEAMS) : team === 'leadership' ? IN_LEADERSHIP : IN_TEAM);
-/** The fields these choices call for: no position without a team, and a title only for a position in one's own words. */
-const asked = ({ team, position }) => FIELDS.filter((key) => (key === 'position' ? team !== 'none' : key !== 'title' || (team !== 'none' && position === 'other')));
+/** The fields these choices call for: a position once there is a team, and a title only for one in one's own words. */
+const asked = ({ team, position }) => FIELDS.filter((key) => (key === 'position' ? team !== '' && team !== 'none' : key !== 'title' || (team !== 'none' && position === 'other')));
 /**
  * The fields on screen, in their order. An invite's card stands for what it holds: the place, and for somebody who saved
  * their details before also those. "Change" opens all of it where the card stood.
@@ -39,6 +39,22 @@ function shownFields({ invite, changing, picks }) {
   const all = asked(picks);
   return [...all.filter((key) => PICKS.includes(key) || key === 'title'), 'name', 'email'];
 }
+const wordOf = (list, value) => list.find(([listed]) => listed === value)?.[1] ?? '';
+/** Position, team and country in one line, as far as they are chosen. The leadership's own positions name no team. */
+function roleLine({ country, team, position }, title) {
+  const inTeam = team !== '' && team !== 'none';
+  const role = !inTeam ? '' : position === 'other' ? title : wordOf(choices('position', team), position);
+  const named = inTeam && !(team === 'leadership' && role !== '') ? wordOf(TEAMS, team) : '';
+  return [role, named, wordOf(COUNTRIES, country)].filter(Boolean).join(', ');
+}
+/** The emblems of the People page. */
+const EMBLEMS = {
+  Global: '/app/assets/emblem-global.webp?v=42685a0ecaaf',
+  DE: '/app/assets/emblem-germany.webp?v=94f780882591',
+  UK: '/app/assets/emblem-uk.webp?v=fe66bc23374c',
+};
+/** What an arrow does among the radios of one field. */
+const ARROWS = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 /** What a claim can come to, and the icon that stands over its text. */
 const OUTCOMES = { waiting: 'clock', held: 'check', often: 'clock', declined: 'alert', gone: 'alert' };
 /** A code behind the "#", where Telegram's own data may stand before or after it. */
@@ -247,40 +263,48 @@ function make(tag, attrs = {}, ...children) {
   return node;
 }
 
-/** The form and the screens that can take its place, as they stand while it loads. */
-function formNodes() {
-  const mark = (name, size = 14) => mount(document, icon(name, size, '2'));
+const mark = (name, size = 14) => mount(document, icon(name, size, '2'));
+
+/** One choice of a field: the button is the radio and its words are its name. */
+const radio = (value, cls, ...children) => make('button', { class: cls, type: 'button', role: 'radio', 'aria-checked': 'false', tabindex: '-1', 'data-value': value }, ...children);
+const tick = (size) => make('span', { class: 'mark', 'aria-hidden': 'true' }, mark('check', size));
+
+const countryRadio = ([value, name]) => radio(value, `choice country ppg-${COUNTRY_GROUNDS[value]}`, make('img', { src: EMBLEMS[value], alt: '', width: '48', height: '48' }), make('span', {}, name), tick(12));
+const teamRadio = ([value, name]) => radio(value, value === 'none' ? 'choice teamc none' : `choice teamc ppg-${slotGround(value)}`, make('span', {}, name), tick(12));
+const positionRadio = ([value, name]) => radio(value, 'pos', make('span', {}, tick(16), name));
+
+/**
+ * The form and the screens that can take its place, as they stand while it loads. With `titled` the host's header names
+ * the page, so the form brings no heading of its own.
+ */
+function formNodes({ invited, titled }) {
   const hidden = (node) => Object.assign(node, { hidden: true });
   const off = (node) => Object.assign(node, { disabled: true });
   const field = (key, control) =>
-    make('div', { class: 'f', id: `${key}-f` }, make('div', { class: 'fl' }, make('label', { id: `${key}-l`, for: key }, LABELS[key]), make('p', { class: 'err', id: `${key}-e` }, mark('alert'), make('span'))), control);
+    make('div', { class: 'f', id: `${key}-f` }, make('div', { class: 'fl' }, make('label', { id: `${key}-l`, ...(PICKS.includes(key) ? {} : { for: key }) }, LABELS[key]), make('p', { class: 'err', id: `${key}-e` }, mark('alert'), make('span'))), control);
   const typed = (key, attrs) => field(key, Object.assign(make('input', { id: key, ...attrs, 'aria-required': 'true' }), { readOnly: true }));
-  const picked = (key) =>
-    field(key, make('button', { class: 'pick', id: key, type: 'button', role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': 'menu', 'aria-labelledby': `${key}-l`, 'aria-required': 'true' }, make('span'), mark('chevron-down', 18)));
+  const picked = (key, cls, ...radios) => field(key, make('div', { class: cls, id: key, role: 'radiogroup', 'aria-labelledby': `${key}-l`, 'aria-required': 'true' }, ...radios));
   const action = (name, words) => make('button', { class: 'primary', type: 'button', 'data-action': name }, make('span', {}, words));
   const ending = (id, mid, button, msg = []) => hidden(make('section', { class: 'frm', id }, make('div', { class: 'mid enter' }, ...mid), make('div', { class: 'ft' }, ...msg, button)));
   const noWords = () => make('p', { class: 'msg' });
 
-  // An invite's card: whom it is for and the place, until "Change" opens its fields.
-  const invitee = hidden(
-    make(
-      'div',
-      { class: 'invitee', id: 'invitee' },
-      make('span', { class: 'pa', id: 'invitee-face', 'aria-hidden': 'true' }),
-      make('div', { class: 't' }, make('b', { id: 'invitee-name' }), make('span', { id: 'invitee-words' }), hidden(make('span', { id: 'invitee-email' }))),
-      off(make('button', { class: 'chg', id: 'change', type: 'button', 'data-action': 'change' }, 'Change')),
-    ),
+  // The card of the person, filled from what is typed and chosen. For an invite it says whom it is for and the place.
+  const card = make(
+    'div',
+    { class: 'idc', id: 'card' },
+    make('div', { class: 'idc-pic' }, make('span', { class: 'idc-face', id: 'card-face', 'aria-hidden': 'true' }), hidden(make('button', { class: 'idc-pick', id: 'picture', type: 'button', 'data-action': 'picture', 'aria-label': 'Change picture' }, make('span', { 'aria-hidden': 'true' }, mark('edit', 16))))),
+    make('div', { class: 't' }, make('b', { id: 'card-name' }), make('span', { id: 'card-line' }), hidden(make('span', { id: 'card-email' })), hidden(make('button', { class: 'chg', id: 'change', type: 'button', 'data-action': 'change' }, 'Change'))),
   );
   const fields = make(
     'div',
     { class: 'fm flds', id: 'fields' },
-    make('h1', { id: 'heading', tabindex: '-1' }, 'Your details'),
-    invitee,
+    ...(titled ? [] : [make('h1', { id: 'heading', tabindex: '-1' }, 'Your details')]),
+    card,
     typed('name', { type: 'text', name: 'name', autocomplete: 'name', inputmode: 'text', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'next' }),
     typed('email', { type: 'email', name: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'next', maxlength: '254' }),
-    picked('country'),
-    picked('team'),
-    picked('position'),
+    picked('country', 'countries', ...COUNTRIES.map(countryRadio)),
+    picked('team', 'teams', ...choices('team', '', invited).map(teamRadio)),
+    picked('position', 'positions'),
     hidden(typed('title', { type: 'text', name: 'organization-title', autocomplete: 'organization-title', inputmode: 'text', autocapitalize: 'sentences', enterkeyhint: 'done' })),
   );
   const submit = off(
@@ -291,13 +315,12 @@ function formNodes() {
 
   return [
     // The loading state: the fields hold still until the values are in, and the button cannot submit.
-    make('form', { class: 'frm load', id: 'form', method: 'post', novalidate: '', 'aria-labelledby': 'heading' }, fields, foot),
+    make('form', { class: 'frm load', id: 'form', method: 'post', novalidate: '', ...(titled ? { 'aria-label': 'My details' } : { 'aria-labelledby': 'heading' }) }, fields, foot),
     ending('answering', [dots, make('h1', { tabindex: '-1' }, 'Rais is answering your question'), hidden(make('p', { class: 'line', id: 'waits' }))], action('close', 'Back to chat'), [noWords()]),
     // What became of the position: who confirms it, or why it was not sent.
     ending('sent', [make('span', { class: 'bigtile', id: 'sent-icon', 'aria-hidden': 'true' }), make('h1', { id: 'sent-text', tabindex: '-1' }), hidden(make('ul', { class: 'by', id: 'deciders' }))], action('chat', 'Open chat')),
     ending('done', [make('span', { class: 'bigtile', 'aria-hidden': 'true' }, mark('check', 30)), make('h1', { tabindex: '-1', 'aria-describedby': 'adds' }, 'You’re in'), hidden(make('p', { class: 'line', id: 'adds' }))], action('chat', 'Open chat'), [noWords()]),
     hidden(make('div', { class: 'msgs center', id: 'gate' })),
-    hidden(make('div', { class: 'pkm', id: 'menu', role: 'listbox' })),
   ];
 }
 
@@ -305,12 +328,14 @@ function formNodes() {
  * "Your details" in a page: the form is added after what `page` holds. `page` is a `.vp` that is a `.ui` or stands in
  * one. The host gives `api` (get() and save(values), as `createDetails` takes it), `head` (the page's header),
  * `say(line)` for its live region, `openChat()` for "Open chat", `closeApp()`, and where it has them `webApp`,
- * `invited`, `draftWaiting()` and `changed()`, which runs when a choice list opens or closes. `stop()` ends its listeners
- * and timers and leaves it painted, for a page that still slides away. A call on its way still ends in `api`.
+ * `invited`, `titled` when the header names the page, `draftWaiting()` and `picture`: `may()` whether the person may
+ * change their own, `src()` its address or null, `open()` the sheet of pictures. `repaint()` draws the card anew, for a
+ * picture that arrived. `stop()` ends its listeners and timers and leaves it painted, for a page that still slides
+ * away. A call on its way still ends in `api`.
  */
-export function detailsForm(page, { api, head, say, openChat, closeApp, webApp = null, invited = false, draftWaiting = () => false, changed = () => {} }) {
+export function detailsForm(page, { api, head, say, openChat, closeApp, webApp = null, invited = false, titled = false, draftWaiting = () => false, picture = null }) {
   page.classList.add('dform');
-  page.append(...formNodes());
+  page.append(...formNodes({ invited, titled }));
   const byId = (id) => page.querySelector(`#${id}`);
   const form = byId('form');
   const fields = byId('fields');
@@ -322,16 +347,19 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
   const done = byId('done');
   const sent = byId('sent');
   const waits = byId('waits');
-  const menu = byId('menu');
   const gate = byId('gate');
-  const card = byId('invitee');
+  const card = byId('card');
+  const face = byId('card-face');
   const inputs = Object.fromEntries(FIELDS.map((key) => [key, byId(key)]));
   const details = createDetails({ api, draftWaiting, invited });
   let closed = false;
 
   const build = (node) => mount(document, node);
   const matches = (query) => globalThis.matchMedia?.(query).matches === true;
-  const keyOf = (node) => FIELDS.find((key) => inputs[key] === node);
+  /** The field a node is, or the field of the radio it is. */
+  const keyOf = (node) => FIELDS.find((key) => inputs[key] === node || (PICKS.includes(key) && node.parentElement === inputs[key]));
+  /** What the focus goes to in a field: of radios the one that takes the Tab. */
+  const stopOf = (key) => (PICKS.includes(key) ? inputs[key].querySelector('[tabindex="0"]') : inputs[key]);
   const read = () => Object.fromEntries(TEXTS.map((key) => [key, inputs[key].value]));
 
   let returnTimer = 0;
@@ -390,31 +418,66 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     }
   };
 
+  /** The positions follow the team: built anew only when the list changes, so that a focused one stays the same node. */
+  let positions = null;
   const paintPicks = (picks) => {
-    for (const key of PICKS) inputs[key].querySelector('span').textContent = choices(key, picks.team).find(([value]) => value === picks[key])?.[1] ?? '';
+    const list = choices('position', picks.team);
+    if (list !== positions) inputs.position.replaceChildren(...list.map(positionRadio));
+    positions = list;
+    for (const key of PICKS) {
+      const radios = [...inputs[key].children];
+      const stop = radios.find((node) => node.dataset.value === picks[key]) ?? radios[0];
+      for (const node of radios) {
+        node.setAttribute('aria-checked', String(node.dataset.value === picks[key]));
+        node.setAttribute('tabindex', node === stop ? '0' : '-1');
+      }
+    }
   };
 
-  /** Which fields stand, and whether an invite's card stands for some of them. While loading it holds their places. */
+  /** Which fields stand. While loading it holds their places. */
   const paintFields = (state) => {
     const loading = state.phase === 'loading';
     const shown = !invited ? asked(state.picks) : loading ? ['name', 'email'] : shownFields(state);
     for (const key of FIELDS) byId(`${key}-f`).hidden = !shown.includes(key);
-    card.hidden = !invited || state.changing;
-  };
-
-  const paintCard = ({ firstName, words, saved, name, email }) => {
-    const who = saved ? name : firstName;
-    byId('invitee-face').textContent = initials(who);
-    byId('invitee-name').textContent = who;
-    byId('invitee-words').textContent = words;
-    byId('invitee-email').textContent = saved ? email : '';
-    byId('invitee-email').hidden = !saved;
-    byId('change').disabled = false;
   };
 
   const initials = (name) => {
     const words = name.trim().split(/\s+/);
     return [words[0], words.length > 1 ? words.at(-1) : ''].map((word) => [...word][0] ?? '').join('').toUpperCase();
+  };
+
+  /** What the circle shows now, so that a picture is not drawn anew at every letter. */
+  let faced = null;
+  const paintFace = (name) => {
+    const src = picture?.src() ?? null;
+    const next = src ?? initials(name);
+    if (next === faced) return;
+    faced = next;
+    face.classList.toggle('blank', next === '');
+    face.replaceChildren(src !== null ? make('img', { src, alt: '' }) : next === '' ? mark('person', 36) : next);
+  };
+
+  /** The card of the person, from what stands in the fields and what is chosen. */
+  const paintCard = () => {
+    const { phase, invite, changing, picks } = details.state;
+    // The end screens stand over the form as it was sent.
+    if (phase !== 'form' && phase !== 'loading') return;
+    const offered = invite !== null && !changing;
+    const name = offered && invite.saved ? invite.name : inputs.name.value.trim() || (invite?.firstName ?? '');
+    // A first name over the rest, as on the People page: a line each, so that a long first name leaves the rest its own.
+    const space = name.indexOf(' ');
+    const words = byId('card-name');
+    words.replaceChildren(...(name === '' ? ['Your name'] : space < 0 ? [name] : [make('span', {}, name.slice(0, space + 1)), make('span', {}, name.slice(space + 1))]));
+    words.className = name === '' ? 'ghost' : space < 0 ? '' : 'two';
+    byId('card-line').textContent = offered ? invite.words : roleLine(picks, inputs.title.value.trim());
+    const email = offered && invite.saved ? invite.email : '';
+    byId('card-email').textContent = email;
+    byId('card-email').hidden = email === '';
+    byId('change').hidden = !offered;
+    const ground = picks.team === '' || picks.team === 'none' ? '' : ` on ppg-${slotGround(picks.team)}`;
+    card.className = `idc${ground}${offered ? ' offer' : ''}`;
+    byId('picture').hidden = picture?.may() !== true;
+    paintFace(name);
   };
 
   const paintSent = ({ state: outcome, text, by }) => {
@@ -456,21 +519,16 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const list = pickList({
-    box: page,
-    menu,
-    fields: Object.fromEntries(PICKS.map((key) => [key, inputs[key]])),
-    choices: (key) => choices(key, details.state.picks.team, invited),
-    chosen: (key) => details.state.picks[key],
-    may: () => details.state.phase === 'form' && !details.state.saving,
-    opening: keepVisible,
-    take: (key, value) => {
-      details.choose(key, value);
-      // "Something else" brings its field: it comes into view under the one that asked for it.
-      if (key === 'position' && value === 'other') keepVisible(inputs.title);
-    },
-    changed,
-  });
+  /** A radio pressed or reached by an arrow: it takes the focus, which also puts a phone's keyboard away. */
+  const take = (key, node) => {
+    if (details.state.phase !== 'form' || details.state.saving) return;
+    node.focus({ preventScroll: true });
+    const without = byId('position-f').hidden;
+    details.choose(key, node.dataset.value);
+    // What a choice brings comes into view: the positions of a team, the field of "Something else".
+    if (key === 'team' && without && !byId('position-f').hidden) keepVisible(inputs.position);
+    if (key === 'position' && node.dataset.value === 'other') keepVisible(inputs.title);
+  };
 
   const paintGate = (blocked) => {
     const nodes = blocked
@@ -497,10 +555,8 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
 
     form.classList.toggle('load', loading);
     for (const key of TEXTS) inputs[key].readOnly = loading || state.saving;
-    for (const key of PICKS) inputs[key].setAttribute('aria-disabled', String(loading || state.saving));
-    if (state.phase !== 'form' || state.saving) list.close();
     if (state.picks !== before.picks) paintPicks(state.picks);
-    if (state.invite !== before.invite) paintCard(state.invite);
+    for (const key of PICKS) for (const node of [inputs[key], ...inputs[key].children]) node.setAttribute('aria-disabled', String(loading || state.saving));
     // What "Change" opens stands where the card was.
     if (state.changing && !before.changing) for (const key of [...PICKS, 'title']) fields.insertBefore(byId(`${key}-f`), byId('name-f'));
     if (state.picks !== before.picks || state.invite !== before.invite || state.changing !== before.changing || turned) paintFields(state);
@@ -545,8 +601,9 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
       // Only where focus opens no keyboard: on a phone it would cover the title before anything was tapped.
       const first = shownFields(state).find((key) => (state.picks[key] ?? inputs[key].value.trim()) === '');
       // Without a scroll of its own: a page that still slides in would be pulled into view at once.
-      if (first !== undefined && matches('(hover:hover) and (pointer:fine)')) inputs[first].focus({ preventScroll: true });
+      if (first !== undefined && matches('(hover:hover) and (pointer:fine)')) stopOf(first).focus({ preventScroll: true });
     }
+    paintCard();
     const ended = { answering, sent, in: done }[state.phase];
     if (turned && ended !== undefined) {
       ended.querySelector('h1').focus({ preventScroll: true });
@@ -557,7 +614,7 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     if (state.saves > before.saves) showToast();
     if (state.refused > before.refused) {
       const marked = shownFields(state).filter((key) => key in state.errors);
-      inputs[marked[0]].focus();
+      stopOf(marked[0]).focus();
       say(`${marked.length} to fix`);
     }
   };
@@ -570,19 +627,28 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
   form.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
     const key = keyOf(event.target);
-    if (PICKS.includes(key)) return list.key(key, event);
+    if (PICKS.includes(key)) {
+      // Enter and Space are the button's own press; an arrow chooses the neighbour, round the end.
+      const radios = [...inputs[key].children];
+      const at = radios.indexOf(event.target);
+      const to = event.key === 'Home' ? 0 : event.key === 'End' ? radios.length - 1 : Object.hasOwn(ARROWS, event.key) ? (at + ARROWS[event.key] + radios.length) % radios.length : null;
+      if (to === null) return;
+      event.preventDefault();
+      take(key, radios[to]);
+      return;
+    }
     // Enter in a typed field goes to the next one; in the last one it sends.
     const next = shownFields(details.state)[shownFields(details.state).indexOf(key) + 1];
     if (event.key !== 'Enter' || key === undefined || next === undefined) return;
     event.preventDefault();
-    inputs[next].focus();
+    stopOf(next).focus();
   });
-  fields.addEventListener('scroll', list.place);
-  const focused = (event) => list.focused(event.target);
-  page.addEventListener('focusin', focused);
+  fields.addEventListener('scroll', () => page.classList.toggle('scrolled', fields.scrollTop > 0));
   form.addEventListener('input', (event) => {
     const key = keyOf(event.target);
-    if (key !== undefined) details.typed(key, event.target.value);
+    if (key === undefined) return;
+    details.typed(key, event.target.value);
+    paintCard();
   });
   form.addEventListener('focusin', (event) => {
     if (keyOf(event.target) !== undefined) keepVisible(event.target);
@@ -598,17 +664,20 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     if (message !== '') say(`${LABELS[key]}. ${message}`);
   });
   const pressed = (event) => {
-    if (list.pressed(event)) return;
+    const chosen = event.target.closest('[role="radio"]');
+    const key = chosen === null ? undefined : keyOf(chosen);
+    if (key !== undefined) return void take(key, chosen);
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'close') leave();
     else if (action === 'chat') openChat();
     else if (action === 'reload') void reloading(event.target.closest('[data-action]'), () => details.load(true));
+    else if (action === 'picture') picture.open();
     else if (action === 'group') openTelegram(details.state.group.url);
     else if (action === 'write') openTelegram(`https://t.me/${details.state.inviter.username}`);
     else if (action === 'change') {
       details.change();
       // The pressed button is gone with its card.
-      inputs.country.focus({ preventScroll: true });
+      stopOf('country').focus({ preventScroll: true });
     }
   };
   page.addEventListener('click', pressed);
@@ -624,7 +693,6 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
       page.style.removeProperty('--page-h');
       page.style.removeProperty('--page-top');
       page.classList.remove('kb');
-      list.place();
       return;
     }
     const height = Math.min(...heights);
@@ -632,9 +700,11 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     page.style.setProperty('--page-top', `${Math.round(viewport?.offsetTop ?? 0)}px`);
     page.classList.toggle('kb', document.documentElement.clientHeight - height > KEYBOARD_PX);
     if (keyOf(document.activeElement) !== undefined) keepVisible(document.activeElement);
-    list.place();
   };
+  paintPicks(details.state.picks);
+  for (const key of PICKS) for (const node of [inputs[key], ...inputs[key].children]) node.setAttribute('aria-disabled', 'true');
   paintFields(details.state);
+  paintCard();
   globalThis.visualViewport?.addEventListener('resize', fit);
   globalThis.visualViewport?.addEventListener('scroll', fit);
   webApp?.onEvent?.('viewportChanged', fit);
@@ -648,17 +718,14 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     unsubscribe();
     window.clearTimeout(returnTimer);
     hideToast();
-    list.close();
     globalThis.visualViewport?.removeEventListener('resize', fit);
     globalThis.visualViewport?.removeEventListener('scroll', fit);
     webApp?.offEvent?.('viewportChanged', fit);
-    page.removeEventListener('focusin', focused);
     page.removeEventListener('click', pressed);
   };
 
   return {
-    listOpen: () => list.isOpen(),
-    closeList: () => list.close(),
+    repaint: paintCard,
     stop,
   };
 }
@@ -678,8 +745,7 @@ function boot() {
 
   const call = caller(webApp?.initData ?? '');
   const invite = code === null ? {} : { invite: code };
-  let syncBack = () => {};
-  const form = detailsForm(document.getElementById('page'), {
+  detailsForm(document.getElementById('page'), {
     api: { get: () => call('/api/details/get', invite), save: (values) => call('/api/details/save', { ...invite, ...values }) },
     head,
     say: announcer(document.getElementById('announce')),
@@ -689,12 +755,10 @@ function boot() {
     invited: code !== null,
     // Somebody new has no message waiting in the chat.
     draftWaiting: code === null ? hasDraft : () => false,
-    changed: () => syncBack(),
   });
 
-  // An open list closes by Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
-  syncBack = backSteps({ layers: [{ open: form.listOpen, close: form.closeList }], webApp });
-  syncBack();
+  // Nothing lies over this page: a Back button left over from the chat goes.
+  backSteps({ layers: [], webApp })();
 }
 
 // Not inside the app, which has a `#root` and opens the form itself.

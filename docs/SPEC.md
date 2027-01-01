@@ -2169,7 +2169,7 @@ holds a position, "<position>, <country>" and the camera button that opens the s
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, nextReminder?, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `nextReminder` is when the soonest own private reminder that is on comes, absent without one; the page says its time in Berlin where that is today, else its weekday within a week, else its date. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
 | `stickerswitch` | `on` | `{ on }`. See "Stickers". |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
@@ -3922,6 +3922,12 @@ fills the form with what the person typed before, else with their register entry
 `save` takes name and position (2 to 64 printable characters, no `@`) and one
 email, answers `422` with the fields that do not pass, and resumes the held
 messages.
+
+**The page.** A card on top shows the person as the fields are filled: picture or
+initials, name, then position, team and country. Country, team and position are
+radios; a position is asked once a team is chosen. Inside the app the page is
+titled "My details", and for somebody who may have a picture the card's button
+opens the sheet of the own picture.
 
 **The note.** After a delivered model answer in Telegram, a person whose need is
 `missing` gets one separate message with a "Complete your details" button, at

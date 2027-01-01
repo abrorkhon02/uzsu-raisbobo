@@ -40,7 +40,7 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
   };
 
   return {
-    /** The state of every row. What a person does not have is left out. */
+    /** The state of every tile and row. What a person does not have is left out. */
     settings: (userId) =>
       admitted(access, userId, async (rank) => {
         if (!mayCall(userId)) return { kind: 'limited' };
@@ -54,12 +54,15 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
           ownPlace(userId, rank),
           stickers === true ? store.stickers.isOff(userId) : undefined,
         ]);
+        // Soonest first, as the store lists them.
+        const coming = reminders.filter(({ status }) => status === 'active');
         return {
           kind: 'ok',
           body: {
             ...(brief === undefined ? {} : { brief: { on: brief.on, days: brief.days, time: clockTime(brief.minuteOfDay) } }),
             ...(routines === undefined ? {} : { routines: routines.filter((routine) => routine.enabled).length }),
-            reminders: reminders.filter(({ status }) => status === 'active').length,
+            reminders: coming.length,
+            ...(coming[0] === undefined ? {} : { nextReminder: coming[0].dueAt.toISOString() }),
             notes: { enabled, count: notes.length },
             skills: skills.length,
             ...own,

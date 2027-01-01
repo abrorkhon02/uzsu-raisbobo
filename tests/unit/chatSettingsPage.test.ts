@@ -32,15 +32,21 @@ const fromMenu = async (page: Page): Promise<Page> => {
 
 const settings = (page: Page) => page.find('.stpage');
 const row = (page: Page, name: string) => page.find(`[data-action="st-open"][data-id="${name}"]`, settings(page));
-/** What stands on the page, top to bottom: each heading, and each row as its label and state. */
+/** What stands on the page, top to bottom: each tile and row as its label and state. */
 const shown = (page: Page): string[] =>
   settings(page)
-    .querySelectorAll('.sthead, .strow')
+    .querySelectorAll('.sttile, .strow')
     .map((node) => {
-      if (node.classList.contains('sthead')) return `# ${node.textContent}`;
       if (node.classList.contains('stwait')) return 'waiting';
-      return [page.find('.stname', node).textContent, page.find('.stval', node).textContent].filter((part) => part !== '').join(': ');
+      return [page.find('.stname', node).textContent, node.querySelector('.stval')?.textContent ?? ''].filter((part) => part !== '').join(': ');
     });
+/** A Friday, 10:00 in Berlin. */
+const onFriday = (): void => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2027-01-01T09:00:00.000Z'));
+};
+const TODAY_AT_SIX = '2027-01-01T17:00:00.000Z';
+const A_MEMBER = { ...MEMBER, nextReminder: TODAY_AT_SIX };
 /** What Rais can do, top to bottom: each heading and each sentence. */
 const sentences = (page: Page): string[] =>
   page
@@ -49,7 +55,8 @@ const sentences = (page: Page): string[] =>
     .map((node) => (node.classList.contains('sthead') ? `# ${node.textContent}` : node.textContent));
 
 describe('the Settings page', () => {
-  it('shows the rows everybody has at once and the others with the answer, from the name in the menu', async () => {
+  it('shows the tiles everybody has at once and the others with the answer, from the name in the menu', async () => {
+    onFriday();
     let answer = (_reply: Reply): void => {};
     const page = await chat({ '/api/chat/settings': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     await page.click(page.byId('menubtn'));
@@ -57,14 +64,27 @@ describe('the Settings page', () => {
 
     await page.click(page.find('.merow'));
     const before = shown(page);
-    answer(ok(EXEC));
+    answer(ok({ ...EXEC, nextReminder: TODAY_AT_SIX }));
     await flush();
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
       menuRow: 'LLenaProfile and settings',
-      before: ['# About you', 'My details', 'Memory', '# Runs by itself', 'waiting', 'waiting', 'Reminders', '# More', 'Skills', 'What Rais can do', 'My feedback', 'Give feedback'],
-      after: ['# About you', 'My details', 'Memory: 4 notes', '# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# More', 'Skills: 3', 'What Rais can do', 'My feedback', 'Give feedback'],
+      before: ['My details', 'waiting', 'Reminders', 'Memory', 'Skills', 'What Rais can do', 'waiting', 'My feedback', 'Give feedback'],
+      after: ['My details', 'Routines: 2 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'What Rais can do', 'Morning brief: Daily 9:00', 'My feedback', 'Give feedback'],
     });
+  });
+
+  it.each([
+    ['the time of one that comes later today', TODAY_AT_SIX, 'Reminders: Next 18:00'],
+    ['the day of one just past midnight in Berlin', '2027-01-01T23:30:00.000Z', 'Reminders: Next Sat'],
+    ['the day of one six days on', '2027-01-07T08:00:00.000Z', 'Reminders: Next Thu'],
+    ['the date of one a week on, whose weekday is today’s', '2027-01-08T08:00:00.000Z', 'Reminders: Next 8 Jan'],
+    ['None without one', undefined, 'Reminders: None'],
+  ])('says on the tile Reminders %s', async (_, nextReminder, said) => {
+    onFriday();
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, nextReminder }) }));
+
+    expect(shown(page)[2]).toBe(said);
   });
 
   it('is reached from the own row at the bottom of the menu, under People, My tasks, Notion pages, Questions and Main chat', async () => {
@@ -76,11 +96,12 @@ describe('the Settings page', () => {
   });
 
   it('shows a member only what a member has, opened by /settings', async () => {
-    const page = await chat({ '/api/chat/settings': () => ok(MEMBER) }, false);
+    onFriday();
+    const page = await chat({ '/api/chat/settings': () => ok(A_MEMBER) }, false);
 
     await command(page, '/settings');
 
-    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['# About you', 'My details', 'Memory: Off', '# Runs by itself', 'Reminders: 1', '# More', 'Skills: 1', 'What Rais can do']]);
+    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What Rais can do']]);
   });
 
   it('goes back one step to My profile by the button, Telegram’s Back and Escape, and names it', async () => {
@@ -129,7 +150,7 @@ describe('the Settings page', () => {
     expect([named, isOpen(page, '.mempage'), isOpen(page, '.stpage')]).toEqual(['Chat', false, false]);
   });
 
-  it('gives the focus back to the row whose page was left', async () => {
+  it('gives the focus back to the tile whose page was left', async () => {
     const page = await fromMenu(await chat());
     const focused: unknown[] = [];
 
@@ -190,14 +211,14 @@ describe('the Settings page', () => {
   });
 
   it('reads the state again once a page on top has gone', async () => {
-    let reminders = 3;
-    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, reminders }) }));
+    let routines = 2;
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, routines }) }));
     await page.click(row(page, 'reminders'));
 
-    reminders = 2;
+    routines = 3;
     await page.back();
 
-    expect(shown(page)[6]).toBe('Reminders: 2');
+    expect(shown(page)[1]).toBe('Routines: 3 on');
   });
 
   it.each(['its button', 'Telegram’s Back', 'Escape'])('opens My details over My profile and goes back to it by %s, without a load', async (way) => {
@@ -239,17 +260,18 @@ describe('the Settings page', () => {
     expect([after - before, page.doc.body.querySelectorAll('.dtpage').length, page.find('#name').value]).toEqual([0, 1, 'Lena']);
   });
 
-  it('has a member’s rows ready when the menu opens, so that no row waits and goes', async () => {
+  it('has a member’s tiles ready when the menu opens, so that no tile waits and goes', async () => {
+    onFriday();
     const held: Array<() => void> = [];
     const later = (body: unknown) => () => new Promise<Reply>((resolve) => held.push(() => resolve(ok(body))));
-    const page = await chat({ '/api/chat/settings': later(MEMBER) }, false);
+    const page = await chat({ '/api/chat/settings': later(A_MEMBER) }, false);
     await page.click(page.byId('menubtn'));
     for (const answer of held.splice(0)) answer();
     await flush();
 
     await page.click(page.find('.merow'));
 
-    expect(shown(page)).toEqual(['# About you', 'My details', 'Memory: Off', '# Runs by itself', 'Reminders: 1', '# More', 'Skills: 1', 'What Rais can do']);
+    expect(shown(page)).toEqual(['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What Rais can do']);
   });
 
   it('lists every sentence of What Rais can do under its heading, without the place for a link', async () => {
