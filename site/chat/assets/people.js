@@ -10,8 +10,8 @@ import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
 import { invitePage } from './invitePage.js?v=d51eee06f403';
 import { inviteSheet } from './inviteSheet.js?v=9fb23f2c7941';
 import { mount } from './markdown.js?v=c06235b31d11';
-import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=e8be3cc72210';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=335cbe2869ae';
+import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=65987f6647d9';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=64056cb2b778';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
 import { initials } from './taskParts.js?v=e35178db8616';
 
@@ -225,8 +225,7 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
   };
 
   const drawTeam = (sheet, view, stale) => {
-    const { nodes, foot, count } = teamNodes(data, view.country, view.slot);
-    headTitle(sheet, slotName(view.slot), count);
+    const { nodes, foot } = teamNodes(data, view.country, view.slot);
     sheet.body.replaceChildren(...stale, ...nodes);
     showFoot(sheet, foot);
   };

@@ -692,7 +692,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     place: 'people',
     title: 'People, team by team',
     items: [
-      'People shows UzSU as tiles: open a country, then a team with its own picture, and see who does what and in which region.',
+      'People shows UzSU as tiles: open a country to see each team by its picture and faces, then a team to see who works under whom, region by region.',
       'Roles come from the Structure pages in Notion. People who are not on Rais yet are shown too.',
       'Ask Rais who does what in a team, and he answers the same as the page.',
     ],
@@ -738,7 +738,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     items: [
       'The menu shows large coloured tiles, with the number of your open tasks and of the questions waiting for you.',
       'My tasks is grouped into Late, Next 7 days and Later, with the most urgent task on top.',
-      'What\'s new, Questions, Notion pages, Skills and Feedback carry the same colours and pictures.',
+      'People, My profile, What\'s new, Questions, Notion pages, Skills and Feedback carry the same colours and pictures.',
     ],
   },
 ];

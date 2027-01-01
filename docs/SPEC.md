@@ -2213,6 +2213,16 @@ before a tile is on the page.
   "New skill", Feedback one with the number of cases sent under the person's name and "Give feedback", with the cases
   under "Yours" and "Open with a key" below.
 - The loading state of a page keeps the tile's colour and arch; a failed read and an empty list stand on the tile.
+- People and My profile wear the same look (owner, 2027-01-01: "make it default for RB app icons now and overall
+  design"). Every department and country has its deep colour and the tone of its arch in the same block of `chat.css`,
+  used by People, by the chips and the card of My details and by the tiles of My profile. The leadership's colour is
+  one line there (aubergine; the light sand with dark words is the other choice). The landmarks of the countries stay,
+  the globe, the gate and Big Ben, each painted in an arch.
+- On People a country's landmark, a team's object, the leadership's wheel and the object in the band of a team's page
+  stand in an arch. A team without an object, Other, shows large faces instead. The tiles of My profile carry a painted
+  object instead of a glyph, My details in an arch; a loading tile of My profile is plain.
+- `node site/pictures.mjs <folder>` makes every size of the painted pictures from 1024 px PNG files named after what they
+  show, so exchanging an object is that one command. The objects of departments, places and My profile are placeholders.
 
 **The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
 menu, which shows the person's picture and "My profile". On top stand the picture, the name and, for a person who
@@ -4099,24 +4109,36 @@ most three claims in seven days.
 **People page.** Read by whoever holds a confirmed position, by the exec groups
 unless a position was taken from the person, and by the owner. It starts at UzSU
 with a tile for each branch and a search by name over all of them. A branch
-shows its leadership as one tile over a tile for each team, with whoever leads
-the team or the vacancy (a team without an executive, Strategy with no Head of
-Strategy either, a branch without leadership, also one whose only leader stands
-in Strategy); a confirmed leadership position titled Head or Director of
+shows its leadership as one tile over a tile for each team. A team's tile shows
+faces and no name: whoever leads it, ringed where they are on Rais, then all of
+up to three others, from four on two and the number of the rest; its spoken name
+says name, role and how many. An empty place is a dashed circle with a question
+mark, on a tile and on a page; a team's tile prints no word for it, its spoken
+name says Vacant, and Invite stands beside the circle in place of the other
+faces. It shows the vacancy (a team without an executive, Strategy with no Head
+of Strategy either, a branch without leadership, also one whose only leader
+stands in Strategy); a confirmed leadership position titled Head or Director of
 Strategy, or a deputy of either, stands in Strategy where no row of that country
-says otherwise, and a deputy does not fill its vacancy. A decorative object stands
-beside the leader's picture on a team's tile and page (a clipboard for Operations,
-a megaphone for InfoCom, coins for Finance, a laptop for IT, a compass for
-Strategy) and a faint ship's wheel on the leadership's tile, each left out where
-there is no room for it or the text is large. The leadership and each
-team have a page of their own with their people, those of a region under its name. A leader who is not on Rais
-is invited to the leadership, a chairperson as "Something else" with the title.
-An Invite beside a name fills in the first name; while an invite of that place
-and first name is open, for a leader's role in their own words with that title,
-it reads "Invited" and opens it, and that invite is listed nowhere else in the
-country. A person's page shows the picture, each place with team, country and date, and a button to write on
-Telegram. A picture is an own photo, made small in the page before it is sent,
-or one of the avatars.
+says otherwise, and a deputy does not fill its vacancy: the place stays empty,
+on the tile and on the page, and the deputy stands below it with the others. A
+decorative object leads a team's tile and stands in the band of its page (a
+toolbox for Operations, a megaphone for InfoCom, coins for Finance, a laptop
+for IT, a compass for Strategy), and a ship's wheel is on the leadership's
+tile. With large text the object stays on a team's tile and leaves the lone last
+tile, the leadership's tile and the page. The leadership and each team have a
+page of their own: a band with name and number, then their people as nested
+lists with lines, the executive first, the Head of Office under them, then the
+officers and each region with its number. Few branches stand side by side in a
+wide window; five or six fold into two rows where a column would be narrower
+than about 144 px. On a very narrow screen, as a phone at 200 % zoom,
+the object leaves the band. A leader who is not on Rais is invited to the
+leadership, a chairperson as "Something else" with the title. An Invite beside a
+name fills in the first name; while an invite of that place and first name is
+open, for a leader's role in their own words with that title, it reads "Invited"
+and opens it, and that invite is listed nowhere else in the country. A person's
+page shows the picture, each place with team, country and date, and a button to
+write on Telegram. A picture is an own photo, made small in the page before it
+is sent, or one of the avatars.
 
 **Invites.** Leadership and executives invite somebody to a place below their own
 with a first name, the place and, where known, an e-mail address. A link works

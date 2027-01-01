@@ -3,18 +3,18 @@
 // stays underneath. It holds counts, states, the time of the next reminder and the person's own picture, stored and logged
 // nowhere. The menu shows that picture from here.
 
-import { el, icon } from './common.js?v=7b3fe16f990a';
+import { art, el, icon } from './common.js?v=7b3fe16f990a';
 import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { make as element } from './formSheet.js?v=b57ccf4131f3';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
 import { berlin } from './routines.js?v=bbedcfbe1ba3';
 
-/** The large tiles as [name, glyph, label], line by line; a tile left alone on its line takes all of it. */
+/** The large tiles as [name, label], line by line; a tile left alone on its line takes all of it. */
 const TILES = [
-  [['details', 'person', 'My details']],
-  [['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']],
-  [['memory', 'page', 'Memory'], ['skills', 'bolt', 'Skills']],
+  [['details', 'My details']],
+  [['routines', 'Routines'], ['reminders', 'Reminders']],
+  [['memory', 'Memory'], ['skills', 'Skills']],
 ];
 
 /** The quiet rows under the tiles, card by card. */
@@ -62,10 +62,12 @@ const room = (name) => [
 /** The place kept for a tile or row: what it will hold, unseen, so that it takes the same room, under a bar. */
 const waitTree = (cls, content) => el('span', { class: `${cls} stwait`, 'aria-hidden': 'true' }, ...content, el('span', { class: 'stbar' }));
 
-const tileTree = ([name, glyph, label], waiting) => {
-  const head = el('span', { class: 'stth' }, el('span', { class: 'stname' }, label), icon(glyph, 24, '2'));
+const tileTree = ([name, label], waiting) => {
+  const head = el('span', { class: 'stth' }, el('span', { class: 'stname' }, label), art(name));
   if (waiting) return waitTree(`sttile stt-${name}`, [head, el('span', { class: 'stval' }, ...room(name))]);
-  return el('button', { class: `sttile stt-${name}`, type: 'button', 'data-action': 'st-open', 'data-id': name }, head, VALUES[name] === undefined ? icon('chevron', 16, '2.25') : el('span', { class: 'stval' }));
+  // The tile without a state, My details, has an arch for its picture to stand in.
+  const state = VALUES[name] === undefined ? el('span', { class: 'plarch', 'aria-hidden': 'true' }) : el('span', { class: 'stval' });
+  return el('button', { class: `sttile stt-${name}`, type: 'button', 'data-action': 'st-open', 'data-id': name }, head, state);
 };
 
 const rowTree = ([name, glyph, label], waiting) => {

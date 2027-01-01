@@ -270,7 +270,7 @@ describe('details page: the card', () => {
     await pick(page, 'team', 'No team');
     look();
 
-    expect(said).toEqual(['Deputy, Germany | idc on ppg-sand', 'Budget lead, Finance, Germany | idc on ppg-ochre', 'Germany | idc']);
+    expect(said).toEqual(['Deputy, Germany | idc on ppg-lead', 'Budget lead, Finance, Germany | idc on ppg-ochre', 'Germany | idc']);
   });
 
   it('has no picture button on /app/details, where there is no sheet of pictures', async () => {

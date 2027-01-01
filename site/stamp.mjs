@@ -257,7 +257,8 @@ const pageJs = stamped(read(PAGE_JS), { ...answering, 'rais.png': hash(readFileS
 const facePictures = Object.fromEntries(['rest-312.webp', 'look-312.webp', 'look-still-312.webp'].map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
 // The objects of the places, which the stylesheet names, and Rais's face as What's new shows it.
 const places = ['people', 'tasks', 'pages', 'questions', 'skills', 'feedback', 'news'].flatMap((place) => [`tile-${place}.webp`, `tile-${place}-s.webp`]);
-const tileStamps = Object.fromEntries([...places, 'tile-mosh.webp', 'rest-312.webp'].map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
+const profile = ['details', 'routines', 'reminders', 'memory'].map((name) => `tile-${name}.webp`);
+const tileStamps = Object.fromEntries([...places, ...profile, 'tile-mosh.webp', 'rest-312.webp'].map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
 const chatCss = stamped(read(CHAT_CSS), tileStamps);
 const shell = stamped(read(SHELL), { ...facePictures, 'chat.js': hash(chatJs), 'chat.css': hash(chatCss), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)), 'people.css': hash(read(PEOPLE_CSS)), 'board.css': hash(read(BOARD_CSS)), 'details.css': hash(read(DETAILS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
 

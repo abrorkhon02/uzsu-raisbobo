@@ -15,24 +15,24 @@ const SLOTS = Object.keys(NAMES).slice(1);
 
 /** The painted emblem of each branch. */
 export const EMBLEMS = {
-  Global: '/app/assets/emblem-global.webp?v=42685a0ecaaf',
-  DE: '/app/assets/emblem-germany.webp?v=94f780882591',
-  UK: '/app/assets/emblem-uk.webp?v=fe66bc23374c',
+  Global: '/app/assets/emblem-global.webp?v=5b54bef7608b',
+  DE: '/app/assets/emblem-germany.webp?v=caac328f789d',
+  UK: '/app/assets/emblem-uk.webp?v=b26b873ae0e5',
 };
 
 /** The grounds of the painted pictures: a branch and a team each have their own. */
 export const COUNTRY_GROUNDS = { Global: 'blue', DE: 'walnut', UK: 'plum' };
-const GROUNDS = { [LEADERSHIP]: 'sand', operations: 'green', infocom: 'brick', 'finance-coop': 'ochre', it: 'navy', strategy: 'sage', other: 'blue' };
+const GROUNDS = { [LEADERSHIP]: 'lead', operations: 'green', infocom: 'brick', 'finance-coop': 'ochre', it: 'navy', strategy: 'sage', other: 'slate' };
 export const slotGround = (slot) => GROUNDS[slot];
 
 /** The object of the leadership and of each team, a picture with a clear ground; `other` has none. */
 export const SLOT_OBJECTS = {
-  [LEADERSHIP]: '/app/assets/team-leadership.webp?v=b01f5249f002',
-  operations: '/app/assets/team-operations.webp?v=938c9b96c20b',
-  infocom: '/app/assets/team-infocom.webp?v=4e3d35c54cf7',
-  'finance-coop': '/app/assets/team-finance-coop.webp?v=34c9ecf7d5e8',
-  it: '/app/assets/team-it.webp?v=bcd11e971910',
-  strategy: '/app/assets/team-strategy.webp?v=00a5d5539dd0',
+  [LEADERSHIP]: '/app/assets/team-leadership.webp?v=c4e999b289d9',
+  operations: '/app/assets/team-operations.webp?v=b4a389f0fa44',
+  infocom: '/app/assets/team-infocom.webp?v=6770dd9f7b6f',
+  'finance-coop': '/app/assets/team-finance-coop.webp?v=9ca7bee8226b',
+  it: '/app/assets/team-it.webp?v=a1d5362451e7',
+  strategy: '/app/assets/team-strategy.webp?v=7c64a97422cb',
 };
 
 /** The highest first. */
@@ -122,16 +122,17 @@ export function inviteFor(data, country, slot, entry) {
 }
 
 /**
- * One team of a branch, or its leadership. `top` is whoever leads it: the executive or a leader, else null. `vacant` is
- * what the answer says of the place, and `invite` says that the reader may fill it.
+ * One team of a branch, or its leadership. `vacant` is what the answer says of the lead's place, and `invite` says that the
+ * reader may fill it. `top` is whoever leads it: the executive or a leader, else null. Nobody stands in a vacant place, so a
+ * deputy there is one of the others.
  */
 export function slotView(data, country, slot) {
   const all = members(data, country, slot);
-  const leads = slot === LEADERSHIP || (slot !== 'other' && all.length > 0 && LEVELS.indexOf(levelOf(all[0].place)) <= LEVELS.indexOf('executive'));
-  const top = leads ? (all[0] ?? null) : null;
   const rank = slot === LEADERSHIP ? LEADERSHIP : 'executive';
   const team = slot === LEADERSHIP ? null : slot;
   const vacant = slot !== 'other' && data.vacancies.some((each) => each.country === country && each.team === team);
+  const leads = !vacant && (slot === LEADERSHIP || (slot !== 'other' && all.length > 0 && LEVELS.indexOf(levelOf(all[0].place)) <= LEVELS.indexOf('executive')));
+  const top = leads ? (all[0] ?? null) : null;
   const invite = vacant && offers(data, country, slot, rank);
   return { country, slot, all, top, rest: all.filter((entry) => entry !== top), count: all.length, vacant, invite };
 }
@@ -151,15 +152,19 @@ export function firstFaces(data, country) {
   return listed(SLOTS.flatMap((slot) => members(data, country, slot))).slice(0, 2);
 }
 
-/** Up to five faces of a team beside its executive, those with a picture and those without in turn. */
+/**
+ * The faces beside a team's executive: all of up to three, from four on two of them and the number not shown. Those
+ * with an account come first, with a picture and without one in turn.
+ */
 export function moreFaces({ rest }) {
   const listed = rest.filter((entry) => entry.person !== undefined);
   const pictured = listed.filter((entry) => entry.person.face !== null);
   const plain = listed.filter((entry) => entry.person.face === null);
-  return Array.from({ length: listed.length }, (_, at) => [pictured[at], plain[at]])
+  const inTurn = Array.from({ length: listed.length }, (_, at) => [pictured[at], plain[at]])
     .flat()
-    .filter((entry) => entry !== undefined)
-    .slice(0, 5);
+    .filter((entry) => entry !== undefined);
+  const shown = [...inTurn, ...rest.filter((entry) => entry.person === undefined)].slice(0, rest.length > 3 ? 2 : 3);
+  return { shown, more: rest.length - shown.length };
 }
 
 /** A role as it stands under its team's name, which says the team already; `region: false` under a region's heading. */
@@ -171,17 +176,18 @@ export function roleLine(place, { short = true, region = true } = {}) {
 }
 
 /**
- * The people of a team under its executive: the Head of Office, whoever has no region, then each region by name. The
- * first group has no heading.
+ * The people of a team under its executive: the Head of Office, then the officers, who are whoever has no region, then
+ * each region by name.
  */
-export function groupsOf({ rest }) {
+export function branchesOf({ rest }) {
   const office = rest.filter((entry) => levelOf(entry.place) === 'head-of-office');
   const others = rest.filter((entry) => !office.includes(entry));
-  const regions = [...new Set(others.flatMap((entry) => (entry.place.region ? [entry.place.region] : [])))].sort((a, b) => a.localeCompare(b, 'en'));
-  return [
-    { region: null, people: [...office, ...others.filter((entry) => !entry.place.region)] },
-    ...regions.map((region) => ({ region, people: others.filter((entry) => entry.place.region === region) })),
-  ].filter((group) => group.people.length > 0);
+  const named = [...new Set(others.flatMap((entry) => (entry.place.region ? [entry.place.region] : [])))].sort((a, b) => a.localeCompare(b, 'en'));
+  return {
+    office,
+    officers: others.filter((entry) => !entry.place.region),
+    regions: named.map((region) => ({ region, people: others.filter((entry) => entry.place.region === region) })),
+  };
 }
 
 /** A name as the search compares it: without case, accents and any kind of apostrophe. */

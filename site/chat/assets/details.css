@@ -32,8 +32,7 @@ html[data-scheme="dark"] .dform{--hair:rgba(255,255,255,.12)}
 .idc-face:where(.dform *){display:grid;place-items:center;width:80px;height:80px;overflow:hidden;border-radius:50%;background:color-mix(in srgb,var(--text) 12%,var(--ground));font:600 26px/1 var(--sans)}
 .idc-face img:where(.dform *){width:100%;height:100%;object-fit:cover}
 .idc-face.blank:where(.dform *){background:none;border:1.5px dashed var(--edge);color:var(--muted)}
-.idc.on .idc-face:where(.dform *){background:color-mix(in srgb,#000 18%,var(--g));box-shadow:0 0 0 3px color-mix(in srgb,var(--on) 22%,transparent)}
-.idc.on:is(.ppg-ochre,.ppg-sage,.ppg-sand) .idc-face:where(.dform *){background:color-mix(in srgb,#fff 34%,var(--g))}
+.idc.on .idc-face:where(.dform *){background:color-mix(in srgb,var(--shade,#000) 22%,var(--g));box-shadow:0 0 0 3px color-mix(in srgb,var(--on) 22%,transparent)}
 .idc.on .idc-face.blank:where(.dform *){background:none;border-color:var(--on);color:var(--on);box-shadow:none}
 .ui .idc-pick:where(.dform *){position:absolute;inset:0;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
 .ui .idc-pick[hidden]:where(.dform *){display:none}
@@ -69,13 +68,10 @@ html[data-scheme="dark"] .dform{--hair:rgba(255,255,255,.12)}
 .ui .choice:where(.dform *){position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;margin:0;padding:6px 4px;border:0;border-radius:18px;background:var(--g);box-shadow:inset 0 0 0 1px var(--hair);color:var(--on);font:inherit;text-align:center;overflow-wrap:anywhere;cursor:pointer}
 .ui .choice[hidden]:where(.dform *){display:none}
 .country:where(.dform *){min-height:84px}
-.country img:where(.dform *){width:48px;height:48px}
+.country img:where(.dform *){width:48px;height:48px;object-fit:contain}
 .ui .teamc:where(.dform *){justify-content:flex-end;min-height:clamp(44px,(24px - 1em) * 999,64px);padding:6px 4px 5px;border-radius:16px}
 /* The object of a team goes before its name does: with text of 24px or more it has no size and leaves no room behind. */
 .teamc img:where(.dform *){width:clamp(0px,(24px - 1em) * 999,35px);height:clamp(0px,(24px - 1em) * 999,35px);object-fit:contain;filter:drop-shadow(0 2px 2.5px rgba(0,0,0,.2))}
-/* The megaphone, the laptop and the wheel are close in tone to their ground at this size, so they are set off from it. */
-.teamc:is(.ppg-brick,.ppg-navy) img:where(.dform *){filter:brightness(1.2) drop-shadow(0 2px 2.5px rgba(0,0,0,.2))}
-.teamc.ppg-sand img:where(.dform *){filter:brightness(.88) contrast(1.15)}
 .ui .teamc.none:where(.dform *){background:none;box-shadow:inset 0 0 0 1px var(--edge);color:var(--text)}
 .ui .pos:where(.dform *){display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;margin:0;padding:4px 24px;border:0;border-radius:22px;background:none;box-shadow:inset 0 0 0 1px var(--edge);color:var(--text);font:inherit;text-align:center;overflow-wrap:anywhere;cursor:pointer}
 .ui .pos[aria-checked="true"]:where(.dform *){background:var(--text);box-shadow:none;color:var(--ground);font-weight:600}

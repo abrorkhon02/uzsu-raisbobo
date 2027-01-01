@@ -10,7 +10,7 @@ import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { announcer, backSteps } from './layers.js?v=18e5f0c1c4dc';
 import { mount } from './markdown.js?v=c06235b31d11';
-import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, SLOT_OBJECTS, slotGround } from './peopleData.js?v=e8be3cc72210';
+import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, SLOT_OBJECTS, slotGround } from './peopleData.js?v=65987f6647d9';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen among radios. */
 const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];

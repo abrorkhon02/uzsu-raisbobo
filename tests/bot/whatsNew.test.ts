@@ -13,7 +13,7 @@ const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
   "<b>Rais 0.61</b> · 1 Jan 2027 · A new look in colour",
-  "<blockquote expandable>• The menu shows large coloured tiles, with the number of your open tasks and of the questions waiting for you.\n• My tasks is grouped into Late, Next 7 days and Later, with the most urgent task on top.\n• What's new, Questions, Notion pages, Skills and Feedback carry the same colours and pictures.</blockquote>",
+  "<blockquote expandable>• The menu shows large coloured tiles, with the number of your open tasks and of the questions waiting for you.\n• My tasks is grouped into Late, Next 7 days and Later, with the most urgent task on top.\n• People, My profile, What's new, Questions, Notion pages, Skills and Feedback carry the same colours and pictures.</blockquote>",
 ].join('\n');
 
 const VERSION_0_1_HTML = [
