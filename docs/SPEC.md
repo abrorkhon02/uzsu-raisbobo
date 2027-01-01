@@ -4030,7 +4030,11 @@ the team or the vacancy (a team without an executive, Strategy with no Head of
 Strategy either, a branch without leadership, also one whose only leader stands
 in Strategy); a confirmed leadership position titled Head or Director of
 Strategy, or a deputy of either, stands in Strategy where no row of that country
-says otherwise, and a deputy does not fill its vacancy. The leadership and each
+says otherwise, and a deputy does not fill its vacancy. A decorative object stands
+beside the leader's picture on a team's tile and page (a clipboard for Operations,
+a megaphone for InfoCom, coins for Finance, a laptop for IT, a compass for
+Strategy) and a faint ship's wheel on the leadership's tile, each left out where
+there is no room for it or the text is large. The leadership and each
 team have a page of their own with their people, those of a region under its name. A leader who is not on Rais
 is invited to the leadership, a chairperson as "Something else" with the title.
 An Invite beside a name fills in the first name; while an invite of that place

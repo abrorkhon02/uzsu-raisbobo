@@ -71,12 +71,21 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ppone .pprole{font:400 14px/18px var(--sans)}
 .ppleads>.ppf{margin-top:var(--s3)}
 .ppleads>.ppnm{margin-top:var(--s2);font:500 14px/18px var(--sans)}
+/* The wheel of the leadership is faint, in the corner beside the second portrait. */
+.ppleads>.ppobj{position:absolute;top:50px;right:10px;width:62px;max-width:clamp(0px,(24px - 1em) * 999,62px);height:62px;filter:none}
+@media (max-width:359.98px){.ppleads>.ppobj{display:none}}
 
 /* Two to a row; a tile too narrow for its team's name and count, as with large text, takes a row of its own. */
 .ppteams{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .ppteams>.ppcell{flex:1 1 calc(50% - var(--s2));min-width:min-content;grid-template-columns:minmax(min-content,1fr)}
 .ui .ppage .ppteam{display:flex;flex-direction:column;align-items:flex-start;min-height:224px;padding:14px}
-.ppteam>.ppf{margin-top:var(--s3)}
+/* The object of a team stands right of the leader's picture. It goes before a word does: in a row too narrow for both
+   it wraps under and is cut away, and with text of 24px or more its width runs to nothing. */
+.ppmid{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;align-self:stretch;height:80px;overflow:hidden}
+.ppobj{flex:1 1 52px;min-width:0;max-width:clamp(0px,(24px - 1em) * 999,72px);height:72px;margin-left:auto;object-fit:contain;object-position:right;pointer-events:none;filter:drop-shadow(0 2px 2.5px rgba(0,0,0,.2))}
+.ppobj-infocom{translate:2px}
+.ppteam>.ppmid{margin:var(--s3) -6px 0 0;align-self:stretch}
+.ppsay{display:contents}
 .ppwho{margin-top:var(--s2);max-width:100%;overflow-wrap:anywhere;font:500 14px/18px var(--sans)}
 .ppteam .ppquiet{font:400 13px/18px var(--sans)}
 .ppteam .ppstack{margin-top:auto;padding-top:var(--s2)}
@@ -88,10 +97,12 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
   .ppteam .ppstack .ppf:nth-child(n+4){display:none}
   .ppteams>.ppwide{flex-basis:100%}
   .ppwide .pph{flex-wrap:wrap}
-  .ui .ppage .ppwide>.ppteam{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:14px;min-height:104px}
-  .ppwide>.ppteam>*{grid-column:2}
-  .ppwide>.ppteam>.ppf{grid-column:1;grid-row:1/span 4;align-self:center;margin:0}
-  .ppwide>.ppteam>.pph:only-child{grid-column:1/-1}
+  .ui .ppage .ppwide>.ppteam{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:start;align-items:center;gap:12px 14px;min-height:0}
+  .ppwide>.ppteam>.pph{grid-column:1/-1}
+  .ppwide .ppmid{display:contents}
+  .ppwide .ppmid>.ppf{grid-column:1;grid-row:2}
+  .ppwide .ppobj{grid-column:3;grid-row:2;width:72px;margin-right:-5px}
+  .ppwide .ppsay{display:flex;grid-column:2;grid-row:2;flex-direction:column;min-width:0}
   .ppwide .ppwho{margin-top:0}
   .ppwide .ppwho br{display:none}
 }
@@ -100,8 +111,12 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ui .ppage .pphero{display:flex;flex-direction:column;align-items:center;margin-top:4px;padding:16px 16px 18px;text-align:center}
 .pphero .pph{font:600 20px/26px var(--sans)}
 .pphero .pph i{font:500 17px/22px var(--sans)}
-.pphero>.ppf{margin-top:6px;box-shadow:0 0 0 4px color-mix(in srgb,var(--on) 22%,transparent)}
-.pphero>.ppf.ppempty{box-shadow:none}
+.pphero>.ppf,.pphero>.ppmid>.ppf{box-shadow:0 0 0 4px color-mix(in srgb,var(--on) 22%,transparent)}
+.pphero>.ppf{margin-top:6px}
+.pphero .ppf.ppempty{box-shadow:none}
+/* The row gap keeps an object that wrapped under out of sight. */
+.pphero>.ppmid{box-sizing:border-box;justify-content:center;gap:30px;height:176px;padding:13px 0 13px 10px}
+.pphero>.ppmid>.ppobj{flex-basis:110px;max-width:clamp(0px,(24px - 1em) * 999,150px);height:150px;margin:0;object-position:center}
 .ppbig{margin-top:14px;max-width:100%;overflow-wrap:anywhere;font:700 24px/30px var(--sans);letter-spacing:-.015em}
 .ppsub{font:500 15px/20px var(--sans)}
 .ui .ppage .ppchief{justify-content:center;min-height:472px}
@@ -214,11 +229,17 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
   /* The Invite of a vacant leadership stands in its row, not under it. */
   .ui .ppage .pplead>.ppleads{padding-bottom:16px}
   .ui .ppage .pplead>.ppfill{bottom:38px;left:auto;width:200px}
+  /* The wheel has the right end of the row, unless a third leader or the Invite of a vacant place needs it. */
+  .ppleads:not(.ppmany)>.pptwo{padding-right:72px}
+  .ppleads>.ppobj{top:77px;right:16px}
+  .ppmany>.ppobj,.ppfilling>.ppleads>.ppobj{display:none}
 
   /* Four equal columns; with large text fewer and wider ones. */
   .ppteams{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(25% - 12px,9em),1fr));gap:16px}
   .ui .ppage .ppteam{min-height:376px;padding:20px}
-  .ppteam>.ppf{width:128px;height:128px;margin-top:20px;font-size:40px}
+  .ppteam>.ppmid{height:128px;margin:20px -8px 0 0}
+  .ppteam>.ppmid>.ppf{width:clamp(96px,100% - 72px,128px);height:auto;aspect-ratio:1;font-size:40px}
+  .ppteam>.ppmid>.ppobj{flex-basis:64px;max-width:clamp(0px,(24px - 1em) * 999,104px);height:104px}
   .ppteam .ppwho{margin-top:14px;font:600 17px/22px var(--sans)}
   .ppteam .ppdesk{display:block;font:500 14px/20px var(--sans)}
   /* As many whole faces as the tile is wide. */
@@ -231,6 +252,10 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
   .ui .ppage .pphero,.ui .ppage .ppchief{justify-content:center;min-height:clamp(420px,calc(100vh - 120px),680px);margin:0}
   .pphero .pph{position:absolute;top:20px;right:24px;left:24px}
   .pphero>.ppf{width:256px;height:256px;font-size:80px}
+  .pphero>.ppmid{gap:60px 8px;height:208px;padding:4px;align-items:center}
+  .pphero>.ppmid>.ppf{width:clamp(136px,54%,200px);height:auto;aspect-ratio:1;font-size:56px}
+  .pphero>.ppmid>.ppobj{flex-basis:104px}
+  .pphero>.ppmid+.ppbig{margin-top:24px}
   .pphero .ppbig{margin-top:24px}
   .pplist{columns:280px 2;column-gap:24px}
   .pplist>:first-child{margin-top:0}
@@ -263,6 +288,7 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
   @container pp (max-width:1099px){
     .ppsplit{grid-template-columns:300px minmax(0,1fr);gap:24px}
     .pphero>.ppf{width:216px;height:216px;font-size:68px}
+    .pphero>.ppmid>.ppf{font-size:46px}
   }
 }
 

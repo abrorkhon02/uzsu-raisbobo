@@ -18,6 +18,16 @@ export const COUNTRY_GROUNDS = { Global: 'blue', DE: 'walnut', UK: 'plum' };
 const GROUNDS = { [LEADERSHIP]: 'sand', operations: 'green', infocom: 'brick', 'finance-coop': 'ochre', it: 'navy', strategy: 'sage', other: 'blue' };
 export const slotGround = (slot) => GROUNDS[slot];
 
+/** The object of the leadership and of each team, a picture with a clear ground; `other` has none. */
+export const SLOT_OBJECTS = {
+  [LEADERSHIP]: '/app/assets/team-leadership.webp?v=b01f5249f002',
+  operations: '/app/assets/team-operations.webp?v=938c9b96c20b',
+  infocom: '/app/assets/team-infocom.webp?v=4e3d35c54cf7',
+  'finance-coop': '/app/assets/team-finance-coop.webp?v=34c9ecf7d5e8',
+  it: '/app/assets/team-it.webp?v=bcd11e971910',
+  strategy: '/app/assets/team-strategy.webp?v=00a5d5539dd0',
+};
+
 /** The highest first. */
 const LEVELS = ['chairperson', 'branch-leadership', 'executive', 'head-of-office', 'officer', 'member'];
 const rankOf = ({ rank, level }) => rank ?? { chairperson: 'leadership', 'branch-leadership': 'leadership', executive: 'executive', 'head-of-office': 'officer', officer: 'officer', member: 'member' }[level];

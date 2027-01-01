@@ -4,7 +4,7 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=5b235fb27300';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=f190bb8f2adc';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const EMBLEMS = {
@@ -45,6 +45,11 @@ const emptyFace = (size, invite) => {
   node.setAttribute('style', `--s:${size}px`);
   return node;
 };
+
+/** The object of a team or of the leadership: decoration only. */
+const objectOf = (slot) => (SLOT_OBJECTS[slot] === undefined ? [] : [make('img', { class: `ppobj ppobj-${slot}`, src: SLOT_OBJECTS[slot], alt: '', loading: 'lazy', decoding: 'async' })]);
+/** Whoever leads a team, with the team's object on the right. */
+const beside = (slot, picture) => span('ppmid', picture, ...objectOf(slot));
 
 const stack = (entries, ground, me, size) => span('ppstack', ...entries.map((entry, at) => face(entry, typeof size === 'function' ? size(at) : size, ground, me)));
 
@@ -166,7 +171,8 @@ function leadershipTile(data, view) {
     return span('ppone', span('ppstage', face(entry, size, ground, data.me)), said);
   };
   const inside = view.top !== null ? [span('pptwo', ...view.all.map(one))] : view.vacant ? [emptyFace(88, view.invite), span('ppnm', 'Vacant')] : [];
-  return cell(view, control(`pptile ppleads ppg-${ground}`, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside), ' pplead');
+  const cls = `pptile ppleads ppg-${ground}${view.all.length > 2 ? ' ppmany' : ''}`;
+  return cell(view, control(cls, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside, ...objectOf(LEADERSHIP)), ' pplead');
 }
 
 function teamTile(data, view, wide) {
@@ -175,17 +181,20 @@ function teamTile(data, view, wide) {
   const more = view.invite ? [] : moreFaces(view);
   const lead =
     top !== null
-      ? [face(top, 80, ground, data.me), span('ppwho', ...twoLines(top.name)), span('pprole ppdesk', roleLine(top.place, { short: false })), ...quietLine(top)]
+      ? [span('ppwho', ...twoLines(top.name)), span('pprole ppdesk', roleLine(top.place, { short: false })), ...quietLine(top)]
       : view.vacant
-        ? [emptyFace(80, view.invite), span('ppwho', 'Vacant')]
+        ? [span('ppwho', 'Vacant')]
         : [];
+  const picture = top !== null ? face(top, 80, ground, data.me) : view.vacant ? emptyFace(80, view.invite) : null;
+  const said = [...lead, ...(more.length === 0 ? [] : [stack(more, ground, data.me, 32)])];
   const tile = control(
     `pptile ppteam ppg-${ground}`,
     'pp-team',
     `${view.country}_${view.slot}`,
     tileHead(slotName(view.slot), view.count),
-    ...lead,
-    ...(more.length === 0 ? [] : [stack(more, ground, data.me, 32)]),
+    ...(picture === null ? [] : [beside(view.slot, picture)]),
+    // The words and the faces are one block beside the picture of a wide tile; elsewhere the block leaves no box.
+    ...(said.length === 0 ? [] : [span('ppsay', ...said)]),
   );
   return cell(view, tile, wide ? ' ppwide' : '');
 }
@@ -206,16 +215,18 @@ function hero(data, view, inFoot) {
   const head = tileHead(slotName(view.slot), view.count);
   const cls = `pptile pphero ppg-${ground}${view.slot === LEADERSHIP ? ' ppchief' : ''}`;
   const { top } = view;
+  const chief = view.slot === LEADERSHIP;
+  const shown = (picture) => (chief ? picture : beside(view.slot, picture));
   if (top === null) {
     const vacant = view.vacant
-      ? [emptyFace(144, view.invite), span('ppbig', 'Vacant'), ...(view.slot === LEADERSHIP ? [] : [span('ppsub', `${slotName(view.slot)} Executive`)])]
+      ? [shown(emptyFace(chief ? 144 : 136, view.invite)), span('ppbig', 'Vacant'), ...(view.slot === LEADERSHIP ? [] : [span('ppsub', `${slotName(view.slot)} Executive`)])]
       : [];
     const fill = view.invite && !inFoot ? [fillButton(view)] : [];
     return make('div', { class: fill.length > 0 ? 'ppcell ppfilling' : 'ppcell' }, make('div', { class: view.vacant ? cls : `${cls} ppbare` }, head, ...vacant), ...fill);
   }
   const inside = [
     head,
-    face(top, view.slot === LEADERSHIP ? 256 : 144, ground, data.me),
+    shown(face(top, chief ? 256 : 136, ground, data.me)),
     span('ppbig', top.name),
     span('ppsub', roleLine(top.place, { short: false })),
     ...(notOnRais(top) ? [span('ppsub', 'Not on Rais yet')] : []),

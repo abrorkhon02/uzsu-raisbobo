@@ -145,6 +145,43 @@ describe('the People page', () => {
     ]);
   });
 
+  it('shows each team’s own picture on its tile and its page, as decoration, and none for Other', async () => {
+    const withStrategy = directory({
+      teams: [...directory().teams, { country: 'UK', team: 'strategy' }],
+      vacancies: [...directory().vacancies, { country: 'UK', team: 'strategy', rank: 'executive' }],
+    });
+    const page = await app({}, () => ok(withStrategy));
+    const pictures = (tile: string): string[] =>
+      top(page)
+        .querySelectorAll(tile)
+        .map((node) => [words(node, '.pph span'), ...node.querySelectorAll('.ppobj').map((image) => `${/[^/]+\.webp/.exec(image.getAttribute('src') ?? '')?.[0]} alt="${image.getAttribute('alt')}"`)].join(' '));
+
+    await press(page, 'pp-country', 'DE');
+    const germany = pictures('.pptile');
+    await press(page, 'pp-team', 'DE_infocom');
+    const vacant = pictures('.pphero');
+    await page.back();
+    await press(page, 'pp-team', 'DE_operations');
+    const led = pictures('.pphero');
+    await page.back();
+    await page.back();
+    await press(page, 'pp-country', 'UK');
+
+    expect([germany, vacant, led, pictures('.pptile')]).toEqual([
+      [
+        'Leadership team-leadership.webp alt=""',
+        'Operations team-operations.webp alt=""',
+        'InfoCom team-infocom.webp alt=""',
+        'Finance team-finance-coop.webp alt=""',
+        'IT team-it.webp alt=""',
+        'Other',
+      ],
+      ['InfoCom team-infocom.webp alt=""'],
+      ['Operations team-operations.webp alt=""'],
+      ['Leadership team-leadership.webp alt=""', 'IT team-it.webp alt=""', 'Strategy team-strategy.webp alt=""'],
+    ]);
+  });
+
   it('opens a team with its executive, then the Head of Office, whoever has no region and each region by name, said once', async () => {
     const page = await app();
 

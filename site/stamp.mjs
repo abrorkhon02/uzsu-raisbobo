@@ -233,7 +233,9 @@ const settingsJs = stamped(read(SETTINGS_JS), { ...feedbackPages, 'routines.js':
 const inviteBase = { ...feedbackPages, 'formSheet.js': hash(formSheetJs), 'taskParts.js': hash(taskPartsJs), 'formRules.js': hash(read(FORM_RULES_JS)) };
 const inviteSheetJs = stamped(read(INVITE_SHEET_JS), { ...inviteBase, 'pickList.js': hash(pickListJs) });
 const invitePageJs = stamped(read(INVITE_PAGE_JS), { ...inviteBase, 'inviteSheet.js': hash(inviteSheetJs) });
-const peopleDataJs = stamped(read(PEOPLE_DATA_JS), inviteBase);
+// The objects of the teams, each under the hash of its own bytes.
+const objects = ['leadership', 'operations', 'infocom', 'finance-coop', 'it', 'strategy'].map((slot) => `team-${slot}.webp`);
+const peopleDataJs = stamped(read(PEOPLE_DATA_JS), { ...inviteBase, ...Object.fromEntries(objects.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))])) });
 // The painted emblems of the branches, each under the hash of its own bytes.
 const emblems = ['emblem-global.webp', 'emblem-germany.webp', 'emblem-uk.webp'];
 const peopleTilesJs = stamped(read(PEOPLE_TILES_JS), { ...inviteBase, 'peopleData.js': hash(peopleDataJs), ...Object.fromEntries(emblems.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))])) });
