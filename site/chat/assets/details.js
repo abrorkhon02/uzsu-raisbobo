@@ -262,9 +262,15 @@ const mark = (name, size = 14) => mount(document, icon(name, size, '2'));
 const radio = (value, cls, ...children) => make('button', { class: cls, type: 'button', role: 'radio', 'aria-checked': 'false', tabindex: '-1', 'data-value': value }, ...children);
 const tick = (size) => make('span', { class: 'mark', 'aria-hidden': 'true' }, mark('check', size));
 
-const countryRadio = ([value, name]) => radio(value, `choice country ppg-${COUNTRY_GROUNDS[value]}`, make('img', { src: EMBLEMS[value], alt: '', width: '48', height: '48' }), make('span', {}, name), tick(12));
+/** A picture beside a name, which goes when it cannot be loaded. */
+const decoration = (src, size) => {
+  const image = make('img', { src, alt: '', width: size, height: size });
+  image.addEventListener('error', () => image.remove());
+  return image;
+};
+const countryRadio = ([value, name]) => radio(value, `choice country ppg-${COUNTRY_GROUNDS[value]}`, decoration(EMBLEMS[value], '48'), make('span', {}, name), tick(12));
 /** The object of a team or of the leadership, above its name: decoration only. */
-const teamObject = (value) => (SLOT_OBJECTS[value] === undefined ? [] : [make('img', { src: SLOT_OBJECTS[value], alt: '', width: '35', height: '35' })]);
+const teamObject = (value) => (SLOT_OBJECTS[value] === undefined ? [] : [decoration(SLOT_OBJECTS[value], '35')]);
 const teamRadio = ([value, name]) => radio(value, value === 'none' ? 'choice teamc none' : `choice teamc ppg-${slotGround(value)}`, ...teamObject(value), make('span', {}, name), tick(12));
 const positionRadio = ([value, name]) => radio(value, 'pos', make('span', {}, tick(16), name));
 
@@ -444,13 +450,25 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
 
   /** What the circle shows now, so that a picture is not drawn anew at every letter. */
   let faced = null;
+  /** The picture that could not be loaded: the initials stand for it. */
+  let lost = null;
   const paintFace = (name) => {
-    const src = picture?.src() ?? null;
+    const own = picture?.src() ?? null;
+    const src = own === lost ? null : own;
     const next = src ?? initials(name);
     if (next === faced) return;
     faced = next;
     face.classList.toggle('blank', next === '');
-    face.replaceChildren(src !== null ? make('img', { src, alt: '' }) : next === '' ? mark('person', 36) : next);
+    if (src === null) {
+      face.replaceChildren(next === '' ? mark('person', 36) : next);
+      return;
+    }
+    const image = make('img', { src, alt: '' });
+    image.addEventListener('error', () => {
+      lost = src;
+      paintCard();
+    });
+    face.replaceChildren(image);
   };
 
   /** The card of the person, from what stands in the fields and what is chosen. */

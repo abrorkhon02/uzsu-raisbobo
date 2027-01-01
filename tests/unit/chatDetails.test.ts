@@ -676,6 +676,16 @@ describe('the own picture on My details', () => {
     expect([over, sheetUp(page), page.find('.dtpage').inert, formOpen(page), page.byId('name').value]).toEqual([[true, true], false, false, true, 'Timur Karimov']);
   });
 
+  it('gives way to the initials, and the emblem of a country to its name, when the file cannot be loaded', async () => {
+    const page = await timur({ '/api/chat/settings': [mine()] });
+    await toDetails(page);
+
+    fire(page.find('img', page.byId('card-face')), 'error');
+    for (const image of page.byId('country').querySelectorAll('img')) fire(image, 'error');
+
+    expect([onCard(page), page.byId('country').querySelectorAll('img').length, page.byId('country').textContent]).toEqual(['TS', 0, 'GlobalGermanyUK']);
+  });
+
   it('has no picture button for somebody who has no position', async () => {
     const page = await timur({ '/api/chat/settings': [ok({ reminders: 0, notes: { enabled: false, count: 0 }, skills: 0 })] });
     await toDetails(page);
