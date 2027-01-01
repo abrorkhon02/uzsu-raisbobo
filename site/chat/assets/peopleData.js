@@ -66,12 +66,22 @@ const offers = (data, country, slot, rank) => offered(data).some((place) => plac
 /** The rank a role of the Structure page is invited as. */
 const invitedRank = (place) => (levelOf(place) === 'member' ? 'member' : rankOf(place));
 
+/** The slot of the place somebody named there is invited to: a leader's is the leadership's, whatever team they head. */
+export const invitedSlot = (slot, place) => (invitedRank(place) === LEADERSHIP ? LEADERSHIP : slot);
+
 /** Whether the reader may invite somebody who is named there and is not on Rais. */
-export const mayInviteTo = (data, country, slot, place) => offers(data, country, slot, invitedRank(place));
+export const mayInviteTo = (data, country, slot, place) => offers(data, country, invitedSlot(slot, place), invitedRank(place));
+
+/** Which of `titles`, those of the leadership in their order, a leader's role is; -1 for none of them. */
+export function leadershipTitle(titles, { title }) {
+  const listed = titles.indexOf(title);
+  const at = word(title);
+  return listed >= 0 || at >= titles.length ? listed : at;
+}
 
 /**
- * One team of a branch, or its leadership. `top` is whoever leads it: the executive, a leader, else null, which leaves
- * the place vacant. `invite` says that the reader may fill that vacant place.
+ * One team of a branch, or its leadership. `top` is whoever leads it: the executive or a leader, else null. `vacant` is
+ * what the answer says of the place, and `invite` says that the reader may fill it.
  */
 export function slotView(data, country, slot) {
   const all = members(data, country, slot);
@@ -79,8 +89,8 @@ export function slotView(data, country, slot) {
   const top = leads ? (all[0] ?? null) : null;
   const rank = slot === LEADERSHIP ? LEADERSHIP : 'executive';
   const team = slot === LEADERSHIP ? null : slot;
-  const vacant = top === null && slot !== 'other';
-  const invite = vacant && data.vacancies.some((each) => each.country === country && each.team === team) && offers(data, country, slot, rank);
+  const vacant = slot !== 'other' && data.vacancies.some((each) => each.country === country && each.team === team);
+  const invite = vacant && offers(data, country, slot, rank);
   return { country, slot, all, top, rest: all.filter((entry) => entry !== top), count: all.length, vacant, invite };
 }
 

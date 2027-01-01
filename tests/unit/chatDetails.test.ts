@@ -349,6 +349,18 @@ describe('a save of the details inside the app', () => {
     expect([page.byId('done').hidden, page.byId('savednote').hidden, page.byId('savednote').textContent]).toEqual([true, false, 'Saved']);
   });
 
+  it('says only Saved where the only thing not sent is a file that was refused', async () => {
+    const page = await timur({ '/api/chat/history': [OWED], '/api/details/get': [SAVED_BEFORE] });
+    Object.assign(page.byId('pick-file'), { files: [{ name: 'a.exe', type: 'application/x-msdownload', size: 10 }] });
+    fire(page.byId('pick-file'), 'change');
+    await flush();
+    await toDetails(page);
+
+    await page.click(page.byId('submit'));
+
+    expect([page.byId('done').hidden, page.byId('savednote').hidden, page.byId('savednote').textContent]).toEqual([true, false, 'Saved']);
+  });
+
   it('keeps the app on the end screen for words in the field whose file the form refused', async () => {
     const upload = uploads();
     const page = await timur({ '/api/details/get': [SAVED_BEFORE] });

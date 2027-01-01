@@ -5,13 +5,13 @@ import type { Clock } from '../clock';
 import type { Logger } from '../logger';
 import type { AnswerRank, Store } from '../store/types';
 import { telegramUser, type TelegramUser } from '../telegramUser';
-import { cachedNames, firstPlace, listedPositions, namesOf, peopleDirectory, personKey, type DirectorySources, type PeopleDirectory } from './directory';
+import { cachedNames, firstPlace, listedPositions, namesOf, peopleDirectory, personKey, structurePage, type DirectorySources, type PeopleDirectory } from './directory';
 import type { LivePositions } from './live';
 import { mayDecide, standing, wasRemoved, type PositionHolder } from './rules';
 import type { Position } from './types';
 import { COUNTRY_NAMES } from './words';
 import type { Face } from '../pictures/types';
-import { withStructure, type PeoplePageAnswer } from './structurePlaces';
+import type { PeoplePageAnswer } from './structurePlaces';
 
 export interface PeopleReaderDeps extends Pick<DirectorySources, 'people' | 'departments' | 'botToken'> {
   store: DirectorySources['store'] & Pick<Store, 'pictures' | 'listMembershipsOf'>;
@@ -57,7 +57,7 @@ export class PeopleReader {
   /** The People page as this person reads it, for the app and the chat alike. */
   async page(viewer: number): Promise<PeoplePageAnswer> {
     const directory = await this.directory(viewer);
-    return withStructure(this.deps.store, directory, await this.listed());
+    return structurePage({ ...this.deps, telegramName: this.telegramName }, directory, await this.listed());
   }
 
   private async directory(viewer: number): Promise<PeopleDirectory> {

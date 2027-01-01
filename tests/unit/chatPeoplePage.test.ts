@@ -265,6 +265,60 @@ describe('the People page', () => {
     expect([steps, landed, isOpen(page, '.ppage')]).toEqual([['Operations', 'Germany', 'UzSU', 'Chat'], ['da', 'DE_operations', 'DE'], false]);
   });
 
+  it('keeps the search field focused while a word is typed letter by letter', async () => {
+    const page = await app();
+    const field = page.find('input', top(page));
+    field.focus();
+    const held: boolean[] = [];
+    for (const typed of ['l', 'le']) {
+      field.value = typed;
+      fire(field, 'input');
+      await flush();
+      held.push(page.doc.activeElement === field);
+    }
+
+    expect(held).toEqual([true, true]);
+  });
+
+  it('says Vacant only where the answer names a vacancy', async () => {
+    const page = await app({}, () => ok(directory({ vacancies: [{ country: 'DE', team: 'infocom', rank: 'executive' }] })));
+    await press(page, 'pp-country', 'DE');
+    const germany = tiles(page);
+    await press(page, 'pp-team', 'DE_it');
+    const it = heroOf(page);
+    while (words(top(page), '.pptitle h1') !== 'UzSU') await page.back();
+    await press(page, 'pp-country', 'UK');
+
+    expect([germany.slice(2, 5), it, tiles(page)[0]]).toEqual([['InfoCom / 0 / Vacant', 'Finance / 2 / Lena Weber', 'IT / 1'], 'IT / 1', 'Leadership / 0']);
+  });
+
+  it('invites a leader who is not on Rais to the leadership, from the team they head too', async () => {
+    const leaders = [
+      named('Aziz Rashidov', false, place('DE', 'strategy', 'branch-leadership', 'Head of Strategy and Development')),
+      named('Bek Umarov', false, place('DE', null, 'branch-leadership', 'Deputy Secretary General')),
+      named('Dil Karimov', false, place('DE', null, 'branch-leadership', 'Treasurer')),
+    ];
+    const may = [{ country: 'DE', team: null, rank: 'leadership' }];
+    const page = await app({}, () => ok(directory({ others: leaders, may: { invite: may } })));
+    await press(page, 'pp-country', 'DE');
+    const filled: string[][] = [];
+    for (const [team, name] of [['strategy', 'Aziz Rashidov'], ['leadership', 'Bek Umarov'], ['leadership', 'Dil Karimov']] as const) {
+      await press(page, 'pp-team', `DE_${team}`);
+      await page.click(page.find(`[aria-label="Invite ${name}"]`, top(page)));
+      // A sheet on its way out may still stand before the open one.
+      const sheet = page.doc.body.querySelectorAll('.invite').at(-1)!;
+      filled.push(['iv-team-l', 'iv-position-l'].map((label) => sheet.querySelectorAll(`[aria-labelledby="${label}"]`).find((node) => !node.hidden)!.textContent));
+      await page.back();
+      await page.back();
+    }
+
+    expect(filled).toEqual([
+      ['Leadership', 'Head of Strategy'],
+      ['Leadership', 'Deputy'],
+      ['Leadership', 'Something else'],
+    ]);
+  });
+
   it('finds people of every country by name, whatever its case or apostrophe, those not on Rais too', async () => {
     const page = await app();
 
@@ -465,7 +519,7 @@ describe('somebody who leaves, from their page', () => {
         },
         '/api/chat/leaving_view': () => ok({ state: 'ok', card: { ...DONE, view: view({ pill: stopped ? 'Stopped' : 'Back', facts: [], buttons: stopped ? [{ press: 'again_back', label: 'Try again' }] : [] }) } }),
       },
-      () => ok(directory({ people: gone ? [TIMUR, MALIKA] : [TIMUR, LENA, MALIKA], others: [] })),
+      () => ok(directory({ people: gone ? [TIMUR, MALIKA] : [TIMUR, LENA, MALIKA], others: [], vacancies: [...directory().vacancies, ...(gone ? [{ country: 'DE', team: 'finance-coop', rank: 'executive' }] : [])] })),
     );
     await openOne(page, 'leadership', 'tr');
     const without = line(page);

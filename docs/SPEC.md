@@ -4024,13 +4024,15 @@ most three claims in seven days.
 
 **People page.** Read by whoever holds a confirmed position, by the exec groups
 unless a position was taken from the person, and by the owner. It starts at UzSU
-with a tile for each branch and a search by name over all of them. A branch shows
-its leadership as one tile over a tile for each team, with whoever leads the team
-or the vacancy (a team without an executive, a branch without leadership). The
-leadership and each team have a page of their own with their people, those of a
-region under its name. A person's page shows the picture, each place with team,
-country and date, and a button to write on Telegram. A picture is an own photo,
-made small in the page before it is sent, or one of the avatars.
+with a tile for each branch and a search by name over all of them. A branch
+shows its leadership as one tile over a tile for each team, with whoever leads
+the team or the vacancy (a team without an executive, Strategy with no Head of
+Strategy either, a branch without leadership). The leadership and each team have
+a page of their own with their people, those of a region under its name. A
+leader who is not on Rais is invited to the leadership. A person's page shows
+the picture, each place with team, country and date, and a button to write on
+Telegram. A picture is an own photo, made small in the page before it is sent,
+or one of the avatars.
 
 **Invites.** Leadership and executives invite somebody to a place below their own
 with a first name, the place and, where known, an e-mail address. A link works
@@ -4109,9 +4111,15 @@ now, and never on the own page; with more than one branch in reach it reads
 "Left a branch" and the sheet asks which. The right is read when the page of the
 person is read (`leave` of `people_person`). The line opens the same card in a
 sheet (`leaving_card`, made by `LeavingDesk.draft`), which posts and ends
-nothing. "Remove" (`leaving_press`) asks the right again, posts that card into the
-private chat and presses it there, so that "Take back" is in the sheet, in the app
-chat and in Telegram. The person leaves the page without a reload.
+nothing. "Remove" (`leaving_press`) asks the right again, posts that card into
+the private chat and presses it there, so that "Take back" is in the sheet, in
+the app chat and in Telegram. The person leaves the page without a reload, and a
+Structure page that still names them shows nothing of them: a row of somebody
+whose position in that country was ended as `removed`, and who holds no
+confirmed or listed position there now, is not shown, and an executive or
+leadership place they had counts as vacant. The row is theirs by the register's
+tie, or by the names as for listed people. Taking the leaving back brings it
+back.
 
 **Handing over the tasks.** Once somebody is out and nothing runs by itself, the
 card carries "Hand over 3 tasks" while open ones are there (`leavingTasks.ts`;

@@ -3,9 +3,9 @@ import { pino } from 'pino';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AccessGroup, AccessRegister } from '../../src/accessRegister';
 import { People } from '../../src/people';
-import { cachedNames, firstPlace, peopleDirectory, personKey, type DirectoryRequest, type DirectorySources } from '../../src/positions/directory';
+import { cachedNames, firstPlace, peopleDirectory, personKey, structurePage, type DirectoryRequest, type DirectorySources } from '../../src/positions/directory';
 import { LivePositions } from '../../src/positions/live';
-import { withStructure, type PeoplePageAnswer } from '../../src/positions/structurePlaces';
+import type { PeoplePageAnswer } from '../../src/positions/structurePlaces';
 import type { Position, PositionCountry, PositionRank, PositionTeam } from '../../src/positions/types';
 import type { DepartmentsConfig } from '../../src/reminders/departments';
 import type { StructureRoleInput } from '../../src/store/types';
@@ -383,7 +383,7 @@ async function page(): Promise<PeoplePageAnswer> {
   const positions = await live();
   const directory = await peopleDirectory(sources(positions), { viewer: OWNER });
   const ids = new Set(positions.confirmed().map(({ userId }) => userId));
-  return withStructure(store, directory, new Map([...ids].map((userId) => [personKey(TOKEN, userId), userId])));
+  return structurePage(sources(positions), directory, new Map([...ids].map((userId) => [personKey(TOKEN, userId), userId])));
 }
 
 describe('the page with the Structure pages', () => {
@@ -453,7 +453,85 @@ describe('the page with the Structure pages', () => {
       { name: 'Dilshod Example', known: false, places: [at('DE', 'operations', 'officer', 'Regional Coordinator', 'Hessen')] },
     ]);
     expect(answer.teams.map(({ country, team }) => `${country} ${team}`)).toEqual(['DE operations', 'DE infocom', 'DE finance-coop', 'DE it', 'DE strategy', 'Global infocom']);
-    expect(answer.vacancies.map(({ country, team }) => `${country} ${team ?? 'leadership'}`)).toEqual(['DE infocom', 'DE it', 'DE strategy', 'UK leadership', 'Global leadership', 'Global infocom']);
+    expect(answer.vacancies.map(({ country, team }) => `${country} ${team ?? 'leadership'}`)).toEqual(['DE infocom', 'DE it', 'UK leadership', 'Global leadership', 'Global infocom']);
+  });
+
+  const removed = { state: 'ended', endedBy: OWNER, endedAt: NOW, endedWhy: 'removed' } as const;
+  const rowsShown = (answer: PeoplePageAnswer) => [...answer.people, ...answer.others].flatMap(({ name, places }) => places.map(({ country, title }) => `${name}: ${country} ${title}`));
+  const vacant = (answer: PeoplePageAnswer) => answer.vacancies.map(({ country, team }) => `${country} ${team ?? 'leadership'}`);
+
+  it('shows no row of somebody removed from that country, tied or by name, and counts their places vacant', async () => {
+    await form(KAMILA, 'Kamila Example');
+    await form(LOLA, 'Lola');
+    await position(KAMILA, ['DE', 'executive', 'finance-coop'], removed);
+    await position(LOLA, ['DE', 'leadership', null], removed);
+    await position(LOLA, ['UK', 'officer', 'it']);
+    await position(GONE, ['DE', 'executive', 'it'], removed);
+    await entry(KAMILA, 'Kamila Register');
+    await entry(GONE, 'Gone Example');
+    await membership(KAMILA, -1001, 'member');
+    await roles(
+      role({ name: 'K. Example', branch: 'DE', team: 'finance-coop', level: 'executive', role: 'Finance Executive' }),
+      role({ name: 'Lola Karimova', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Secretary General' }),
+      role({ name: 'Gone Example', branch: 'DE', team: 'it', level: 'executive', role: 'IT Executive' }),
+    );
+    store.structureRoles[0]!.registerPersonId = [...store.register.values()].find(({ telegramId }) => telegramId === KAMILA)!.id;
+
+    const answer = await page();
+
+    expect([rowsShown(answer), answer.others]).toEqual([['Lola: UK IT officer'], []]);
+    expect(vacant(answer)).toEqual(['DE leadership', 'DE finance-coop', 'DE it', 'UK leadership', 'UK it', 'Global leadership']);
+  });
+
+  it('brings the row back once the leaving is taken back', async () => {
+    await form(KAMILA, 'Kamila Example');
+    const id = await position(KAMILA, ['DE', 'executive', 'it'], removed);
+    await roles(role({ name: 'Kamila Example', branch: 'DE', team: 'it', level: 'executive', role: 'Head of all IT' }));
+    const left = rowsShown(await page());
+
+    await store.positions.locked([KAMILA], (writes) => writes.change(id, { state: 'confirmed', endedBy: null, endedAt: null, endedWhy: null }));
+
+    expect([left, rowsShown(await page())]).toEqual([[], ['Kamila Example: DE Head of all IT']]);
+  });
+
+  it.each(['unlisted', 'promoted', 'replaced'] as const)('keeps the row of somebody whose position ended as %s', async (endedWhy) => {
+    await form(KAMILA, 'Kamila Example');
+    await position(KAMILA, ['DE', 'executive', 'it'], { state: 'ended', endedAt: NOW, endedWhy });
+    await roles(role({ name: 'Kamila Example', branch: 'DE', team: 'it', level: 'executive', role: 'IT Executive' }));
+
+    expect(rowsShown(await page())).toEqual(['Kamila Example: DE IT Executive']);
+  });
+
+  it('keeps the rows of somebody removed from one place who holds another one in that country', async () => {
+    await form(KAMILA, 'Kamila Example');
+    await position(KAMILA, ['DE', 'executive', 'it'], removed);
+    await position(KAMILA, ['DE', 'member', 'infocom']);
+    await roles(role({ name: 'Kamila Example', branch: 'DE', team: 'infocom', level: 'officer', role: 'Editor' }));
+
+    expect(rowsShown(await page())).toEqual(['Kamila Example: DE Editor']);
+  });
+
+  it('keeps a row for a listed person whom it fits as well as somebody removed', async () => {
+    await form(KAMILA, 'Javlonbek Karimov');
+    await form(MALIKA, 'Javlon Karimov');
+    await position(KAMILA, ['DE', 'officer', 'it'], removed);
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    await roles(role({ name: 'Javlon Karimov', branch: 'DE', team: 'it', level: 'officer', role: 'Web Officer' }));
+
+    expect(rowsShown(await page())).toEqual(['Javlon Karimov: DE Web Officer']);
+  });
+
+  it('leaves the row of a country somebody was removed from out of their own place', async () => {
+    await position(LOLA, ['DE', 'executive', 'operations'], removed);
+    await position(LOLA, ['UK', 'officer', 'it']);
+    await entry(LOLA, 'Lola Karimova');
+    await roles(role({ name: 'Lola Karimova', branch: 'DE', team: 'operations', level: 'executive', role: 'Operations Executive' }));
+    store.structureRoles[0]!.registerPersonId = [...store.register.keys()][0]!;
+    const positions = await live();
+
+    const place = await firstPlace(sources(positions), LOLA, positions.confirmed().filter(({ userId }) => userId === LOLA));
+
+    expect([place?.country, place?.title]).toEqual(['UK', 'IT officer']);
   });
 
   it('asks Telegram about nobody else for the own place of somebody the register ties a row to', async () => {

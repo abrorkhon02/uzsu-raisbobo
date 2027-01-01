@@ -168,14 +168,17 @@ export function matchRows(listed: readonly ListedPerson[], rows: readonly Struct
 /** A doubt somebody noted beside a role. */
 const DOUBT = /\s*[([][^()[\]]*\bconfirm(?:ed|ation)?\b[^()[\]]*[)\]]|[\s,;:\u2013\u2014-]*\bto (?:be )?confirm(?:ed)?\b/gi;
 /** A username, an address or a link written into a cell of the page. */
-const CONTACT = /\S*(?:@|\bt\.me\/)\S+/g;
+const CONTACT = /\S*(?:@|\b(?:t\.me|telegram\.me|telegram\.dog)\b|\btg:\/\/)\S*/gi;
 /** A run of digits, however it is spaced and bracketed. */
 const DIGITS = /[+([]*\d(?:[\d\s+().[\]\u2010-\u2013-]*\d)?[)\]]*/g;
 
-/** Seven digits or more are a phone number or an id, unless every group of them is a year. */
+/** The end of a span of years written short, as in 2026-27. */
+const SHORT_SPAN = /\b((?:19|20)\d\d)\s*[\u2010-\u2013-]\s*\d\d\b/g;
+
+/** Five digits or more are a phone number or an id, unless they are a year or a span of years. */
 function withoutNumber(run: string): string {
-  const groups = run.match(/\d+/g)!;
-  if (groups.join('').length < 7 || groups.every((group) => /^(?:19|20)\d\d$/.test(group))) return run;
+  const groups = run.replace(SHORT_SPAN, '$1').match(/\d+/g)!;
+  if (groups.join('').length < 5 || groups.every((group) => /^(?:19|20)\d\d$/.test(group))) return run;
   // A bracket that closes or opens something outside the run stays.
   return run.replace(/[^()[\]]/g, '').replace(/\(\)|\[\]/g, '');
 }
@@ -266,21 +269,40 @@ async function tiedAccounts(store: StructureStore, rows: readonly StructureRole[
   return new Map(entries.flatMap((entry) => (entry === null || entry.telegramId === null || entry.telegramIdByUsername ? [] : [[entry.id, entry.telegramId] as const])));
 }
 
+/**
+ * The rows of somebody who was removed from the country of the row. They are theirs by the register's tie or by the
+ * names, as for listed people.
+ */
+function rowsOfRemoved(listed: readonly ListedPerson[], removed: readonly ListedPerson[], rows: readonly StructureRole[], accounts: ReadonlyMap<string, number>): Set<StructureRole> {
+  if (removed.length === 0) return new Set();
+  const everybody = new Map(listed.map((person) => [person.userId, person]));
+  // Somebody removed from one country and listed in another is one person, with both.
+  for (const person of removed) everybody.set(person.userId, { ...person, places: [...(everybody.get(person.userId)?.places ?? []), ...person.places] });
+  const { theirs } = matchRows([...everybody.values()], rows, accounts);
+  return new Set(removed.flatMap(({ userId, places }) => (theirs.get(userId) ?? []).filter((row) => places.some(({ country }) => country === row.branch))));
+}
+
 const firstHeight = ({ places }: { places: readonly OtherPlace[] }): number => Math.min(...places.map(heightOf));
 const byStanding = (a: { name: string; places: OtherPlace[] }, b: { name: string; places: OtherPlace[] }): number => firstHeight(a) - firstHeight(b) || a.name.localeCompare(b.name, 'en');
 
 /**
- * The page with the places of the Structure pages laid over the directory. `keys` says which account each listed key is.
+ * The page with the places of the Structure pages laid over the directory. `keys` says which account each listed key is;
+ * `removed` reads who was removed from a country, with the places they had there, whose rows of it are not shown.
  * Without a stored row the page is the directory as it stands.
  */
-export async function withStructure(store: StructureStore, directory: PeopleDirectory, keys: ReadonlyMap<string, number>): Promise<PeoplePageAnswer> {
+export async function withStructure(store: StructureStore, directory: PeopleDirectory, keys: ReadonlyMap<string, number>, removed: () => Promise<readonly ListedPerson[]>): Promise<PeoplePageAnswer> {
   const stored = await store.listStructureRoles();
   const people = directory.people.map((person): ShownPerson => ({ ...person, places: person.places.map(asShown) }));
   if (stored.length === 0) return { ...directory, people, others: [], structure: false };
 
   const rows = namedRows(stored);
   const listed = directory.people.flatMap(({ key, name, places }) => (keys.has(key) ? [{ userId: keys.get(key)!, name, places }] : []));
-  const { theirs, rest } = matchRows(listed, rows, await tiedAccounts(store, rows));
+  const accounts = await tiedAccounts(store, rows);
+  const hidden = rowsOfRemoved(listed, await removed(), rows, accounts);
+  const matched = matchRows(listed, rows, accounts);
+  const visible = (own: readonly StructureRole[]): StructureRole[] => own.filter((row) => !hidden.has(row));
+  const theirs = new Map([...matched.theirs].map(([userId, own]) => [userId, visible(own)]));
+  const rest = matched.rest.flatMap(({ account, rows: own }): UnlistedRows[] => (visible(own).length === 0 ? [] : [{ account, rows: visible(own) }]));
   const gone = rest.some(({ account }) => account !== null) ? leftEveryGroup(await store.listGroupMemberships()) : new Set<number>();
 
   const shown = people.map((person) => {
@@ -297,9 +319,10 @@ export async function withStructure(store: StructureStore, directory: PeopleDire
   const teams = POSITION_COUNTRIES.flatMap((country) =>
     POSITION_TEAMS.filter((team) => [...directory.teams, ...places].some((at) => at.country === country && at.team === team)).map((team) => ({ country, team })),
   );
-  // A place stays vacant only when neither a position, which the directory counted, nor a row holds it.
+  // A place stays vacant only when neither a position, which the directory counted, nor a row holds it. A team is led
+  // by its executive, and Strategy by a Head of Strategy too, who is of the branch leadership.
   const taken = ({ country, team }: Vacancy): boolean =>
-    places.some((place) => place.country === country && place.team === team && (team === null ? place.level === 'chairperson' || place.level === 'branch-leadership' : place.level === 'executive'));
+    places.some((place) => place.country === country && place.team === team && (place.level === 'branch-leadership' || place.level === (team === null ? 'chairperson' : 'executive')));
   const added = teams.filter((at) => !directory.teams.some((other) => other.country === at.country && other.team === at.team)).map(({ country, team }): Vacancy => ({ country, team, rank: 'executive' }));
   const vacancies = [...directory.vacancies, ...added]
     .filter((vacancy) => !taken(vacancy))

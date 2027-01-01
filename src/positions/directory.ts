@@ -9,7 +9,8 @@ import type { DepartmentsConfig } from '../reminders/departments';
 import type { RegisterPerson, Store, StructureRole } from '../store/types';
 import { teamOf } from './files';
 import type { LivePositions } from './live';
-import { leaderWord, leftEveryGroup, namedRows, placesByRows, withStructure } from './structurePlaces';
+import { wasRemoved } from './rules';
+import { leaderWord, leftEveryGroup, namedRows, placesByRows, withStructure, type ListedPerson, type PeoplePageAnswer } from './structurePlaces';
 import { POSITION_COUNTRIES, POSITION_TEAMS, type Place, type Position, type PositionCountry, type PositionRank, type PositionTeam } from './types';
 
 // Who the People page shows. The payload holds no Telegram id, address, number or username: a person is a key that
@@ -59,7 +60,7 @@ export interface PeopleDirectory {
 
 export interface DirectorySources {
   positions: Pick<LivePositions, 'confirmed'>;
-  store: Pick<Store, 'listMemberDetails' | 'findRegisterPeople' | 'getRegisterPerson' | 'listGroupMemberships' | 'listStructureRoles'>;
+  store: Pick<Store, 'listMemberDetails' | 'findRegisterPeople' | 'getRegisterPerson' | 'listGroupMemberships' | 'listStructureRoles' | 'positions'>;
   people: People;
   groups: readonly Pick<AccessGroup, 'kind' | 'branch' | 'team'>[];
   departments: DepartmentsConfig | null;
@@ -154,6 +155,32 @@ export async function namesOf({ store, people, telegramName }: NameSources, ids:
   return { proven, nameOf };
 }
 
+/** The positions somebody was removed from in a country where no position of theirs is confirmed or listed now. */
+function removedFrom(own: readonly Position[], listed: readonly Pick<Position, 'country'>[]): Position[] {
+  const holds = new Set([...own.filter(({ state }) => state === 'confirmed'), ...listed].map(({ country }) => country));
+  return own.filter((position) => wasRemoved(position) && !holds.has(position.country));
+}
+
+/** Everybody who was removed from such a country, named as the page names people. It is for the matching of rows alone. */
+async function removedPeople(sources: DirectorySources, directory: PeopleDirectory, keys: ReadonlyMap<string, number>): Promise<ListedPerson[]> {
+  const listed = new Map(directory.people.flatMap(({ key, places }) => (keys.has(key) ? [[keys.get(key)!, places] as const] : [])));
+  const own = new Map<number, Position[]>();
+  for (const position of await sources.store.positions.all()) own.set(position.userId, [...(own.get(position.userId) ?? []), position]);
+  const removed = [...own].flatMap(([userId, positions]) => {
+    const places = removedFrom(positions, listed.get(userId) ?? []);
+    return places.length === 0 ? [] : [{ userId, places }];
+  });
+  const { nameOf } = await namesOf(
+    sources,
+    removed.map(({ userId }) => userId),
+  );
+  return Promise.all(removed.map(async ({ userId, places }) => ({ userId, places, name: await nameOf(userId) })));
+}
+
+/** The page as it is read: the directory with the rows of the Structure pages over it. */
+export const structurePage = (sources: DirectorySources, directory: PeopleDirectory, keys: ReadonlyMap<string, number>): Promise<PeoplePageAnswer> =>
+  withStructure(sources.store, directory, keys, () => removedPeople(sources, directory, keys));
+
 /**
  * The place the People page names first for somebody with these positions. Where the register ties a row to them, their
  * rows answer. Otherwise, with rows of the Structure pages stored, the whole page is read: a row may be theirs by a name
@@ -166,10 +193,14 @@ export async function firstPlace(sources: DirectorySources, userId: number, posi
   const plain = places[0];
   if (roles.length === 0) return plain;
   const tied = entry === undefined ? [] : namedRows(roles).filter((role) => role.registerPersonId === entry.id);
-  if (tied.length > 0) return placesByRows(places, tied)[0];
+  if (tied.length > 0) {
+    const removed = removedFrom(await sources.store.positions.of(userId), positions);
+    const theirs = tied.filter(({ branch }) => !removed.some(({ country }) => country === branch));
+    return placesByRows(places, theirs)[0];
+  }
   const [directory, held] = await Promise.all([peopleDirectory(sources, { viewer: userId }), listedPositions(sources)]);
   const keys = new Map([...held.keys()].map((id) => [personKey(sources.botToken, id), id] as const));
-  const page = await withStructure(sources.store, directory, keys);
+  const page = await structurePage(sources, directory, keys);
   return page.people.find(({ key }) => key === directory.me)?.places[0] ?? plain;
 }
 

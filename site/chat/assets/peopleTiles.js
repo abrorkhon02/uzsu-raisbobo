@@ -4,7 +4,7 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, firstFaces, groupsOf, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=41219f23e614';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, firstFaces, groupsOf, invitesIn, invitedSlot, leadershipTitle, mayInviteTo, moreFaces, notOnRais, roleLine, search, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=18296718bb81';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const EMBLEMS = {
@@ -63,9 +63,9 @@ const fillButton = ({ country, slot }) => {
 /** The Invite beside somebody who is named on a Structure page and is not on Rais; `at` tells two of one role apart. */
 function inviteButton(data, entry, country, slot, at) {
   if (!notOnRais(entry) || !mayInviteTo(data, country, slot, entry.place)) return [];
-  const listed = LEADERSHIP_TITLES.indexOf(entry.place.title);
-  const position = slot === LEADERSHIP ? Math.max(0, listed) : entry.place.level === 'head-of-office' ? 'officer' : entry.place.level;
-  const button = control('ppinv', 'pp-invite', `${country}_${slot}_${position}_${at}`, 'Invite');
+  const into = invitedSlot(slot, entry.place);
+  const position = into === LEADERSHIP ? leadershipTitle(LEADERSHIP_TITLES, entry.place) : entry.place.level === 'head-of-office' ? 'officer' : entry.place.level;
+  const button = control('ppinv', 'pp-invite', `${country}_${into}_${position}_${at}`, 'Invite');
   button.setAttribute('aria-label', `Invite ${entry.name}`);
   return [button];
 }
@@ -142,7 +142,7 @@ function leadershipTile(data, view) {
     const said = span('ppsaid', span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
     return span('ppone', span('ppstage', face(entry, size, ground, data.me)), said);
   };
-  const inside = view.top === null ? [emptyFace(88), span('ppnm', 'Vacant')] : [span('pptwo', ...view.all.map(one))];
+  const inside = view.top !== null ? [span('pptwo', ...view.all.map(one))] : view.vacant ? [emptyFace(88), span('ppnm', 'Vacant')] : [];
   return cell(view, control(`pptile ppleads ppg-${ground}`, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside), ' pplead');
 }
 

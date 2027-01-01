@@ -5,13 +5,13 @@
 
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=301175e102a2';
-import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
+import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { invitePage } from './invitePage.js?v=1cf6f779948e';
 import { inviteSheet } from './inviteSheet.js?v=0640c9a02027';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=41219f23e614';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=4a9d7f4b142b';
+import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=18296718bb81';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=4c191fb271e6';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
@@ -247,7 +247,8 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     const shape = JSON.stringify([view.kind, view.country, view.slot, view.key, view.ends, data, failed, gone, view.kind === 'start' ? typed() : null]);
     if (shape === sheet.shape) return;
     sheet.shape = shape;
-    const held = sheet.body.contains(document.activeElement) || sheet.foot.contains(document.activeElement) ? controlKey(document.activeElement) : null;
+    const active = document.activeElement;
+    const held = sheet.body.contains(active) || sheet.foot.contains(active) ? active : null;
     const top = sheet.body.scrollTop;
     const stale = failed && data !== null ? [staleLine('pp-retry')] : [];
     if (view.kind === 'start') drawStart(sheet, stale);
@@ -255,7 +256,8 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     else if (data !== null) ({ country: drawCountry, team: drawTeam, person: drawPerson })[view.kind](sheet, view, stale);
     fillFaces(sheet.node);
     sheet.body.scrollTop = top;
-    if (held !== null) (controlOf(sheet, held) ?? (depth === 0 ? title : sheet.back)).focus({ preventScroll: true });
+    // What was not drawn anew, as the search field, keeps the focus and its caret.
+    if (held !== null && !sheet.node.contains(held)) (controlOf(sheet, controlKey(held)) ?? (depth === 0 ? title : sheet.back)).focus({ preventScroll: true });
     readLarge(sheet.node);
   };
 
@@ -518,7 +520,8 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
       wish = { country: view.country ?? personOf(data.me)?.places[0].country, ...team };
     } else {
       const [country, slotId, position] = id.split('_');
-      wish = { country, team: slotId, position: slotId === LEADERSHIP ? LEADERSHIP_TITLES[Number(position)] : position };
+      // A leader's role that is none of the titles is something else.
+      wish = { country, team: slotId, position: slotId === LEADERSHIP ? (LEADERSHIP_TITLES[Number(position)] ?? OTHER) : position };
     }
     sheets.open(data.may.invite, wish, () => (id === undefined ? topSheet().invite : (controlOf(topSheet(), { action: 'pp-invite', id }) ?? restingPlace())));
   };

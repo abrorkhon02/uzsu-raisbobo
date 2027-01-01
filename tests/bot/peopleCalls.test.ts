@@ -153,7 +153,22 @@ it('shows what a Structure row says of somebody and gives them no right by it', 
   expect(await call(started, MALIKA, 'people_person', { person: key })).toEqual([200, { username: null }]);
   expect(await call(started, MALIKA, 'picture_remove', { person: key })).toEqual(REFUSED);
   expect(await everyCall(started, SABINA, key)).toEqual(refused);
+  // The same place as a position would give it: Malika could remove this picture.
+  await confirmed(started.h, MALIKA, { rank: 'executive' });
+  expect((await listed(started, MALIKA)).Nodir!.mayRemove).toBe(true);
 });
+
+/** A role as it is written on the page, and as it leaves the server. */
+const WRITTEN = {
+  'Adviser telegram.me/one_secret': 'Adviser',
+  'Editor T.ME/two_secret TG://user?id=1': 'Editor',
+  'Host https://Telegram.Dog/three_secret': 'Host',
+  'Writer four@ @x': 'Writer',
+  'Officer 12345': 'Officer',
+  'Officer Region 4': 'Officer Region 4',
+  'Team 2026-2027': 'Team 2026-2027',
+  'Team 2026-27': 'Team 2026-27',
+};
 
 it('answers somebody who holds no position with their name and places and nothing else', async () => {
   const started = await start();
@@ -162,12 +177,14 @@ it('answers somebody who holds no position with their name and places and nothin
     [[SABINA, 'Sabina Example']],
     { name: 'Sabina Example', branch: 'DE', team: 'it', level: 'officer', role: 'IT Officer 2026-2027' },
     { name: 'Bek Example @bek_secret 100000001', branch: 'UK', team: 'operations', level: 'officer', role: 'Regional Coordinator (London) bek@uzsu.example +44 (0) 20 0000-00.00' },
+    ...Object.keys(WRITTEN).map((role, at) => ({ name: `Row ${'abcdefgh'[at]!}`, branch: 'UK', team: 'it', level: 'officer', role }) as const),
   );
 
   const [, body] = await call(started, OWNER, 'people');
 
   expect((body as { others: unknown }).others).toStrictEqual([
     { name: 'Bek Example', known: false, places: [{ country: 'UK', team: 'operations', level: 'officer', title: 'Regional Coordinator', region: 'London' }] },
+    ...Object.values(WRITTEN).map((title, at) => ({ name: `Row ${'abcdefgh'[at]!}`, known: false, places: [{ country: 'UK', team: 'it', level: 'officer', title, region: null }] })),
     { name: 'Sabina Example', known: true, places: [{ country: 'DE', team: 'it', level: 'officer', title: 'IT Officer 2026-2027', region: null }] },
   ]);
 });
