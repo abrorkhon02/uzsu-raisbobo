@@ -1413,6 +1413,7 @@ describe('the My tasks page', () => {
   });
 
   it('asks for Mosh only on an own list that holds no open task and is not searched', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
     const venue = TASKS.groups[2]!;
     const flyers = TASKS.groups[4]!;
     const one = { ...TASKS, open: 1, late: 0, first: null, groups: [venue, flyers], done: 1, total: 2 };
