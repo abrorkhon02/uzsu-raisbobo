@@ -168,17 +168,18 @@ export function roleLine(place, { short = true, region = true } = {}) {
 }
 
 /**
- * The people of a team under its executive: the Head of Office, whoever has no region, then each region by name. The
- * first group has no heading.
+ * The people of a team under its executive: the Head of Office, then the officers, who are whoever has no region, then
+ * each region by name.
  */
-export function groupsOf({ rest }) {
+export function branchesOf({ rest }) {
   const office = rest.filter((entry) => levelOf(entry.place) === 'head-of-office');
   const others = rest.filter((entry) => !office.includes(entry));
-  const regions = [...new Set(others.flatMap((entry) => (entry.place.region ? [entry.place.region] : [])))].sort((a, b) => a.localeCompare(b, 'en'));
-  return [
-    { region: null, people: [...office, ...others.filter((entry) => !entry.place.region)] },
-    ...regions.map((region) => ({ region, people: others.filter((entry) => entry.place.region === region) })),
-  ].filter((group) => group.people.length > 0);
+  const named = [...new Set(others.flatMap((entry) => (entry.place.region ? [entry.place.region] : [])))].sort((a, b) => a.localeCompare(b, 'en'));
+  return {
+    office,
+    officers: others.filter((entry) => !entry.place.region),
+    regions: named.map((region) => ({ region, people: others.filter((entry) => entry.place.region === region) })),
+  };
 }
 
 /** A name as the search compares it: without case, accents and any kind of apostrophe. */

@@ -22,6 +22,8 @@ const BRANCH = [place('DE', null, 'leadership'), ...['finance-coop', 'it'].flatM
 const LENA = { key: 'lw', name: 'Lena Weber', places: [{ country: 'DE', team: 'finance-coop', rank: 'executive', title: 'Finance executive', since: null }], face: null, mayRemove: false };
 const invite = (id: string, firstName: string) => ({ id, firstName, words: 'Finance officer · Germany', place: { country: 'DE', team: 'finance-coop', position: 'officer', title: null }, sent: '2026-12-28T10:00:00.000Z', ends: '2027-01-04T10:00:00.000Z' });
 const BEKZOD = invite('i1', 'Bekzod');
+/** Lena's own row, first in the tree of her team. */
+const LEADS = 'Lena Weber / Finance executive';
 const made = (one: object): Reply => ok({ state: 'made', invite: one, link: 'https://t.me/RaisBot?start=code', text: 'Join UzSU Germany', share: 'https://t.me/share/url?url=code' });
 
 interface World {
@@ -160,7 +162,7 @@ describe('inviting: the sheet', () => {
       sent: [{ initData: 'query_id=TEST', firstName: 'Bekzod', email: '', country: 'DE', team: 'finance-coop', position: 'officer' }],
       telegram: ['https://t.me/share/url?url=code'],
       open: false,
-      rows: ['Bekzod / Finance officer / Invited'],
+      rows: [LEADS, 'Bekzod / Finance officer / Invited'],
     });
   });
 
@@ -232,13 +234,13 @@ describe('inviting: an open invite', () => {
   it('stands grey in its team, counts as nobody and is found by the search', async () => {
     const { page } = await app({ invites: [BEKZOD] });
     await toTeam(page, 'finance-coop');
-    const inTeam = [page.find('.pph i', top(page)).textContent, rows(page)];
+    const inTeam = [page.find('.ppbandsum', top(page)).textContent, rows(page)];
     await page.back();
     await page.back();
 
     await page.type(page.find('input', top(page)), 'bek');
 
-    expect([inTeam, rows(page)]).toEqual([['1', ['Bekzod / Finance officer / Invited']], ['Bekzod / Finance officer · Germany / Invited']]);
+    expect([inTeam, rows(page)]).toEqual([['1 person', [LEADS, 'Bekzod / Finance officer / Invited']], ['Bekzod / Finance officer · Germany / Invited']]);
   });
 
   it('withdraws after one question, which Keep answers with nothing', async () => {
@@ -270,7 +272,7 @@ describe('inviting: an open invite', () => {
       [{ initData: 'query_id=TEST', id: 'i1' }],
       [],
       true,
-      [],
+      [LEADS],
     ]);
   });
 

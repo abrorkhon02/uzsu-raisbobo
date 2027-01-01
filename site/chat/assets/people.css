@@ -79,9 +79,8 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 @media (max-width:379.98px){.ppleads>.ppobj{top:52px;right:10px;width:56px;max-width:clamp(0px,(24px - 1em) * 999,56px);height:56px}}
 @media (max-width:359.98px){.ppleads>.ppobj{display:none}}
 
-/* A team's object. On the team's page it stands right of the leader's picture and goes before a word does: in a row too
-   narrow for both it wraps under and is cut away, and with text of 24px or more its width runs to nothing. */
-.ppmid{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;align-self:stretch;height:80px;overflow:hidden}
+/* A team's object: on a team's page it goes before a word does, since with text of 24px or more its width runs to
+   nothing. */
 .ppobj{flex:1 1 52px;min-width:0;max-width:clamp(0px,(24px - 1em) * 999,72px);height:72px;margin-left:auto;object-fit:contain;object-position:right;pointer-events:none;filter:drop-shadow(0 2px 2.5px rgba(0,0,0,.2))}
 .ppobj-infocom{translate:2px}
 
@@ -131,36 +130,90 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ui .ppage :is(.ppteams .ppfill,.pplead>.ppfill)::after{content:"";position:absolute;inset:-6px -4px}
 .ui .ppage :is(.ppteams>.ppfilling,.pplead.ppfilling)>.pptile{padding-bottom:54px}
 
-/* A team's page: whoever leads it, then everybody by region. */
-.ui .ppage .pphero{display:flex;flex-direction:column;align-items:center;margin-top:4px;padding:16px 16px 18px;text-align:center}
-.pphero .pph{flex-wrap:wrap;font:600 20px/26px var(--sans)}
-.pphero .pph i{font:500 17px/22px var(--sans)}
-.pphero>.ppf,.pphero>.ppmid>.ppf{box-shadow:0 0 0 4px color-mix(in srgb,var(--on) 22%,transparent)}
-.pphero>.ppf{margin-top:6px}
-.pphero .ppf.ppempty{box-shadow:none}
-/* The row gap keeps an object that wrapped under out of sight. */
-.pphero>.ppmid{box-sizing:border-box;justify-content:center;gap:30px clamp(0px,(24px - 1em) * 999,30px);height:176px;padding:13px 0 13px clamp(0px,(24px - 1em) * 999,10px)}
-.pphero>.ppmid:where(.ppunpictured){padding-left:0}
-.pphero>.ppmid>.ppobj{flex-basis:110px;max-width:clamp(0px,(24px - 1em) * 999,150px);height:150px;margin:0;object-position:center}
-.ppbig{margin-top:14px;max-width:100%;overflow-wrap:anywhere;font:700 24px/30px var(--sans);letter-spacing:-.015em}
-.ppsub{font:500 15px/20px var(--sans)}
-/* With large text the portrait starts under the heading, which lies over the tile. */
-.ui .ppage .ppchief{justify-content:center;min-height:472px;padding-top:clamp(16px,(1em - 24px) * 999,3em)}
-.ppchief .pph{position:absolute;top:18px;right:20px;left:20px}
-.ppchief>.ppf{margin-top:28px}
-.ppchief .ppbig{margin-top:24px}
-.ui .ppage .ppsecond{display:flex;align-items:center;gap:16px;min-height:168px;margin-top:var(--s2);padding:20px}
-.ppsecond .pptext>*{display:block;overflow-wrap:anywhere}
-.ppsecond b{font:700 19px/24px var(--sans);letter-spacing:-.01em}
-.ppsecond small{margin-top:4px;font:500 15px/20px var(--sans)}
-.ui .ppage .ppbeside>.pptile{padding-bottom:66px}
-.ui .ppage .ppbeside>.ppinv,.ui .ppage .ppcell.ppfilling>.pphero~.ppinv{position:absolute;right:14px;bottom:14px}
+/* A team's page: its band, then who works under whom, as nested lists with lines drawn between them. */
+.ppchart{--w:color-mix(in oklab,var(--g) 55%,#fff);padding:4px 0 var(--s2);container:ppchart/inline-size;font:400 13px/17px var(--sans)}
+html:not([data-scheme="dark"]) .ppchart{--w:color-mix(in oklab,var(--g) 85%,#000)}
+html:not([data-scheme="dark"]) .ppchart:is(.ppg-ochre,.ppg-sage,.ppg-sand){--w:color-mix(in oklab,var(--g) 60%,#000)}
+.ppband{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:112px;margin-bottom:16px;padding:12px 20px;border-radius:24px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair)}
+.ppbandtext{display:flex;flex-direction:column;align-self:stretch;justify-content:center;gap:4px;min-width:0}
+.ppbandname{overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
+.ppbandsum{font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums}
+.ppband>.ppobj{flex:none;width:88px;max-width:clamp(0px,(24px - 1em) * 999,88px);height:88px;margin:0;object-position:center;filter:drop-shadow(0 3px 4px rgba(0,0,0,.2))}
 
-.pplist{min-width:0;padding-bottom:var(--s2)}
-.pplist>:first-child{margin-top:var(--s3)}
-.pplist>.ppcell:first-child{margin-top:0}
+.ppage :is(.pptree,.pptree ul){margin:0;padding:0;list-style:none}
+.pptree li{position:relative;min-width:0}
+.ui .ppage .pptree .pprow{gap:0 10px;min-height:48px}
+.ui .ppage .pptree .ppopen{position:relative;flex:1 1 170px;gap:10px;min-height:48px;border-radius:14px}
+.ui .ppage .pptree .pptext{padding:2px 0}
+.ui .ppage .pptree .ppopen .ppnm{font:600 15px/19px var(--sans);color:var(--text)}
+.ui .ppage .pptree .ppopen :is(.pprole,.ppquiet){color:color-mix(in srgb,var(--text) 78%,transparent);font:400 13px/17px var(--sans)}
+.ui .ppage .pptree .ppchief>.pprow>.ppopen{min-height:64px}
+.ui .ppage .pptree .ppchief>.pprow .ppnm{font:600 17px/22px var(--sans)}
+.ui .ppage .pptree .ppchief>.pprow .pprole{font:400 14px/18px var(--sans)}
+.ppgo{flex:none;color:var(--muted)}
+/* A face stands over the line that starts behind it. */
+.ui .ppage .pptree .pprow .ppf{z-index:1;box-shadow:0 0 0 2px var(--ground),0 0 0 3.5px var(--w)}
+.ui .ppage .pptree .pprow .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,#000 22%,var(--g))}
+.ui .ppage .ppchart:is(.ppg-sage) .pptree .pprow .ppf:not(.ppabsent,.ppempty){background:var(--g)}
+.ui .ppage .ppchart:is(.ppg-ochre,.ppg-sand) .pptree .pprow .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,#fff 34%,var(--g))}
+.ui .ppage .pptree .pprow .ppf:is(.ppabsent,.ppempty){background:var(--ground);box-shadow:none}
+.ui .ppage .pptree .pprow .ppf.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent)}
+.ui .ppage .pptree .ppinv{margin-left:auto;background:color-mix(in srgb,var(--text) 12%,transparent);color:var(--text)}
+.ui .ppage .pptree .ppfill{position:static;inset:auto;flex:none;margin-left:auto;padding:0 16px;background:var(--text);color:var(--ground)}
+/* Somebody with a line under their face keeps Invite beside them. */
+.ui .ppage .pptree .pphas>.pprow{flex-wrap:nowrap}
+.ui .ppage .pptree .pphas>.pprow>.ppopen{flex:1 1 0}
+
+/* The lines. An elbow ends in the middle of the row or label it runs into, the trunk starts in the middle of a face. */
+.pptree ul.ppoffices{padding-top:16px}
+.pptree.ppoffices>li+li,.pptree ul.ppoffices>li+li{margin-top:16px}
+.ui .ppage .pptree.ppoffices>li>.pprow,.ui .ppage .pptree ul.ppoffices>li>.pprow{padding-left:4px}
+.pptree ul.ppbranchlist{padding-top:16px}
+.pptree ul.ppbranchlist>li{padding-left:48px}
+.pptree.ppbranchlist>li+li,.pptree ul.ppbranchlist>li+li{margin-top:12px}
+.pptree.ppbranchlist>.ppofficer+.ppofficer,.pptree ul.ppbranchlist>.ppofficer+.ppofficer{margin-top:8px}
+.pptree ul.ppleaves{padding-top:8px}
+.pptree ul.ppleaves>li{padding-left:36px}
+.pptree ul.ppleaves>li+li{margin-top:8px}
+.pptag{position:relative;display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:32px;margin:0;padding:0 14px;border-radius:16px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1.5px var(--w);font:600 14px/18px var(--sans);vertical-align:top}
+.pptag span{min-width:0;overflow-wrap:anywhere}
+.pptag i{font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}
+.pptree ul.ppbranchlist>li>.pptag::before,.pptree ul.ppbranchlist>li>.pprow>.ppopen::before,.pptree ul.ppleaves>li>.pprow>.ppopen::before{content:"";position:absolute;top:-16px;left:-21px;width:21px;height:calc(50% + 17px);border:solid var(--w);border-width:0 0 2px 2px;border-bottom-left-radius:12px}
+.pptree ul.ppleaves>li>.pprow>.ppopen::before{top:-8px;height:calc(50% + 9px);border-bottom-left-radius:10px}
+.pptree ul.ppoffices>li>.pprow>.ppopen::before{content:"";position:absolute;top:-16px;left:23px;height:calc(50% + 16px);border-left:2px solid var(--w)}
+.pptree li.pphas>.pprow>.ppopen::after{content:"";position:absolute;top:50%;bottom:0;left:27px;width:2px;background:var(--w)}
+.pptree.ppoffices>li.pphas>.pprow>.ppopen::after,.pptree ul.ppoffices>li.pphas>.pprow>.ppopen::after{left:23px}
+.pptree ul>li:not(:last-child)::after{content:"";position:absolute;top:0;bottom:-16px;left:27px;width:2px;background:var(--w)}
+.pptree ul.ppleaves>li:not(:last-child)::after{bottom:-8px;left:15px}
+
+.ppwaiting{margin-top:16px}
+
+/* A narrow page for its text, as with large text: shorter steps, and Invite under the words. */
+@container ppchart (max-width:20em){
+  .pptree ul.ppbranchlist>li{padding-left:36px}
+  .pptree ul.ppbranchlist>li>.pptag::before,.pptree ul.ppbranchlist>li>.pprow>.ppopen::before{left:-9px;width:9px}
+  .pptree ul.ppleaves>li{padding-left:20px}
+  .pptree ul.ppleaves>li>.pprow>.ppopen::before{left:-9px;width:9px}
+  .pptree ul.ppleaves>li:not(:last-child)::after{left:11px}
+  .ui .ppage .pptree ul.ppleaves .ppopen{gap:6px}
+  /* The executive's name has the width under their face, clear of the trunk. */
+  .ui .ppage .pptree .ppchief>.pprow>.ppopen{flex-direction:column;align-items:flex-start}
+  .ui .ppage .pptree .ppchief>.pprow .pptext{align-self:stretch;padding-left:36px}
+  .pptree li.ppchief.pphas>.pprow>.ppopen::after{top:28px}
+  .ppgo{display:none}
+  .ui .ppage .pptree .pprow{flex-direction:column;align-items:stretch}
+  .ui .ppage .pptree .pprow>.ppopen,.ui .ppage .pptree .pphas>.pprow>.ppopen{flex:none}
+  .ui .ppage .pptree .pprow>:is(.ppinv,.ppfill){position:relative;align-self:flex-start;margin:4px 0 0 42px}
+  .ui .ppage .pptree .ppofficer>.pprow>.ppinv{margin-left:50px}
+  .ui .ppage .pptree ul.ppleaves .ppinv{margin-left:38px}
+  .ui .ppage .pptree .ppoffices>li>.pprow>.ppinv{margin-left:58px}
+  .ui .ppage .pptree .ppchief>.pprow>:is(.ppinv,.ppfill){margin-left:66px}
+  /* The trunk runs on beside an Invite that stands under somebody. */
+  .pptree li.pphas>.pprow>:is(.ppinv,.ppfill)::before{content:"";position:absolute;top:-4px;bottom:0;left:-39px;width:2px;background:var(--w)}
+  .pptree .ppoffices>li.pphas>.pprow>.ppinv::before{left:-31px}
+}
+
 .pprows{display:flex;flex-direction:column;gap:var(--s2)}
-:is(.pprows,.ppgroup)+.pprows{margin-top:var(--s2)}
 /* Where the words beside Invite would get too little room, Invite goes under them. */
 .pprow{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s3);min-height:64px}
 .ui .ppage .ppopen{display:flex;flex:1 1 230px;align-items:center;gap:var(--s3);min-width:0;min-height:64px;margin:0;padding:0;border:0;border-radius:16px;background:none;color:var(--text);font-family:var(--sans);text-align:left}
@@ -174,7 +227,6 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ppyou{flex:none}
 .ppsent{flex:none;color:var(--muted);font:500 13px/18px var(--sans)}
 .ui .ppage .ppinv{flex:none;height:44px;margin-left:auto;padding:0 16px;border:0;border-radius:22px;background:var(--surface);color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
-.ui .ppregion{padding:24px 0 var(--s2);color:var(--muted);font:600 15px/20px var(--sans)}
 .ui .ppnobody{padding:40px 0;color:var(--muted);text-align:center}
 .ui .ppage .mbody>.rempty{min-height:0;padding-top:64px}
 .ui .ppage .mbody>.ppstale{margin:0 0 var(--s2)}
@@ -277,32 +329,41 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
   .ui .ppage .ppfill{right:20px;bottom:20px;left:20px}
   .ui .ppage :is(.ppteams .ppfill,.pplead>.ppfill){right:auto}
 
-  .ppsplit{display:grid;grid-template-columns:368px minmax(0,1fr);gap:32px;align-items:start}
-  .ppsplit>.ppcell{position:sticky;top:0}
-  .ui .ppage .pphero,.ui .ppage .ppchief{justify-content:center;min-height:clamp(420px,calc(100vh - 120px),680px);margin:0;padding-top:clamp(16px,(1em - 24px) * 999,4em)}
-  .pphero .pph{position:absolute;top:20px;right:24px;left:24px}
-  .pphero>.ppf{width:256px;height:256px;font-size:80px}
-  .pphero>.ppmid{gap:60px clamp(0px,(24px - 1em) * 999,8px);height:208px;padding:4px;align-items:center}
-  .pphero>.ppmid>.ppf{width:clamp(136px,54%,200px);height:auto;aspect-ratio:1;font-size:56px}
-  .pphero>.ppmid>.ppobj{flex-basis:104px}
-  .pphero>.ppmid+.ppbig{margin-top:24px}
-  .pphero .ppbig{margin-top:24px}
-  .pplist{columns:280px 2;column-gap:24px}
-  .pplist>:first-child{margin-top:0}
-  .pplist .pprows{display:block}
-  .pplist .pprow{break-inside:avoid;margin-bottom:var(--s2)}
-  .pplist :is(.pprows,.ppgroup)+.pprows{margin-top:0}
-  /* A margin, not a padding: it falls away at the head of the second column. */
-  .pplist>.ppgroup{break-inside:avoid}
-  .pplist>*+.ppgroup{margin-top:var(--s4)}
-  .ui .ppage .ppregion{padding:0 0 var(--s2)}
-  /* In a column Invite stays beside its row, unless a whole word of it would not fit there. */
-  .ui .ppage .pplist .ppopen{flex-basis:auto;width:min-content;max-width:100%}
-  .ui .ppage .pplist .pptext>*{overflow-wrap:break-word}
-  .ui .ppage .pplist .ppinv{padding:0 12px}
-  .pplist>.ppcell{break-inside:avoid;max-width:440px}
-  .ppv-team .pplist:has(>.ppcell){columns:1}
-  .ui .ppage .pplist>.ppcell:first-child>.ppsecond{margin-top:0}
+  /* A team's page says its name in the band. */
+  .ui .rtpage.ppv-team .pptop{display:none}
+  .ui .ppage .ppchart>*{max-width:32em;margin-right:auto;margin-left:auto}
+  /* Where the branches fit side by side the chart stands upright, its trunk under the executive's face. */
+  @container ppchart (min-width:40em){
+    .ui .ppage .ppfan>.ppband{max-width:25em}
+    .ui .ppage .ppfan>.pptree{max-width:none}
+    .ui .ppage .ppfan .ppchief>.pprow,.ui .ppage .ppfan .ppoffices>li>.pprow{width:25em;margin-right:auto;margin-left:auto}
+    .ppfan .pptree ul.ppbranchlist{position:relative;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,17em));justify-content:center;column-gap:8px;padding-top:32px}
+    .ppfan .pptree ul.ppbranchlist::before{content:"";position:absolute;top:0;left:calc(50% - 12.5em + 27px);width:2px;height:18px;background:var(--w)}
+    .ppfan .pptree ul.ppbranchlist>li{margin:0;padding:0}
+    .ppfan .pptree ul.ppbranchlist>li>.pptag::before,.ppfan .pptree ul.ppbranchlist>li>.pprow>.ppopen::before{top:-16px;left:19px;width:0;height:calc(50% + 16px);border-width:0 0 0 2px;border-radius:0}
+    .ppfan .pptree ul.ppbranchlist>li>.pptag::before{height:16px}
+    .ppfan .pptree ul.ppbranchlist>li:not(:last-child)::after{top:-16px;right:-29px;bottom:auto;left:19px;width:auto;height:2px}
+    .ppfan .pptree ul.ppleaves>li{padding-left:16px}
+    .ppfan .pptree ul.ppleaves>li>.pprow>.ppopen::before{left:-12px;width:10px;border-bottom-left-radius:6px}
+    .ppfan .pptree ul.ppleaves>li:not(:last-child)::after{left:4px}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppf,.ppfan .ppgo{display:none}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppopen{flex-wrap:wrap;align-content:center;row-gap:2px}
+    .ui .ppage .ppfan .pptree ul.ppleaves .pptext{flex-basis:100%}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppgone>.ppopen{flex-basis:100%}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppinv{margin:2px auto 0 0}
+    .ui .ppage .ppfan .pptree ul.ppbranchlist .ppinv{padding:0 12px}
+    /* In a column "You" goes under the words and leaves them their width. */
+    .ui .ppage .ppfan .pptree .ppofficer>.pprow>.ppopen{flex-wrap:wrap;align-content:center;row-gap:2px}
+    .ui .ppage .ppfan .pptree .ppofficer .pptext{flex-basis:calc(100% - 50px)}
+    .ppfan .pptree .ppofficer .ppyou{margin-left:50px}
+  }
+  /* Five and six branches side by side need more room than this: two rows of three, joined by a rail on the left. */
+  @container ppchart (min-width:40em) and (max-width:52.99em){
+    .ui .ppage .ppfold .pptree ul.ppbranchlist{grid-template-columns:repeat(3,minmax(0,17em));row-gap:32px;padding-left:12px}
+    .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:last-child)::after{left:-12px}
+    .ppfold .pptree ul.ppbranchlist>li:nth-child(3n)::after{display:none}
+    .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:nth-last-child(-n+3))::before{content:"";position:absolute;top:-16px;bottom:-18px;left:-12px;width:2px;background:var(--w)}
+  }
 
   .ui .rtpage.ppv-person .mbody,.ppv-person .ppfoot{padding-right:max(24px,calc((100% - 520px) / 2));padding-left:max(24px,calc((100% - 520px) / 2))}
 }
@@ -314,12 +375,6 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
     .ppbranches{grid-template-columns:minmax(0,480px);gap:12px}
     .ui .ppage .ppbranch,.ui .ppage .ppbranch.ppfirst,.ppbranches .ppbone,.ppbranches .ppbone.ppfirst{height:176px}
     .ui .ppage .ppfirst .ppart,.ui .ppage .ppart{width:160px}
-  }
-  /* Beside the side menu a narrower picture leaves the list its two columns. */
-  @container pp (max-width:1099px){
-    .ppsplit{grid-template-columns:300px minmax(0,1fr);gap:24px}
-    .pphero>.ppf{width:216px;height:216px;font-size:68px}
-    .pphero>.ppmid>.ppf{font-size:46px}
   }
 }
 

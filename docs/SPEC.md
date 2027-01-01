@@ -4033,12 +4033,15 @@ Strategy either, a branch without leadership, also one whose only leader stands
 in Strategy); a confirmed leadership position titled Head or Director of
 Strategy, or a deputy of either, stands in Strategy where no row of that country
 says otherwise, and a deputy does not fill its vacancy. A decorative object leads
-a team's tile and stands beside the leader's picture on its page (a clipboard for
+a team's tile and stands in the band of its page (a clipboard for
 Operations, a megaphone for InfoCom, coins for Finance, a laptop for IT, a
 compass for Strategy), and a faint ship's wheel is on the leadership's tile. With
 large text the object stays on a team's tile and leaves the lone last tile, the
 leadership's tile and the page. The leadership and each
-team have a page of their own with their people, those of a region under its name. A leader who is not on Rais
+team have a page of their own: a band with name and number, then their people as
+nested lists with lines, the executive first, the Head of Office under them, then
+the officers and each region with its number. Few branches stand side by side in
+a wide window. A leader who is not on Rais
 is invited to the leadership, a chairperson as "Something else" with the title.
 An Invite beside a name fills in the first name; while an invite of that place
 and first name is open, for a leader's role in their own words with that title,
