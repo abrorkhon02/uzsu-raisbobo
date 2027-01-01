@@ -649,6 +649,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'My details opens without loading the app again.',
     ],
   },
+  {
+    id: '2027-01-01-4',
+    version: '0.57',
+    date: '2027-01-01',
+    title: 'People, team by team',
+    items: [
+      'People shows UzSU as tiles: open a country, then a team, and see who does what and in which region.',
+      'Roles come from the Structure pages in Notion. People who are not on Rais yet are shown too.',
+      'Ask Rais who does what in a team, and he answers the same as the page.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

@@ -1716,3 +1716,11 @@ Status: built, goes live with the next release. My profile gets larger tiles aft
 Decision: My details slides over the page it was opened from and goes back to it. The app is not loaded anew on the way in or out, and what was written in the chat stays. `/app/details` stays as an address of its own for links.
 Decided by: owner on 2027-01-01 (report of a flicker and a full reload when the page is opened).
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-231 2027-01-01 People as tiles, with the roles of the Structure pages
+Decision: the People page opens with Global, Germany and UK as tiles. A country shows the leadership as a department of its own, first, then a tile per team; each opens a page with the executive, the Head of Office and everybody with their role, regional coordinators by region. Team, title and region come from the stored rows of the Structure pages in Notion. People named there without an account on Rais are listed by name and role. `list_positions` answers the same in the chat.
+Decided by: owner on 2027-01-01 ("people are not really assigned to their roles properly", "we could put it as the leadership ... department", option 1 of the numbered drawings).
+Rulings of the orchestrator: the rows are for display only, no right is read from them and no match by name is stored. Without a tie in the register a person and a row are the same only where each fits nobody else in that country. Nothing but name and role leaves the server for somebody without a position. A position in a team no row names stays beside the rows.
+Overrules: D-211 for the map with lines, zoom and the List/Map switch; the own country opened first.
+Rules out: the drawing with large portraits in rows.
+Status: built, goes live with the next release. Status of the decision: active.
