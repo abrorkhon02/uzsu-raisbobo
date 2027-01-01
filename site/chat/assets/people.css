@@ -374,15 +374,15 @@ html:not([data-scheme="dark"]) .ppchart:is(.ppg-ochre,.ppg-sage,.ppg-sand){--w:c
     .ui .ppage .ppfan .pptree .ppofficer .pptext{flex-basis:calc(100% - 50px)}
     .ppfan .pptree .ppofficer .ppyou{margin-left:50px}
   }
-  /* Five and six branches stand in one row only where each column has the room it has in a window 1280 wide, about 144px.
-     Below that they are two rows of three, joined by a rail on the left. Six need more width than five. */
+  /* Five and six branches stand in one row only where each column has about 144px. Below that they are two rows of three,
+     joined by a rail on the left. Six need more width than five. */
   @container ppchart (min-width:40em) and (max-width:57.99em){
     .ui .ppage .ppfold .pptree ul.ppbranchlist{grid-template-columns:repeat(3,minmax(0,17em));row-gap:32px;padding-left:12px}
     .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:last-child)::after{left:-12px}
     .ppfold .pptree ul.ppbranchlist>li:nth-child(3n)::after{display:none}
     .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:nth-last-child(-n+3))::before{content:"";position:absolute;top:-16px;bottom:-18px;left:-12px;width:2px;background:var(--w)}
   }
-  @container ppchart (min-width:58em) and (max-width:69.49em){
+  @container ppchart (min-width:40em) and (max-width:69.49em){
     .ui .ppage .ppfold.ppsix .pptree ul.ppbranchlist{grid-template-columns:repeat(3,minmax(0,17em));row-gap:32px;padding-left:12px}
     .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:last-child)::after{left:-12px}
     .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n)::after{display:none}

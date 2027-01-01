@@ -4046,7 +4046,7 @@ page of their own: a band with name and number, then their people as nested
 lists with lines, the executive first, the Head of Office under them, then the
 officers and each region with its number. Few branches stand side by side in a
 wide window; five or six fold into two rows where a column would be narrower
-than in a window 1280 wide. On a very narrow screen, as a phone at 200 % zoom,
+than about 144 px. On a very narrow screen, as a phone at 200 % zoom,
 the object leaves the band. A leader who is not on Rais is invited to the
 leadership, a chairperson as "Something else" with the title. An Invite beside a
 name fills in the first name; while an invite of that place and first name is
