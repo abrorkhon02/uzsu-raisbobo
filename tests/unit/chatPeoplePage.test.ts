@@ -145,7 +145,7 @@ describe('the People page', () => {
     ]);
   });
 
-  it('shows each team’s own picture on its tile and its page, as decoration, and none for Other', async () => {
+  it('shows each team’s own picture on its tile and its page, as decoration, and none for Other or for one that fails to load', async () => {
     const withStrategy = directory({
       teams: [...directory().teams, { country: 'UK', team: 'strategy' }],
       vacancies: [...directory().vacancies, { country: 'UK', team: 'strategy', rank: 'executive' }],
@@ -166,8 +166,10 @@ describe('the People page', () => {
     await page.back();
     await page.back();
     await press(page, 'pp-country', 'UK');
+    const britain = pictures('.pptile');
+    for (const slot of ['leadership', 'strategy']) fire(page.find(`.ppobj-${slot}`, top(page)), 'error');
 
-    expect([germany, vacant, led, pictures('.pptile')]).toEqual([
+    expect([germany, vacant, led, britain, pictures('.pptile')]).toEqual([
       [
         'Leadership team-leadership.webp alt=""',
         'Operations team-operations.webp alt=""',
@@ -179,6 +181,7 @@ describe('the People page', () => {
       ['InfoCom team-infocom.webp alt=""'],
       ['Operations team-operations.webp alt=""'],
       ['Leadership team-leadership.webp alt=""', 'IT team-it.webp alt=""', 'Strategy team-strategy.webp alt=""'],
+      ['Leadership', 'IT team-it.webp alt=""', 'Strategy'],
     ]);
   });
 

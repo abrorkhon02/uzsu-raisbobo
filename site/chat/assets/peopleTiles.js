@@ -47,7 +47,15 @@ const emptyFace = (size, invite) => {
 };
 
 /** The object of a team or of the leadership: decoration only. */
-const objectOf = (slot) => (SLOT_OBJECTS[slot] === undefined ? [] : [make('img', { class: `ppobj ppobj-${slot}`, src: SLOT_OBJECTS[slot], alt: '', loading: 'lazy', decoding: 'async' })]);
+const objectOf = (slot) => {
+  if (SLOT_OBJECTS[slot] === undefined) return [];
+  const image = make('img', { class: `ppobj ppobj-${slot}`, src: SLOT_OBJECTS[slot], alt: '', loading: 'lazy', decoding: 'async' });
+  image.addEventListener('error', () => {
+    image.parentElement?.classList.add('ppunpictured');
+    image.remove();
+  });
+  return [image];
+};
 /** Whoever leads a team, with the team's object on the right. */
 const beside = (slot, picture) => span('ppmid', picture, ...objectOf(slot));
 

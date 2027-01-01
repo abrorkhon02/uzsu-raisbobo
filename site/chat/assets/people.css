@@ -109,17 +109,19 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 
 /* A team's page: whoever leads it, then everybody by region. */
 .ui .ppage .pphero{display:flex;flex-direction:column;align-items:center;margin-top:4px;padding:16px 16px 18px;text-align:center}
-.pphero .pph{font:600 20px/26px var(--sans)}
+.pphero .pph{flex-wrap:wrap;font:600 20px/26px var(--sans)}
 .pphero .pph i{font:500 17px/22px var(--sans)}
 .pphero>.ppf,.pphero>.ppmid>.ppf{box-shadow:0 0 0 4px color-mix(in srgb,var(--on) 22%,transparent)}
 .pphero>.ppf{margin-top:6px}
 .pphero .ppf.ppempty{box-shadow:none}
 /* The row gap keeps an object that wrapped under out of sight. */
-.pphero>.ppmid{box-sizing:border-box;justify-content:center;gap:30px;height:176px;padding:13px 0 13px 10px}
+.pphero>.ppmid{box-sizing:border-box;justify-content:center;gap:30px clamp(0px,(24px - 1em) * 999,30px);height:176px;padding:13px 0 13px clamp(0px,(24px - 1em) * 999,10px)}
+.pphero>.ppmid:where(.ppunpictured){padding-left:0}
 .pphero>.ppmid>.ppobj{flex-basis:110px;max-width:clamp(0px,(24px - 1em) * 999,150px);height:150px;margin:0;object-position:center}
 .ppbig{margin-top:14px;max-width:100%;overflow-wrap:anywhere;font:700 24px/30px var(--sans);letter-spacing:-.015em}
 .ppsub{font:500 15px/20px var(--sans)}
-.ui .ppage .ppchief{justify-content:center;min-height:472px}
+/* With large text the portrait starts under the heading, which lies over the tile. */
+.ui .ppage .ppchief{justify-content:center;min-height:472px;padding-top:clamp(16px,(1em - 24px) * 999,3em)}
 .ppchief .pph{position:absolute;top:18px;right:20px;left:20px}
 .ppchief>.ppf{margin-top:28px}
 .ppchief .ppbig{margin-top:24px}
@@ -249,10 +251,10 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 
   .ppsplit{display:grid;grid-template-columns:368px minmax(0,1fr);gap:32px;align-items:start}
   .ppsplit>.ppcell{position:sticky;top:0}
-  .ui .ppage .pphero,.ui .ppage .ppchief{justify-content:center;min-height:clamp(420px,calc(100vh - 120px),680px);margin:0}
+  .ui .ppage .pphero,.ui .ppage .ppchief{justify-content:center;min-height:clamp(420px,calc(100vh - 120px),680px);margin:0;padding-top:clamp(16px,(1em - 24px) * 999,4em)}
   .pphero .pph{position:absolute;top:20px;right:24px;left:24px}
   .pphero>.ppf{width:256px;height:256px;font-size:80px}
-  .pphero>.ppmid{gap:60px 8px;height:208px;padding:4px;align-items:center}
+  .pphero>.ppmid{gap:60px clamp(0px,(24px - 1em) * 999,8px);height:208px;padding:4px;align-items:center}
   .pphero>.ppmid>.ppf{width:clamp(136px,54%,200px);height:auto;aspect-ratio:1;font-size:56px}
   .pphero>.ppmid>.ppobj{flex-basis:104px}
   .pphero>.ppmid+.ppbig{margin-top:24px}
