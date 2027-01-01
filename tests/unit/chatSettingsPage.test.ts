@@ -200,7 +200,7 @@ describe('the Settings page', () => {
     expect(shown(page)[6]).toBe('Reminders: 2');
   });
 
-  it.each(['its button', 'Telegram’s Back', 'Escape'])('opens My details over Settings and goes back to it by %s, without a load', async (way) => {
+  it.each(['its button', 'Telegram’s Back', 'Escape'])('opens My details over My profile and goes back to it by %s, without a load', async (way) => {
     const page = await fromMenu(await chat({ '/api/details/get': () => ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: true }) }));
     await page.type(page.byId('text'), 'half a thought');
     const pressed = row(page, 'details');
@@ -223,7 +223,7 @@ describe('the Settings page', () => {
       field: page.byId('text').value,
       kept: page.storage.has('rais.draft'),
       loads: page.navigations,
-    }).toEqual({ there: [true, 'Settings', 'Lena'], open: false, settings: true, focused: true, field: 'half a thought', kept: false, loads: [] });
+    }).toEqual({ there: [true, 'My profile', 'Lena'], open: false, settings: true, focused: true, field: 'half a thought', kept: false, loads: [] });
   });
 
   it('opens My details anew each time, and leaves nothing listening behind', async () => {
