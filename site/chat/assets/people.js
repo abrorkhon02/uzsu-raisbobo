@@ -1,4 +1,4 @@
-// The People page, opened from Settings: everybody with a confirmed position by branch and team, as a list and as a map,
+// The People page, opened from the menu: everybody with a confirmed position by branch and team, as a list and as a map,
 // a search over all of UzSU, and one person on top of either. Whoever may invite finds Invite at the head and at an empty
 // place, and the open invites as grey rows of the list. A name and a title are somebody's writing: they reach the page as
 // text only.
@@ -201,10 +201,10 @@ const loading = () => el('div', { class: 'mloading rlist', 'aria-busy': 'true', 
 
 /**
  * `api.routine` posts the calls and `initData` signs the read of a photo; `viewer` is the picture viewer of the chat,
- * `behind` what the page slides over and `home()` its name, `toast` says a line. `leaving` is the sheet of somebody who
- * leaves, null where there is none. The rest is as for the other pages.
+ * `behind` what the page slides over, `toast` says a line. `leaving` is the sheet of somebody who leaves, null where there
+ * is none; `ownPictured(key, face, files)` hears of a picture changed here, which may be the reader's own. The rest is as for the other pages.
  */
-export function peoplePage({ root, behind, home, initData, api, viewer, reduced, webApp, toast, opened, moved, focusElse, leaving = null }) {
+export function peoplePage({ root, behind, initData, api, viewer, reduced, webApp, toast, opened, moved, focusElse, leaving = null, ownPictured }) {
   const html = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
 
@@ -212,7 +212,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   const list = make('section', { class: 'rtpage tkpage ppage', 'aria-labelledby': 'pptitle' });
   list.hidden = true;
-  const back = backButton('Settings');
+  const back = backButton('Chat');
   const views = html(
     el(
       'div',
@@ -378,7 +378,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     list.classList.toggle('ppwide', onMap && broad);
     list.classList.toggle('ppbranch', inBranch() && !searching);
     list.classList.toggle('ppsearching', searching);
-    back.querySelector('span').textContent = inBranch() && !searching ? 'UzSU' : home();
+    back.querySelector('span').textContent = inBranch() && !searching ? 'UzSU' : 'Chat';
     // A search looks through all of UzSU, and the chips say so.
     const pressedChip = searching ? 'all' : branch;
     for (const chip of chips.querySelectorAll('.tkopt')) chip.setAttribute('aria-pressed', String(chip.dataset.id === pressedChip));
@@ -622,7 +622,11 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       const person = personOf(data?.me);
       if (person !== undefined) fill(node, person, sourceOf(person, 'photo') === null ? 'thumb' : 'photo');
     },
-    saved: pictured,
+    saved: (key, face, files) => {
+      // Their own shows in the menu and on My profile as well.
+      ownPictured?.(key, face, files);
+      pictured(key, face, files);
+    },
     moved: () => {
       page.inert = current === null || pictures.isOpen();
       moved();
@@ -785,6 +789,8 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     open,
     close,
     isOpen: () => listOpen,
+    /** A picture changed on another page. */
+    pictured,
     /** Brings what the page takes presses on in line with the sheets over it. */
     hold: () => {
       if (listOpen) hold();

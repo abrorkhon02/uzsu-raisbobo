@@ -1,5 +1,5 @@
 // The Skills page, the commands the person made, and What Rais can do, a sentence for each thing Rais does for them. Both
-// lie on top of Settings and read the call `skills`. Names and sentences reach them only as text nodes and labels, and
+// lie on top of My profile and read the call `skills`. Names and sentences reach them only as text nodes and labels, and
 // nothing of them is stored or logged.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
@@ -66,7 +66,7 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
   const page = make(el('section', { class: `rtpage ${spec.cls}`, 'aria-labelledby': `${spec.cls}-title` }));
   page.hidden = true;
   page.append(
-    make(el('header', { class: 'mhead' }, button('mback', 'sk-back', [icon('back'), el('span', null, 'Settings')]), el('h2', { id: `${spec.cls}-title` }, spec.title))),
+    make(el('header', { class: 'mhead' }, button('mback', 'sk-back', [icon('back'), el('span', null, 'My profile')]), el('h2', { id: `${spec.cls}-title` }, spec.title))),
     make(el('div', { class: 'mbody' })),
   );
   root.append(page);

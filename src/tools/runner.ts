@@ -2339,7 +2339,7 @@ export class ToolRunner {
       .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
   }
 
-  /** Reads or sets the asker's own sticker switch, at once and without a card, as the one in Settings does. */
+  /** Reads or sets the asker's own sticker switch, at once and without a card, as the one under My profile does. */
   private async stickerSwitch({ on }: ToolInput<'sticker_switch'>, context: ToolContext): Promise<ToolOutcome> {
     if (!inOwnPrivateChat(context) || context.turn?.thread === true) throw new ToolInputError(STICKERS_PRIVATE_ONLY);
     const { stickers } = this.options.store;

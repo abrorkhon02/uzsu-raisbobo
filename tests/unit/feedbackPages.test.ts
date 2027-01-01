@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire } from '../helpers/fakeDom';
-import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply, formOpen } from '../helpers/miniApp';
 
 // The feedback form and "My cases": the real page offers them from the composer and calls the feedback endpoint.
 
@@ -496,7 +496,8 @@ describe('the feedback pages', () => {
     expect(page.byId('text').value).toBe(message);
 
     await sendText(page, `${message} thanks`);
-    expect([page.navigations.length, JSON.stringify([...page.storage]).includes('K7QM')]).toEqual([1, false]);
+    expect([formOpen(page), JSON.stringify([...page.storage]).includes('K7QM')]).toEqual([true, false]);
+    await page.back();
 
     await page.type(page.byId('text'), '');
     await sendText(page, 'Where do I join');

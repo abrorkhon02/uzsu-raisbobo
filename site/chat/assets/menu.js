@@ -71,7 +71,7 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
  * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, library, taskList, questionList, keepingPlace }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, peopleList, library, taskList, questionList, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -360,14 +360,25 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     else if (query === '') clear?.remove();
   };
 
-  /** The rows of Notion pages, My tasks and Questions stand above the chats, each for a person whom the list says has it. */
+  /** The rows above the chats, in their order, each for a person whom the server said has it. */
+  const ROWS = [
+    { cls: 'peoplerow', nav: 'people', name: 'team', words: 'People', has: () => settings.hasPeople() },
+    { cls: 'tasksrow', nav: 'tasks', name: 'tasks', words: 'My tasks', has: () => store.hasTasks() },
+    { cls: 'pagesrow', nav: 'pages', name: 'book', words: 'Notion pages', has: () => store.hasPages() },
+    { cls: 'questionsrow', nav: 'questions', name: 'chat', words: 'Questions', has: () => store.hasQuestions() },
+  ];
+
   const addRows = () => {
-    const rowOf = (cls, nav, name, words, ...after) => make('button', { class: cls, type: 'button', 'data-nav': nav }, make('span', { class: 'pic', 'aria-hidden': 'true' }, glyph(name, 20)), make('span', {}, words), ...after);
-    const main = drawer.querySelector('.mainrow');
-    if (store.hasQuestions() && drawer.querySelector('.questionsrow') === null) drawer.insertBefore(rowOf('questionsrow', 'questions', 'chat', 'Questions'), main);
-    const below = () => drawer.querySelector('.questionsrow') ?? main;
-    if (store.hasTasks() && drawer.querySelector('.tasksrow') === null) drawer.insertBefore(rowOf('tasksrow', 'tasks', 'tasks', 'My tasks', make('span', { class: 'count' })), below());
-    if (store.hasPages() && drawer.querySelector('.pagesrow') === null) drawer.insertBefore(rowOf('pagesrow', 'pages', 'book', 'Notion pages'), drawer.querySelector('.tasksrow') ?? below());
+    // From the lowest up, each in front of the one already below it.
+    let below = drawer.querySelector('.mainrow');
+    for (const { cls, nav, name, words, has } of [...ROWS].reverse()) {
+      let node = drawer.querySelector(`.${cls}`);
+      if (node === null && has()) {
+        node = make('button', { class: cls, type: 'button', 'data-nav': nav }, make('span', { class: 'pic', 'aria-hidden': 'true' }, glyph(name, 20)), make('span', {}, words), ...(cls === 'tasksrow' ? [make('span', { class: 'count' })] : []));
+        drawer.insertBefore(node, below);
+      }
+      below = node ?? below;
+    }
   };
 
   const drawDrawer = () => {
@@ -384,14 +395,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         ),
         make('div', { class: 'dlist' }),
       );
-      // The person's row opens Settings.
+      // The person's row opens My profile.
       if (person !== null) {
         drawer.appendChild(
           make(
             'button',
             { class: 'merow', type: 'button', 'data-nav': 'settings' },
             make('span', { class: 'pic', 'aria-hidden': 'true' }, person.initials),
-            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Settings')),
+            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Profile and settings')),
             glyph('chevron', 18),
           ),
         );
@@ -401,6 +412,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     // stands, and takes them as they are known.
     if (unveiled || beside()) addRows();
     unveiled = false;
+    drawer.querySelector('.peoplerow')?.classList.toggle('on', beside() && peopleList.isOpen());
     drawer.querySelector('.pagesrow')?.classList.toggle('on', beside() && library.isOpen());
     drawer.querySelector('.tasksrow')?.classList.toggle('on', beside() && taskList.isOpen());
     drawer.querySelector('.questionsrow')?.classList.toggle('on', beside() && questionList.isOpen());
@@ -886,6 +898,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     drawTitle();
     // A menu that is closing still shows what was chosen in it.
     if (onScreen() || !drawer.hidden) drawDrawer();
+    // Also while the menu is away, so that it holds the picture when it comes.
+    const own = drawer.querySelector('.merow .pic');
+    if (own !== null) settings.fill(own);
     drawToast();
     syncBack();
     holdPage();
@@ -903,8 +918,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       void closeMenu(false);
       return false;
     }
+    const renamed = renaming !== null;
     renaming = null;
     closePop();
+    if (renamed) draw();
     return true;
   };
 
@@ -929,9 +946,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       const from = wide ? target : menubtn;
       if (!wide) void closeMenu(false);
       settings.open(from);
-    } else if (nav === 'pages' || nav === 'tasks' || nav === 'questions') {
+    } else if (nav === 'people' || nav === 'pages' || nav === 'tasks' || nav === 'questions') {
       if (!wide) void closeMenu(false);
-      ({ pages: library, tasks: taskList, questions: questionList })[nav].open();
+      ({ people: peopleList, pages: library, tasks: taskList, questions: questionList })[nav].open();
     } else if (nav === 'menu' && wide) void turnSide();
     else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();

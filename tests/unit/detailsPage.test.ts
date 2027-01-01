@@ -186,18 +186,15 @@ describe('details page: choices', () => {
     expect(page.byId('menu').hidden).toBe(true);
   });
 
-  it.each(['Telegram’s Back', 'Escape'])('closes an open list on %s before it leaves for Settings', async (way) => {
-    const page = await open([stored({}, true)], [], { search: '?from=settings' });
-    const back = async (): Promise<void> => (way === 'Escape' ? press(page.byId('team'), 'Escape') : page.back());
+  it.each(['Telegram’s Back', 'Escape'])('closes an open list on %s, and stays on the form', async (way) => {
+    const page = await open([stored({}, true)]);
     await page.click(page.byId('team'));
 
-    await back();
-    expect(page.byId('menu').hidden).toBe(true);
-    expect(chosen(page, 'team')).toBe('Finance');
-    expect(page.navigations).toEqual([]);
+    if (way === 'Escape') press(page.byId('team'), 'Escape');
+    else await page.back();
+    await flush();
 
-    await back();
-    expect(page.navigations).toEqual(['/app?open=settings#tgWebAppData=TEST']);
+    expect([page.byId('menu').hidden, chosen(page, 'team'), page.navigations, page.doc.body.querySelector('.mback')]).toEqual([true, 'Finance', [], null]);
   });
 });
 
@@ -274,7 +271,7 @@ describe('details page: saving', () => {
     await submit(page);
 
     expect(shown(page)).toEqual(['form']);
-    expect(page.byId('note').textContent).toBe('Saved');
+    expect(page.byId('savednote').textContent).toBe('Saved');
   });
 
   it('says Already your position when a later save chose another place', async () => {
@@ -361,12 +358,12 @@ describe('details page: saving', () => {
     await submit(page);
 
     expect(shown(page)).toEqual(['form']);
-    expect(page.byId('note').hidden).toBe(false);
-    expect(page.byId('note').textContent).toBe('Saved');
+    expect(page.byId('savednote').hidden).toBe(false);
+    expect(page.byId('savednote').textContent).toBe('Saved');
     await vi.advanceTimersByTimeAsync(2659);
-    expect(page.byId('note').hidden).toBe(false);
+    expect(page.byId('savednote').hidden).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(page.byId('note').hidden).toBe(true);
+    expect(page.byId('savednote').hidden).toBe(true);
   });
 
   it('keeps what was typed and chosen and says so when a save fails', async () => {
@@ -536,6 +533,65 @@ describe('details page: screen', () => {
 
     expect(page.byId('page').style.getPropertyValue('--page-h')).toBe('');
     expect(page.byId('page').classList.contains('kb')).toBe(false);
+  });
+});
+
+describe('details form: in a page of a host', () => {
+  it('leaves no listener and no timer once stopped, and works when mounted again', async () => {
+    const page = await openPage('host', {
+      replies: { '/api/details/get': [stored({}, true), stored(), stored({}, true)], '/api/details/save': [savedReply(false), savedReply(true), savedReply(false)] },
+      viewport: { height: 700 },
+      telegramHeight: 700,
+    });
+    const { detailsForm } = await import('../../site/chat/assets/details.js');
+    const call = async (path: string, values: object = {}) => {
+      const reply = await fetch(path, { method: 'POST', body: JSON.stringify({ initData: 'query_id=TEST', ...values }) });
+      return { status: reply.status, body: await reply.json() };
+    };
+    /** One form in a page of its own, as the app mounts it. */
+    const mountForm = () => {
+      const box = page.doc.createElement('div');
+      box.className = 'ui vp';
+      const head = page.doc.createElement('header');
+      box.append(head);
+      page.doc.body.replaceChildren(box);
+      const form = detailsForm(box, {
+        api: { get: () => call('/api/details/get'), save: (values) => call('/api/details/save', values) },
+        head,
+        say: () => {},
+        openChat: () => {},
+        closeApp: () => {},
+        webApp: (globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp,
+      });
+      return { form, box };
+    };
+    /** Listeners outside the form and on its page, and timers. */
+    const left = (box: FakeElement) => [page.listening(), [...box.listeners.values()].flat().length, vi.getTimerCount()];
+    const NOTHING = [0, 0, 0];
+
+    // Stopped while "Saved" stands and a list is open.
+    const saved = mountForm();
+    await flush();
+    await submit(page);
+    await page.click(page.byId('country'));
+    const during = [left(saved.box), saved.form.listOpen()];
+    saved.form.stop();
+    expect([during, saved.form.listOpen(), left(saved.box)]).toEqual([[[3, 2, 1], true], false, NOTHING]);
+
+    // Stopped while the return to the chat is counting down.
+    const answering = mountForm();
+    await flush();
+    await submit(page);
+    const counting = vi.getTimerCount();
+    answering.form.stop();
+    expect([counting, left(answering.box)]).toEqual([1, NOTHING]);
+
+    mountForm();
+    await flush();
+    const filled = values(page);
+    await pick(page, 'country', 'UK');
+    await submit(page);
+    expect([filled, saves(page).at(-1), page.byId('savednote').textContent]).toEqual([PREFILLED, { initData: 'query_id=TEST', name: 'Madina Rashidova', email: 'madina.rashidova@example.org', country: 'UK', team: 'finance-coop', position: 'officer' }, 'Saved']);
   });
 });
 

@@ -1675,14 +1675,25 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .merow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:56px;margin:var(--s1) 0 var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .merow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--you);color:var(--you-ink);font:600 13px/18px var(--sans)}
 .merow .t{flex:1;min-width:0;display:grid}
+/* A circle with the initials until the picture is there, which fades in over them. */
+.merow .pic,.ppface.mepic{position:relative;overflow:hidden}
+:is(.merow .pic,.ppface.mepic)>img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover;opacity:0}
+:is(.merow .pic,.ppface.mepic)>img.in{opacity:1}
+:is(.merow .pic,.ppface.mepic)>img.fresh{animation:mefade .2s ease-out}
+@keyframes mefade{from{opacity:0}}
+/* The head of My profile. Its line keeps its room while nothing stands there, so that nothing below moves when it comes. */
+.stpage .metop{padding:12px 0 20px}
+.stpage .metop p{min-height:24px}
+.ui .mechange{position:relative;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.mecam{position:absolute;right:-4px;bottom:-4px;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--accent);color:var(--on-accent);box-shadow:0 0 0 3px var(--ground)}
 .merow b{font:500 16px/20px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .merow small{color:var(--muted);font:400 13px/18px var(--sans)}
 .merow>svg{color:var(--muted)}
 @media (hover:hover) and (pointer:fine){.merow:hover{background:var(--hover)}}
 .merow.on{background:var(--mark)}
-/* Settings, Notion pages or My tasks is what is on screen, so no chat is marked beside it. */
-.drawer:has(>:is(.merow,.pagesrow,.tasksrow,.questionsrow).on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
-.drawer:has(>:is(.merow,.pagesrow,.tasksrow,.questionsrow).on) .trow.on{--fill:transparent}
+/* A page of another row of the menu is what is on screen, so no chat is marked beside it. */
+.drawer:has(>:is(.merow,.peoplerow,.pagesrow,.tasksrow,.questionsrow).on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
+.drawer:has(>:is(.merow,.peoplerow,.pagesrow,.tasksrow,.questionsrow).on) .trow.on{--fill:transparent}
 @media (prefers-reduced-motion:reduce){
   .mempop .popm,.dlg{animation:fadeIn .12s linear both}
   .sw,.sw::after{transition:none}
@@ -1923,12 +1934,11 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
   .ai.brief{width:440px}
 }
 
-/* The rows of Notion pages and My tasks in the side menu, then Notion pages: the front with its search and tiles, and the groups */
-.ui :is(.pagesrow,.tasksrow,.questionsrow){display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
-:is(.pagesrow,.tasksrow,.questionsrow) .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
-@media (hover:hover) and (pointer:fine){.ui :is(.pagesrow,.tasksrow,.questionsrow):hover{background:var(--hover)}}
-.ui :is(.pagesrow,.tasksrow,.questionsrow).on{background:var(--mark)}
-.ui :is(.pagesrow,.tasksrow):has(+:is(.tasksrow,.questionsrow)){margin-bottom:0}
+/* The rows above the chats in the side menu, then Notion pages: the front with its search and tiles, and the groups */
+.ui :is(.peoplerow,.pagesrow,.tasksrow,.questionsrow){display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
+:is(.peoplerow,.pagesrow,.tasksrow,.questionsrow) .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
+@media (hover:hover) and (pointer:fine){.ui :is(.peoplerow,.pagesrow,.tasksrow,.questionsrow):hover{background:var(--hover)}}
+.ui :is(.peoplerow,.pagesrow,.tasksrow,.questionsrow).on{background:var(--mark)}
 .tasksrow .count{margin-left:auto;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgpage{--tile-ink:#1a1a1a;--tile-muted:#4a4a4a;--tile-box:#ffffff}
 .pgpage .t1{--tone:#ffe3d3}

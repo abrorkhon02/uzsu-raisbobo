@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
 import { answerButton, lines as said, question } from '../helpers/linkQuestion';
-import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type Page, type Reply, formOpen } from '../helpers/miniApp';
 
 // A thread in the real page: the answer it follows with its messages under it, the way in and back, and what stays.
 
@@ -708,7 +708,7 @@ describe('a thread as a view in its chat', () => {
     const first = await open(server, { storage });
     await openLine(first);
     await ask(first, 'Seats for speakers?');
-    expect(first.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
+    expect([first.navigations, formOpen(first)]).toEqual([[], true]);
 
     server.send = send;
     const next = await open(server, { storage });

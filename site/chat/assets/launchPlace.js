@@ -31,15 +31,6 @@ function rewrite(location, history, query) {
   history.replaceState(history.state, '', `${location.pathname}${rest === '' ? '' : `?${rest}`}${location.hash}`);
 }
 
-/** Whether the address asks for Settings, as the way back from the details form does; taken out of it like the place. */
-export function takeSettings(location, history) {
-  const query = new globalThis.URLSearchParams(location.search);
-  if (query.get('open') !== 'settings') return false;
-  query.delete('open');
-  rewrite(location, history, query);
-  return true;
-}
-
 // The same forms as `startValue` in src/format/appLinks.ts: a page by its id, a task by the word its workspace has in its
 // Linear address and its key.
 const PAGE_START = /^n_([0-9a-f]{32})$/;

@@ -63,7 +63,8 @@ export interface OpenOptions {
   layout?: (element: FakeElement) => number | undefined;
 }
 
-export type Shell = 'details.html' | 'index.html' | 'answer';
+/** `host` is an empty page with the details module loaded, for a test that mounts the form itself. */
+export type Shell = 'details.html' | 'index.html' | 'answer' | 'host';
 
 /**
  * Stubs the page's `window` and its frames: the global object, with timers that live no longer than the page. A timer
@@ -101,6 +102,38 @@ export function stubPageWindow(): void {
   vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
 }
 
+/**
+ * A window of this size. The harness's `matchMedia` knows pointers and motion only, so what asks for a width or a height
+ * is answered here, and a change of size is told to who listens.
+ */
+export function windowOf(width: number, height: number) {
+  const size: Record<string, number> = { width, height };
+  const heard: Array<() => void> = [];
+  const stub = vi.stubGlobal.bind(vi);
+  const spy = vi.spyOn(vi, 'stubGlobal').mockImplementation((name, value) => {
+    if (name !== 'matchMedia') return stub(name, value);
+    const rest = value as (query: string) => object;
+    return stub(name, (query: string) => {
+      const limits = [...query.matchAll(/min-(width|height): (\d+)px/g)];
+      if (limits.length === 0) return rest(query);
+      return {
+        get matches() {
+          return limits.every(([, side, least]) => size[side!]! >= Number(least));
+        },
+        addEventListener: (_type: string, listener: () => void) => heard.push(listener),
+      };
+    });
+  });
+  onTestFinished(() => spy.mockRestore());
+  return {
+    async resize(toWidth: number, toHeight: number): Promise<void> {
+      Object.assign(size, { width: toWidth, height: toHeight });
+      for (const listener of heard) listener();
+      await flush();
+    },
+  };
+}
+
 /** The shell's body as elements of `doc`. Attributes that are properties on a control are set on it as well. */
 function parse(doc: FakeDocument, shell: Shell): void {
   const source = readFileSync(shell === 'answer' ? path.join(CHAT, '../answer-page/page.html') : path.join(CHAT, shell), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
@@ -129,7 +162,7 @@ export async function flush(): Promise<void> {
 
 export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const doc = new FakeDocument();
-  parse(doc, shell);
+  if (shell !== 'host') parse(doc, shell);
   doc.layout = options.layout ?? null;
   const storage = options.storage ?? new Map<string, string>();
   const requests: Request[] = [];
@@ -162,8 +195,21 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     onEvent(name: string, listener: () => void) {
       events.set(name, [...(events.get(name) ?? []), listener]);
     },
+    offEvent(name: string, listener: () => void) {
+      events.set(name, (events.get(name) ?? []).filter((one) => one !== listener));
+    },
   };
-  const viewport = options.viewport === undefined ? undefined : { height: options.viewport.height, scale: options.viewport.scale ?? 1, offsetTop: 0, addEventListener() {} };
+  let watchers: Array<{ type: string; listener: () => void }> = [];
+  const viewport =
+    options.viewport === undefined
+      ? undefined
+      : {
+          height: options.viewport.height,
+          scale: options.viewport.scale ?? 1,
+          offsetTop: 0,
+          addEventListener: (type: string, listener: () => void) => watchers.push({ type, listener }),
+          removeEventListener: (type: string, listener: () => void) => (watchers = watchers.filter((one) => one.type !== type || one.listener !== listener)),
+        };
   Object.assign(doc.documentElement, { clientHeight: options.layoutHeight ?? 752 });
 
   vi.stubGlobal('document', doc);
@@ -216,7 +262,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   });
 
   vi.resetModules();
-  if (shell === 'details.html') await import('../../site/chat/assets/details.js');
+  if (shell === 'details.html' || shell === 'host') await import('../../site/chat/assets/details.js');
   else if (shell === 'answer') await import('../../site/answer-page/page.js');
   else await import('../../site/chat/assets/chat.js');
   await flush();
@@ -239,6 +285,8 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     navigations,
     storage,
     closes: () => closes,
+    /** How many listeners wait on the visual viewport and on Telegram's events. */
+    listening: () => watchers.length + [...events.values()].flat().length,
     /** The names of the raw requests to Telegram, in order, and an event of its answer. */
     posted,
     emitView,
@@ -275,3 +323,6 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
 }
 
 export type Page = Awaited<ReturnType<typeof openPage>>;
+
+/** Whether the details form stands as a page of the app. */
+export const formOpen = (page: { doc: FakeDocument }): boolean => page.doc.body.querySelector('.dtpage') !== null;

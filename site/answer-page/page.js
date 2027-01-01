@@ -8,13 +8,13 @@ import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
 import { farewell } from './motion.js?v=ffc0f527e727';
 import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=2406815bce6b';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
-import { pageHold } from './layers.js?v=1a8f39af0cc9';
+import { pageHold } from './layers.js?v=18e5f0c1c4dc';
 import { sourceLayers, sourceRow } from './sources.js?v=4deca7f676c0';
 import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=9ded935aea18';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 
-const AVATAR_SRC = '/a/assets/rais.png?v=5aefdc30220a';
+const AVATAR_SRC = '/a/assets/rais.png?v=670f9e33f46a';
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc, node) {

@@ -1882,7 +1882,7 @@ const INVITEE_ENTRY =
 export const STICKER_TOOLS: Anthropic.Tool[] = [
   {
     name: 'sticker_switch',
-    description: 'The switch of the stickers you send this person on your own, the same one as in Settings. Leave on out to read it ("do you send me stickers?"), false to stop them ("no more stickers"), true to start them again ("stickers again"). Only their own, only in the private chat with you or a chat of the app.',
+    description: 'The switch of the stickers you send this person on your own, the same one as under My profile. Leave on out to read it ("do you send me stickers?"), false to stop them ("no more stickers"), true to start them again ("stickers again"). Only their own, only in the private chat with you or a chat of the app.',
     input_schema: { type: 'object', properties: { on: { type: 'boolean', description: 'What they want; leave out to read it.' } } },
   },
 ];

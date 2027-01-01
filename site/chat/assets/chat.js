@@ -17,7 +17,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=0ca179e81501';
-import { messageJump, startAddress, startHandOver, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=95f6bbfc09df';
+import { messageJump, startAddress, startHandOver, startQuestion, takePlace, startPosition, takeTarget } from './launchPlace.js?v=3c11991c77a6';
 import { positionCards, positionSlot } from './positionCard.js?v=0912999debb6';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
@@ -25,23 +25,24 @@ import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=7895797ed0c4';
-import { settingsPage } from './settings.js?v=f431bafd0c69';
+import { detailsView } from './detailsView.js?v=24654dcfcfff';
+import { settingsPage } from './settings.js?v=3b8a6fea9ad0';
 import { pagesPage } from './pages.js?v=5d6a90c85f46';
 import { tasksPage } from './tasks.js?v=a4a25b0bae42';
 import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
-import { examplesPage, skillsPage } from './skills.js?v=e3410df6a7f4';
+import { examplesPage, skillsPage } from './skills.js?v=6d185dfe6d96';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=50c3dee832a3';
 import { briefBlocks, isBrief } from './brief.js?v=a46a60f59619';
 import { feedbackForm } from './feedbackForm.js?v=e14c83dd9228';
 import { feedbackCases } from './feedbackCases.js?v=33b0729dc241';
 import { questionCards } from './questionCard.js?v=0dbaa8708ddb';
 import { questionsPage } from './questions.js?v=838c529f0ed7';
-import { peoplePage } from './people.js?v=ffe86e213057';
+import { peoplePage } from './people.js?v=561190d4e7f4';
 import { chatCalls, conversationStore } from './conversations.js?v=a8f0a30c18d5';
 import { threadViews } from './thread.js?v=2c7a054e8180';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=2dde3f971b67';
-import { announcer, backSteps, pageHold } from './layers.js?v=1a8f39af0cc9';
-import { DELETE_FAILED, navigation } from './menu.js?v=57ba8272573d';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=fa8950aeb156';
+import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
+import { DELETE_FAILED, navigation } from './menu.js?v=2055d9053300';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c07ed2e1134';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -52,14 +53,14 @@ import { leavingSheet } from './leavingSheet.js?v=e9b54213e12d';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=e679dc2ee6fc';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=91435469d240';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=4c34d4c7f64a';
 export { quoteOf } from './quote.js?v=9ded935aea18';
 
-export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
-/** The details form, a page of its own, and the start parameter that asks for it. */
+export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
+/** Where the details form stands on its own, and the start parameter that asks for it at the launch. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
 const MEMORY_PARAM = 'memory';
@@ -306,7 +307,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     menu: null,
     highlight: null,
     highlightPart: null,
-    form: null,
+    // Words a send gives back are the draft of their conversation. `formAsked` is its one ask for the
+    // details form, used up when the form opens.
+    formAsked: false,
     unstored: false,
     reactions: {},
     picker: null,
@@ -808,7 +811,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const picked = picksOf(mentions);
     const tray = [...back, ...state.tray];
     const asks = text !== '' || back.some(goesAlong) || (voice !== undefined && patch.limit === true);
-    if (keep || (patch.form === undefined && asks && ((text !== '' && !fits(text)) || (reply !== undefined && state.reply !== null)))) {
+    if (keep || (asks && ((text !== '' && !fits(text)) || (patch.formAsked === undefined && reply !== undefined && state.reply !== null)))) {
       const rows = state.rows.map((row) => (row.id === localId ? { ...row, files: [] } : row));
       for (const file of back) file.waitsFor = localId;
       // A recording is heard again under a new id.
@@ -862,8 +865,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const takeUnsent = () => {
     const { rows, waiting } = state;
     const own = rows.filter((row) => row.local === true);
-    if (own.length === 0 && waiting === null && state.draft === null && state.form === null) return [];
-    set({ rows: rows.filter((row) => row.local !== true), failed: [], pending: null, waiting: null, draft: null, form: null });
+    if (own.length === 0 && waiting === null && state.draft === null) return [];
+    set({ rows: rows.filter((row) => row.local !== true), failed: [], pending: null, waiting: null, draft: null });
     waiting?.files.forEach(drop);
     return [...own.map((row) => apart(row.markdown, cardWords.get(row.id))), apart(waiting?.text ?? '', waiting?.bar?.said)];
   };
@@ -930,8 +933,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       file.status = 'gone';
       const tray = state.tray.filter((item) => item !== file);
       // The form comes first: a waiting question goes with it, whichever file was refused, else the composer's text stays as typed.
-      if (state.pending?.uploading === true) return withdraw({ draft: null, form: { text: state.pending.text, ...picksOf(state.pending.mentions) }, tray });
-      return set({ tray, waiting: waitingWithout(file), form: { text: '' } });
+      if (state.pending?.uploading === true) return withdraw({ details: true, formAsked: true, tray });
+      return set({ tray, waiting: waitingWithout(file), details: true, formAsked: true });
     }
     // The person cleared their uploads, from here or from another view of the chat.
     if (status === 410) {
@@ -1136,7 +1139,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       if (away) return waitAgain({ ...state.pending.waited, files }, 'held', owed);
       const bar = bars.get(reply);
       const kept = state.reply ?? barOn(bar === undefined ? null : { ...bar, kept: true });
-      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], form: { text: voice?.words ?? text, ...picked }, reply: kept, draftPage: pageId ?? null });
+      const words = voice?.words ?? text;
+      // No room beside what was typed since: it stays in the thread.
+      if (words !== '' && !fits(words)) return fail({ details: true, formAsked: true });
+      const back = words === '' && mentions === undefined ? {} : { draft: { text: words, ...picked } };
+      return set({ ...owed, ...back, formAsked: true, tray: [...files, ...state.tray], reply: kept, draftPage: pageId ?? null });
     }
     if (status === 403) {
       if (pageId === undefined) {
@@ -1470,7 +1477,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** Whether the details form comes before a recording; it then opens, as on a send that asks for it. */
   const detailsFirst = () => {
-    if (state.details) set({ form: { text: '' } });
+    if (state.details) set({ formAsked: true });
     return state.details;
   };
 
@@ -1813,6 +1820,18 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sendWaiting,
     goOn,
     editWaiting,
+    /**
+     * The details were saved: nothing asks for them any more, and what waited for them goes back to the composer, unless
+     * the draft still holds words its field has not taken (`untaken`).
+     */
+    detailsSaved: ({ untaken = false } = {}) => {
+      const owed = state.details;
+      set({ details: false, formAsked: false });
+      if (owed && !untaken && state.waiting?.stage === 'held') editWaiting();
+    },
+    formOpened: () => {
+      state.formAsked = false;
+    },
     removeWaiting,
     removeUnsent,
     addUnsent,
@@ -2755,7 +2774,6 @@ function boot() {
   const toForm = handed?.feedback === true;
   let followUp = toForm ? null : handed;
   const named = takePlace(location, globalThis.history);
-  const toSettings = takeSettings(location, globalThis.history);
   const tapped = takeTarget(location, globalThis.history);
   const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
   if (target !== null && handed === null) {
@@ -2888,7 +2906,6 @@ function boot() {
   let opener = null;
   let announced = 0;
   let restored = null;
-  let formAsked = null;
   let replyKey = null;
   let sheetOpen = false;
   let sheetEntering = false;
@@ -3522,21 +3539,21 @@ function boot() {
   /** The words of a chat that its field holds or is still to take, without those said to a card; the field and the entry are empty then. */
   const takeTyped = (item) => {
     const onScreen = item === entry;
-    const { draft = null, form = null, reply = null } = item.chat?.state ?? {};
+    const { draft = null, reply = null } = item.chat?.state ?? {};
     // A chat that is not on screen has not put into its field what came back since.
-    const back = [draft !== null && draft !== (onScreen ? restored : item.restored) ? draft.text : '', form !== null && form !== formAsked ? form.text : ''];
+    const back = draft !== null && draft !== (onScreen ? restored : item.restored) ? draft.text : '';
     const typed = onScreen ? text.value : item.draft;
     item.draft = '';
     if (onScreen) text.value = '';
     // What was said to a card means nothing in another chat, also once the pencil has brought it back.
-    return [...back, typed].map((words) => apart(words, reply?.said));
+    return [back, typed].map((words) => apart(words, reply?.said));
   };
   /** What the messages a chat did not send and its field name with "@", as far as one message may. */
   const heldPicks = (item) => {
     const onScreen = item === entry;
-    const { rows = [], waiting = null, draft = null, form = null } = item.chat?.state ?? {};
-    const back = [draft !== (onScreen ? restored : item.restored) ? draft : null, form !== formAsked ? form : null];
-    const lists = [...rows.filter((row) => row.local === true), waiting, item.kept, ...back].map((held) => held?.mentions);
+    const { rows = [], waiting = null, draft = null } = item.chat?.state ?? {};
+    const back = draft !== (onScreen ? restored : item.restored) ? draft : null;
+    const lists = [...rows.filter((row) => row.local === true), waiting, item.kept, back].map((held) => held?.mentions);
     return joinPicks(...lists, onScreen ? mention.picks() : item.picks).slice(0, MAX_PICKS);
   };
   /**
@@ -4521,20 +4538,15 @@ function boot() {
       if (state.draft.text !== '') restoreDraft(text, state.draft);
       mention.give(state.draft.mentions);
       autosize();
+      if (details.isOpen()) keepTyped();
     }
     text.disabled = screen.composer.locked;
     pill.classList.toggle('dis', state.limit);
     syncSend();
     mention.sync();
-    if (state.form !== null && state.form !== formAsked) {
-      formAsked = state.form;
-      // The unsent text goes ahead of anything typed since; storage carries it over to the chat loaded after the form.
-      if (state.form.text !== '') text.value = text.value.trim() === '' ? state.form.text : `${state.form.text}\n${text.value}`;
-      mention.give(state.form.mentions);
+    if (state.formAsked) {
       mention.settle();
-      autosize();
-      syncSend();
-      toDetails();
+      syncBack?.();
     }
     // One line for one event: what happened, in the words for it.
     if (state.phase !== 'loading') toldLoading = null;
@@ -4611,10 +4623,17 @@ function boot() {
     const start = item.start?.clientId ?? item.chat?.state.pending?.clientId;
     return { ...whereOf(item), ...(item.main || item.id !== null || start === undefined ? {} : { start }) };
   };
-  /** Leaves for the details form; what is written here is kept for the chat loaded after it. */
-  const toDetails = ({ fromSettings = false } = {}) => {
-    keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
-    location.assign(`${DETAILS_PATH}${fromSettings ? '?from=settings' : ''}${location.hash}`);
+  /** Whether a question at its uploads holds the one kept copy. */
+  const uploadKept = () => draftOwner?.chat.state.pending?.uploading === true;
+  /** Keeps what an open details form would lose, should the app be closed on it. */
+  const keepTyped = () => {
+    if (!uploadKept()) keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
+  };
+  /** Opens the details form, which uses up every ask for it. */
+  const toDetails = () => {
+    for (const item of store.all()) item.chat?.formOpened();
+    keepTyped();
+    details.open();
   };
   /** What a main chat that refuses its reader holds unsent, for a later visit: its field and its questions do not show. */
   const lockedIn = (item) => {
@@ -4688,7 +4707,10 @@ function boot() {
     if (waiting !== null) {
       draftOwner = item;
       keepDraft(storage, { ...item.chat.unsent(), ...homeOf(item) }, item.chat);
-    } else if (draftOwner === item) takeDraft(storage);
+    } else if (draftOwner === item) {
+      takeDraft(storage);
+      if (details.isOpen()) keepTyped();
+    }
   };
   /**
    * Runs `change`, by which something between the messages comes, goes or takes another height. A reader within `end` px
@@ -4904,10 +4926,16 @@ function boot() {
     feedback: () => store.feedback() === true,
     plans: () => mayPlan,
     failed: () => menu?.tell('That did not work. Try again.'),
+    person: personOf(webApp),
+    initData: webApp?.initData ?? '',
+    webApp,
+    tell: (words) => menu?.tell(words),
+    // The menu shows the row People and the picture.
+    learned: () => menu?.draw(),
+    pictured: (key, face, files) => people.pictured(key, face, files),
     go: (name, row) => {
       if (name === 'memory') return notes.open(row);
-      if (name === 'details') return toDetails({ fromSettings: true });
-      if (name === 'people') return people.open();
+      if (name === 'details') return toDetails();
       if (name === 'skills') return ownSkills.open();
       if (name === 'cando') return canDo.open();
       if (name === 'cases') return cases.open({ from: row });
@@ -4926,11 +4954,11 @@ function boot() {
     },
     focusElse: toMenuButton,
   });
-  /** What the other pages slide over: the chat, and Settings when it lies there. */
+  /** What the other pages slide over: the chat, and My profile when it lies there. */
   const underPages = [root.querySelector('.hdr'), stage, composer, settings.node].filter((node) => node !== null);
   /** What a page's way back is named after. */
-  const home = () => (settings.isOpen() ? 'Settings' : 'Chat');
-  /** Where the focus goes when a page has nothing of its own to give it back to: the Settings row, else `elsewhere`. */
+  const home = () => (settings.isOpen() ? 'My profile' : 'Chat');
+  /** Where the focus goes when a page has nothing of its own to give it back to: the row of My profile, else `elsewhere`. */
   const elseTo = (elsewhere) => () => (settings.isOpen() ? settings.refocus() : elsewhere());
   /** Follows every change of what a page shows. */
   const pageMoved = () => {
@@ -5040,7 +5068,7 @@ function boot() {
     leaving: leavers,
     root,
     behind: underPages,
-    home,
+    ownPictured: settings.pictured,
     initData: webApp?.initData ?? '',
     api: calls,
     viewer,
@@ -5051,8 +5079,57 @@ function boot() {
       closeSmall();
       clear(people);
     },
+    // The row in the menu shows whether People is open.
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
+  });
+
+  /** Whether words came back to a chat off screen that its field has not taken yet. */
+  const untaken = (item) => item !== entry && (item.chat?.state.draft ?? null) !== null && item.chat.state.draft !== item.restored;
+  const details = detailsView({
+    root,
+    behind: underPages,
+    home,
+    initData: webApp?.initData ?? '',
+    reduced,
+    webApp,
+    avatar: AVATAR_SRC,
+    say,
+    // A message not sent yet, in a chat that owes the form: written, with its files, waiting or on its way.
+    draftWaiting: () =>
+      store.all().some((item) => {
+        const state = item.chat?.state;
+        return state?.details === true && (state.waiting !== null || state.pending !== null || state.tray.some(goesAlong) || untaken(item) || (item === entry ? text.value : item.draft).trim() !== '');
+      }),
+    saved: () => {
+      for (const item of store.all()) item.chat?.detailsSaved({ untaken: untaken(item) });
+      chat.stale();
+      watch.check();
+      void positions.read();
+    },
+    openChat: () => {
+      settings.close({ refocus: false });
+      details.close();
+    },
+    opened: () => closeSmall(),
     moved: () => pageMoved(),
-    focusElse: elseTo(toMenuButton),
+    refocus: (opener) => {
+      // The Settings row: a tap leaves no focus on a button in every browser.
+      if (settings.isOpen()) return settings.refocus();
+      const fine = globalThis.matchMedia?.('(pointer:fine)').matches === true;
+      // By touch the field is not taken up again: its keyboard would open by itself.
+      const there = opener?.isConnected === true && opener !== document.body && !settings.node.contains(opener) && (fine || opener !== text);
+      if (there) opener.focus({ preventScroll: true });
+      else if (fine) text.focus({ preventScroll: true });
+      else toMenuButton();
+    },
+    // The copy kept for a closed app is in the field again; a question still at its uploads keeps its own.
+    left: () => {
+      if (!uploadKept()) takeDraft(storage);
+    },
   });
 
   positions = positionCards({
@@ -5227,22 +5304,31 @@ function boot() {
     if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
   };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, canDo, notionPages, people, settings];
+  const fullPages = [details, feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, canDo, notionPages, people, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
    * when one of them asks first, and runs `then` once it has gone.
    */
   const clear = (keep, then) => fullPages.filter((page) => page !== keep && (page !== settings || keep === null)).every((page) => page.close({ refocus: false, then }) !== false);
-  /** What a choice in the side menu opens and leaves: Settings, and the pages over it. */
+  /** What a choice in the side menu opens and leaves: My profile, and the pages over it. */
   const pages = {
+    hasPeople: settings.hasPeople,
+    fill: settings.fill,
     isOpen: () => settings.isOpen(),
     open: (from) => {
       if (clear(settings, () => pages.open(from))) settings.open(from);
     },
     close: ({ then } = {}) => clear(null, then),
   };
-  /** The Notion pages row of the side menu: its page takes the place of whatever lies over the chat. */
+  /** The People row of the side menu: its page takes the place of whatever lies over the chat. */
+  const peopleList = {
+    isOpen: () => people.isOpen(),
+    open: () => {
+      if (clear(null, () => peopleList.open())) people.open();
+    },
+  };
+  /** The Notion pages row, in the same way. */
   const library = {
     isOpen: () => notionPages.isOpen(),
     open: () => {
@@ -5389,9 +5475,9 @@ function boot() {
   menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: () => {
       refreshList();
       if (store.hasTasks()) void myTasks.read();
-      // The person's row in the menu leads to Settings.
+      // The person's row in the menu leads to My profile; a read that failed at the start is asked again.
       if (personOf(webApp) !== null) settings.ahead();
-    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, taskList, questionList, keepingPlace: reading.across });
+    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, peopleList, library, taskList, questionList, keepingPlace: reading.across });
 
   linksInApp = linkChoice({ api: calls, webApp, open: openTarget });
   const sourcesLayer = sourceLayers({
@@ -5437,35 +5523,51 @@ function boot() {
     chat.closePicker();
     if (inPicker || document.activeElement === document.body) focusReact(id);
   };
+  // A recording is not left: its own buttons send or discard it.
+  const recording = { quiet: true, open: () => recorder.active() };
+  const inThread = { open: () => entry.kind === 'thread', close: back };
   /** Everything that can be open, the topmost first: Escape and Telegram's Back take one step each. */
-  syncBack = backSteps({
-    webApp,
-    layers: [
-      { open: viewer.isOpen, close: viewer.close },
-      { open: linkQuestion.isOpen, close: linkQuestion.close },
-      { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
-      { open: skill.isOpen, close: skill.close },
-      { open: routineForm.isOpen, close: routineForm.close },
-      { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
-      ...leavers.layers,
-      { open: mention.isOpen, close: mention.close },
-      { open: plusMenu.isOpen, close: () => plusMenu.back() },
-      ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename, menu.layers.heldToast]),
-      ...fullPages.flatMap((page) => page.layers),
-      { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
-      { open: () => chat.state.menu !== null, close: closeMore },
-      { open: () => chat.state.picker !== null, close: closeReactions },
-      {
-        quiet: true,
-        open: selPop.isOpen,
-        close: selPop.take,
-      },
-      ...(menu === null ? [] : [menu.layers.toast, menu.layers.drawer]),
-      // A recording is not left: its own buttons send or discard it.
-      { quiet: true, open: () => recorder.active() },
-      { open: () => entry.kind === 'thread', close: back },
-    ],
-  });
+  const layers = [
+    { open: viewer.isOpen, close: viewer.close },
+    { open: linkQuestion.isOpen, close: linkQuestion.close },
+    { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
+    { open: skill.isOpen, close: skill.close },
+    { open: routineForm.isOpen, close: routineForm.close },
+    { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
+    ...leavers.layers,
+    { open: mention.isOpen, close: mention.close },
+    { open: plusMenu.isOpen, close: () => plusMenu.back() },
+    ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename, menu.layers.heldToast]),
+    ...fullPages.flatMap((page) => page.layers),
+    { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
+    { open: () => chat.state.menu !== null, close: closeMore },
+    { open: () => chat.state.picker !== null, close: closeReactions },
+    {
+      quiet: true,
+      open: selPop.isOpen,
+      close: selPop.take,
+    },
+    ...(menu === null ? [] : [menu.layers.toast, menu.layers.drawer]),
+    recording,
+    inThread,
+  ];
+  // Part of the chat itself; everything else in the list lies over it.
+  const ofChat = new Set([menu?.layers.heldToast, menu?.layers.toast, recording, inThread]);
+  /**
+   * The form comes by itself over the chat and only there: when the conversation on screen asks and nothing lies over
+   * it. Asked at every change of what is open and of the conversation. A form that is open has answered the ask.
+   */
+  const formDue = () => {
+    if (!chat.state.formAsked) return;
+    if (details.isOpen()) return chat.formOpened();
+    // Later, since one thing may close a moment before the next one opens.
+    globalThis.queueMicrotask(() => {
+      if (chat.state.formAsked && !layers.some((layer) => !ofChat.has(layer) && layer.open())) toDetails();
+    });
+  };
+  syncBack = backSteps({ webApp, layers, changed: formDue });
+  // The popover of selected words goes with its selection, which tells nothing else.
+  document.addEventListener('selectionchange', formDue);
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.
@@ -6125,12 +6227,12 @@ function boot() {
   void loaded.then(() => {
     if (threads.isThread(entry)) redraw();
     refreshList();
+    // For the row People and the own picture, so that the menu has them when it opens.
+    if (personOf(webApp) !== null) settings.ahead();
   });
   document.addEventListener('visibilitychange', () => !hidden() && refreshList());
   webApp?.onEvent?.('activated', refreshList);
   store.main.chat.freeRoom();
-  // Opened last, so that nothing the launch still shows closes it.
-  if (toSettings) settings.open(null, { still: true });
   if (launchedFor(MEMORY_PARAM, webApp, storage)) notes.open(null);
   if (store.feedback() !== false && launchedFor(CASES_PARAM, webApp, storage)) cases.open({ from: null });
 }

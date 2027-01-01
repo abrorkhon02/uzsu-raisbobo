@@ -312,7 +312,14 @@ export class FakeElement extends FakeNode {
   remove(): void {
     this.parentNode?.removeChild(this);
   }
-  inert = false;
+  /** As in a browser: the property and the attribute are one. */
+  get inert(): boolean {
+    return this.hasAttribute('inert');
+  }
+  set inert(value: boolean) {
+    if (value) this.setAttribute('inert', '');
+    else this.removeAttribute('inert');
+  }
   /** What a canvas draws into, when a test says so. */
   getContext(_kind: string): unknown {
     return this.ownerDocument.canvas;
@@ -524,8 +531,9 @@ export class FakeDocument {
     if (attrs.id !== undefined) this.byId.set(attrs.id, element);
     return element;
   }
+  /** One from the shell, else one a script has put in the page. */
   getElementById(id: string): FakeElement | null {
-    return this.byId.get(id) ?? null;
+    return this.byId.get(id) ?? this.body.querySelector(`#${id}`);
   }
   createElement(tag: string): FakeElement {
     return new FakeElement(this, tag.toUpperCase());

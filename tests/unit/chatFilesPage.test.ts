@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire, pressDown, type FakeElement } from '../helpers/fakeDom';
-import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply, formOpen } from '../helpers/miniApp';
 import { PACKAGE_FORMATS, REFUSED_ENDINGS, TEXT_FORMATS } from '../../src/files/names';
 
 // Files on the chat page: the real shell and module, driven through the pickers, paste and drop. Uploads run on a
@@ -516,12 +516,24 @@ describe('chat files: a question that waits for its files', () => {
     ]);
   });
 
-  it('goes to the details form with its text when its upload answers 409', async () => {
-    const page = await waits('Compare these', [png()]);
+  it('goes to the details form with its text when its upload answers 409, and a file sent behind it is back in the tray once they are saved', async () => {
+    const page = await waits('Compare these', [png()], {
+      serve: {
+        '/api/details/get': () => ok({ name: 'Timur Saidov', email: 'timur.saidov@example.org', position: 'Treasurer', saved: false, place: { country: 'DE', team: 'finance-coop', position: 'officer', title: '' } }),
+        '/api/details/save': () => ok({ state: 'saved', waiting: false }),
+      },
+    });
+    await choose(page, png('b.png'));
+    await page.click(page.byId('go'));
 
     await answer(0, 409, { state: 'details' });
 
-    expect([page.navigations, draft(page), sends(page)]).toEqual([['/app/details#tgWebAppData=TEST'], { text: 'Compare these', reply: null, pageId: null }, []]);
+    expect([page.navigations, formOpen(page), draft(page), sends(page)]).toEqual([[], true, { text: 'Compare these', reply: null, pageId: null }, []]);
+
+    await page.click(page.byId('submit'));
+    await page.click(page.find('button', page.byId('done')));
+
+    expect([page.byId('text').value, chips(page).map((chip) => chip[0]), page.byId('waiting').querySelectorAll('.wf').length]).toEqual(['Compare these', ['b.png'], 0]);
   });
 
   // 4000 characters are the most a question holds, the line break between the two texts included.
@@ -549,7 +561,7 @@ describe('chat files: a question that waits for its files', () => {
 
     await answer(1, 409, { state: 'details' });
 
-    expect([page.navigations, draft(page)]).toEqual([['/app/details#tgWebAppData=TEST'], { text: 'Compare these\nAnd one more', reply: null, pageId: null }]);
+    expect([page.navigations, formOpen(page), draft(page)]).toEqual([[], true, { text: 'Compare these\nAnd one more', reply: null, pageId: null }]);
   });
 
   it('stays as a failed message at today’s limit when the field has no room for it', async () => {
@@ -804,7 +816,7 @@ describe('chat files: after the send', () => {
   it('goes to the details form on a 409 of the send, with the text', async () => {
     const page = await ready([{ status: 409, body: { state: 'details' } }]);
 
-    expect([page.navigations, page.storage.get('rais.draft')?.includes('Read it')]).toEqual([['/app/details#tgWebAppData=TEST'], true]);
+    expect([page.navigations, formOpen(page), page.storage.get('rais.draft')?.includes('Read it')]).toEqual([[], true, true]);
   });
 
   it('takes the composer away on a 403 of an upload, as the chat does', async () => {

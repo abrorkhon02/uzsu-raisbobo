@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FakeElement, fire } from '../helpers/fakeDom';
-import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply, formOpen, windowOf } from '../helpers/miniApp';
 
 // The chat screen's menu and its separate chats: the real page over a server that holds several conversations.
 
@@ -749,7 +749,7 @@ describe('what the browser keeps', () => {
     const before = await open(server, { storage });
     await goTo(before, 'Budget');
     await ask(before, 'And the fees?');
-    expect(before.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
+    expect([before.navigations, formOpen(before)]).toEqual([[], true]);
     expect(JSON.parse(storage.get('rais.draft')!)).toEqual({ text: 'And the fees?', reply: null, pageId: null, conversation: 'c1' });
 
     const after = await open(server, { storage });
@@ -1801,38 +1801,6 @@ describe('a new chat whose first reply is lost', () => {
     expect(bodies(page, LIST)).toHaveLength(before);
   });
 });
-
-/**
- * A window of this size. The harness's `matchMedia` knows pointers and motion only, so what asks for a width or a height
- * is answered here, and a change of size is told to who listens.
- */
-function windowOf(width: number, height: number) {
-  const size: Record<string, number> = { width, height };
-  const heard: Array<() => void> = [];
-  const stub = vi.stubGlobal.bind(vi);
-  const spy = vi.spyOn(vi, 'stubGlobal').mockImplementation((name, value) => {
-    if (name !== 'matchMedia') return stub(name, value);
-    const rest = value as (query: string) => object;
-    return stub(name, (query: string) => {
-      const limits = [...query.matchAll(/min-(width|height): (\d+)px/g)];
-      if (limits.length === 0) return rest(query);
-      return {
-        get matches() {
-          return limits.every(([, side, least]) => size[side!]! >= Number(least));
-        },
-        addEventListener: (_type: string, listener: () => void) => heard.push(listener),
-      };
-    });
-  });
-  onTestFinished(() => spy.mockRestore());
-  return {
-    async resize(toWidth: number, toHeight: number): Promise<void> {
-      Object.assign(size, { width: toWidth, height: toHeight });
-      for (const listener of heard) listener();
-      await flush();
-    },
-  };
-}
 
 describe('the menu beside the chat on a wide window', () => {
   const budget = () => world([chatOf('c1', 'Budget', '2026-03-10T09:30:00.000Z')], { c1: [row(3, 'user', 'What is left?'), row(4, 'rais', 'Two hundred euros.')] });
