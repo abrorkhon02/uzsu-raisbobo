@@ -312,7 +312,14 @@ export class FakeElement extends FakeNode {
   remove(): void {
     this.parentNode?.removeChild(this);
   }
-  inert = false;
+  /** As in a browser: the property and the attribute are one. */
+  get inert(): boolean {
+    return this.hasAttribute('inert');
+  }
+  set inert(value: boolean) {
+    if (value) this.setAttribute('inert', '');
+    else this.removeAttribute('inert');
+  }
   /** What a canvas draws into, when a test says so. */
   getContext(_kind: string): unknown {
     return this.ownerDocument.canvas;

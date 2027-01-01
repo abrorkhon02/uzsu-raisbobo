@@ -1,7 +1,7 @@
 // "Your details" inside the app: the form of /app/details in a page that slides over the chat or Settings.
 
 import { caller, el, icon } from './common.js?v=4c34d4c7f64a';
-import { detailsForm } from './details.js?v=33d6abe92d76';
+import { detailsForm } from './details.js?v=3f26b4edcd42';
 import { movement } from './feedbackShared.js?v=301175e102a2';
 import { mount } from './markdown.js?v=2406815bce6b';
 
@@ -15,13 +15,15 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
   const call = caller(initData);
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
-  /** What is open: its page, its form, where the focus was and what lies under it. */
+  /** What is open: its page, its form and where the focus was. */
   let current = null;
 
   const open = () => {
     if (current !== null) return;
     opened();
     const opener = document.activeElement;
+    // One still sliding away would leave two of every id.
+    for (const node of root.querySelectorAll('.dtpage')) node.remove();
     const back = make(el('button', { class: 'mback', type: 'button' }, icon('back'), el('span', null, home())));
     const face = document.createElement('img');
     // `mount` takes no address.
@@ -34,8 +36,6 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
     page.setAttribute('tabindex', '-1');
     page.append(head);
     page.hidden = true;
-    // A page it was opened over stays as it was, out of reach.
-    const under = [...root.children].filter((node) => node.classList.contains('rtpage') && !node.hidden && !node.inert);
     root.append(page);
     // What is pressed in here is the form's alone: the chat acts on the same names.
     page.addEventListener('click', (event) => event.stopPropagation());
@@ -61,8 +61,7 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
       draftWaiting: () => held,
       changed: () => moved(),
     });
-    for (const node of under) node.inert = true;
-    current = { page, form, opener, under };
+    current = { page, form, opener };
     slide(page, true);
     moved();
     page.focus({ preventScroll: true });
@@ -70,12 +69,11 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
 
   const close = ({ refocus = true } = {}) => {
     if (current === null) return true;
-    const { page, form, opener, under } = current;
+    const { page, form, opener } = current;
     current = null;
     form.stop();
     say('');
     left();
-    for (const node of under) node.inert = false;
     slide(page, false);
     const gone = () => page.remove();
     void Promise.all((page.getAnimations?.() ?? []).map((running) => running.finished)).then(gone, gone);

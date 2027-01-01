@@ -66,12 +66,14 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   let opener = null;
   /** The row whose page was opened. */
   let pressed = null;
-  /** The own photo as addresses the page holds, by size and version; null while read, and after a read that failed. */
+  /** The own photo as addresses the page holds, by size and version; null while read. */
   const photos = new Map();
+  /** The reads that failed, asked again at the next opening. */
+  const missed = new Set();
 
   const readPhoto = async (size, { key, face }) => {
     const at = `${size}:${face.photo}`;
-    if (photos.has(at)) return;
+    if (photos.has(at) || missed.has(at)) return;
     photos.set(at, null);
     let blob = null;
     if (size === 'thumb') {
@@ -86,15 +88,28 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
         // The small one or the initials stay.
       }
     }
-    if (blob === null) return;
+    if (blob === null) {
+      photos.delete(at);
+      return void missed.add(at);
+    }
     photos.set(at, URL.createObjectURL(blob));
     draw();
     learned();
   };
 
+  /** Lets go of the addresses of every photo but the one of `face`. */
+  const release = (face) => {
+    for (const [at, url] of photos) {
+      if (url === null || at.endsWith(`:${face?.photo}`)) continue;
+      URL.revokeObjectURL(url);
+      photos.delete(at);
+    }
+  };
+
   /** The address of the own picture in this size, null while there is none to show; a photo not read yet is read. */
   const source = (size) => {
     const me = kept?.me;
+    if (me !== undefined) release(me.face);
     if (typeof me?.face?.avatar === 'string') return AVATAR_KEY.test(me.face.avatar) ? faceSrc(me.face.avatar) : null;
     if (!Number.isInteger(me?.face?.photo)) return null;
     void readPhoto(size, me);
@@ -121,7 +136,11 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       if (image.parentNode !== node) return;
       while (node.childNodes[0] !== image) node.removeChild(node.childNodes[0]);
     });
-    image.addEventListener('error', () => image.remove());
+    image.addEventListener('error', () => {
+      image.remove();
+      // The next draw tries it again.
+      if (node.getAttribute('data-src') === src) node.removeAttribute('data-src');
+    });
     node.append(image);
   };
 
@@ -148,6 +167,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     }
     const line = me?.role ?? '';
     if (role.textContent !== line) role.textContent = line;
+    // Its height is kept only until the place is known.
+    role.hidden = kept !== null && line === '';
     fill(face, 'large');
   };
 
@@ -269,7 +290,9 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   /** Reads what has no answer yet, so that the first opening does not show rows that go away. */
   const ahead = () => {
     if (state.open) return;
+    missed.clear();
     if (kept === null) void load({ join: true });
+    else source('thumb');
   };
 
   const open = (from = null) => {
@@ -280,7 +303,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     Object.assign(state, { open: true, covered: false, failed: false });
     pressed = null;
     // A photo that did not come is asked for again.
-    for (const [at, url] of photos) if (url === null) photos.delete(at);
+    missed.clear();
     draw();
     body.scrollTop = 0;
     slide(page, true);

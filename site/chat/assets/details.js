@@ -306,13 +306,11 @@ function formNodes() {
  * one. The host gives `api` (get() and save(values), as `createDetails` takes it), `head` (the page's header),
  * `say(line)` for its live region, `openChat()` for "Open chat", `closeApp()`, and where it has them `webApp`,
  * `invited`, `draftWaiting()` and `changed()`, which runs when a choice list opens or closes. `stop()` ends its listeners
- * and timers and leaves it painted, for a page that still slides away; `close()` takes out all that was added as well.
- * A call on its way still ends in `api`.
+ * and timers and leaves it painted, for a page that still slides away. A call on its way still ends in `api`.
  */
 export function detailsForm(page, { api, head, say, openChat, closeApp, webApp = null, invited = false, draftWaiting = () => false, changed = () => {} }) {
-  const nodes = formNodes();
   page.classList.add('dform');
-  page.append(...nodes);
+  page.append(...formNodes());
   const byId = (id) => page.querySelector(`#${id}`);
   const form = byId('form');
   const fields = byId('fields');
@@ -662,14 +660,6 @@ export function detailsForm(page, { api, head, say, openChat, closeApp, webApp =
     listOpen: () => list.isOpen(),
     closeList: () => list.close(),
     stop,
-    close() {
-      stop();
-      for (const node of nodes) node.remove();
-      page.classList.remove('dform', 'gate', 'kb');
-      page.style.removeProperty('--page-h');
-      page.style.removeProperty('--page-top');
-      head.classList.remove('thinking');
-    },
   };
 }
 

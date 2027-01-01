@@ -63,6 +63,5 @@ export interface DetailsForm {
   listOpen(): boolean;
   closeList(): void;
   stop(): void;
-  close(): void;
 }
 export function detailsForm(page: unknown, host: DetailsHost): DetailsForm;

@@ -233,6 +233,7 @@ describe('chat screen: history', () => {
       'dropPage',
       'editWaiting',
       'emptied',
+      'formOpened',
       'freeRoom',
       'goOn',
       'holdSend',

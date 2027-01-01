@@ -1452,8 +1452,8 @@ describe('a question asked from a page', () => {
     chat.keep({ reply: { messageId: 2, quote: 'line manager', label: 'Quoting', icon: 'quote' }, pageId: null });
     chat.addFiles([{ name: 'rota.pdf', type: 'application/pdf', size: 100 } as unknown as File]);
   }
-  const composer = ({ chat }: Loaded) => ({ draft: chat.state.draft, reply: chat.state.reply?.quote, files: chat.state.tray.map((file) => file.name), form: chat.state.form });
-  const UNTOUCHED = { draft: { text: 'Half written' }, reply: 'line manager', files: ['rota.pdf'], form: null };
+  const composer = ({ chat }: Loaded) => ({ draft: chat.state.draft, reply: chat.state.reply?.quote, files: chat.state.tray.map((file) => file.name), formAsked: chat.state.formAsked });
+  const UNTOUCHED = { draft: { text: 'Half written' }, reply: 'line manager', files: ['rota.pdf'], formAsked: false };
 
   it('goes with its page and the quoted words, and leaves the composer as it was', async () => {
     const over = await loaded();
@@ -1541,7 +1541,7 @@ describe('a question asked from a page', () => {
     await over.answer(1, result);
 
     expect(held(over)).toEqual(HELD);
-    expect([over.chat.state.draft, over.chat.state.reply, over.chat.state.form]).toEqual([null, null, null]);
+    expect([over.chat.state.draft, over.chat.state.reply, over.chat.state.formAsked]).toEqual([null, null, false]);
     expect([over.chat.outcomeOf('page-ask-0001'), over.chat.state.unstored]).toEqual(['unsent', unstored]);
   });
 

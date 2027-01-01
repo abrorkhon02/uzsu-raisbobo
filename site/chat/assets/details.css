@@ -30,7 +30,7 @@
 
 /* Footer: pinned above the keyboard on a phone, directly under the fields on a wide screen */
 .ft:where(.dform *){position:relative;flex:none;padding:0 var(--pad) max(20px,calc(var(--safe) + var(--s3)));background:var(--ground)}
-.ui.kb .ft:where(.dform *){padding-bottom:var(--s3)}
+.ui.kb .ft:where(.dform *),.ui .kb .ft:where(.dform *){padding-bottom:var(--s3)}
 .msg:where(.dform *){display:flex;align-items:center;justify-content:center;gap:6px;min-height:24px;color:var(--danger);font:400 14px/20px var(--sans)}
 /* The toast stands in the message slot, also over an empty chat, which lifts its own toast */
 .ft .note:where(.dform *){bottom:calc(100% - 20px)!important}

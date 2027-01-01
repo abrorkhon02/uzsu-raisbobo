@@ -653,6 +653,59 @@ describe('the Pages page', () => {
     expect(sends(page)).toEqual([{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'Pack' }, mentions: [{ kind: 'page', id: START }] }]);
   });
 
+  it('keeps the words refused in the field when a question from a page waits for the same form', async () => {
+    let owed = true;
+    let answer!: (reply: Reply) => void;
+    const serve: Serve = {
+      '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, details: owed }),
+      '/api/chat/send': () => new Promise<Reply>((resolve) => (answer = resolve)),
+      '/api/details/get': () => ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: false, place: { country: 'DE', team: 'it', position: 'member', title: '' } }),
+      '/api/details/save': () => {
+        owed = false;
+        return ok({ state: 'saved', waiting: false });
+      },
+    };
+    // The typed question is still on its way when the one from the page is asked, which waits for the form.
+    const page = await onStart(serve, { first: 'And when?' });
+    await page.click(page.find('.pgask', topLayer(page)));
+    await ask(page, 'What is this?');
+    await page.click(page.find('[data-action="ask-chat"]', topLayer(page)));
+    await page.click(page.byId('newchat'));
+    answer({ status: 409, body: { state: 'details' } });
+    await flush();
+
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('.merow'));
+    await page.click(page.find('[data-action="st-open"][data-id="details"]'));
+    await page.click(page.byId('submit'));
+    await page.click(page.find('button', page.byId('done')));
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="main"]'));
+
+    expect([page.byId('text').value, page.byId('waiting').querySelector('.wt')?.textContent]).toEqual(['And when?', 'What is this?']);
+  });
+
+  it('waits with the details form behind a question half written on a page, until the pages are left', async () => {
+    let answer!: (reply: Reply) => void;
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>((resolve) => (answer = resolve)) }, { first: 'First' });
+    await page.click(page.find('.pgask', topLayer(page)));
+    await page.type(page.find('.pgfield textarea', topLayer(page)), 'Half a question');
+
+    answer({ status: 409, body: { state: 'details' } });
+    await flush();
+
+    expect([formOpen(page), page.find('.pgfield textarea', topLayer(page)).value]).toEqual([false, 'Half a question']);
+    // The field goes, and the page under it stays.
+    await page.back();
+    expect([formOpen(page), pagesOpen(page)]).toEqual([false, true]);
+    // From the page back to the front, which is still not the chat.
+    await page.back();
+    expect([formOpen(page), pagesOpen(page)]).toEqual([false, true]);
+    await page.back();
+
+    expect([formOpen(page), pagesOpen(page), page.byId('text').value]).toEqual([true, false, 'First']);
+  });
+
   it('takes a question asked before the details form through the form, with its quote', async () => {
     const storage = new Map<string, string>();
     const owed = () => ok({ rows: [], mark: 'm', answering: false, details: true });

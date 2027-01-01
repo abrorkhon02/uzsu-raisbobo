@@ -254,8 +254,8 @@ export interface ChatState {
   highlight: number | string | null;
   /** What of that message is marked: the number of a card, words the page marks itself, or null for all of it. */
   highlightPart: number | 'words' | null;
-  /** Set when a send was answered with "the details form comes first": the text that was not sent. */
-  form: { text: string; mentions?: NamedPick[] } | null;
+  /** The details form is asked for and has not opened yet; words a send gave back are in `draft`. */
+  formAsked: boolean;
   /** The message that waits above the field. */
   waiting?: { clientId: string; text: string; bar: ChatReplyDraft | null; stage: 'waiting' | 'due' | 'held' } | null;
   /** Words still held may hold an access key, so none of them is stored. */
@@ -337,7 +337,9 @@ export interface ChatController {
   editWaiting(): void;
   detailsFirst(): boolean;
   /** The details were saved: a message that waited for them goes back to the composer. */
-  detailsSaved(): void;
+  detailsSaved(from?: { untaken?: boolean }): void;
+  /** The details form opened: it is asked for no longer. */
+  formOpened(): void;
   sendVoice(recording: ChatRecording): Promise<void>;
   voiceNote(line: string): void;
   clearVoiceNote(): void;

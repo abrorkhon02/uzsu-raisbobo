@@ -537,7 +537,7 @@ describe('details page: screen', () => {
 });
 
 describe('details form: in a page of a host', () => {
-  it('leaves no listener and no timer once closed, and works when mounted again', async () => {
+  it('leaves no listener and no timer once stopped, and works when mounted again', async () => {
     const page = await openPage('host', {
       replies: { '/api/details/get': [stored({}, true), stored(), stored({}, true)], '/api/details/save': [savedReply(false), savedReply(true), savedReply(false)] },
       viewport: { height: 700 },
@@ -548,13 +548,14 @@ describe('details form: in a page of a host', () => {
       const reply = await fetch(path, { method: 'POST', body: JSON.stringify({ initData: 'query_id=TEST', ...values }) });
       return { status: reply.status, body: await reply.json() };
     };
-    const box = page.doc.createElement('div');
-    box.className = 'ui vp';
-    const head = page.doc.createElement('header');
-    box.append(head);
-    page.doc.body.append(box);
-    const mountForm = () =>
-      detailsForm(box, {
+    /** One form in a page of its own, as the app mounts it. */
+    const mountForm = () => {
+      const box = page.doc.createElement('div');
+      box.className = 'ui vp';
+      const head = page.doc.createElement('header');
+      box.append(head);
+      page.doc.body.replaceChildren(box);
+      const form = detailsForm(box, {
         api: { get: () => call('/api/details/get'), save: (values) => call('/api/details/save', values) },
         head,
         say: () => {},
@@ -562,26 +563,28 @@ describe('details form: in a page of a host', () => {
         closeApp: () => {},
         webApp: (globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp,
       });
-    /** Listeners outside the form and on its page, timers, what stands in the page and what it was marked with. */
-    const left = () => [page.listening(), [...box.listeners.values()].flat().length, vi.getTimerCount(), box.children.length, box.className, box.style.getPropertyValue('--page-h')];
-    const NOTHING = [0, 0, 0, 1, 'ui vp', ''];
+      return { form, box };
+    };
+    /** Listeners outside the form and on its page, and timers. */
+    const left = (box: FakeElement) => [page.listening(), [...box.listeners.values()].flat().length, vi.getTimerCount()];
+    const NOTHING = [0, 0, 0];
 
-    // Closed while "Saved" stands and a list is open.
+    // Stopped while "Saved" stands and a list is open.
     const saved = mountForm();
     await flush();
     await submit(page);
     await page.click(page.byId('country'));
-    const during = [left(), saved.listOpen()];
-    saved.close();
-    expect([during, saved.listOpen(), left()]).toEqual([[[3, 2, 1, 7, 'ui vp dform', '700px'], true], false, NOTHING]);
+    const during = [left(saved.box), saved.form.listOpen()];
+    saved.form.stop();
+    expect([during, saved.form.listOpen(), left(saved.box)]).toEqual([[[3, 2, 1], true], false, NOTHING]);
 
-    // Closed while the return to the chat is counting down.
+    // Stopped while the return to the chat is counting down.
     const answering = mountForm();
     await flush();
     await submit(page);
     const counting = vi.getTimerCount();
-    answering.close();
-    expect([counting, left()]).toEqual([1, NOTHING]);
+    answering.form.stop();
+    expect([counting, left(answering.box)]).toEqual([1, NOTHING]);
 
     mountForm();
     await flush();

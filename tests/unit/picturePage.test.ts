@@ -207,16 +207,71 @@ describe('the own picture on My profile and in the menu', () => {
     expect([ownFace(page).querySelectorAll('img').map((image) => image === large), ownFace(page).textContent]).toEqual([[true], '']);
   });
 
+  const SMALL = () => ok({ faces: [{ person: 'mk', type: 'image/webp', data: btoa('small') }] });
+
+  it('asks once for a photo that is still on its way, also when My profile opens', async () => {
+    const page = await opened({ '/api/chat/people_faces': () => new Promise<Reply>(() => {}) }, server({ mk: { photo: 3 } }));
+    await flush();
+
+    await toProfile(page);
+
+    expect(sent(page, '/api/chat/people_faces')).toEqual([{ people: ['mk'] }]);
+  });
+
+  it('asks again at the next opening of the menu for a photo that did not come', async () => {
+    let up = false;
+    const page = await opened({ '/api/chat/people_faces': () => (up ? SMALL() : { status: 0, body: null }) }, server({ mk: { photo: 3 } }));
+    await flush();
+    up = true;
+
+    await page.click(page.byId('menubtn'));
+    await flush();
+    await landed(ownRow(page));
+
+    expect([ownRow(page).textContent, ownRow(page).querySelectorAll('img').length]).toEqual(['', 1]);
+  });
+
+  it('draws again a picture that did not load, at the next opening of the menu', async () => {
+    const page = await opened({ '/api/chat/people_faces': SMALL }, server({ mk: { photo: 3 } }));
+    await flush();
+    await page.click(page.byId('menubtn'));
+    fire(page.find('img', ownRow(page)), 'error');
+    await page.click(page.byId('navscrim'));
+
+    await page.click(page.byId('menubtn'));
+
+    expect(ownRow(page).querySelectorAll('img').length).toBe(1);
+  });
+
+  it('releases the addresses of a photo once another picture took its place', async () => {
+    const released: string[] = [];
+    let made = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test/${(made += 1)}`);
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => void released.push(url));
+    const world = server({ mk: { photo: 3 } });
+    const page = await opened({ '/api/chat/people_faces': SMALL, '/api/chat/picture_avatar': () => ok({ state: 'saved', face: { avatar: 'teapot' } }) }, world);
+    await flush();
+    await toProfile(page);
+    const before = [...released];
+
+    await page.click(page.find('.mechange'));
+    await page.click(option(page, 'teapot'));
+    await page.click(save(page));
+
+    expect([before, released]).toEqual([[], ['blob:test/1']]);
+    vi.restoreAllMocks();
+  });
+
   it('gives somebody without a position no camera button and no second line, and asks for no picture', async () => {
     const page = await opened({ '/api/chat/settings': () => ok(EXEC) });
 
     await toProfile(page);
 
     expect({
-      head: page.find('.metop').children.map((node) => node.textContent),
+      head: page.find('.metop').children.filter((node) => !node.hidden).map((node) => node.textContent),
       camera: page.doc.body.querySelectorAll('[aria-label="Change picture"]').length,
       asked: page.requests.filter(({ path }) => /people|picture/.test(path)),
-    }).toEqual({ head: ['L', 'Lena', ''], camera: 0, asked: [] });
+    }).toEqual({ head: ['L', 'Lena'], camera: 0, asked: [] });
   });
 });
 

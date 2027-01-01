@@ -25,8 +25,8 @@ import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
 import { pictureViewer } from './viewer.js?v=1ced74015c53';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
 import { memoryPage } from './notes.js?v=7895797ed0c4';
-import { detailsView } from './detailsView.js?v=d3b80f4cb1b2';
-import { settingsPage } from './settings.js?v=fd2ff12b2627';
+import { detailsView } from './detailsView.js?v=31cb3aac4adf';
+import { settingsPage } from './settings.js?v=3b8a6fea9ad0';
 import { pagesPage } from './pages.js?v=5d6a90c85f46';
 import { tasksPage } from './tasks.js?v=a4a25b0bae42';
 import { remindersPage, routinesPage } from './routines.js?v=5d41bf049262';
@@ -307,7 +307,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     menu: null,
     highlight: null,
     highlightPart: null,
-    form: null,
+    // Words a send gives back are the draft of their conversation. `formAsked` is its one ask for the
+    // details form, used up when the form opens.
+    formAsked: false,
     unstored: false,
     reactions: {},
     picker: null,
@@ -809,7 +811,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const picked = picksOf(mentions);
     const tray = [...back, ...state.tray];
     const asks = text !== '' || back.some(goesAlong) || (voice !== undefined && patch.limit === true);
-    if (keep || (patch.form === undefined && asks && ((text !== '' && !fits(text)) || (reply !== undefined && state.reply !== null)))) {
+    if (keep || (asks && ((text !== '' && !fits(text)) || (patch.formAsked === undefined && reply !== undefined && state.reply !== null)))) {
       const rows = state.rows.map((row) => (row.id === localId ? { ...row, files: [] } : row));
       for (const file of back) file.waitsFor = localId;
       // A recording is heard again under a new id.
@@ -863,8 +865,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const takeUnsent = () => {
     const { rows, waiting } = state;
     const own = rows.filter((row) => row.local === true);
-    if (own.length === 0 && waiting === null && state.draft === null && state.form === null) return [];
-    set({ rows: rows.filter((row) => row.local !== true), failed: [], pending: null, waiting: null, draft: null, form: null });
+    if (own.length === 0 && waiting === null && state.draft === null) return [];
+    set({ rows: rows.filter((row) => row.local !== true), failed: [], pending: null, waiting: null, draft: null });
     waiting?.files.forEach(drop);
     return [...own.map((row) => apart(row.markdown, cardWords.get(row.id))), apart(waiting?.text ?? '', waiting?.bar?.said)];
   };
@@ -931,8 +933,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       file.status = 'gone';
       const tray = state.tray.filter((item) => item !== file);
       // The form comes first: a waiting question goes with it, whichever file was refused, else the composer's text stays as typed.
-      if (state.pending?.uploading === true) return withdraw({ draft: null, details: true, form: { text: state.pending.text, ...picksOf(state.pending.mentions) }, tray });
-      return set({ tray, waiting: waitingWithout(file), form: { text: '' } });
+      if (state.pending?.uploading === true) return withdraw({ details: true, formAsked: true, tray });
+      return set({ tray, waiting: waitingWithout(file), details: true, formAsked: true });
     }
     // The person cleared their uploads, from here or from another view of the chat.
     if (status === 410) {
@@ -1137,7 +1139,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       if (away) return waitAgain({ ...state.pending.waited, files }, 'held', owed);
       const bar = bars.get(reply);
       const kept = state.reply ?? barOn(bar === undefined ? null : { ...bar, kept: true });
-      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], form: { text: voice?.words ?? text, ...picked }, reply: kept, draftPage: pageId ?? null });
+      const words = voice?.words ?? text;
+      // No room beside what was typed since: it stays in the thread.
+      if (words !== '' && !fits(words)) return fail({ details: true, formAsked: true });
+      const back = words === '' && mentions === undefined ? {} : { draft: { text: words, ...picked } };
+      return set({ ...owed, ...back, formAsked: true, tray: [...files, ...state.tray], reply: kept, draftPage: pageId ?? null });
     }
     if (status === 403) {
       if (pageId === undefined) {
@@ -1471,7 +1477,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** Whether the details form comes before a recording; it then opens, as on a send that asks for it. */
   const detailsFirst = () => {
-    if (state.details) set({ form: { text: '' } });
+    if (state.details) set({ formAsked: true });
     return state.details;
   };
 
@@ -1814,11 +1820,17 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sendWaiting,
     goOn,
     editWaiting,
-    /** The details were saved: nothing asks for them any more, and what waited for them goes back to the composer. */
-    detailsSaved: () => {
+    /**
+     * The details were saved: nothing asks for them any more, and what waited for them goes back to the composer, unless
+     * the draft still holds words its field has not taken (`untaken`).
+     */
+    detailsSaved: ({ untaken = false } = {}) => {
       const owed = state.details;
-      set({ details: false, form: null });
-      if (owed && state.waiting?.stage === 'held') editWaiting();
+      set({ details: false, formAsked: false });
+      if (owed && !untaken && state.waiting?.stage === 'held') editWaiting();
+    },
+    formOpened: () => {
+      state.formAsked = false;
     },
     removeWaiting,
     removeUnsent,
@@ -2894,7 +2906,6 @@ function boot() {
   let opener = null;
   let announced = 0;
   let restored = null;
-  let formAsked = null;
   let replyKey = null;
   let sheetOpen = false;
   let sheetEntering = false;
@@ -3528,21 +3539,21 @@ function boot() {
   /** The words of a chat that its field holds or is still to take, without those said to a card; the field and the entry are empty then. */
   const takeTyped = (item) => {
     const onScreen = item === entry;
-    const { draft = null, form = null, reply = null } = item.chat?.state ?? {};
+    const { draft = null, reply = null } = item.chat?.state ?? {};
     // A chat that is not on screen has not put into its field what came back since.
-    const back = [draft !== null && draft !== (onScreen ? restored : item.restored) ? draft.text : '', form !== null && form !== formAsked ? form.text : ''];
+    const back = draft !== null && draft !== (onScreen ? restored : item.restored) ? draft.text : '';
     const typed = onScreen ? text.value : item.draft;
     item.draft = '';
     if (onScreen) text.value = '';
     // What was said to a card means nothing in another chat, also once the pencil has brought it back.
-    return [...back, typed].map((words) => apart(words, reply?.said));
+    return [back, typed].map((words) => apart(words, reply?.said));
   };
   /** What the messages a chat did not send and its field name with "@", as far as one message may. */
   const heldPicks = (item) => {
     const onScreen = item === entry;
-    const { rows = [], waiting = null, draft = null, form = null } = item.chat?.state ?? {};
-    const back = [draft !== (onScreen ? restored : item.restored) ? draft : null, form !== formAsked ? form : null];
-    const lists = [...rows.filter((row) => row.local === true), waiting, item.kept, ...back].map((held) => held?.mentions);
+    const { rows = [], waiting = null, draft = null } = item.chat?.state ?? {};
+    const back = draft !== (onScreen ? restored : item.restored) ? draft : null;
+    const lists = [...rows.filter((row) => row.local === true), waiting, item.kept, back].map((held) => held?.mentions);
     return joinPicks(...lists, onScreen ? mention.picks() : item.picks).slice(0, MAX_PICKS);
   };
   /**
@@ -4532,14 +4543,8 @@ function boot() {
     pill.classList.toggle('dis', state.limit);
     syncSend();
     mention.sync();
-    if (state.form !== null && state.form !== formAsked) {
-      formAsked = state.form;
-      // The unsent text goes ahead of anything typed since; storage carries it over to the chat loaded after the form.
-      if (state.form.text !== '') text.value = text.value.trim() === '' ? state.form.text : `${state.form.text}\n${text.value}`;
-      mention.give(state.form.mentions);
+    if (state.formAsked) {
       mention.settle();
-      autosize();
-      syncSend();
       toDetails();
     }
     // One line for one event: what happened, in the words for it.
@@ -4617,9 +4622,35 @@ function boot() {
     const start = item.start?.clientId ?? item.chat?.state.pending?.clientId;
     return { ...whereOf(item), ...(item.main || item.id !== null || start === undefined ? {} : { start }) };
   };
-  /** Opens the details form over what is on screen; what is written here is also kept, should the app be closed on it. */
+  /** Whether a question at its uploads holds the one kept copy. */
+  const uploadKept = () => draftOwner?.chat.state.pending?.uploading === true;
+  /** Whether something over the chat or My profile holds typed words, which closing it may lose. */
+  const typedOver = () =>
+    (feedback.isOpen() && !feedback.free()) ||
+    [...root.querySelectorAll('textarea, input')].some((node) => [null, 'text', 'email'].includes(node.getAttribute('type')) && node.value.trim() !== '' && node.closest('#composer, #stage, [readonly], [hidden], [inert], .leaving') === null);
+  /** Closes what lies over the chat or My profile: sheets, the menu of a phone and the other pages. */
+  const uncover = () => {
+    closeSmall();
+    viewer.close();
+    linkQuestion.close();
+    skill.close();
+    routineForm.close();
+    for (const layer of [{ open: cardQuestions.isOpen, close: () => cardQuestions.close() }, ...leavers.layers, ...settings.layers.slice(0, -1), menu?.layers.popover, menu?.layers.rename, menu?.layers.drawer]) if (layer?.open()) layer.close();
+    chat.closeSheet();
+    clear(settings);
+  };
+  /** The form was asked for behind typed words: it comes at the chat or My profile, not over another page. */
+  let formWaits = false;
+  /** Opens the details form; what is written here is also kept, should the app be closed on it. */
   const toDetails = () => {
-    keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
+    if (!details.isOpen()) {
+      if (!uploadKept()) keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
+      formWaits = typedOver() || (formWaits && fullPages.some((page) => page !== settings && page.isOpen()));
+      if (formWaits) return;
+    }
+    for (const item of store.all()) item.chat?.formOpened();
+    if (details.isOpen()) return;
+    uncover();
     // Later, since a draw of the chat may be what asks for it.
     globalThis.queueMicrotask(() => details.open());
   };
@@ -5072,6 +5103,8 @@ function boot() {
     focusElse: toMenuButton,
   });
 
+  /** Whether words came back to a chat off screen that its field has not taken yet. */
+  const untaken = (item) => item !== entry && (item.chat?.state.draft ?? null) !== null && item.chat.state.draft !== item.restored;
   const details = detailsView({
     root,
     behind: underPages,
@@ -5081,16 +5114,18 @@ function boot() {
     webApp,
     avatar: AVATAR_SRC,
     say,
-    // A message that waits for the form counts as one not sent yet.
-    draftWaiting: () => Boolean(storage?.getItem(DRAFT_KEY)) || store.all().some((item) => item.chat?.state.details === true && item.chat.state.waiting !== null),
+    // A message not sent yet: waiting or written, in a chat that owes the form.
+    draftWaiting: () => store.all().some((item) => item.chat?.state.details === true && (item.chat.state.waiting !== null || untaken(item) || (item === entry ? text.value : item.draft).trim() !== '')),
     saved: () => {
-      for (const item of store.all()) item.chat?.detailsSaved();
+      for (const item of store.all()) item.chat?.detailsSaved({ untaken: untaken(item) });
       chat.stale();
       watch.check();
       void positions.read();
     },
-    openChat: () => clear(null),
-    // It lies over whatever was open, so that the way back leads there.
+    openChat: () => {
+      settings.close({ refocus: false });
+      details.close();
+    },
     opened: () => closeSmall(),
     moved: () => pageMoved(),
     refocus: (opener) => {
@@ -5098,13 +5133,14 @@ function boot() {
       if (settings.isOpen()) return settings.refocus();
       const fine = globalThis.matchMedia?.('(pointer:fine)').matches === true;
       // By touch the field is not taken up again: its keyboard would open by itself.
-      const back = opener?.isConnected === true && opener !== document.body && (fine || opener !== text) ? opener : fine ? text : null;
-      back?.focus({ preventScroll: true });
+      const there = opener?.isConnected === true && opener !== document.body && !settings.node.contains(opener) && (fine || opener !== text);
+      if (there) opener.focus({ preventScroll: true });
+      else if (fine) text.focus({ preventScroll: true });
+      else toMenuButton();
     },
     // The copy kept for a closed app is in the field again; a question still at its uploads keeps its own.
     left: () => {
-      if (draftOwner?.chat.state.pending?.uploading === true) keepDraft(storage, { ...draftOwner.chat.unsent(), ...homeOf(draftOwner) }, draftOwner.chat);
-      else takeDraft(storage);
+      if (!uploadKept()) takeDraft(storage);
     },
   });
 
@@ -5528,6 +5564,15 @@ function boot() {
       { open: () => entry.kind === 'thread', close: back },
     ],
   });
+  const syncButton = syncBack;
+  // Every change of what is open tells this, so a form that waits comes once the way is free.
+  syncBack = () => {
+    syncButton();
+    if (formWaits)
+      globalThis.queueMicrotask(() => {
+        if (formWaits && chat.state.formAsked) toDetails();
+      });
+  };
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.
