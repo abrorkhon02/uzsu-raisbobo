@@ -9,7 +9,7 @@ import type { DepartmentsConfig } from '../reminders/departments';
 import type { RegisterPerson, Store, StructureRole } from '../store/types';
 import { teamOf } from './files';
 import type { LivePositions } from './live';
-import { leaderWord, leftEveryGroup, withStructure } from './structurePlaces';
+import { leaderWord, leftEveryGroup, namedRows, placesByRows, withStructure } from './structurePlaces';
 import { POSITION_COUNTRIES, POSITION_TEAMS, type Place, type Position, type PositionCountry, type PositionRank, type PositionTeam } from './types';
 
 // Who the People page shows. The payload holds no Telegram id, address, number or username: a person is a key that
@@ -155,13 +155,18 @@ export async function namesOf({ store, people, telegramName }: NameSources, ids:
 }
 
 /**
- * The place the People page names first for somebody with these positions. With rows of the Structure pages stored, the
- * whole page is read: a row may be theirs by a name that fits nobody else.
+ * The place the People page names first for somebody with these positions. Where the register ties a row to them, their
+ * rows answer. Otherwise, with rows of the Structure pages stored, the whole page is read: a row may be theirs by a name
+ * that fits nobody else.
  */
 export async function firstPlace(sources: DirectorySources, userId: number, positions: readonly Position[]): Promise<Pick<DirectoryPlace, 'country' | 'title'> | undefined> {
   const [{ proven }, roles] = await Promise.all([namesOf(sources, [userId]), sources.store.listStructureRoles()]);
-  const plain = placesOf(positions, proven.get(userId), roles)[0];
+  const entry = proven.get(userId);
+  const places = placesOf(positions, entry, roles);
+  const plain = places[0];
   if (roles.length === 0) return plain;
+  const tied = entry === undefined ? [] : namedRows(roles).filter((role) => role.registerPersonId === entry.id);
+  if (tied.length > 0) return placesByRows(places, tied)[0];
   const [directory, held] = await Promise.all([peopleDirectory(sources, { viewer: userId }), listedPositions(sources)]);
   const keys = new Map([...held.keys()].map((id) => [personKey(sources.botToken, id), id] as const));
   const page = await withStructure(sources.store, directory, keys);

@@ -1,9 +1,9 @@
 import { berlinDate, berlinDayStart } from '../clock';
 import { fitted } from '../positions/desk';
-import type { DirectoryPerson, PeopleDirectory } from '../positions/directory';
 import { inviteWords, type InviteSeen } from '../positions/inviteDesk';
 import type { LeavingDesk } from '../positions/leavingDesk';
 import type { OwnPosition } from '../positions/service';
+import { rankOfPlace, type PeoplePageAnswer, type ShownPerson, type ShownTeam } from '../positions/structurePlaces';
 import { POSITION_COUNTRIES, POSITION_RANKS, POSITION_TEAMS, type Place, type PositionCountry, type PositionRank, type PositionTeam } from '../positions/types';
 import { COUNTRY_NAMES, placeWords, TEAM_NAMES } from '../positions/words';
 import type { AnswerRank } from '../store/types';
@@ -20,7 +20,7 @@ export interface PositionToolDeps {
   /** The gate of the People page. */
   standing: (userId: number, rank: AnswerRank) => Promise<{ reads: boolean }>;
   /** The People page as this person reads it. */
-  directory: (userId: number) => Promise<PeopleDirectory>;
+  page: (userId: number) => Promise<PeoplePageAnswer>;
   /** The person's own claim, as their form shows it. */
   own: (userId: number) => Promise<OwnPosition | null>;
   /** The places this person may offer by invite now. */
@@ -61,7 +61,7 @@ export const WHO_LEFT_FAILED = 'Who left could not be read just now. Tell the pe
 const OWN_POSITION_NOTE =
   'A person sets or changes their own position in their form (open_my_details posts its button). A claim is confirmed, adjusted or declined on the card Rais sends to whoever is above, or in the app; no tool does it. Who is above: the executive of the team, the leadership of the branch, the Global chairperson, the owner.';
 
-const matches = (place: { country: PositionCountry; team: PositionTeam | null; rank: PositionRank }, query: PositionQuery): boolean =>
+const matches = (place: { country: PositionCountry; team: ShownTeam; rank: PositionRank }, query: PositionQuery): boolean =>
   (query.country === undefined || place.country === query.country) && (query.team === undefined || place.team === query.team) && (query.rank === undefined || place.rank === query.rank);
 
 const invited = ({ firstName, place, createdAt, endsAt }: InviteSeen) => ({ first_name: firstName, place: placeWords(place), sent: berlinDate(createdAt), ends: berlinDate(endsAt) });
@@ -73,24 +73,41 @@ export async function readPositions(deps: PositionToolDeps, userId: number, rank
   if (!reads) {
     return own?.state === 'claimed' ? { result: { ...claim, note: `The People page is not open to this person yet. ${OWN_POSITION_NOTE}` } } : { refused: POSITIONS_CLOSED };
   }
-  const [directory, open] = await Promise.all([deps.directory(userId), deps.invites(userId)]);
+  const [page, open] = await Promise.all([deps.page(userId), deps.invites(userId)]);
   const name = query.name === undefined ? '' : singleLine(query.name).toLowerCase();
-  const holders = directory.people
+  const holders = page.people
     .filter((person) => person.name.toLowerCase().includes(name))
-    .flatMap((person): DirectoryPerson[] => {
+    .flatMap((person): ShownPerson[] => {
       const places = person.places.filter((place) => matches(place, query));
       return places.length === 0 ? [] : [{ ...person, places }];
     });
+  const others = page.others
+    .filter((person) => person.name.toLowerCase().includes(name))
+    .flatMap((person) => {
+      const places = person.places.filter((place) => matches({ ...place, rank: rankOfPlace(place) }, query));
+      return places.length === 0 ? [] : [{ ...person, places }];
+    });
   const count = (held: PositionRank): number => holders.filter((person) => person.places.some((place) => place.rank === held)).length;
-  const vacancies = name === '' ? directory.vacancies.filter((vacancy) => matches(vacancy, query)) : [];
+  const vacancies = name === '' ? page.vacancies.filter((vacancy) => matches(vacancy, query)) : [];
   const invites = open.filter((invite) => invite.place.country === (query.country ?? invite.place.country) && matches(invite.place, query) && (invite.firstName ?? '').toLowerCase().includes(name));
   const listed =
     query.vacant === true
       ? {}
       : {
-          counts: { people: holders.length, ...Object.fromEntries(POSITION_RANKS.map((held) => [held, count(held)])) },
-          people: holders.slice(0, MAX_LISTED_HOLDERS).map(({ name: called, places }) => ({ name: called, places: places.map(({ country, team, rank: held, title, since }) => ({ country, team, rank: held, position: title, ...(since === null ? {} : { since }) })) })),
+          counts: { people: holders.length, ...Object.fromEntries(POSITION_RANKS.map((held) => [held, count(held)])), ...(others.length === 0 ? {} : { named_on_structure_page: others.length }) },
+          people: holders.slice(0, MAX_LISTED_HOLDERS).map(({ name: called, places }) => ({
+            name: called,
+            places: places.map(({ country, team, rank: held, level, title, region, since }) => ({ country, team, rank: held, level, position: title, ...(region === null ? {} : { region }), ...(since === null ? {} : { since }) })),
+          })),
           ...(holders.length > MAX_LISTED_HOLDERS ? { not_listed: holders.length - MAX_LISTED_HOLDERS } : {}),
+          ...(others.length === 0
+            ? {}
+            : {
+                named_on_structure_page: others.slice(0, MAX_LISTED_HOLDERS).flatMap(({ name: called, known, places }) =>
+                  places.map(({ country, team, level, title, region }) => ({ name: called, country, team, level, position: title, ...(region === null ? {} : { region }), on_rais: known })),
+                ),
+              }),
+          ...(others.length > MAX_LISTED_HOLDERS ? { named_not_listed: others.length - MAX_LISTED_HOLDERS } : {}),
         };
   return {
     result: {

@@ -474,7 +474,7 @@ export function createApp(options: AppOptions): App {
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
     // Built further down, and asked only while a turn runs.
-    positions: { standing: (userId, rank) => structure.standing(userId, rank), directory: (userId) => structure.directory(userId), own: (userId) => positionService.own(userId), places: (userId) => inviteDesk.places(userId), invites: (userId) => inviteDesk.list(userId), leaving: () => leavingDesk, suspendedTasksOf: (reader, userId) => leavingDesk.suspendedAccounts(reader, userId) },
+    positions: { standing: (userId, rank) => structure.standing(userId, rank), page: (userId) => structure.page(userId), own: (userId) => positionService.own(userId), places: (userId) => inviteDesk.places(userId), invites: (userId) => inviteDesk.list(userId), leaving: () => leavingDesk, suspendedTasksOf: (reader, userId) => leavingDesk.suspendedAccounts(reader, userId) },
     questionRole: (userId) => questionRole(access, userId),
     questions,
     questionsChanged: () => background(() => questions.tick()),

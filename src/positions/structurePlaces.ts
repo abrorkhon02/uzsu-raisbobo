@@ -228,7 +228,10 @@ const asShown = ({ country, team, rank, title, since }: DirectoryPlace): ShownPl
   since,
 });
 
-/** In a country with a row the rows say where somebody stands; elsewhere their positions do. */
+/**
+ * In a country with a row the rows say where somebody stands; elsewhere their positions do. A position in a team no row
+ * of its country names stays beside them.
+ */
 function placesWith(held: readonly ShownPlace[], rows: readonly StructureRole[]): ShownPlace[] {
   const countries = new Set<PositionCountry>(rows.map(({ branch }) => branch));
   const named = rows.map((row): ShownPlace => {
@@ -238,8 +241,21 @@ function placesWith(held: readonly ShownPlace[], rows: readonly StructureRole[])
     const since = (there.find((place) => place.team === team) ?? there.find((place) => place.team === null))?.since ?? null;
     return { ...placeOfRow(row, team), rank: RANK_OF_LEVEL[row.level], since };
   });
-  return onePerTeam([...held.filter(({ country }) => !countries.has(country)), ...named]);
+  const kept = held.filter(({ country, team }) => !countries.has(country) || (team !== null && !named.some((place) => place.country === country && place.team === team)));
+  return onePerTeam([...kept, ...named]);
 }
+
+/** The places of somebody whose rows are already known, as the page shows them. */
+export const placesByRows = (held: readonly DirectoryPlace[], rows: readonly StructureRole[]): ShownPlace[] => placesWith(held.map(asShown), rows);
+
+/** The rows that name somebody, with nothing but the name left in it. */
+export const namedRows = (stored: readonly StructureRole[]): StructureRole[] =>
+  stored.flatMap((row) => {
+    const name = cleaned(row.name);
+    return name === '' ? [] : [{ ...row, name }];
+  });
+
+export const rankOfPlace = ({ level }: OtherPlace): PositionRank => (level === 'member' ? 'member' : RANK_OF_LEVEL[level]);
 
 export type StructureStore = Pick<Store, 'listStructureRoles' | 'getRegisterPerson' | 'listGroupMemberships'>;
 
@@ -262,10 +278,7 @@ export async function withStructure(store: StructureStore, directory: PeopleDire
   const people = directory.people.map((person): ShownPerson => ({ ...person, places: person.places.map(asShown) }));
   if (stored.length === 0) return { ...directory, people, others: [], structure: false };
 
-  const rows = stored.flatMap((row) => {
-    const name = cleaned(row.name);
-    return name === '' ? [] : [{ ...row, name }];
-  });
+  const rows = namedRows(stored);
   const listed = directory.people.flatMap(({ key, name, places }) => (keys.has(key) ? [{ userId: keys.get(key)!, name, places }] : []));
   const { theirs, rest } = matchRows(listed, rows, await tiedAccounts(store, rows));
   const gone = rest.some(({ account }) => account !== null) ? leftEveryGroup(await store.listGroupMemberships()) : new Set<number>();

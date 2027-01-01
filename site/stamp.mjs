@@ -123,7 +123,8 @@ const PEOPLE_JS = 'chat/assets/people.js';
 const PEOPLE_CSS = 'chat/assets/people.css';
 const PICTURE_SHEET_JS = 'chat/assets/pictureSheet.js';
 const POSITION_CARD_JS = 'chat/assets/positionCard.js';
-const PEOPLE_MAP_JS = 'chat/assets/peopleMap.js';
+const PEOPLE_DATA_JS = 'chat/assets/peopleData.js';
+const PEOPLE_TILES_JS = 'chat/assets/peopleTiles.js';
 const LEAVING_CARD_JS = 'chat/assets/leavingCard.js';
 const LEAVING_SHEET_JS = 'chat/assets/leavingSheet.js';
 const FORM_RULES_JS = 'chat/assets/formRules.js';
@@ -222,7 +223,6 @@ const questionFilesJs = stamped(read(QUESTION_FILES_JS), { ...leaves, 'files.js'
 const questionBase = { ...taskBase, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'questionFiles.js': hash(questionFilesJs), 'taskSurface.js': hash(taskSurfaceJs) };
 const questionCardJs = stamped(read(QUESTION_CARD_JS), questionBase);
 const questionsJs = stamped(read(QUESTIONS_JS), questionBase);
-const peopleMapJs = stamped(read(PEOPLE_MAP_JS), formPages);
 // One version for all the avatars, whose addresses are put together while the page runs.
 const faces = readdirSync(path.join(root, 'chat/assets'))
   .filter((name) => /^face-[a-z0-9-]+\.webp$/.test(name))
@@ -233,7 +233,11 @@ const settingsJs = stamped(read(SETTINGS_JS), { ...feedbackPages, 'routines.js':
 const inviteBase = { ...feedbackPages, 'formSheet.js': hash(formSheetJs), 'taskParts.js': hash(taskPartsJs), 'formRules.js': hash(read(FORM_RULES_JS)) };
 const inviteSheetJs = stamped(read(INVITE_SHEET_JS), { ...inviteBase, 'pickList.js': hash(pickListJs) });
 const invitePageJs = stamped(read(INVITE_PAGE_JS), { ...inviteBase, 'inviteSheet.js': hash(inviteSheetJs) });
-const peopleJs = stamped(read(PEOPLE_JS), { ...inviteBase, 'pictureSheet.js': hash(pictureSheetJs), 'peopleMap.js': hash(peopleMapJs), 'inviteSheet.js': hash(inviteSheetJs), 'invitePage.js': hash(invitePageJs) });
+const peopleDataJs = stamped(read(PEOPLE_DATA_JS), inviteBase);
+// The painted emblems of the branches, each under the hash of its own bytes.
+const emblems = ['emblem-global.webp', 'emblem-germany.webp', 'emblem-uk.webp'];
+const peopleTilesJs = stamped(read(PEOPLE_TILES_JS), { ...inviteBase, 'peopleData.js': hash(peopleDataJs), ...Object.fromEntries(emblems.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))])) });
+const peopleJs = stamped(read(PEOPLE_JS), { ...inviteBase, 'pictureSheet.js': hash(pictureSheetJs), 'peopleData.js': hash(peopleDataJs), 'peopleTiles.js': hash(peopleTilesJs), 'inviteSheet.js': hash(inviteSheetJs), 'invitePage.js': hash(invitePageJs) });
 const skillSheetJs = stamped(read(SKILL_SHEET_JS), formPages);
 const routineSheetJs = stamped(read(ROUTINE_SHEET_JS), formPages);
 const positionCardJs = stamped(read(POSITION_CARD_JS), { ...taskBase, 'formRules.js': hash(read(FORM_RULES_JS)) });
@@ -255,7 +259,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[BOARD_JS, boardJs], [BOARD_DATA_JS, boardDataJs], [BOARD_VIEW_JS, boardViewJs], [BOARD_MENU_JS, boardMenuJs], [BOARD_DRAG_JS, boardDragJs], [BOARD_NEW_JS, boardNewJs], [BOARD_KEYS_JS, boardKeysJs], [TASK_DRAWER_JS, taskDrawerJs], [PICK_LIST_JS, pickListJs], [INVITE_SHEET_JS, inviteSheetJs], [INVITE_PAGE_JS, invitePageJs], [QUESTION_FILES_JS, questionFilesJs], [QUESTION_CARD_JS, questionCardJs], [QUESTIONS_JS, questionsJs], [PICTURE_SHEET_JS, pictureSheetJs], [PEOPLE_MAP_JS, peopleMapJs], [PEOPLE_JS, peopleJs], [POSITION_CARD_JS, positionCardJs], [LEAVING_CARD_JS, leavingCardJs], [LEAVING_SHEET_JS, leavingSheetJs], [MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [PET_MOSH_JS, petMoshJs], [TASK_FILTER_JS, taskFilterJs], [TASK_PARTS_JS, taskPartsJs], [TASK_SURFACE_JS, taskSurfaceJs], [TASK_MOTION_JS, taskMotionJs], [TASK_FORMS_JS, taskFormsJs], [TASK_ACTIONS_JS, taskActionsJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [LINK_CHOICE_JS, linkChoiceJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [DETAILS_VIEW_JS, detailsViewJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[BOARD_JS, boardJs], [BOARD_DATA_JS, boardDataJs], [BOARD_VIEW_JS, boardViewJs], [BOARD_MENU_JS, boardMenuJs], [BOARD_DRAG_JS, boardDragJs], [BOARD_NEW_JS, boardNewJs], [BOARD_KEYS_JS, boardKeysJs], [TASK_DRAWER_JS, taskDrawerJs], [PICK_LIST_JS, pickListJs], [INVITE_SHEET_JS, inviteSheetJs], [INVITE_PAGE_JS, invitePageJs], [QUESTION_FILES_JS, questionFilesJs], [QUESTION_CARD_JS, questionCardJs], [QUESTIONS_JS, questionsJs], [PICTURE_SHEET_JS, pictureSheetJs], [PEOPLE_DATA_JS, peopleDataJs], [PEOPLE_TILES_JS, peopleTilesJs], [PEOPLE_JS, peopleJs], [POSITION_CARD_JS, positionCardJs], [LEAVING_CARD_JS, leavingCardJs], [LEAVING_SHEET_JS, leavingSheetJs], [MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [PET_MOSH_JS, petMoshJs], [TASK_FILTER_JS, taskFilterJs], [TASK_PARTS_JS, taskPartsJs], [TASK_SURFACE_JS, taskSurfaceJs], [TASK_MOTION_JS, taskMotionJs], [TASK_FORMS_JS, taskFormsJs], [TASK_ACTIONS_JS, taskActionsJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [LINK_CHOICE_JS, linkChoiceJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [DETAILS_VIEW_JS, detailsViewJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

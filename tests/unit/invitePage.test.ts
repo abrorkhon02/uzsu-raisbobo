@@ -54,8 +54,15 @@ const app = async ({ may = BRANCH, invites = [] }: World = {}, serve: Serve = {}
   return { page, telegram, world };
 };
 
-const list = (page: Page) => page.find('.ppage');
-const headButton = (page: Page) => page.find('.ppinvite-head');
+/** The page on top: the one that takes presses. */
+const top = (page: Page): FakeElement => page.doc.body.querySelectorAll('.ppage').filter((node) => !node.hidden && !node.inert).at(-1)!;
+const toGermany = (page: Page) => page.click(page.find('[data-action="pp-country"][data-id="DE"]', top(page)));
+const toTeam = async (page: Page, team: string): Promise<void> => {
+  await toGermany(page);
+  await page.click(page.find(`[data-action="pp-team"][data-id="DE_${team}"]`, top(page)));
+};
+
+const headButton = (page: Page) => page.find('.ppinvite-head', top(page));
 /** The sheets of a kind that are up; one on its way out is not. */
 const up = (page: Page, selector: string): FakeElement[] => page.doc.body.querySelectorAll(selector).filter((node) => !node.classList.contains('leaving'));
 const sheet = (page: Page): FakeElement | null => up(page, '.sheet.invite')[0] ?? null;
@@ -76,21 +83,25 @@ const pick = async (page: Page, key: string, words: string) => {
   await page.click(inSheet(page, `#iv-${key}`));
   await page.click(page.doc.body.querySelectorAll('#iv-menu .opt').find((option) => option.textContent === words)!);
 };
+/** The rows of the page on top: a name, its line, and that it is invited. */
 const rows = (page: Page): string[] =>
-  list(page)
-    .querySelectorAll('.tkhead, .tkrow')
-    .map((node) => (node.classList.contains('tkhead') ? `# ${node.textContent}` : [node.querySelector('.tkname')!.textContent, node.querySelector('.tkline')?.textContent, node.querySelector('.ppsent')?.textContent].filter(Boolean).join(' / ')));
+  top(page)
+    .querySelectorAll('.pprow')
+    .map((node) => ['.ppnm', '.pprole', '.ppsent'].flatMap((selector) => node.querySelectorAll(selector).map((part) => part.textContent)).join(' / '));
 const calls = (page: Page, path: string): unknown[] => page.requests.filter((request) => request.path === `/api/chat/${path}`).map((request) => request.body);
 
 describe('inviting: who may, and where', () => {
   it('shows nothing of an invite to somebody who may offer no place', async () => {
     const { page } = await app({ may: [] });
-    const controls = () => [headButton(page).hidden, page.doc.body.querySelectorAll('.ppfill').length];
-    const asList = controls();
+    const controls = () => [headButton(page).hidden, page.doc.body.querySelectorAll('[data-action="pp-invite"]').filter((node) => !node.hidden).length];
+    const seen = [controls()];
 
-    await page.click(page.find('[data-action="pp-view"][data-id="map"]'));
+    await toGermany(page);
+    seen.push(controls());
+    await page.click(page.find('[data-action="pp-team"][data-id="DE_it"]', top(page)));
+    seen.push(controls());
 
-    expect([asList, controls(), page.doc.body.querySelectorAll('.pmlayer [data-action="pp-invite"]').length]).toEqual([[true, 0], [true, 0], 0]);
+    expect(seen).toEqual([[true, 0], [true, 0], [true, 0]]);
   });
 
   it('offers only the places the server named, and words where a list has one entry', async () => {
@@ -101,11 +112,14 @@ describe('inviting: who may, and where', () => {
     expect([await offeredBy(page, 'country'), await offeredBy(page, 'team'), await offeredBy(page, 'position')]).toEqual(['Germany', 'Finance', ['Officer', 'Member', 'Something else']]);
   });
 
-  it.each(['list', 'map'])('opens the sheet filled in from an empty place of the %s', async (view) => {
+  it.each([
+    ['on its tile', toGermany],
+    ['on the page of a team nobody is in', (page: Page) => toTeam(page, 'it')],
+  ])('opens the sheet filled in from a vacant place, %s', async (_where, go) => {
     const { page } = await app();
-    await page.click(page.find(`[data-action="pp-view"][data-id="${view}"]`));
+    await go(page);
 
-    await page.click(page.find('[data-action="pp-invite"][data-id="DE_it"]'));
+    await page.click(page.find('[data-action="pp-invite"][data-id="DE_it_executive"]', top(page)));
 
     expect(['country', 'team', 'position'].map((key) => inSheet(page, `#iv-${key} span`).textContent)).toEqual(['Germany', 'IT', 'Executive']);
   });
@@ -131,6 +145,7 @@ describe('inviting: the sheet', () => {
   it('sends once however often the button is pressed, shares the answered address and lists the invite', async () => {
     let answer = (_reply: Reply): void => {};
     const { page, telegram, world } = await app({ may: OWN_TEAM }, { '/api/chat/invite_make': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    await toTeam(page, 'finance-coop');
     await page.click(headButton(page));
     await page.type(firstName(page), ' Bekzod ');
 
@@ -144,7 +159,7 @@ describe('inviting: the sheet', () => {
       sent: [{ initData: 'query_id=TEST', firstName: 'Bekzod', email: '', country: 'DE', team: 'finance-coop', position: 'officer' }],
       telegram: ['https://t.me/share/url?url=code'],
       open: false,
-      rows: ['# Finance1', 'Lena Weber / Executive', 'Bekzod / Finance officer / Invited', '# IT', 'Vacant / Executive'],
+      rows: ['Bekzod / Finance officer / Invited'],
     });
   });
 
@@ -196,14 +211,14 @@ describe('inviting: the sheet', () => {
 describe('inviting: an open invite', () => {
   it('stands grey in its team, counts as nobody and is found by the search', async () => {
     const { page } = await app({ invites: [BEKZOD] });
-    const listed = rows(page);
+    await toTeam(page, 'finance-coop');
+    const inTeam = [page.find('.pph i', top(page)).textContent, rows(page)];
+    await page.back();
+    await page.back();
 
-    await page.type(page.find('input', list(page)), 'bek');
+    await page.type(page.find('input', top(page)), 'bek');
 
-    expect([listed, rows(page)]).toEqual([
-      ['# Finance1', 'Lena Weber / Executive', 'Bekzod / Finance officer / Invited', '# IT', 'Vacant / Executive'],
-      ['Bekzod / Finance officer · Germany / Invited'],
-    ]);
+    expect([inTeam, rows(page)]).toEqual([['1', ['Bekzod / Finance officer / Invited']], ['Bekzod / Finance officer · Germany / Invited']]);
   });
 
   it('withdraws after one question, which Keep answers with nothing', async () => {
@@ -219,6 +234,7 @@ describe('inviting: an open invite', () => {
     const press = async (selector: string) => page.click(page.find(selector));
     const answer = async (selector: string) => page.click(page.find(selector, up(page, '.ta-question')[0]));
     const question = () => up(page, '.ta-question').map((node) => node.querySelector('h2')!.textContent);
+    await toTeam(page, 'finance-coop');
 
     await press('[data-action="pp-invited"]');
     await press('.ivp-del');
@@ -228,13 +244,13 @@ describe('inviting: an open invite', () => {
     await press('.ivp-del');
     await answer('.mb.dang');
 
-    expect([asked, kept, calls(page, 'invite_withdraw'), question(), page.find('.ppinvite').inert, rows(page).join()]).toEqual([
+    expect([asked, kept, calls(page, 'invite_withdraw'), question(), page.find('.ppinvite').inert, rows(page)]).toEqual([
       ['Withdraw Bekzod’s invite?'],
       0,
       [{ initData: 'query_id=TEST', id: 'i1' }],
       [],
       true,
-      '# Finance1,Lena Weber / Executive,# IT,Vacant / Executive',
+      [],
     ]);
   });
 
@@ -245,6 +261,7 @@ describe('inviting: an open invite', () => {
     let answer = (_reply: Reply): void => {};
     const { page } = await app({ invites: [BEKZOD, invite('i2', 'Dilnoza')] }, { '/api/chat/invite_withdraw': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     const press = async (selector: string) => page.click(page.find(selector));
+    await toTeam(page, 'finance-coop');
     await press('[data-action="pp-invited"][data-id="i1"]');
     await press('.ivp-del');
     await page.click(page.find('.mb.dang', up(page, '.ta-question')[0]));
@@ -262,6 +279,7 @@ describe('inviting: an open invite', () => {
     let answer = (_reply: Reply): void => {};
     const { page, telegram, world } = await app({ invites: [BEKZOD] }, { '/api/chat/invite_share': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     const again = () => page.click(page.find('.primary', page.find('.ppinvite')));
+    await toTeam(page, 'finance-coop');
     await page.click(page.find('[data-action="pp-invited"]'));
 
     await again();
@@ -270,7 +288,7 @@ describe('inviting: an open invite', () => {
     answer(made(invite('i2', 'Bekzod')));
     await flush();
 
-    expect([calls(page, 'invite_share'), telegram, list(page).querySelectorAll('[data-action="pp-invited"]').map((row) => row.getAttribute('data-id'))]).toEqual([
+    expect([calls(page, 'invite_share'), telegram, page.find('.ppv-team').querySelectorAll('[data-action="pp-invited"]').map((row) => row.getAttribute('data-id'))]).toEqual([
       [{ initData: 'query_id=TEST', id: 'i1' }],
       ['https://t.me/share/url?url=code'],
       ['i2'],

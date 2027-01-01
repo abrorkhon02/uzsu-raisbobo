@@ -11,6 +11,7 @@ import { mayDecide, standing, wasRemoved, type PositionHolder } from './rules';
 import type { Position } from './types';
 import { COUNTRY_NAMES } from './words';
 import type { Face } from '../pictures/types';
+import { withStructure, type PeoplePageAnswer } from './structurePlaces';
 
 export interface PeopleReaderDeps extends Pick<DirectorySources, 'people' | 'departments' | 'botToken'> {
   store: DirectorySources['store'] & Pick<Store, 'pictures' | 'listMembershipsOf'>;
@@ -53,7 +54,13 @@ export class PeopleReader {
     return { key: this.keyOf(userId), role: `${place.title}, ${COUNTRY_NAMES[place.country]}`, face: faces.get(userId) ?? null };
   }
 
-  async directory(viewer: number): Promise<PeopleDirectory> {
+  /** The People page as this person reads it, for the app and the chat alike. */
+  async page(viewer: number): Promise<PeoplePageAnswer> {
+    const directory = await this.directory(viewer);
+    return withStructure(this.deps.store, directory, await this.listed());
+  }
+
+  private async directory(viewer: number): Promise<PeopleDirectory> {
     const { positions, access, store, owner } = this.deps;
     const rows = new Map<number, Position[]>();
     for (const position of await positions.all()) rows.set(position.userId, [...(rows.get(position.userId) ?? []), position]);

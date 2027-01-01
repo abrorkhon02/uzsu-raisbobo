@@ -1,0 +1,149 @@
+// What the People page shows, read out of the answer: who stands in a branch and in a team of it, in which order, under
+// which line, and what the reader may invite to there. No node is made here.
+//
+// A "slot" is a team of a branch as the page has it: a team's own name, `leadership`, or `other` for somebody the
+// Structure page puts in no team. An "entry" is one person, listed (`person`, with a key) or only named on a Structure
+// page (`other`).
+
+import { LEADERSHIP } from './formRules.js?v=e3201741fad0';
+
+export const COUNTRIES = [['Global', 'Global'], ['DE', 'Germany'], ['UK', 'UK']];
+export const COUNTRY_NAMES = Object.fromEntries(COUNTRIES);
+const NAMES = { [LEADERSHIP]: 'Leadership', operations: 'Operations', infocom: 'InfoCom', 'finance-coop': 'Finance', it: 'IT', strategy: 'Strategy', other: 'Other' };
+export const slotName = (slot) => NAMES[slot];
+const SLOTS = Object.keys(NAMES).slice(1);
+
+/** The grounds of the painted pictures: a branch and a team each have their own. */
+export const COUNTRY_GROUNDS = { Global: 'blue', DE: 'walnut', UK: 'plum' };
+const GROUNDS = { [LEADERSHIP]: 'sand', operations: 'green', infocom: 'brick', 'finance-coop': 'ochre', it: 'navy', strategy: 'sage', other: 'blue' };
+export const slotGround = (slot) => GROUNDS[slot];
+
+/** The highest first. */
+const LEVELS = ['chairperson', 'branch-leadership', 'executive', 'head-of-office', 'officer', 'member'];
+const rankOf = ({ rank, level }) => rank ?? { chairperson: 'leadership', 'branch-leadership': 'leadership', executive: 'executive', 'head-of-office': 'officer', officer: 'officer', member: 'member' }[level];
+const levelOf = ({ rank, level }) => level ?? (rank === 'leadership' ? 'branch-leadership' : rank);
+
+/** The team of a place. Only the leadership itself stands in Leadership: a role of no team below it is `other`. */
+export const slotOf = (place) => (place.team !== null ? place.team : rankOf(place) === 'leadership' ? LEADERSHIP : 'other');
+
+/** Secretary General or chairperson, then the deputy, then the Head of Strategy, then any other leader; as the server orders them. */
+function word(title) {
+  const words = title.toLowerCase();
+  if (words.includes('deputy')) return 1;
+  if (/secretary|chair/.test(words)) return 0;
+  return words.includes('strategy') ? 2 : 3;
+}
+
+const heightOf = (place) => LEVELS.indexOf(levelOf(place)) * 10 + (rankOf(place) === 'leadership' ? word(place.title) : 0);
+
+/** Everybody the page knows, each once: the listed people, then those only a Structure page names. */
+export const everybody = (data) => [
+  ...data.people.map((person) => ({ key: person.key, name: person.name, places: person.places, person })),
+  ...(data.others ?? []).map((other) => ({ key: null, name: other.name, places: other.places, other })),
+];
+
+/** A person without an account on Rais. */
+export const notOnRais = (entry) => entry.other !== undefined && entry.other.known !== true;
+
+const byName = (a, b) => a.name.localeCompare(b.name, 'en');
+
+/** The people of one team of a branch with their place there, the highest first. */
+function members(data, country, slot) {
+  return everybody(data)
+    .flatMap((entry) => {
+      const place = entry.places.find((each) => each.country === country && slotOf(each) === slot);
+      return place === undefined ? [] : [{ ...entry, place }];
+    })
+    .sort((a, b) => heightOf(a.place) - heightOf(b.place) || byName(a, b));
+}
+
+export const invitesIn = (data, country, slot) => (data.invites ?? []).filter((invite) => invite.place.country === country && invite.place.team === slot);
+
+const offered = (data) => data.may?.invite ?? [];
+export const mayInviteAnywhere = (data) => offered(data).length > 0;
+const offers = (data, country, slot, rank) => offered(data).some((place) => place.country === country && (place.team ?? LEADERSHIP) === slot && place.rank === rank);
+
+/** The rank a role of the Structure page is invited as. */
+const invitedRank = (place) => (levelOf(place) === 'member' ? 'member' : rankOf(place));
+
+/** Whether the reader may invite somebody who is named there and is not on Rais. */
+export const mayInviteTo = (data, country, slot, place) => offers(data, country, slot, invitedRank(place));
+
+/**
+ * One team of a branch, or its leadership. `top` is whoever leads it: the executive, a leader, else null, which leaves
+ * the place vacant. `invite` says that the reader may fill that vacant place.
+ */
+export function slotView(data, country, slot) {
+  const all = members(data, country, slot);
+  const leads = slot === LEADERSHIP || (slot !== 'other' && all.length > 0 && LEVELS.indexOf(levelOf(all[0].place)) <= LEVELS.indexOf('executive'));
+  const top = leads ? (all[0] ?? null) : null;
+  const rank = slot === LEADERSHIP ? LEADERSHIP : 'executive';
+  const team = slot === LEADERSHIP ? null : slot;
+  const vacant = top === null && slot !== 'other';
+  const invite = vacant && data.vacancies.some((each) => each.country === country && each.team === team) && offers(data, country, slot, rank);
+  return { country, slot, all, top, rest: all.filter((entry) => entry !== top), count: all.length, vacant, invite };
+}
+
+/** The teams a branch shows: those it has or has an open invite for, and `other` only where somebody stands in it. */
+export const teamsOf = (data, country) =>
+  SLOTS.filter((slot) => members(data, country, slot).length > 0 || (slot !== 'other' && (data.teams.some((each) => each.country === country && each.team === slot) || invitesIn(data, country, slot).length > 0))).map((slot) => slotView(data, country, slot));
+
+export const countryCount = (data, country) => everybody(data).filter((entry) => entry.places.some((place) => place.country === country)).length;
+export const totalCount = (data) => everybody(data).length;
+
+/** Whom a branch shows on its tile: its leaders, else the first of its people, those with an account. */
+export function firstFaces(data, country) {
+  const listed = (entries) => entries.filter((entry) => entry.person !== undefined);
+  const leaders = listed(members(data, country, LEADERSHIP));
+  if (leaders.length > 0) return leaders.slice(0, 3);
+  return listed(SLOTS.flatMap((slot) => members(data, country, slot))).slice(0, 2);
+}
+
+/** Up to five faces of a team beside its executive, those with a picture and those without in turn. */
+export function moreFaces({ rest }) {
+  const listed = rest.filter((entry) => entry.person !== undefined);
+  const pictured = listed.filter((entry) => entry.person.face !== null);
+  const plain = listed.filter((entry) => entry.person.face === null);
+  return Array.from({ length: listed.length }, (_, at) => [pictured[at], plain[at]])
+    .flat()
+    .filter((entry) => entry !== undefined)
+    .slice(0, 5);
+}
+
+/** A role as it stands under its team's name, which says the team already. */
+export function roleLine(place, { short = true } = {}) {
+  const slot = slotOf(place);
+  const rank = rankOf(place);
+  const title = short && place.title === `${NAMES[slot]} ${rank}` ? `${rank[0].toUpperCase()}${rank.slice(1)}` : place.title;
+  return place.region === null || place.region === undefined ? title : `${title}, ${place.region}`;
+}
+
+/**
+ * The people of a team under its executive: the Head of Office, whoever has no region, then each region by name. The
+ * first group has no heading.
+ */
+export function groupsOf({ rest }) {
+  const office = rest.filter((entry) => levelOf(entry.place) === 'head-of-office');
+  const others = rest.filter((entry) => !office.includes(entry));
+  const regions = [...new Set(others.flatMap((entry) => (entry.place.region ? [entry.place.region] : [])))].sort((a, b) => a.localeCompare(b, 'en'));
+  return [
+    { region: null, people: [...office, ...others.filter((entry) => !entry.place.region)] },
+    ...regions.map((region) => ({ region, people: others.filter((entry) => entry.place.region === region) })),
+  ].filter((group) => group.people.length > 0);
+}
+
+/** A name as the search compares it: without case, accents and any kind of apostrophe. */
+export const folded = (text) =>
+  text
+    .normalize('NFD')
+    .replace(/[\p{M}'`\u00b4\u2018\u2019\u02b9\u02bb\u02bc\u2032]/gu, '')
+    .toLowerCase();
+
+/** Everybody of all countries, with an account or not, and every open invite, whose names hold all the words. */
+export function search(data, words) {
+  const fits = (name) => words.every((each) => folded(name).includes(each));
+  return {
+    people: everybody(data).filter((entry) => fits(entry.name)),
+    invites: (data.invites ?? []).filter((invite) => fits(invite.firstName)),
+  };
+}

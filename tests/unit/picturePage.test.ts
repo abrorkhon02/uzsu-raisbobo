@@ -51,7 +51,15 @@ const landed = async (node: FakeElement): Promise<void> => {
 const ownRow = (page: Page) => page.find('.pic', page.find('.merow'));
 const ownFace = (page: Page) => page.find('.mepic', page.find('.stpage'));
 
-const openOne = (page: Page, key: string) => page.click(page.find(`[data-action="pp-open"][data-id="${key}"]`));
+/** One person's page: from UzSU through their branch and team, or from the team's page where that is open. */
+const openOne = async (page: Page, key: string): Promise<void> => {
+  const team = page.doc.body.querySelector('.ppv-team');
+  if (team === null || team.hidden) {
+    await page.click(page.find('[data-action="pp-country"][data-id="DE"]'));
+    await page.click(page.find('[data-action="pp-team"][data-id="DE_it"]'));
+  }
+  await page.click(page.find(`[data-action="pp-person"][data-id="${key}"]`, page.find('.ppv-team')));
+};
 const openSheet = async (page: Page): Promise<void> => {
   await openOne(page, 'mk');
   await page.click(page.find('[data-action="pp-picture"]'));
@@ -70,7 +78,9 @@ const sent = (page: Page, path: string) =>
 /** What a circle shows: the file of its picture, or its initials. */
 const circle = (node: FakeElement): string => /face-([a-z0-9-]+)\.webp/.exec(node.querySelector('img')?.getAttribute('src') ?? '')?.[1] ?? node.textContent;
 /** The own picture in the list and on the own page. */
-const own = (page: Page): string[] => [circle(page.find('.ppface', page.find('[data-action="pp-open"][data-id="mk"]'))), circle(page.find('.ppbig', page.find('.ppperson')))];
+const listed = (page: Page): string => circle(page.find('.ppf', page.find('[data-action="pp-person"][data-id="mk"]', page.find('.ppv-team'))));
+const portrait = (page: Page): string => circle(page.find('.ppf', page.find('.ppportrait')));
+const own = (page: Page): string[] => [listed(page), portrait(page)];
 
 interface Camera {
   /** The types the canvas writes; it answers a PNG for any other, as a browser does. */
@@ -164,8 +174,10 @@ describe('the own picture on My profile and in the menu', () => {
     const here = [circle(ownRow(page)), circle(ownFace(page))];
     await page.back();
     await toPeople(page);
+    await page.click(page.find('[data-action="pp-country"][data-id="DE"]'));
+    await page.click(page.find('[data-action="pp-team"][data-id="DE_it"]'));
 
-    expect([here, circle(page.find('.ppface', page.find('[data-action="pp-open"][data-id="mk"]')))]).toEqual([['teapot', 'teapot'], 'teapot']);
+    expect([here, listed(page)]).toEqual([['teapot', 'teapot'], 'teapot']);
   });
 
   it('reads an own photo by the own key alone, the initials standing until it is there', async () => {
@@ -386,10 +398,7 @@ describe('the picture sheet', () => {
     expect([sent(page, '/api/chat/picture_remove'), own(page), sheetOpen(page)]).toEqual([[{}], ['MK', 'MK'], false]);
   });
 
-  it.each([
-    ['on their own page', false, 'People'],
-    ['beside the map', true, 'Lena Weber'],
-  ])('removes another person’s picture by their key, only where the page may and only after the question, %s', async (_where, beside, keeps) => {
+  it('removes another person’s picture by their key, only where the page may and only after the question, on their own page', async () => {
     const world = server();
     const page = await app(
       {
@@ -400,14 +409,9 @@ describe('the picture sheet', () => {
       },
       world,
     );
-    if (beside) {
-      Object.assign(page.find('.ppage'), { clientWidth: 1200 });
-      await page.click(page.find('.ppseg [data-id="map"]'));
-    }
     await openOne(page, 'ra');
     const offeredForRustam = page.doc.body.querySelector('[data-action="pp-remove"]') !== null;
-    if (beside) await page.back();
-    else await page.click(page.find('.mback', page.find('.ppperson')));
+    await page.back();
     await openOne(page, 'lw');
     const button = (words: string) => page.doc.body.querySelectorAll('.ta-ask .mb').filter((node) => node.textContent === words).at(-1)!;
 
@@ -417,9 +421,9 @@ describe('the picture sheet', () => {
     await page.click(page.find('[data-action="pp-remove"]'));
     await page.click(button('Remove'));
 
-    // The button that asked is gone with the picture; the focus stays with the person.
+    // The button that asked is gone with the picture; the focus stays with the person, on the way back.
     const focus = page.doc.activeElement.textContent;
-    expect([offeredForRustam, afterKeep, sent(page, '/api/chat/picture_remove'), circle(page.find('.ppbig', page.find('.ppperson'))), focus]).toEqual([false, [], [{ person: 'lw' }], 'LW', keeps]);
+    expect([offeredForRustam, afterKeep, sent(page, '/api/chat/picture_remove'), portrait(page), focus]).toEqual([false, [], [{ person: 'lw' }], 'LW', 'IT']);
   });
 
   it('sends JPEG where the canvas writes no WebP', async () => {

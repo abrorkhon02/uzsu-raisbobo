@@ -1,49 +1,261 @@
-/* The People page and one person, over the rows, chips, search and cards of the other pages. */
-.rtpage.ppage .mhead{height:64px}
-.ppage .tktitle{margin-bottom:12px}
-.ppage .tkchips{margin-bottom:12px}
-.ppage .search{margin-bottom:0}
-.ppage :is(.search,.sx)[hidden]{display:none}
-.ui .ppage .mloading{margin-top:var(--s4)}
-.ui .ppage .tkhead{margin-top:16px}
+/* The People page: a tile for each branch and team, a page over it for each, and one person. */
 
-.ui .ppage .tkrow{position:relative;padding:8px 28px 8px 0}
-.ui .ppage .tkrow:focus-visible{outline-offset:-2px}
-.ui .ppage .ppvacant{cursor:default}
-.ui .ppvacant .tkname{color:var(--muted)}
-.ui .ppmine .tkname{color:var(--ink)}
+/* The grounds of the painted pictures, each with the ink that reads on it. */
+.ppg-green{--g:#1d5247;--on:#fff}
+.ppg-brick{--g:#8f3b32;--on:#fff}
+.ppg-ochre{--g:#dc9c42;--on:#1d1201}
+.ppg-navy{--g:#253359;--on:#fff}
+.ppg-sage{--g:#93a67c;--on:#10170a}
+.ppg-blue{--g:#466b92;--on:#fff}
+.ppg-sand{--g:#e6c793;--on:#251904}
+.ppg-walnut{--g:#6b4632;--on:#fff}
+.ppg-plum{--g:#6d3d5e;--on:#fff}
+.ppage{--hair:rgba(0,0,0,.08)}
+html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
+
+.ui .rtpage.ppage .mhead{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--s2);height:56px;padding:6px 8px}
+.ppage .mback span{overflow-wrap:anywhere;text-align:left;line-height:18px}
+.pptop{display:none}
+.ui .ppage .ppinvite-head{display:flex;flex:none;align-items:center;justify-content:flex-end;min-width:44px;height:44px;margin-left:auto;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .ppage .ppinvite-head[hidden]{display:none}
+.ui .ppage h1[tabindex="-1"]:focus-visible{outline:0}
+.ppsr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pptitle{display:flex;align-items:baseline;gap:var(--s2);min-height:42px}
+.ui .pptitle h1{min-width:0;overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
+.ppcount{color:var(--muted);font:500 17px/22px var(--sans);font-variant-numeric:tabular-nums}
+.ppage .search{margin:6px 0 var(--s2)}
+.ppage :is(.search,.sx)[hidden]{display:none}
+.ui .ppage .mloading{margin-top:0}
+
+/* A tile: its ground, its ink and its faces. */
+.ui .ppage .pptile{position:relative;display:block;width:100%;min-width:0;margin:0;border:0;border-radius:24px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair);font-family:var(--sans);text-align:left}
+.ui .ppage button.pptile{cursor:pointer}
+.ppcell{position:relative;display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
+.pph{display:flex;align-items:baseline;justify-content:space-between;gap:6px;align-self:stretch;font:600 17px/22px var(--sans)}
+.pph i{font:500 15px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.ppstack{display:flex;gap:4px}
+
+.ppf{position:relative;display:grid;place-items:center;flex:none;width:var(--s);height:var(--s);overflow:hidden;border-radius:50%;background:var(--g);color:var(--on);font:600 calc(var(--s) * .32)/1 var(--sans);letter-spacing:.01em}
+.ppf img{width:100%;height:100%;object-fit:cover}
+.ppf::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--hair)}
+/* Initials on a tile of their own ground are lifted off it. */
+.pptile .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,#000 18%,var(--g))}
+.pptile:is(.ppg-ochre,.ppg-sage,.ppg-sand) .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,#fff 34%,var(--g))}
+.ppf.ppabsent,.ppf.ppempty{border:1.5px dashed var(--edge);background:none;color:var(--muted);font-weight:500}
+.ppf.ppabsent::after,.ppf.ppempty::after{content:none}
+.pptile .ppf.ppabsent,.pptile .ppf.ppempty{border-color:var(--on);color:var(--on)}
+.pprow .ppf.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent)}
+
+.ppbranches{display:flex;flex-direction:column;gap:var(--s2)}
+.ui .ppage .ppbranch{display:flex;flex-direction:column;height:204px;padding:20px}
+.ui .ppage .ppbranch.ppfirst{height:232px}
+.ppbranch b{font:600 24px/30px var(--sans);letter-spacing:-.01em}
+.ppbranch small{font:500 15px/20px var(--sans)}
+/* The emblem keeps clear of the faces on a narrow phone. */
+.ppart{position:absolute;top:50%;right:6px;width:min(172px,calc(100% - 170px));height:auto;aspect-ratio:1;transform:translateY(-50%);pointer-events:none}
+.ppfirst .ppart{width:min(188px,calc(100% - 170px))}
+.ppbranch .ppstack{position:absolute;bottom:20px;left:20px;align-items:flex-end}
+.ppbranches .ppbone{height:204px;border-radius:24px}
+.ppbranches .ppbone.ppfirst{height:232px}
+
+/* The leadership, first and largest. */
+.ui .ppage .ppleads{display:flex;flex-direction:column;min-height:240px;padding:14px}
+.pplead{margin:6px 0 var(--s2)}
+.ppleads .pph{font:600 19px/24px var(--sans)}
+.ppleads .pph i{font:500 17px/22px var(--sans)}
+.pptwo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s2);margin-top:auto;padding-top:var(--s2)}
+.ppone{display:flex;flex-direction:column;min-width:0}
+.ppstage{display:flex;align-items:flex-end;height:112px}
+.ppone .ppnm{margin-top:var(--s2);overflow-wrap:anywhere;font:600 15px/19px var(--sans)}
+.ppone .pprole{font:400 14px/18px var(--sans)}
+.ppleads>.ppf{margin-top:var(--s3)}
+.ppleads>.ppnm{margin-top:var(--s2);font:500 14px/18px var(--sans)}
+
+.ppteams{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s2)}
+.ui .ppage .ppteam{display:flex;flex-direction:column;align-items:flex-start;min-height:224px;padding:14px}
+.ppteam>.ppf{margin-top:var(--s3)}
+.ppwho{margin-top:var(--s2);max-width:100%;overflow-wrap:anywhere;font:500 14px/18px var(--sans)}
+.ppteam .ppquiet{font:400 13px/18px var(--sans)}
+.ppteam .ppstack{margin-top:auto;padding-top:var(--s2)}
+.ppdesk{display:none}
+.ui .ppage .ppfill{position:absolute;right:14px;bottom:14px;left:14px;display:flex;align-items:center;justify-content:center;height:44px;border:0;border-radius:22px;background:var(--on);color:var(--g);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .ppage .ppfilling>.pptile{padding-bottom:66px}
+@media (max-width:1023.98px){
+  /* Up to three faces more, and an odd last tile over the whole row. */
+  .ppteam .ppstack .ppf:nth-child(n+4){display:none}
+  .ppteams>.ppwide{grid-column:1/-1}
+  .ui .ppage .ppwide>.ppteam{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:14px;min-height:104px}
+  .ppwide>.ppteam>*{grid-column:2}
+  .ppwide>.ppteam>.ppf{grid-column:1;grid-row:1/span 4;align-self:center;margin:0}
+  .ppwide>.ppteam>.pph:only-child{grid-column:1/-1}
+  .ppwide .ppwho{margin-top:0}
+  .ppwide .ppwho br{display:none}
+}
+
+/* A team's page: whoever leads it, then everybody by region. */
+.ui .ppage .pphero{display:flex;flex-direction:column;align-items:center;margin-top:4px;padding:16px 16px 18px;text-align:center}
+.pphero .pph{font:600 20px/26px var(--sans)}
+.pphero .pph i{font:500 17px/22px var(--sans)}
+.pphero>.ppf{margin-top:6px;box-shadow:0 0 0 4px color-mix(in srgb,var(--on) 22%,transparent)}
+.pphero>.ppf.ppempty{box-shadow:none}
+.ppbig{margin-top:14px;max-width:100%;overflow-wrap:anywhere;font:700 24px/30px var(--sans);letter-spacing:-.015em}
+.ppsub{font:500 15px/20px var(--sans)}
+.ui .ppage .ppchief{justify-content:center;min-height:472px}
+.ppchief .pph{position:absolute;top:18px;right:20px;left:20px}
+.ppchief>.ppf{margin-top:28px}
+.ppchief .ppbig{margin-top:24px}
+.ui .ppage .ppsecond{display:flex;align-items:center;gap:16px;min-height:168px;margin-top:var(--s2);padding:20px}
+.ppsecond .pptext>*{display:block;overflow-wrap:anywhere}
+.ppsecond b{font:700 19px/24px var(--sans);letter-spacing:-.01em}
+.ppsecond small{margin-top:4px;font:500 15px/20px var(--sans)}
+.ui .ppage .ppbeside>.pptile{padding-bottom:66px}
+.ui .ppage .ppbeside>.ppinv,.ui .ppage .ppcell.ppfilling>.pphero~.ppinv{position:absolute;right:14px;bottom:14px}
+
+.pplist{min-width:0;padding-bottom:var(--s2)}
+.pplist>:first-child{margin-top:var(--s3)}
+.pplist>.ppcell:first-child{margin-top:0}
+.pprows{display:flex;flex-direction:column;gap:var(--s2)}
+:is(.pprows,.ppgroup)+.pprows{margin-top:var(--s2)}
+/* Where the words beside Invite would get too little room, Invite goes under them. */
+.pprow{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s3);min-height:64px}
+.ui .ppage .ppopen{display:flex;flex:1 1 230px;align-items:center;gap:var(--s3);min-width:0;min-height:64px;margin:0;padding:0;border:0;border-radius:16px;background:none;color:var(--text);font-family:var(--sans);text-align:left}
+.ui .ppage button.ppopen{cursor:pointer}
+.pptext{display:block;flex:1;min-width:0}
+.ppopen .pptext>*{display:block;overflow-wrap:anywhere}
+.ppopen .ppnm{font:500 17px/22px var(--sans)}
+.ppopen .pprole{color:var(--muted);font:400 14px/18px var(--sans)}
+.ppopen .ppquiet{color:var(--muted);font:400 13px/18px var(--sans)}
+.ppgone .ppnm,.ppinvited .ppnm{color:var(--muted)}
 .ppyou{flex:none}
-.ui .ppage .ppyou{background:var(--ground)}
-.ppgo{position:absolute;right:0;display:flex;color:var(--muted)}
-.ppfound{margin-top:16px}
-.ui .ppnobody{padding:14px;color:var(--muted);font:400 15px/22px var(--sans)}
+.ppsent{flex:none;color:var(--muted);font:500 13px/18px var(--sans)}
+.ui .ppage .ppinv{flex:none;height:44px;margin-left:auto;padding:0 16px;border:0;border-radius:22px;background:var(--surface);color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .ppregion{padding:24px 0 var(--s2);color:var(--muted);font:600 15px/20px var(--sans)}
+.ui .ppnobody{padding:40px 0;color:var(--muted);text-align:center}
+.ui .ppage .mbody>.rempty{min-height:0;padding-top:64px}
+.ui .ppage .mbody>.ppstale{margin:0 0 var(--s2)}
 
 .ppface{display:grid;place-items:center;flex:none;overflow:hidden;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 10%,var(--card));font:600 13px/18px var(--sans)}
 .ppface img{width:100%;height:100%;object-fit:cover}
-.ppmine .ppface{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--accent);color:var(--ink)}
 .ppface.ppempty{border:1.5px dashed var(--edge);background:none;color:var(--muted)}
 .ppface.ppbig{width:96px;height:96px;background:color-mix(in srgb,var(--text) 10%,var(--ground));font-size:30px}
-.ppface.ppbig.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent);color:var(--ink)}
 
 .ppstale{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);margin-top:16px;padding:6px 6px 6px 14px;border-radius:16px;background:var(--card);font:500 15px/20px var(--sans)}
 
+/* One person: the picture on the ground of the team, then each place as a way to that team. */
+.ui .ppage .ppportrait{--face:clamp(160px,calc(44vh - 90px),280px);display:grid;place-items:center;height:calc(var(--face) + 88px);margin-top:4px}
+.ppportrait .ppf{width:var(--face);height:var(--face);font-size:calc(var(--face) * .32);box-shadow:0 0 0 6px color-mix(in srgb,var(--on) 18%,transparent)}
+.ui .ppage .ppzoom{padding:0;border:0;border-radius:50%;background:none;cursor:zoom-in}
+.ui .ppage .ppzoom:disabled{cursor:default}
+.ui .ppv-person .ppname{margin:0;padding:18px 0 14px;font-size:27px}
+.ppplaces{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s2)}
+.ppplaces>:only-child{grid-column:1/-1}
+.ui .ppage .ppplace{display:flex;flex-direction:column;min-height:132px;padding:14px;border-radius:20px;overflow-wrap:anywhere}
+.ppplace b{font:600 17px/22px var(--sans)}
+.ppplace small{font:400 14px/18px var(--sans)}
+.ppplace .pprole{margin-top:auto;padding-top:10px;font:500 14px/18px var(--sans)}
+
+/* The head of an open invite's page. */
 .ppprofile{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px;padding:24px 0 28px;text-align:center}
 .ui .ppname{max-width:100%;margin-top:12px;overflow-wrap:anywhere;font:700 26px/32px var(--sans);letter-spacing:-.015em}
 .ui .ppprofile p{max-width:100%;overflow-wrap:anywhere;color:var(--muted);font:400 17px/24px var(--sans)}
-.ui .ppzoom{padding:0;border:0;border-radius:50%;background:none;cursor:zoom-in}
-.ui .ppzoom:disabled{cursor:default}
 .ppfacts+.ppfacts{margin-top:12px}
 .ppfacts .strow{justify-content:space-between;font:400 17px/24px var(--sans)}
 .ppfacts .strow+.strow::before{left:12px}
 .ppfacts span{flex:none;color:var(--muted)}
 .ppfacts b{min-width:0;overflow-wrap:anywhere;font-weight:400;text-align:right}
 .ppfoot{flex:none;padding:0 max(16px,calc((100% - 640px) / 2)) calc(20px + var(--safe));background:var(--ground)}
+.ppfoot[hidden]{display:none}
 .ppfoot .ppstale{margin:0}
 
 /* The one quiet action of another person's page. */
 .ui .ppage .ppremove{display:flex;margin:28px auto 0}
 .ui .ppage .ppleft{display:flex;margin:28px auto 0}
 .ui .ppage .ppremove+.ppleft{margin-top:var(--s2)}
+
+@media (prefers-reduced-motion:no-preference){
+  .ui .ppage :is(button.pptile,.ppfill,.ppinv)[data-press="down"]{scale:.97}
+}
+.ui .ppage button.ppopen[data-press="down"]{background:var(--box)}
+.ui .ppage button.pptile[data-press="down"],.ui .ppage :is(.ppfill,.ppinv)[data-press="down"]{filter:brightness(.92)}
+
+/* From a computer's width: the title in the head, the branches and teams side by side, and a team's list in two columns. */
+@media (min-width:1024px){
+  .ui .rtpage.ppage{container:pp/inline-size}
+  .ui .rtpage.ppage .mhead{justify-content:flex-start;gap:24px;height:72px;padding:0 24px;box-shadow:0 1px 0 var(--line)}
+  .ui .rtpage.ppage .pptop{display:flex;align-items:baseline;gap:var(--s2);min-width:0;overflow-wrap:anywhere;font:700 24px/30px var(--sans);letter-spacing:-.015em}
+  .pptop i{color:var(--muted);font:500 17px/22px var(--sans);font-style:normal}
+  .ppage .pptitle{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .ui .rtpage.ppage .mbody{padding:24px max(24px,calc((100% - 1136px) / 2))}
+
+  .ui .ppage .search{width:min(480px,100%);margin:0 auto 16px}
+  .ppbranches{display:grid;grid-template-columns:repeat(3,minmax(0,360px));justify-content:center;gap:16px}
+  .ui .ppage .ppbranch,.ui .ppage .ppbranch.ppfirst,.ppbranches .ppbone,.ppbranches .ppbone.ppfirst{height:232px}
+  .ui .ppage .ppfirst .ppart,.ui .ppage .ppart{width:min(188px,calc(100% - 170px))}
+  .ppfound{width:min(480px,100%);margin:0 auto}
+
+  .pplead{margin:28px 0}
+  .ui .ppage .ppleads{align-items:center;min-height:0;padding:0;background:none;box-shadow:none;color:var(--text)}
+  .ui .ppage .ppfilling>.ppleads{padding-bottom:66px}
+  .ppleads>.pph{display:none}
+  .pptwo{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:24px 72px;margin:0;padding:0}
+  .ppone{align-items:center;width:220px;text-align:center}
+  .ppone .ppnm{font-weight:500}
+  .ppstage{height:168px}
+  .ppone br{display:none}
+  .ppstage>.ppf{width:120px;height:120px;font-size:38px}
+  .ppone:first-child .ppstage>.ppf{width:168px;height:168px;font-size:54px}
+  .ppleads>.ppf.ppempty{border-color:var(--edge);color:var(--muted)}
+  .ppleads~.ppfill,.pplead>.ppfill{right:auto;left:50%;width:200px;transform:translateX(-50%)}
+
+  .ppteams{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+  .ui .ppage .ppteam{min-height:376px;padding:20px}
+  .ppteam>.ppf{width:128px;height:128px;margin-top:20px;font-size:40px}
+  .ppteam .ppwho{margin-top:14px;font:600 17px/22px var(--sans)}
+  .ppteam .ppdesk{display:block;font:500 14px/20px var(--sans)}
+  /* As many whole faces as the tile is wide. */
+  .ppteam .ppstack{flex-wrap:wrap;gap:6px;max-height:calc(40px + var(--s2));overflow:hidden}
+  .ppteam .ppstack .ppf{width:40px;height:40px;font-size:13px}
+  .ui .ppage .ppfill{right:20px;bottom:20px;left:20px}
+
+  .ppsplit{display:grid;grid-template-columns:368px minmax(0,1fr);gap:32px;align-items:start}
+  .ppsplit>.ppcell{position:sticky;top:0}
+  .ui .ppage .pphero,.ui .ppage .ppchief{justify-content:center;min-height:clamp(420px,calc(100vh - 120px),680px);margin:0}
+  .pphero .pph{position:absolute;top:20px;right:24px;left:24px}
+  .pphero>.ppf{width:256px;height:256px;font-size:80px}
+  .pphero .ppbig{margin-top:24px}
+  .pplist{columns:280px 2;column-gap:24px}
+  .pplist>:first-child{margin-top:0}
+  .pplist .pprows{display:block}
+  .pplist .pprow{break-inside:avoid;margin-bottom:var(--s2)}
+  .pplist :is(.pprows,.ppgroup)+.pprows{margin-top:0}
+  /* A margin, not a padding: it falls away at the head of the second column. */
+  .pplist>.ppgroup{break-inside:avoid}
+  .pplist>*+.ppgroup{margin-top:var(--s4)}
+  .ui .ppage .ppregion{padding:0 0 var(--s2)}
+  /* In a column Invite stays beside its row, unless a whole word of it would not fit there. */
+  .ui .ppage .pplist .ppopen{flex-basis:auto;width:min-content;max-width:100%}
+  .ui .ppage .pplist .pptext>*{overflow-wrap:break-word}
+  .ui .ppage .pplist .ppinv{padding:0 12px}
+  .pplist>.ppcell{break-inside:avoid;max-width:440px}
+  .ppv-team .pplist:has(>.ppcell){columns:1}
+  .ui .ppage .pplist>.ppcell:first-child>.ppsecond{margin-top:0}
+
+  .ui .rtpage.ppv-person .mbody,.ppv-person .ppfoot{padding-right:max(24px,calc((100% - 520px) / 2));padding-left:max(24px,calc((100% - 520px) / 2))}
+}
+@media (min-width:1024px){
+  @container pp (max-width:899px){
+    .ppteams{grid-template-columns:repeat(2,minmax(0,1fr))}
+    /* Too narrow for three branches side by side with their emblems: one under another. */
+    .ppbranches{grid-template-columns:minmax(0,480px);gap:12px}
+    .ui .ppage .ppbranch,.ui .ppage .ppbranch.ppfirst,.ppbranches .ppbone,.ppbranches .ppbone.ppfirst{height:176px}
+    .ui .ppage .ppfirst .ppart,.ui .ppage .ppart{width:160px}
+  }
+  /* Beside the side menu a narrower picture leaves the list its two columns. */
+  @container pp (max-width:1099px){
+    .ppsplit{grid-template-columns:300px minmax(0,1fr);gap:24px}
+    .pphero>.ppf{width:216px;height:216px;font-size:68px}
+  }
+}
 
 /* The sheet of one's picture: the preview and the two buttons stand still, the avatars scroll, Save stays in reach. */
 /* A strip of the dimmed page stays above it to tap. */
@@ -107,189 +319,6 @@
 @media (prefers-reduced-motion:reduce){
   .ui :is(.sheet.pics,.pcrop) button[aria-busy="true"]::after{animation:none}
 }
-
-/* The switch between list and map, at the end of the head. */
-.ppend{display:flex;align-items:center;gap:var(--s2)}
-.ppseg{display:inline-grid;grid-template-columns:1fr 1fr;gap:2px;padding:3px;border-radius:20px;background:var(--card)}
-.ppseg[hidden]{display:none}
-.ui .ppseg button{position:relative;min-width:60px;height:34px;padding:0 10px;border:0;border-radius:17px;background:none;color:var(--muted);font:500 15px/20px var(--sans);cursor:pointer}
-.ppseg button::after{content:"";position:absolute;inset:-5px 0}
-.ui .ppseg button[aria-pressed="true"]{background:var(--raise);color:var(--text);font-weight:600;box-shadow:0 0 0 1px var(--line)}
-html[data-scheme="dark"] .ui .ppseg button[aria-pressed="true"]{background:color-mix(in srgb,var(--text) 16%,var(--ground));box-shadow:none}
-
-/* With the map the page has no scroller of its own: what stands over the map stays, and the map takes the rest. */
-.ui .ppage.ppmapped:not(.ppwide):not(.ppsearching) .mbody{display:flex;flex-direction:column;overflow:clip;padding:0}
-.ppage.ppmapped:not(.ppwide):not(.ppsearching) .mbody>:is(.tktitle,.tkchips){flex:none;margin-inline:16px}
-.ppage.ppmapped:not(.ppsearching) .ppslot{display:flex;flex:1;flex-direction:column;min-height:0}
-.ppage.ppmapped:not(.ppwide):not(.ppsearching) .search{display:none}
-.ppage.ppbranch:not(.ppwide) :is(.tktitle,.tkchips){display:none}
-/* The map has no padding of its own, so the line brings it; in the list it stands as wide as the rows. */
-:where(.ppmapped:not(.ppsearching)) .ppslot>.ppstale{flex:none;margin:0 16px 12px}
-
-.ppmap{position:relative;display:flex;flex:1;flex-direction:column;min-height:0}
-.pmtitle{display:flex;flex:none;align-items:baseline;gap:8px;padding:0 16px 14px}
-.pmtitle[hidden],.pmzoom[hidden]{display:none}
-.ui .pmtitle h1{min-width:0;margin:0;overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
-.pmtitle span{color:var(--muted);font:500 17px/22px var(--sans)}
-.pmview{position:relative;flex:1;min-height:0;overflow:clip;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
-.pmview:active{cursor:grabbing}
-.pmlayer{position:absolute;left:0;top:0;width:100%;transform-origin:0 0}
-.pmlayer.ease{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
-.pmlayer :is(ul,li,h3){margin:0;padding:0;list-style:none;font:inherit}
-.ui .pmlayer button{display:block;min-width:0;margin:0;padding:0;border:0;background:none;color:var(--text);font:inherit;cursor:pointer}
-.ui .pmlayer button:disabled{cursor:default}
-.pmlayer button>*{pointer-events:none}
-.pmzoom{position:absolute;right:12px;bottom:calc(20px + var(--safe));display:grid;width:44px;overflow:hidden;border-radius:22px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 6px 16px -8px rgba(0,0,0,.3)}
-.ui .pmzoom button{display:grid;place-items:center;height:44px;padding:0;border:0;background:none;color:var(--text);cursor:pointer}
-.ui .pmzoom button+button{border-top:1px solid var(--line)}
-.ui .pmzoom button:focus-visible{outline-offset:-4px;border-radius:22px}
-
-/* Faces on the map. */
-.pmlayer .ppface{pointer-events:none}
-.ppface.pm52{width:52px;height:52px;font-size:15px}
-.ppface.pm48{width:48px;height:48px;font-size:15px}
-.ppface.pm44{width:44px;height:44px;font-size:14px}
-.ppface.pm40{width:40px;height:40px}
-.ppface.pm32{width:32px;height:32px}
-.ppface.pm28{width:28px;height:28px;font-size:10px}
-.ppface.ppempty{background:var(--ground)}
-.pmmine>.ppface{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent);color:var(--ink)}
-.pmlabel>span,.pmlead>span:not(.ppface),.pmteambtn b>span,.pmcard b,.pmcard>.pmsub,.pmbrname>:is(b,span),.pmrootname>*,.pmcol>:is(b,span:not(.ppface,.pmlabel)){display:block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-/* The phone: the leaders, then the teams in two columns on one trunk. */
-.pmbranch{max-width:480px;margin:0 auto;padding:2px 0 100px}
-.pmleads{display:flex;flex-wrap:wrap;justify-content:center;row-gap:12px}
-.pmleads>li{position:relative;width:min(120px,(100% - 16px) / 3);height:94px}
-.pmleads>li.pmjoin::before{content:"";position:absolute;left:calc(-50% + 32px);width:calc(100% - 64px);top:23.25px;border-top:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
-.ui .pmlayer .pmlead{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:100%;padding:0 5px;text-align:center}
-.pmlead .ppface{margin-bottom:4px}
-.pmlead b{font:700 15px/22px var(--sans)}
-.pmlead>span:not(.ppface){font:400 13px/18px var(--sans)}
-.pmvacant b,.pmvacant>span:not(.ppface){color:var(--muted)}
-.pmlayer .pmteams{position:relative;margin-top:10px}
-.ui .pmteams::before{content:"";position:absolute;left:calc(50% - .75px);top:var(--pm-from);height:calc(var(--pm-to) - var(--pm-from));border-left:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
-.pmteams>li{position:absolute;width:calc(50% - 21px);border-radius:18px}
-.pmteams>li.pml{left:8px}
-.pmteams>li.pmr{right:8px}
-.pmteams>li.pmopened{background:var(--card)}
-.pmteams>li::after{content:"";position:absolute;top:31.25px;width:20px;border-top:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
-.pmteams>li.pml::after{left:calc(100% - 7px)}
-.pmteams>li.pmr::after{right:calc(100% - 7px)}
-.pmteams>li.pmopened.pml::after{left:100%;width:13px}
-.pmteams>li.pmopened.pmr::after{right:100%;width:13px}
-.pmteams h3,.pmteams>li>.ppface,.ui .pmlayer .pmhead{position:absolute;top:10px}
-.pml h3{left:0;right:58px}
-.pmr h3{left:59px;right:0}
-.pml>:is(.ppface,.pmhead){right:7px}
-.pmr>:is(.ppface,.pmhead){left:7px}
-.ui .pmlayer .pmhead{width:44px;height:44px;border-radius:50%}
-.ui .pmlayer .pmteambtn{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;width:100%;height:44px;border-radius:8px}
-.pml .pmteambtn{justify-items:end;text-align:right}
-.pmr .pmteambtn{justify-items:start;text-align:left}
-.pmteambtn b{display:flex;align-items:center;gap:6px;max-width:100%;font:700 15px/22px var(--sans)}
-.pml .pmteambtn b{flex-direction:row-reverse}
-.pmsub{display:flex;align-items:center;gap:6px;max-width:100%;font:400 13px/20px var(--sans)}
-.pmcnt{display:inline-flex;flex:none;align-items:center;gap:1px;height:20px;padding:0 7px;border-radius:10px;background:var(--card);color:var(--text);font:600 12px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
-.pmcnt:has(svg){padding-right:4px}
-.pmopened .pmcnt{background:var(--text);color:var(--ground)}
-.pmopened .pmcnt svg{transform:rotate(180deg)}
-.pmyou{flex:none;padding:0 7px;border-radius:9px;background:var(--accent);color:var(--on-accent);font:600 11px/18px var(--sans);font-style:normal}
-.ui .pmteams .pmmembers{position:absolute;left:0;right:0;top:78px;display:flex;flex-wrap:wrap;align-content:flex-start}
-.pmmembers>li{width:calc(100% / 3);height:60px}
-.pmmembers>li.pmrule{width:auto;flex:0 0 calc(100% - 28px);height:1px;margin:1px 14px 8px;background:var(--line)}
-.ui .pmlayer .pmmem{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:100%;padding:0 2px;border-radius:8px;text-align:center}
-.pmmem .pm36{margin-bottom:5px}
-.pmmem .pm32{margin-bottom:4px}
-.ui .pmmem>.ppface:not(.ppempty),.ui .pmopened .pmhead>.ppface{background:color-mix(in srgb,var(--text) 10%,var(--card))}
-.pmmem.pmmine>.ppface{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--accent)}
-.pmname{font:400 13px/16px var(--sans)}
-.pmmine .pmname{color:var(--ink);font-weight:650}
-.pmlayer .pmlabel{display:flex;justify-content:center;max-width:100%;min-width:0;white-space:nowrap}
-.pmlayer .pmlabel>i{flex:none;margin-left:.3em;font-style:normal}
-
-/* The phone: the whole of UzSU as cards. */
-.pmall{max-width:480px;margin:0 auto;padding-bottom:24px}
-.ui .pmlayer .pmcard{position:relative;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:start;width:100%;padding:16px 12px 10px;border-radius:22px;background:var(--card);text-align:center}
-.ui .pmlayer .pmglobal{width:calc(100% - 24px);min-height:180px;margin:0 12px;padding:12px 12px 14px}
-.pmcard b{margin-top:8px;font:700 19px/24px var(--sans)}
-.pmglobal b{margin-top:6px}
-.pmcard>.pmsub{margin-bottom:10px;color:var(--muted);font:400 13px/18px var(--sans)}
-.pmglobal>.pmsub{margin-bottom:8px}
-.ui .pmcard .ppface:not(.ppempty){background:color-mix(in srgb,var(--text) 10%,var(--card))}
-.ui .pmcard .ppempty{background:none}
-.pmcard.pmmine>.ppface{box-shadow:none}
-.pmgo{position:absolute;right:10px;top:10px;display:flex;color:var(--muted)}
-.pmcounts{display:block;align-self:stretch;justify-self:stretch;padding-top:4px;border-top:1px solid var(--line);text-align:left}
-.pmcounts>span{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;font:400 15px/20px var(--sans)}
-.pmcounts>span>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pmcounts i{color:var(--muted);font-style:normal;font-variant-numeric:tabular-nums}
-.pmglobal .pmcounts{display:flex;flex-wrap:wrap;justify-content:center;padding-top:8px}
-.pmglobal .pmcounts>span{justify-content:center;gap:6px;width:calc(100% / 3);min-width:0;min-height:20px}
-.pmglobal .pmcounts i{color:var(--text)}
-.pmglobal .pmcounts>span>span{color:var(--muted)}
-.pmcounts>span.pmmine,.pmcounts>span.pmmine :is(span,i){color:var(--ink);font-weight:650}
-.pmfork{position:relative;height:40px}
-.pmfork::before{content:"";position:absolute;left:calc(50% - .75px);top:0;height:20px;border-left:1.5px solid color-mix(in srgb,var(--text) 26%,var(--ground))}
-.pmfork::after{content:"";position:absolute;left:calc(25% + 2.25px);right:calc(25% + 2.25px);top:19.25px;bottom:0;border:solid color-mix(in srgb,var(--text) 26%,var(--ground));border-width:1.5px 1.5px 0}
-.pmlayer .pmcards{display:flex;align-items:flex-start;gap:12px;padding:0 12px}
-.pmcards>li{flex:1;min-width:0}
-
-/* The computer: the page is as wide as the window leaves it, so the head, the branches and the search share one bar. */
-.ui .rtpage.ppage.ppwide{display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto;grid-template-rows:68px auto minmax(0,1fr);column-gap:20px}
-.ui .rtpage.ppage.ppwide[hidden]{display:none}
-.ui .ppage.ppwide>:is(.mhead,.mbody){display:contents}
-.ppage.ppwide::before{content:"";grid-area:1 / 1 / 2 / -1;box-shadow:0 1px 0 var(--line)}
-.ui .ppage.ppwide .mback{grid-area:1 / 1;align-self:center;margin-right:-8px;margin-left:12px}
-.ui[data-side="closed"]>.ppage.ppwide .mback{margin-left:96px}
-.ppage.ppwide .mback span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.ui .ppage.ppwide .tktitle{grid-area:1 / 2;align-self:center;margin:0;font:700 22px/28px var(--sans)}
-.ui .ppage.ppwide .tkchips{grid-area:1 / 3;align-self:center;flex-wrap:nowrap;margin:0}
-.ui .ppage.ppwide .search{grid-area:1 / 4;align-self:center;justify-self:end;width:min(220px,100%);height:40px;margin:0}
-.ui .ppage.ppwide .ppend{grid-area:1 / 5;align-self:center;margin-right:20px}
-.ui .ppage.ppwide .ppslot{grid-area:3 / 1 / 4 / -1;display:flex;flex-direction:column;min-height:0}
-/* The room of the person beside it, only while there is one. */
-.ui .ppage.ppwide.ppbeside .ppslot{margin-right:316px}
-.ui .ppage.ppwide.ppsearching .ppslot{display:block;overflow-y:auto;padding:0 20px var(--s4)}
-.ppwide .ppslot>.ppstale{margin-top:12px}
-.ppwide .pmview{-webkit-user-select:none;user-select:none}
-.ui .rtpage.ppage.ppperson.ppaside{inset:68px 0 0 auto;width:316px;box-shadow:-1px 0 0 var(--line)}
-.ui .rtpage.ppage.ppperson.ppaside[hidden]{display:none}
-.ppaside .mhead{display:none}
-.ui .ppaside .mbody{padding:16px 16px 0}
-.ppaside .ppprofile{padding:0 0 24px}
-.ppaside .ppfoot{padding:12px 16px 16px}
-
-/* The computer's tree: names and lines where they were counted to stand. */
-.pmtree{position:relative}
-.pmline{position:absolute;background:color-mix(in srgb,var(--text) 26%,var(--ground))}
-.pmtree :is(.pmnode,.pmbrname,.pmrootname,.pmside,.pmcol,.pmrow,.ppempty.pm52){position:absolute}
-.ui .pmlayer .pmnode{border-radius:50%}
-.ui .pmlayer .pmbrname{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:start;border-radius:8px;text-align:center}
-.pmbrname b,.pmrootname b{font:700 17px/22px var(--sans)}
-.pmbrname>span,.pmrootname>span{font:400 13px/18px var(--sans)}
-.pmbrname .pmcnt{margin-top:2px}
-.ui .pmlayer .pmrootname{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;border-radius:8px;text-align:left}
-.ui .pmlayer .pmside{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:90px;border-radius:8px;text-align:center}
-.pmside>span:not(.ppface){margin-top:4px;font:400 13px/18px var(--sans)}
-.pmtree :is(.pmcol,.pmrow)>*{position:absolute}
-.ui .pmlayer .pmcol{border-radius:18px;text-align:left}
-.pmcol>b{font:700 15px/22px var(--sans)}
-.pmcol>span:not(.ppface){font:400 13px/18px var(--sans)}
-.ui .pmlayer .pmcol.pmpicked{background:var(--card);box-shadow:inset 0 0 0 1.5px var(--text)}
-.ui .pmlayer .pmrow{border-radius:16px;text-align:left}
-.pmrow>span:not(.ppface){font:400 13px/16px var(--sans)}
-.ui .pmlayer :is(.pmcol,.pmrow) .pmlabel{justify-content:flex-start}
-.pmrow.pmmine>span:not(.ppface),.pmside.pmmine>span:not(.ppface){color:var(--ink);font-weight:650}
-.ui .pmpicked>.ppface{background:color-mix(in srgb,var(--text) 18%,var(--card))}
-
-/* Invite at the end of the head, at an empty place, and the invites that are open. */
-.ui .ppage .ppinvite-head{display:flex;flex:none;align-items:center;justify-content:flex-end;min-width:44px;height:44px;padding:0 2px 0 4px;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
-.ui .ppage .ppinvite-head[hidden]{display:none}
-.ui .ppage .ppvacant:has(.ppfill){padding-right:0}
-.ui .ppage .ppfill{position:relative;flex:none;height:32px;padding:0 14px;border:0;border-radius:16px;background:var(--ground);color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
-.ppfill::after{content:"";position:absolute;inset:-6px 0}
-.ui .ppinvited .tkname{color:var(--muted)}
-.ppsent{flex:none;color:var(--muted);font:500 13px/18px var(--sans)}
 
 /* The page of an open invite. */
 .ivp-card{margin-top:16px}

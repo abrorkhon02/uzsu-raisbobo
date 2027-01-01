@@ -2,7 +2,7 @@ import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { logError } from '../logger';
 import { UNNAMED_PERSON, type PeopleDirectory } from '../positions/directory';
 import type { InviteSeen } from '../positions/inviteDesk';
-import { withStructure } from '../positions/structurePlaces';
+import type { PeoplePageAnswer } from '../positions/structurePlaces';
 import { placeWords } from '../positions/words';
 import type { ChatOutcome } from './chat';
 import { asChosen } from './details';
@@ -46,7 +46,7 @@ export const shownInvite = ({ id, firstName, place, createdAt, endsAt }: InviteS
  * What the page shows of invites: the places the reader may offer now, and the open invites they see, for the owner with
  * who sent each. Where that cannot be asked, the page stands without it.
  */
-async function invitesOnPage({ access, structure, logger, inviteDesk }: PeopleCallDeps['answer'], userId: number, { people }: PeopleDirectory): Promise<Pick<PeopleDirectory, 'may'> & { invites: unknown[] }> {
+async function invitesOnPage({ access, structure, logger, inviteDesk }: PeopleCallDeps['answer'], userId: number, { people }: Pick<PeoplePageAnswer, 'people'>): Promise<Pick<PeopleDirectory, 'may'> & { invites: unknown[] }> {
   try {
     const [places, open] = await Promise.all([inviteDesk.places(userId), inviteDesk.list(userId)]);
     const names = new Map(people.map(({ key, name }) => [key, name]));
@@ -71,9 +71,8 @@ export function peopleCalls({ answer, mayCall }: PeopleCallDeps): Record<PeopleA
   return {
     people: (userId) =>
       counted('people', userId, async () => {
-        const directory = await structure.directory(userId);
-        const page = await withStructure(store, directory, await structure.listed());
-        return { kind: 'ok', body: { ...page, ...(await invitesOnPage(answer, userId, directory)) } };
+        const page = await structure.page(userId);
+        return { kind: 'ok', body: { ...page, ...(await invitesOnPage(answer, userId, page)) } };
       }),
 
     people_person: (userId, { person }) =>

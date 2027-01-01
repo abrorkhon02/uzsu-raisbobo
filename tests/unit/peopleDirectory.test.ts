@@ -3,7 +3,7 @@ import { pino } from 'pino';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AccessGroup, AccessRegister } from '../../src/accessRegister';
 import { People } from '../../src/people';
-import { cachedNames, peopleDirectory, personKey, type DirectoryRequest, type DirectorySources } from '../../src/positions/directory';
+import { cachedNames, firstPlace, peopleDirectory, personKey, type DirectoryRequest, type DirectorySources } from '../../src/positions/directory';
 import { LivePositions } from '../../src/positions/live';
 import { withStructure, type PeoplePageAnswer } from '../../src/positions/structurePlaces';
 import type { Position, PositionCountry, PositionRank, PositionTeam } from '../../src/positions/types';
@@ -441,6 +441,8 @@ describe('the page with the Structure pages', () => {
         name: 'Sardor Umarov',
         places: [
           { ...at('DE', 'it', 'head-of-office', 'Head of IT Office'), rank: 'officer', since: null },
+          // Their position in a team no row of Germany names stays.
+          { ...at('DE', 'infocom', 'officer', 'InfoCom officer'), rank: 'officer', since: '2026-12-01' },
           { ...at('Global', 'infocom', 'officer', 'Editor'), rank: 'officer', since: null },
         ],
       },
@@ -452,5 +454,18 @@ describe('the page with the Structure pages', () => {
     ]);
     expect(answer.teams.map(({ country, team }) => `${country} ${team}`)).toEqual(['DE operations', 'DE infocom', 'DE finance-coop', 'DE it', 'DE strategy', 'Global infocom']);
     expect(answer.vacancies.map(({ country, team }) => `${country} ${team ?? 'leadership'}`)).toEqual(['DE infocom', 'DE it', 'DE strategy', 'UK leadership', 'Global leadership', 'Global infocom']);
+  });
+
+  it('asks Telegram about nobody else for the own place of somebody the register ties a row to', async () => {
+    await position(LOLA, ['DE', 'leadership', null]);
+    await position(AZIZ, ['DE', 'officer', 'it']);
+    await entry(LOLA, 'Lola Karimova');
+    await roles(role({ name: 'Lola Karimova', branch: 'DE', team: 'operations', level: 'executive', role: 'Operations Executive' }));
+    const asked: number[] = [];
+    const positions = await live();
+
+    const place = await firstPlace({ ...sources(positions), telegramName: (userId) => (asked.push(userId), Promise.resolve(null)) }, LOLA, positions.confirmed().filter(({ userId }) => userId === LOLA));
+
+    expect([place?.country, place?.title, asked.filter((userId) => userId !== LOLA)]).toEqual(['DE', 'Operations Executive', []]);
   });
 });
