@@ -201,9 +201,12 @@ const cleaned = (text: string): string =>
 /** Whether the row of somebody below the leadership says no team. */
 const namesNoTeam = ({ level, team }: StructureRole): boolean => RANK_OF_LEVEL[level] !== 'leadership' && (team === 'leadership' || team === 'other');
 
+/** The role of whoever heads Strategy, and of their deputy, who stands there too. */
+const STRATEGY_HEAD = /\b(?:head|director) of strategy\b/i;
+
 function teamOfRow({ level, team, role }: StructureRole): ShownTeam {
   if (level === 'chairperson') return null;
-  if (level === 'branch-leadership') return team === 'strategy' || /head of strategy/i.test(role) ? 'strategy' : null;
+  if (level === 'branch-leadership') return team === 'strategy' || STRATEGY_HEAD.test(role) ? 'strategy' : null;
   return team === 'leadership' ? null : team;
 }
 
@@ -234,8 +237,6 @@ const asShown = ({ country, team, rank, title, since }: DirectoryPlace): ShownPl
   region: null,
   since,
 });
-
-const STRATEGY_HEAD = /\b(?:head|director) of strategy\b/i;
 
 /** The places of positions as the page shows them: the Head of Strategy stands in Strategy, as the rows have it. */
 function inStrategy(places: ShownPlace[]): ShownPlace[] {
@@ -274,16 +275,23 @@ export const namedRows = (stored: readonly StructureRole[]): StructureRole[] =>
 /**
  * The teams and vacancies of a page that shows these places. A place stays vacant only when neither a position, which the
  * directory counted, nor a place shown holds it. A team is led by its executive, and Strategy by a Head of Strategy too,
- * who is of the branch leadership.
+ * who is of the branch leadership; a deputy does not fill it. The leadership of a country whose leader is shown in
+ * Strategy is vacant unless another is shown in it.
  */
 function teamsAndVacancies(directory: PeopleDirectory, places: readonly OtherPlace[]): Pick<PeopleDirectory, 'teams' | 'vacancies'> {
   const teams = POSITION_COUNTRIES.flatMap((country) =>
     POSITION_TEAMS.filter((team) => [...directory.teams, ...places].some((at) => at.country === country && at.team === team)).map((team) => ({ country, team })),
   );
-  const taken = ({ country, team }: Vacancy): boolean =>
-    places.some((place) => place.country === country && place.team === team && (place.level === 'branch-leadership' || place.level === (team === null ? 'chairperson' : 'executive')));
+  const fills = ({ level, title }: OtherPlace, team: Vacancy['team']): boolean =>
+    level === (team === null ? 'chairperson' : 'executive') || (level === 'branch-leadership' && (team === null || leaderWord(title) !== 1));
+  const taken = ({ country, team }: Vacancy): boolean => places.some((place) => place.country === country && place.team === team && fills(place, team));
+  const moved = POSITION_COUNTRIES.filter(
+    (country) =>
+      places.some((place) => place.country === country && place.team === 'strategy' && place.level === 'branch-leadership') &&
+      !directory.vacancies.some((vacancy) => vacancy.country === country && vacancy.team === null),
+  ).map((country): Vacancy => ({ country, team: null, rank: 'leadership' }));
   const added = teams.filter((at) => !directory.teams.some((other) => other.country === at.country && other.team === at.team)).map(({ country, team }): Vacancy => ({ country, team, rank: 'executive' }));
-  const vacancies = [...directory.vacancies, ...added]
+  const vacancies = [...directory.vacancies, ...moved, ...added]
     .filter((vacancy) => !taken(vacancy))
     .sort((a, b) => POSITION_COUNTRIES.indexOf(a.country) - POSITION_COUNTRIES.indexOf(b.country) || teamAt(a.team) - teamAt(b.team));
   return { teams, vacancies };

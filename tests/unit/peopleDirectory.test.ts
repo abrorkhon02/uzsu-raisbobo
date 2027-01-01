@@ -498,20 +498,37 @@ describe('the page with the Structure pages', () => {
 
   const inStrategy = (answer: PeoplePageAnswer) => answer.people.map(({ name, places }) => `${name}: ${places.map(({ country, team }) => `${country} ${team ?? 'leadership'}`).join(', ')}`);
 
-  it.each(['rows of others stored', 'no row stored'])('puts a Head or Director of Strategy into Strategy, which they fill, with %s', async (stored) => {
+  it.each(['rows of others stored', 'no row stored'])('puts whoever heads Strategy or deputises there into it, filled by a head alone and the leadership left vacant, with %s', async (stored) => {
     await form(LOLA, 'Lola Karimova');
     await form(AZIZ, 'Aziz Rashidov');
+    await form(NODIRA, 'Nodira Aliyeva');
     await position(LOLA, ['DE', 'leadership', null], { title: 'Head of Strategy' });
     await position(AZIZ, ['UK', 'leadership', null], { title: 'Director of Strategy' });
-    // The exec groups of Strategy are what lists the team in both countries.
-    groups = (['DE', 'UK'] as const).map((branch) => ({ kind: 'exec', branch, team: 'strategy' }) as AccessGroup);
+    await position(NODIRA, ['Global', 'leadership', null], { title: 'Deputy Head of Strategy' });
+    // The exec groups of Strategy are what lists the team in the countries.
+    groups = (['DE', 'UK', 'Global'] as const).map((branch) => ({ kind: 'exec', branch, team: 'strategy' }) as AccessGroup);
     if (stored === 'rows of others stored') await roles(role({ name: 'Somebody Else', branch: 'DE', team: 'it', level: 'officer', role: 'IT Officer' }));
 
     const answer = await page();
 
-    expect(inStrategy(answer)).toEqual(['Aziz Rashidov: UK strategy', 'Lola Karimova: DE strategy']);
-    expect(answer.teams.filter(({ team }) => team === 'strategy').map(({ country }) => country)).toEqual(['DE', 'UK']);
-    expect(vacant(answer).filter((place) => place.endsWith('strategy'))).toEqual([]);
+    expect(inStrategy(answer)).toEqual(['Nodira Aliyeva: Global strategy', 'Aziz Rashidov: UK strategy', 'Lola Karimova: DE strategy']);
+    expect(answer.teams.filter(({ team }) => team === 'strategy').map(({ country }) => country)).toEqual(['DE', 'UK', 'Global']);
+    expect(vacant(answer).filter((place) => place.endsWith('strategy'))).toEqual(['Global strategy']);
+    expect(vacant(answer).filter((place) => place.endsWith('leadership'))).toEqual(['DE leadership', 'UK leadership', 'Global leadership']);
+  });
+
+  it('stands a Director and a Deputy Head of Strategy by their rows in Strategy, as it does a Head', async () => {
+    await form(AZIZ, 'Aziz Rashidov');
+    await position(AZIZ, ['DE', 'leadership', null]);
+    await roles(
+      role({ name: 'Aziz Rashidov', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Director of Strategy' }),
+      role({ name: 'Dilshod Example', branch: 'UK', team: 'leadership', level: 'branch-leadership', role: 'Deputy Head of Strategy' }),
+    );
+
+    const answer = await page();
+
+    expect([...answer.people, ...answer.others].map(({ name, places }) => `${name}: ${places.map(({ country, team }) => `${country} ${team ?? 'leadership'}`).join(', ')}`)).toEqual(['Aziz Rashidov: DE strategy', 'Dilshod Example: UK strategy']);
+    expect(vacant(answer)).toEqual(['DE leadership', 'UK leadership', 'UK strategy', 'Global leadership']);
   });
 
   it('leaves a Head of Strategy where the rows of that country put them', async () => {

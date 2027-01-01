@@ -92,12 +92,16 @@ export function invitedPlace(slot, place) {
 /** The first word of a name, which is what an invite asks for. */
 export const firstNameOf = (name) => name.trim().split(/\s+/)[0];
 
-/** The open invite for the place somebody without an account is named in, under their first name. */
+/**
+ * The open invite for the place somebody without an account is named in, under their first name. A leader's role in their
+ * own words is a place of its own, so the title counts too.
+ */
 export function inviteFor(data, country, slot, entry) {
   if (!notOnRais(entry)) return undefined;
   const asked = invitedPlace(slot, entry.place);
   const first = folded(firstNameOf(entry.name));
-  return (data.invites ?? []).find(({ firstName, place }) => place.country === country && place.team === asked.team && place.position === asked.position && folded(firstNameOf(firstName)) === first);
+  const titled = (title) => asked.title === undefined || folded(title ?? '') === folded(asked.title);
+  return (data.invites ?? []).find(({ firstName, place }) => place.country === country && place.team === asked.team && place.position === asked.position && titled(place.title) && folded(firstNameOf(firstName)) === first);
 }
 
 /**

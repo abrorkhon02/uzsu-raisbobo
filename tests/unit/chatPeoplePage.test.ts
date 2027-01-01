@@ -528,11 +528,11 @@ describe('the People page', () => {
 });
 
 describe('somebody named who has an open invite', () => {
-  const invite = (id: string, firstName: string, country: string, team: string, position: string) => ({
+  const invite = (id: string, firstName: string, country: string, team: string, position: string, title: string | null = null) => ({
     id,
     firstName,
     words: `${position} · ${country}`,
-    place: { country, team, position, title: null },
+    place: { country, team, position, title },
     sent: '2026-12-28T10:00:00.000Z',
     ends: '2027-01-04T10:00:00.000Z',
   });
@@ -575,23 +575,44 @@ describe('somebody named who has an open invite', () => {
     ]);
   });
 
-  it('says Invited in the place of Invite beside a team’s head and a further leader', async () => {
+  it('says Invited beside each head and leader for their own invite, and lists none of those a second time in the country', async () => {
+    const leader = (name: string, title: string) => named(name, false, place('DE', null, 'branch-leadership', title));
     const others = [
       named('Anvar Xoʻjayev', false, place('UK', 'it', 'executive', 'IT executive')),
-      named('Bek Umarov', false, place('DE', null, 'branch-leadership', 'Deputy Secretary General')),
+      leader('Bek Umarov', 'Deputy Secretary General'),
+      // One first name and three roles in their own words.
+      leader('Aziz Karimov', 'Treasurer'),
+      leader('Aziz Saidov', 'Auditor'),
+      leader('Aziz Umarov', 'Webmaster'),
+      named('Sana Aliyeva', false, place('DE', 'strategy', 'branch-leadership', 'Head of Strategy')),
     ];
-    const invites = [invite('i4', 'Anvar', 'UK', 'it', 'executive'), invite('i5', 'Bek', 'DE', 'leadership', 'Deputy')];
+    const invites = [
+      invite('i4', 'Anvar', 'UK', 'it', 'executive'),
+      invite('i5', 'Bek', 'DE', 'leadership', 'Deputy'),
+      invite('i6', 'Aziz', 'DE', 'leadership', 'other', 'Auditor'),
+      invite('i7', 'Aziz', 'DE', 'leadership', 'other', 'Treasurer'),
+      invite('i8', 'Sana', 'DE', 'leadership', 'Head of Strategy'),
+    ];
     const page = await app({}, () => ok(directory({ others, may: { invite: may }, invites })));
     const seen: unknown[] = [];
-    for (const [country, team] of [['UK', 'it'], ['DE', 'leadership']] as const) {
+    for (const [country, team] of [['UK', 'it'], ['DE', 'leadership'], ['DE', 'strategy']] as const) {
       await toTeam(page, country, team);
-      seen.push([top(page).querySelectorAll('.ppinv').map((button) => [button.textContent, button.dataset.action, button.dataset.id]), ends(page)]);
+      seen.push([top(page).querySelectorAll('.ppinv').map((button) => [button.getAttribute('aria-label'), button.dataset.id]), ends(page)]);
       await reopen(page);
     }
 
     expect(seen).toEqual([
-      [[['Invited', 'pp-invited', 'i4']], []],
-      [[['Invited', 'pp-invited', 'i5']], []],
+      [[['Invited Anvar Xoʻjayev', 'i4']], []],
+      [
+        [
+          ['Invited Bek Umarov', 'i5'],
+          ['Invited Aziz Karimov', 'i7'],
+          ['Invited Aziz Saidov', 'i6'],
+          ['Invite Aziz Umarov', 'DE_leadership_-1_4'],
+        ],
+        [],
+      ],
+      [[['Invited Sana Aliyeva', 'i8']], []],
     ]);
   });
 });

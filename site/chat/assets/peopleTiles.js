@@ -4,7 +4,7 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=b7cf40af2e19';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, countryCount, everybody, firstFaces, firstNameOf, groupsOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=5b235fb27300';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const EMBLEMS = {
@@ -237,8 +237,8 @@ function secondTile(data, view, entry, at) {
 export function teamNodes(data, country, slot) {
   const view = slotView(data, country, slot);
   const inFoot = view.invite && view.count === 0 && slot !== LEADERSHIP;
-  // An invite that a name on the page already says is not listed a second time.
-  const named = new Set(view.all.map((entry) => inviteFor(data, country, slot, entry)?.id));
+  // An invite that a name already says, on whichever page of the country, is not listed a second time.
+  const named = new Set(everybody(data).flatMap((entry) => entry.places.filter((place) => place.country === country).map((place) => inviteFor(data, country, slotOf(place), { ...entry, place })?.id)));
   const invites = invitesIn(data, country, slot).filter((invite) => !named.has(invite.id));
   const list =
     slot === LEADERSHIP

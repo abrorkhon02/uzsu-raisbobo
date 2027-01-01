@@ -4027,14 +4027,16 @@ unless a position was taken from the person, and by the owner. It starts at UzSU
 with a tile for each branch and a search by name over all of them. A branch
 shows its leadership as one tile over a tile for each team, with whoever leads
 the team or the vacancy (a team without an executive, Strategy with no Head of
-Strategy either, a branch without leadership); a confirmed leadership position
-titled Head or Director of Strategy stands in Strategy where no row of that
-country says otherwise. The leadership and each team have a page of their own
-with their people, those of a region under its name. A leader who is not on Rais
+Strategy either, a branch without leadership, also one whose only leader stands
+in Strategy); a confirmed leadership position titled Head or Director of
+Strategy, or a deputy of either, stands in Strategy where no row of that country
+says otherwise, and a deputy does not fill its vacancy. The leadership and each
+team have a page of their own with their people, those of a region under its name. A leader who is not on Rais
 is invited to the leadership, a chairperson as "Something else" with the title.
 An Invite beside a name fills in the first name; while an invite of that place
-and first name is open, it reads "Invited" and opens it. A person's page shows
-the picture, each place with team, country and date, and a button to write on
+and first name is open, for a leader's role in their own words with that title,
+it reads "Invited" and opens it, and that invite is listed nowhere else in the
+country. A person's page shows the picture, each place with team, country and date, and a button to write on
 Telegram. A picture is an own photo, made small in the page before it is sent,
 or one of the avatars.
 
