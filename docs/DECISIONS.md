@@ -1096,7 +1096,7 @@ Overrules: D-124 where the app opening first everywhere comes before the video.
 
 Decision: a Settings page, opened from the person's name in the menu, holds everything: "My tasks" on top, what runs by itself (morning brief, routines, reminders), what is about the person (memory, details, Google Calendar) and more (skills, what Rais can do, "My feedback", giving feedback). Members see it without the parts for execs. "My cases" becomes "My feedback", and the word "cases" goes from the app.
 Why: owner, 2026-12-24, "host all settings and possibilities here too!", "yes build the settings page as drawn; put my tasks (call tasks not cases everywhere) to up top".
-Status: done, live since 2026-12-25. Without the Google Calendar row: there is no calendar connection per person.
+Status: done, live since 2026-12-25; name and order superseded by D-229. Without the Google Calendar row: there is no calendar connection per person.
 Overrules: the Memory page as the only page behind the name.
 
 ### D-150 2026-12-24 The video follows the Settings page
@@ -1704,4 +1704,15 @@ Decided by: owner on 2027-01-01 ("Yes avatars are great", "Rais alone on yellow 
 Rulings of the orchestrator: no white shows at the edge of his eyes in any direction of his look.
 Overrules: the pictures of Mosh before.
 Rules out: Rais and Mosh cheek to cheek as the bot's picture.
-Status: the bot's picture is live since 2027-01-01; the eight pictures are built, go live with the next release. Status of the decision: active.
+Status: released 2027-01-01 with #223. Status of the decision: superseded for the painted animals, which are drawn anew in the look of Mosh; active for the rest.
+
+### D-229 2027-01-01 My profile at the bottom of the menu
+Decision: the menu lists People, My tasks, Notion pages and Questions, then the chats. The person's own picture and name stand at the bottom left and open My profile, with the picture and its camera button on top and the former Settings below. The main chat and the headers show Rais as on Telegram.
+Decided by: owner on 2027-01-01 ("It should be in my profile", "Telegram style of opening my profile on the left bottom tab", "Looks good to me").
+Overrules: D-149 in the name Settings and the order of the page; People under Settings; the own picture changed on the People page alone.
+Status: built, goes live with the next release. My profile gets larger tiles after it. Status of the decision: active.
+
+### D-230 2027-01-01 My details opens inside the app
+Decision: My details slides over the page it was opened from and goes back to it. The app is not loaded anew on the way in or out, and what was written in the chat stays. `/app/details` stays as an address of its own for links.
+Decided by: owner on 2027-01-01 (report of a flicker and a full reload when the page is opened).
+Status: built, goes live with the next release. Status of the decision: active.

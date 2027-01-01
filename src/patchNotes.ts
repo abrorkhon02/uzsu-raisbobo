@@ -638,6 +638,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     title: 'New Mosh pictures',
     items: ['The eight profile pictures of Mosh are new. If you picked one, it changes by itself.'],
   },
+  {
+    id: '2027-01-01-3',
+    version: '0.56',
+    date: '2027-01-01',
+    title: 'Your own profile in the menu',
+    items: [
+      'Your picture and name stand at the bottom of the menu. They open My profile, where you change your picture and find the settings.',
+      'People, My tasks, Notion pages and Questions come first in the menu, then your chats.',
+      'My details opens without loading the app again.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
