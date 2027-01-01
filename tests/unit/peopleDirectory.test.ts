@@ -483,6 +483,45 @@ describe('the page with the Structure pages', () => {
     expect(vacant(answer)).toEqual(['DE leadership', 'DE finance-coop', 'DE it', 'UK leadership', 'UK it', 'Global leadership']);
   });
 
+  it('asks Telegram for no name of somebody removed, whose row then stays unless the register ties it', async () => {
+    await position(KAMILA, ['DE', 'executive', 'it'], removed);
+    telegram.set(KAMILA, 'Kamila Example');
+    await roles(role({ name: 'Kamila Example', branch: 'DE', team: 'it', level: 'executive', role: 'IT Executive' }));
+    const asked: number[] = [];
+    const positions = await live();
+    const from = { ...sources(positions), telegramName: (userId: number) => (asked.push(userId), Promise.resolve(telegram.get(userId) ?? null)) };
+
+    const answer = await structurePage(from, await peopleDirectory(from, { viewer: OWNER }), new Map());
+
+    expect([rowsShown(answer), asked]).toEqual([['Kamila Example: DE IT Executive'], []]);
+  });
+
+  const inStrategy = (answer: PeoplePageAnswer) => answer.people.map(({ name, places }) => `${name}: ${places.map(({ country, team }) => `${country} ${team ?? 'leadership'}`).join(', ')}`);
+
+  it.each(['rows of others stored', 'no row stored'])('puts a Head or Director of Strategy into Strategy, which they fill, with %s', async (stored) => {
+    await form(LOLA, 'Lola Karimova');
+    await form(AZIZ, 'Aziz Rashidov');
+    await position(LOLA, ['DE', 'leadership', null], { title: 'Head of Strategy' });
+    await position(AZIZ, ['UK', 'leadership', null], { title: 'Director of Strategy' });
+    // The exec groups of Strategy are what lists the team in both countries.
+    groups = (['DE', 'UK'] as const).map((branch) => ({ kind: 'exec', branch, team: 'strategy' }) as AccessGroup);
+    if (stored === 'rows of others stored') await roles(role({ name: 'Somebody Else', branch: 'DE', team: 'it', level: 'officer', role: 'IT Officer' }));
+
+    const answer = await page();
+
+    expect(inStrategy(answer)).toEqual(['Aziz Rashidov: UK strategy', 'Lola Karimova: DE strategy']);
+    expect(answer.teams.filter(({ team }) => team === 'strategy').map(({ country }) => country)).toEqual(['DE', 'UK']);
+    expect(vacant(answer).filter((place) => place.endsWith('strategy'))).toEqual([]);
+  });
+
+  it('leaves a Head of Strategy where the rows of that country put them', async () => {
+    await form(LOLA, 'Lola Karimova');
+    await position(LOLA, ['DE', 'leadership', null], { title: 'Head of Strategy' });
+    await roles(role({ name: 'Lola Karimova', branch: 'DE', team: 'operations', level: 'executive', role: 'Operations Executive' }));
+
+    expect(inStrategy(await page())).toEqual(['Lola Karimova: DE operations']);
+  });
+
   it('brings the row back once the leaving is taken back', async () => {
     await form(KAMILA, 'Kamila Example');
     const id = await position(KAMILA, ['DE', 'executive', 'it'], removed);

@@ -4027,9 +4027,13 @@ unless a position was taken from the person, and by the owner. It starts at UzSU
 with a tile for each branch and a search by name over all of them. A branch
 shows its leadership as one tile over a tile for each team, with whoever leads
 the team or the vacancy (a team without an executive, Strategy with no Head of
-Strategy either, a branch without leadership). The leadership and each team have
-a page of their own with their people, those of a region under its name. A
-leader who is not on Rais is invited to the leadership. A person's page shows
+Strategy either, a branch without leadership); a confirmed leadership position
+titled Head or Director of Strategy stands in Strategy where no row of that
+country says otherwise. The leadership and each team have a page of their own
+with their people, those of a region under its name. A leader who is not on Rais
+is invited to the leadership, a chairperson as "Something else" with the title.
+An Invite beside a name fills in the first name; while an invite of that place
+and first name is open, it reads "Invited" and opens it. A person's page shows
 the picture, each place with team, country and date, and a button to write on
 Telegram. A picture is an own photo, made small in the page before it is sent,
 or one of the avatars.
@@ -4118,8 +4122,8 @@ Structure page that still names them shows nothing of them: a row of somebody
 whose position in that country was ended as `removed`, and who holds no
 confirmed or listed position there now, is not shown, and an executive or
 leadership place they had counts as vacant. The row is theirs by the register's
-tie, or by the names as for listed people. Taking the leaving back brings it
-back.
+tie, or by the names as for listed people, but never by a name Telegram shows.
+Taking the leaving back brings it back.
 
 **Handing over the tasks.** Once somebody is out and nothing runs by itself, the
 card carries "Hand over 3 tasks" while open ones are there (`leavingTasks.ts`;

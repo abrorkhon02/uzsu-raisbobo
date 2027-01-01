@@ -175,10 +175,14 @@ const DIGITS = /[+([]*\d(?:[\d\s+().[\]\u2010-\u2013-]*\d)?[)\]]*/g;
 /** The end of a span of years written short, as in 2026-27. */
 const SHORT_SPAN = /\b((?:19|20)\d\d)\s*[\u2010-\u2013-]\s*\d\d\b/g;
 
-/** Five digits or more are a phone number or an id, unless they are a year or a span of years. */
+const YEAR = /^(?:19|20)\d\d$/;
+
+/** Five digits or more are a phone number or an id, unless they are years with at most one other number, of two digits at the most. */
 function withoutNumber(run: string): string {
   const groups = run.replace(SHORT_SPAN, '$1').match(/\d+/g)!;
-  if (groups.join('').length < 5 || groups.every((group) => /^(?:19|20)\d\d$/.test(group))) return run;
+  const others = groups.filter((group) => !YEAR.test(group));
+  const dated = !run.includes('+') && others.length < groups.length && others.length <= 1 && others.every((group) => group.length <= 2);
+  if (groups.join('').length < 5 || dated) return run;
   // A bracket that closes or opens something outside the run stays.
   return run.replace(/[^()[\]]/g, '').replace(/\(\)|\[\]/g, '');
 }
@@ -231,6 +235,15 @@ const asShown = ({ country, team, rank, title, since }: DirectoryPlace): ShownPl
   since,
 });
 
+const STRATEGY_HEAD = /\b(?:head|director) of strategy\b/i;
+
+/** The places of positions as the page shows them: the Head of Strategy stands in Strategy, as the rows have it. */
+function inStrategy(places: ShownPlace[]): ShownPlace[] {
+  const heads = (place: ShownPlace): boolean => place.rank === 'leadership' && place.team === null && STRATEGY_HEAD.test(place.title);
+  if (!places.some(heads)) return places;
+  return onePerTeam(places.map((place) => (heads(place) ? { ...place, team: 'strategy', level: 'branch-leadership' } : place)));
+}
+
 /**
  * In a country with a row the rows say where somebody stands; elsewhere their positions do. A position in a team no row
  * of its country names stays beside them.
@@ -245,7 +258,7 @@ function placesWith(held: readonly ShownPlace[], rows: readonly StructureRole[])
     return { ...placeOfRow(row, team), rank: RANK_OF_LEVEL[row.level], since };
   });
   const kept = held.filter(({ country, team }) => !countries.has(country) || (team !== null && !named.some((place) => place.country === country && place.team === team)));
-  return onePerTeam([...kept, ...named]);
+  return onePerTeam([...inStrategy(kept), ...named]);
 }
 
 /** The places of somebody whose rows are already known, as the page shows them. */
@@ -257,6 +270,24 @@ export const namedRows = (stored: readonly StructureRole[]): StructureRole[] =>
     const name = cleaned(row.name);
     return name === '' ? [] : [{ ...row, name }];
   });
+
+/**
+ * The teams and vacancies of a page that shows these places. A place stays vacant only when neither a position, which the
+ * directory counted, nor a place shown holds it. A team is led by its executive, and Strategy by a Head of Strategy too,
+ * who is of the branch leadership.
+ */
+function teamsAndVacancies(directory: PeopleDirectory, places: readonly OtherPlace[]): Pick<PeopleDirectory, 'teams' | 'vacancies'> {
+  const teams = POSITION_COUNTRIES.flatMap((country) =>
+    POSITION_TEAMS.filter((team) => [...directory.teams, ...places].some((at) => at.country === country && at.team === team)).map((team) => ({ country, team })),
+  );
+  const taken = ({ country, team }: Vacancy): boolean =>
+    places.some((place) => place.country === country && place.team === team && (place.level === 'branch-leadership' || place.level === (team === null ? 'chairperson' : 'executive')));
+  const added = teams.filter((at) => !directory.teams.some((other) => other.country === at.country && other.team === at.team)).map(({ country, team }): Vacancy => ({ country, team, rank: 'executive' }));
+  const vacancies = [...directory.vacancies, ...added]
+    .filter((vacancy) => !taken(vacancy))
+    .sort((a, b) => POSITION_COUNTRIES.indexOf(a.country) - POSITION_COUNTRIES.indexOf(b.country) || teamAt(a.team) - teamAt(b.team));
+  return { teams, vacancies };
+}
 
 export const rankOfPlace = ({ level }: OtherPlace): PositionRank => (level === 'member' ? 'member' : RANK_OF_LEVEL[level]);
 
@@ -288,12 +319,15 @@ const byStanding = (a: { name: string; places: OtherPlace[] }, b: { name: string
 /**
  * The page with the places of the Structure pages laid over the directory. `keys` says which account each listed key is;
  * `removed` reads who was removed from a country, with the places they had there, whose rows of it are not shown.
- * Without a stored row the page is the directory as it stands.
+ * Without a stored row the positions alone say where somebody stands.
  */
 export async function withStructure(store: StructureStore, directory: PeopleDirectory, keys: ReadonlyMap<string, number>, removed: () => Promise<readonly ListedPerson[]>): Promise<PeoplePageAnswer> {
   const stored = await store.listStructureRoles();
   const people = directory.people.map((person): ShownPerson => ({ ...person, places: person.places.map(asShown) }));
-  if (stored.length === 0) return { ...directory, people, others: [], structure: false };
+  if (stored.length === 0) {
+    const held = people.map((person): ShownPerson => ({ ...person, places: inStrategy(person.places) }));
+    return { ...directory, ...teamsAndVacancies(directory, held.flatMap(({ places }) => places)), people: held, others: [], structure: false };
+  }
 
   const rows = namedRows(stored);
   const listed = directory.people.flatMap(({ key, name, places }) => (keys.has(key) ? [{ userId: keys.get(key)!, name, places }] : []));
@@ -307,7 +341,7 @@ export async function withStructure(store: StructureStore, directory: PeopleDire
 
   const shown = people.map((person) => {
     const own = theirs.get(keys.get(person.key)!);
-    return own === undefined ? person : { ...person, places: placesWith(person.places, own) };
+    return { ...person, places: own === undefined ? inStrategy(person.places) : placesWith(person.places, own) };
   });
   shown.sort((a, b) => byStanding(a, b) || a.key.localeCompare(b.key, 'en'));
   const others = rest
@@ -316,17 +350,5 @@ export async function withStructure(store: StructureStore, directory: PeopleDire
   others.sort(byStanding);
 
   const places = [...shown, ...others].flatMap((person): OtherPlace[] => person.places);
-  const teams = POSITION_COUNTRIES.flatMap((country) =>
-    POSITION_TEAMS.filter((team) => [...directory.teams, ...places].some((at) => at.country === country && at.team === team)).map((team) => ({ country, team })),
-  );
-  // A place stays vacant only when neither a position, which the directory counted, nor a row holds it. A team is led
-  // by its executive, and Strategy by a Head of Strategy too, who is of the branch leadership.
-  const taken = ({ country, team }: Vacancy): boolean =>
-    places.some((place) => place.country === country && place.team === team && (place.level === 'branch-leadership' || place.level === (team === null ? 'chairperson' : 'executive')));
-  const added = teams.filter((at) => !directory.teams.some((other) => other.country === at.country && other.team === at.team)).map(({ country, team }): Vacancy => ({ country, team, rank: 'executive' }));
-  const vacancies = [...directory.vacancies, ...added]
-    .filter((vacancy) => !taken(vacancy))
-    .sort((a, b) => POSITION_COUNTRIES.indexOf(a.country) - POSITION_COUNTRIES.indexOf(b.country) || teamAt(a.team) - teamAt(b.team));
-
-  return { ...directory, people: shown, others, teams, vacancies, structure: true };
+  return { ...directory, ...teamsAndVacancies(directory, places), people: shown, others, structure: true };
 }

@@ -86,6 +86,26 @@ export function dayOf(day) {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...year }).format(date);
 }
 
+/**
+ * For a page that `run` is sliding in. Until it is there it takes no press but Back, and the page itself holds the focus
+ * that `target` gets then, so that a second Enter presses nothing. Returns the call that says whether it is there.
+ */
+export function arrival(page, run, target) {
+  const there = () => run?.playState !== 'running';
+  if (there()) target.focus({ preventScroll: true });
+  else {
+    page.focus({ preventScroll: true });
+    void run.finished.then(
+      () => {
+        if (document.activeElement === page) target.focus({ preventScroll: true });
+      },
+      // Left before it was there: the way back has placed the focus.
+      () => {},
+    );
+  }
+  return there;
+}
+
 /** How the layers of the pages come and go; `behind` is what a page slides over. */
 export function movement({ behind, reduced }) {
   /** Shows or hides a layer; an interrupted move turns round from where it stands. */
@@ -111,14 +131,17 @@ export function movement({ behind, reduced }) {
       if (!show) node.hidden = true;
       run.cancel();
     };
+    return run;
   };
 
+  /** Returns the run of the page's own movement, where the browser can animate. */
   const slide = (page, coming) => {
-    layer(page, coming, { transform: 'translateX(100%)', opacity: 1 });
-    if (reduced()) return;
+    const run = layer(page, coming, { transform: 'translateX(100%)', opacity: 1 });
+    if (reduced()) return run;
     const flat = { transform: 'none', filter: 'none' };
     const under = { transform: `translateX(${-UNDER * 100}%)`, filter: SHADED };
     for (const node of behind) node.animate?.(coming ? [flat, under] : [under, flat], { duration: coming ? IN_MS : OUT_MS, easing: CURVE });
+    return run;
   };
 
   /** What a page shows next comes in from the side it lies on; `way` is 1 going further and -1 going back. */

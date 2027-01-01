@@ -5,7 +5,7 @@
 // Structure page puts in no team. An "entry" is one person, listed (`person`, with a key) or only named on a Structure
 // page (`other`).
 
-import { LEADERSHIP } from './formRules.js?v=e3201741fad0';
+import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
 
 export const COUNTRIES = [['Global', 'Global'], ['DE', 'Germany'], ['UK', 'UK']];
 export const COUNTRY_NAMES = Object.fromEntries(COUNTRIES);
@@ -73,10 +73,31 @@ export const invitedSlot = (slot, place) => (invitedRank(place) === LEADERSHIP ?
 export const mayInviteTo = (data, country, slot, place) => offers(data, country, invitedSlot(slot, place), invitedRank(place));
 
 /** Which of `titles`, those of the leadership in their order, a leader's role is; -1 for none of them. */
-export function leadershipTitle(titles, { title }) {
+export function leadershipTitle(titles, { title, level }) {
   const listed = titles.indexOf(title);
   const at = word(title);
-  return listed >= 0 || at >= titles.length ? listed : at;
+  // A chairperson is none of the titles, though the order of the leaders puts them where the Secretary General stands.
+  const chair = level === 'chairperson' || (at === 0 && !/secretary/i.test(title));
+  return listed >= 0 || chair || at >= titles.length ? listed : at;
+}
+
+/** What an invite to somebody named there asks for: the team, the position and, for a role that is none of the titles, its words. */
+export function invitedPlace(slot, place) {
+  const team = invitedSlot(slot, place);
+  if (team !== LEADERSHIP) return { team, position: levelOf(place) === 'head-of-office' ? 'officer' : levelOf(place) };
+  const position = LEADERSHIP_TITLES[leadershipTitle(LEADERSHIP_TITLES, place)];
+  return position === undefined ? { team, position: OTHER, title: place.title } : { team, position };
+}
+
+/** The first word of a name, which is what an invite asks for. */
+export const firstNameOf = (name) => name.trim().split(/\s+/)[0];
+
+/** The open invite for the place somebody without an account is named in, under their first name. */
+export function inviteFor(data, country, slot, entry) {
+  if (!notOnRais(entry)) return undefined;
+  const asked = invitedPlace(slot, entry.place);
+  const first = folded(firstNameOf(entry.name));
+  return (data.invites ?? []).find(({ firstName, place }) => place.country === country && place.team === asked.team && place.position === asked.position && folded(firstNameOf(firstName)) === first);
 }
 
 /**

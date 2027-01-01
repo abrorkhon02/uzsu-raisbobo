@@ -6,17 +6,17 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
+import { dayOf, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { boardPage, linkStep } from './board.js?v=0e4f6559cdea';
+import { boardPage, linkStep } from './board.js?v=2b8d404ff259';
 import { boardCopy } from './boardData.js?v=766f97c310f1';
 import { boardMenu } from './boardMenu.js?v=3f6e857d4f16';
-import { taskPage } from './task.js?v=a7c8e9bd3340';
-import { taskActions } from './taskActions.js?v=181d7d183f89';
+import { taskPage } from './task.js?v=f1d26933bf8c';
+import { taskActions } from './taskActions.js?v=b7c2f6be234f';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=a2648cde9937';
-import { taskForms } from './taskForms.js?v=ff1dcdff9782';
+import { taskForms } from './taskForms.js?v=ee2a33931404';
 import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=c13e4b167faf';
+import { taskSurface } from './taskSurface.js?v=4bfc5dd5670a';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

@@ -4,14 +4,14 @@
 // draws it. The last answer and the pictures read are held while the page is open and stored nowhere.
 
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=301175e102a2';
+import { arrival, movement } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { invitePage } from './invitePage.js?v=1cf6f779948e';
-import { inviteSheet } from './inviteSheet.js?v=0640c9a02027';
+import { invitePage } from './invitePage.js?v=cb7dcc40eee2';
+import { inviteSheet } from './inviteSheet.js?v=ba6d3680c3a6';
 import { mount } from './markdown.js?v=2406815bce6b';
-import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=18296718bb81';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=4c191fb271e6';
+import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=b7cf40af2e19';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=22d41ffbbead';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=f5f674425b19';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
@@ -199,6 +199,11 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
   };
 
   const typed = () => folded(field.value).split(/\s+/).filter((word) => word !== '');
+  const clearSearch = () => {
+    field.value = '';
+    draw();
+    field.focus({ preventScroll: true });
+  };
 
   /** The name and number of a page in the head, which a wide window shows in place of the title under it. */
   const headTitle = (sheet, name, count) => sheet.top.replaceChildren(name, ...(count === null ? [] : [make('i', {}, String(count))]));
@@ -347,13 +352,15 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     const action = target?.dataset.action;
     const id = target?.dataset.id;
     const view = stack.at(-1);
+    // A second tap or click on a page still on its way in was meant for what lay there before. Back is always taken.
+    if (action !== 'pp-back' && topSheet()?.there() === false) return;
     if (action === 'pp-back') {
       if (stack.length === 1) close();
       else pop();
     } else if (action === 'pp-country') push({ kind: 'country', country: id }, target);
     else if (action === 'pp-team') openTeam(id.slice(0, id.indexOf('_')), id.slice(id.indexOf('_') + 1), target);
     else if (action === 'pp-person') push({ kind: 'person', key: id }, target);
-    else if (action === 'pp-invite') openSheet(id);
+    else if (action === 'pp-invite') openSheet(target);
     else if (action === 'pp-invited') openInvited(id);
     else if (action === 'pp-left') {
       // Their page is closed once they are off the list; after "Take back" their row is there again.
@@ -365,9 +372,7 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     } else if (action === 'pp-clear') {
       // Its own default would hand the press on to the label.
       event.preventDefault();
-      field.value = '';
-      draw();
-      field.focus({ preventScroll: true });
+      clearSearch();
     } else if (action === 'pp-retry') void reloading(target, read, () => restingPlace().focus({ preventScroll: true }));
     else if (action === 'pp-again') void reloading(target, () => readUsername(view, true), () => topSheet().back.focus({ preventScroll: true }));
     else if (action === 'pp-message') message(view.username);
@@ -388,14 +393,14 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     const body = make('div', { class: 'mbody' });
     const foot = make('div', { class: 'ppfoot' });
     foot.hidden = true;
-    const node = make('section', { class: 'rtpage tkpage ppage' }, make('header', { class: 'mhead' }, back, top, invite), body, foot);
+    const node = make('section', { class: 'rtpage tkpage ppage', tabindex: '-1' }, make('header', { class: 'mhead' }, back, top, invite), body, foot);
     node.hidden = true;
     node.addEventListener('click', pressed);
     body.addEventListener('scroll', () => node.classList.toggle('scrolled', body.scrollTop > 0));
     const { slide } = movement({ behind: depth === 0 ? behind : [sheetsAt[depth - 1].node], reduced });
     // Right over the page below, and under whatever came to the window since, such as the page of an invite.
     if (depth > 0) root.insertBefore(node, sheetsAt[depth - 1].node.nextElementSibling);
-    return { node, back, label, top, invite, body, foot, slide, shape: '' };
+    return { node, back, label, top, invite, body, foot, slide, there: () => true, shape: '' };
   };
 
   /** Makes a sheet the page of a view. */
@@ -419,12 +424,12 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     stack.push(view);
     dress(sheet, view);
     render(view, depth);
-    sheet.slide(sheet.node, true);
+    const run = sheet.slide(sheet.node, true);
     // Only a shown page takes a scroll place; a used one would keep its last.
     sheet.body.scrollTop = 0;
     sheetsAt[depth - 1].node.inert = true;
     moved();
-    sheet.back.focus({ preventScroll: true });
+    sheet.there = arrival(sheet.node, run, sheet.back);
     if (view.kind === 'person') void readUsername(view);
   };
 
@@ -511,8 +516,9 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     if (back !== null) back.textContent = nameOf(stack.at(-1));
   };
 
-  /** Invite at the head, for the branch and team on screen, or at a place or a name: `id` its `country_slot_position`. */
-  const openSheet = (id) => {
+  /** Invite at the head, for the branch and team on screen, or at a place or a name: its id is `country_slot_position`. */
+  const openSheet = (target) => {
+    const { id, first, title: role } = target.dataset;
     const view = stack.at(-1);
     let wish;
     if (id === undefined) {
@@ -521,9 +527,11 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     } else {
       const [country, slotId, position] = id.split('_');
       // A leader's role that is none of the titles is something else.
-      wish = { country, team: slotId, position: slotId === LEADERSHIP ? (LEADERSHIP_TITLES[Number(position)] ?? OTHER) : position };
+      wish = { country, team: slotId, position: slotId === LEADERSHIP ? (LEADERSHIP_TITLES[Number(position)] ?? OTHER) : position, firstName: first, title: role };
     }
-    sheets.open(data.may.invite, wish, () => (id === undefined ? topSheet().invite : (controlOf(topSheet(), { action: 'pp-invite', id }) ?? restingPlace())));
+    // Once the invite is made, "Invited" stands where "Invite" did.
+    const returned = () => controlOf(topSheet(), { action: 'pp-invite', id }) ?? topSheet().node.querySelector(`[data-at="${id}"]`) ?? restingPlace();
+    sheets.open(data.may.invite, wish, () => (id === undefined ? topSheet().invite : returned()));
   };
 
   const message = (username) => {
@@ -547,10 +555,10 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     stack = [view];
     dress(start, view);
     draw();
-    start.slide(start.node, true);
+    const run = start.slide(start.node, true);
     start.body.scrollTop = 0;
     moved();
-    title.focus({ preventScroll: true });
+    start.there = arrival(start.node, run, title);
     void read();
   };
 
@@ -613,6 +621,8 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
       ...pictures.layers,
       ...sheets.layers,
       ...invited.layers,
+      // Escape alone clears the words of a search first; Telegram's Back leaves as it says.
+      { open: (byKey) => byKey === true && listOpen && stack.length === 1 && !search.hidden && typed().length > 0, close: () => clearSearch() },
       { open: () => stack.length > 1, close: () => pop() },
       { open: () => listOpen, close: () => close() },
     ],

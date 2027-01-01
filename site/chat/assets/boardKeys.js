@@ -6,7 +6,7 @@ import { mount } from './markdown.js?v=2406815bce6b';
 import { dueWords, firstName } from './boardData.js?v=766f97c310f1';
 import { face, free, hidden, label, mark, press } from './boardView.js?v=31936d53aaaa';
 import { linkOf, openLink } from './links.js?v=32f0c3e17614';
-import { textTrees } from './task.js?v=a7c8e9bd3340';
+import { textTrees } from './task.js?v=f1d26933bf8c';
 import { PRIORITY_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** A space held longer than this looks only while it is held. */

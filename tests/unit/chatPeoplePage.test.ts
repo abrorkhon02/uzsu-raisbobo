@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
 import { flush, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { slides } from '../helpers/slides';
 import { chat, EXEC, isOpen, ok, toPeople } from '../helpers/tasksPage';
 
 // The People page: the real page opens it from its row in the menu, over a server that answers as its calls do.
@@ -297,17 +298,22 @@ describe('the People page', () => {
       named('Aziz Rashidov', false, place('DE', 'strategy', 'branch-leadership', 'Head of Strategy and Development')),
       named('Bek Umarov', false, place('DE', null, 'branch-leadership', 'Deputy Secretary General')),
       named('Dil Karimov', false, place('DE', null, 'branch-leadership', 'Treasurer')),
+      // A chairperson is none of the titles, by their level or by their words.
+      named('Eli Nazarov', false, place('DE', null, 'chairperson', 'President of the Union')),
+      named('Fay Saidov', false, place('DE', null, 'branch-leadership', 'Chair of the Board')),
     ];
     const may = [{ country: 'DE', team: null, rank: 'leadership' }];
     const page = await app({}, () => ok(directory({ others: leaders, may: { invite: may } })));
     await press(page, 'pp-country', 'DE');
     const filled: string[][] = [];
-    for (const [team, name] of [['strategy', 'Aziz Rashidov'], ['leadership', 'Bek Umarov'], ['leadership', 'Dil Karimov']] as const) {
+    const typed: string[][] = [];
+    for (const [team, name] of [['strategy', 'Aziz Rashidov'], ['leadership', 'Bek Umarov'], ['leadership', 'Dil Karimov'], ['leadership', 'Eli Nazarov'], ['leadership', 'Fay Saidov']] as const) {
       await press(page, 'pp-team', `DE_${team}`);
       await page.click(page.find(`[aria-label="Invite ${name}"]`, top(page)));
       // A sheet on its way out may still stand before the open one.
       const sheet = page.doc.body.querySelectorAll('.invite').at(-1)!;
       filled.push(['iv-team-l', 'iv-position-l'].map((label) => sheet.querySelectorAll(`[aria-labelledby="${label}"]`).find((node) => !node.hidden)!.textContent));
+      typed.push(['#iv-name', '#iv-title'].map((field) => sheet.querySelector(field)!.value));
       await page.back();
       await page.back();
     }
@@ -316,7 +322,49 @@ describe('the People page', () => {
       ['Leadership', 'Head of Strategy'],
       ['Leadership', 'Deputy'],
       ['Leadership', 'Something else'],
+      ['Leadership', 'Something else'],
+      ['Leadership', 'Something else'],
     ]);
+    expect(typed).toEqual([
+      ['Aziz', ''],
+      ['Bek', ''],
+      ['Dil', 'Treasurer'],
+      ['Eli', 'President of the Union'],
+      ['Fay', 'Chair of the Board'],
+    ]);
+  });
+
+  it('sends the first name as it was changed, and says Invited on the row from then on, where the focus lands', async () => {
+    const place = { country: 'DE', team: 'operations', position: 'officer', title: null };
+    const made = { id: 'i9', firstName: 'Umid', words: 'Operations officer · Germany', place, sent: '2026-12-28T10:00:00.000Z', ends: '2027-01-04T10:00:00.000Z' };
+    const sent: unknown[] = [];
+    let open: object[] = [];
+    const page = await app(
+      {
+        '/api/chat/invite_make': (body) => {
+          sent.push(body.firstName);
+          open = [made];
+          return ok({ state: 'made', invite: made, link: 'https://t.me/RaisBot?start=code', text: 'Join', share: 'https://t.me/share/url?url=code' });
+        },
+      },
+      () => ok(directory({ may: { invite: [{ country: 'DE', team: 'operations', rank: 'officer' }] }, invites: open })),
+    );
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openTelegramLink: () => {} });
+    await toTeam(page, 'DE', 'operations');
+
+    await page.click(page.find('[aria-label="Invite Umid Toshev"]', top(page)));
+    const sheet = page.doc.body.querySelectorAll('.invite').at(-1)!;
+    const filled = sheet.querySelector('#iv-name')!.value;
+    await page.type(sheet.querySelector('#iv-name')!, 'Umidjon');
+    await page.click(sheet.querySelector('.primary')!);
+    const focused = page.doc.activeElement;
+
+    const ends = top(page)
+      .querySelectorAll('.pplist .pprow')
+      .slice(0, 2)
+      .map((node) => words(node, '.ppnm', '.ppsent', '.ppinv'));
+
+    expect([filled, sent, ends, [focused.dataset.action, focused.dataset.id]]).toEqual(['Umid', ['Umidjon'], ['Bekzod Rahmatov / Invite', 'Umid Toshev / Invited'], ['pp-invited', 'i9']]);
   });
 
   it('finds people of every country by name, whatever its case or apostrophe, those not on Rais too', async () => {
@@ -476,6 +524,182 @@ describe('the People page', () => {
     await page.back();
 
     expect([...kept, ...page.storage].filter((entry) => /lena|timur|malika|rustam/i.test(entry.join(' ')))).toEqual([]);
+  });
+});
+
+describe('somebody named who has an open invite', () => {
+  const invite = (id: string, firstName: string, country: string, team: string, position: string) => ({
+    id,
+    firstName,
+    words: `${position} · ${country}`,
+    place: { country, team, position, title: null },
+    sent: '2026-12-28T10:00:00.000Z',
+    ends: '2027-01-04T10:00:00.000Z',
+  });
+  const may = [
+    { country: 'DE', team: 'operations', rank: 'officer' },
+    { country: 'DE', team: null, rank: 'leadership' },
+    { country: 'UK', team: 'it', rank: 'executive' },
+  ];
+  /** The rows of a team, each with what stands at its end. */
+  const ends = (page: Page): string[] =>
+    page
+      .find('.pplist', top(page))
+      .querySelectorAll('.pprow')
+      .map((node) => words(node, '.ppnm', '.ppsent', '.ppinv'));
+
+  it('says Invited on the row of that place and first name and opens that invite, other invites standing as before', async () => {
+    const invites = [
+      invite('i1', 'bekzod', 'DE', 'operations', 'officer'),
+      // The same first name for another place.
+      invite('i2', 'Umid', 'DE', 'operations', 'member'),
+      invite('i3', 'Jasur', 'DE', 'operations', 'officer'),
+    ];
+    const page = await app({}, () => ok(directory({ may: { invite: may }, invites })));
+    await toTeam(page, 'DE', 'operations');
+    const listed = ends(page);
+
+    await page.click(page.find('[data-action="pp-invited"][data-id="i1"]', top(page)));
+
+    expect([listed, page.find('.ppname', top(page)).textContent]).toEqual([
+      [
+        'Bekzod Rahmatov / Invited',
+        'Umid Toshev / Invite',
+        'Aziza Nur',
+        'Dilnoza Aliyeva',
+        'Sherzod Mukhamedov / Invite',
+        'Umid / Invited',
+        'Jasur / Invited',
+      ],
+      'bekzod',
+    ]);
+  });
+
+  it('says Invited in the place of Invite beside a team’s head and a further leader', async () => {
+    const others = [
+      named('Anvar Xoʻjayev', false, place('UK', 'it', 'executive', 'IT executive')),
+      named('Bek Umarov', false, place('DE', null, 'branch-leadership', 'Deputy Secretary General')),
+    ];
+    const invites = [invite('i4', 'Anvar', 'UK', 'it', 'executive'), invite('i5', 'Bek', 'DE', 'leadership', 'Deputy')];
+    const page = await app({}, () => ok(directory({ others, may: { invite: may }, invites })));
+    const seen: unknown[] = [];
+    for (const [country, team] of [['UK', 'it'], ['DE', 'leadership']] as const) {
+      await toTeam(page, country, team);
+      seen.push([top(page).querySelectorAll('.ppinv').map((button) => [button.textContent, button.dataset.action, button.dataset.id]), ends(page)]);
+      await reopen(page);
+    }
+
+    expect(seen).toEqual([
+      [[['Invited', 'pp-invited', 'i4']], []],
+      [[['Invited', 'pp-invited', 'i5']], []],
+    ]);
+  });
+});
+
+describe('the picture of a vacant place', () => {
+  it('shows the plus only to whoever may invite there, else the outline of a person', async () => {
+    const page = await app({}, () => ok(directory({ may: { invite: [{ country: 'DE', team: 'infocom', rank: 'executive' }] } })));
+    const icons = () =>
+      top(page)
+        .querySelectorAll('.ppf.ppempty use')
+        .map((use) => use.getAttribute('href'));
+
+    await press(page, 'pp-country', 'DE');
+    const germany = icons();
+    await press(page, 'pp-team', 'DE_it');
+    const head = icons();
+    await reopen(page);
+    await press(page, 'pp-country', 'UK');
+
+    expect([germany, head, icons()]).toEqual([['#i-plus', '#i-person'], ['#i-person'], ['#i-person']]);
+  });
+});
+
+describe('Escape in the search', () => {
+  it('clears its words and stays, the next one leaving, while Telegram’s Back leaves at once', async () => {
+    const page = await app();
+    const field = () => page.find('input', top(page));
+    const escape = async () => {
+      fire(page.doc.activeElement, 'keydown', { key: 'Escape' });
+      await flush();
+    };
+    await search(page, 'lena');
+
+    await escape();
+    const first = [isOpen(page, '.ppage'), field().value, branches(page).length, page.doc.activeElement === field()];
+    await escape();
+    const second = isOpen(page, '.ppage');
+    await toPeople(page);
+    await search(page, 'lena');
+    await page.back();
+
+    expect([first, second, isOpen(page, '.ppage')]).toEqual([[true, '', 3, true], false, false]);
+  });
+});
+
+describe('a page still sliding in', () => {
+  /** What is on top: the name of the page. */
+  const where = (page: Page): string => (top(page).querySelector('.ppsr') ?? top(page).querySelector('h1'))!.textContent;
+
+  it('takes no press at any depth until it has arrived, and answers at once then', async () => {
+    const moving = slides();
+    const page = await app();
+    const seen: string[] = [];
+    const tap = async (action: string, id: string) => {
+      await press(page, action, id);
+      seen.push(where(page));
+    };
+
+    await tap('pp-country', 'DE');
+    await moving.arrive();
+    await tap('pp-country', 'DE');
+    await tap('pp-team', 'DE_it');
+    await moving.arrive();
+    await tap('pp-team', 'DE_it');
+    await tap('pp-person', 'ra');
+    await moving.arrive();
+    await tap('pp-person', 'ra');
+    await tap('pp-team', 'Global_it');
+    await moving.arrive();
+    await tap('pp-team', 'Global_it');
+
+    expect(seen).toEqual(['UzSU', 'Germany', 'Germany', 'IT, Germany', 'IT, Germany', 'Rustam Aliev', 'Rustam Aliev', 'IT, Global']);
+  });
+
+  it('never swallows Back: the button, Escape and Telegram’s own', async () => {
+    const moving = slides();
+    const page = await app();
+    await moving.arrive();
+    const ways = [
+      () => page.click(page.find('.mback', top(page))),
+      async () => {
+        fire(page.doc.activeElement, 'keydown', { key: 'Escape' });
+        await flush();
+      },
+      () => page.back(),
+    ];
+    const seen: string[][] = [];
+
+    for (const back of ways) {
+      await press(page, 'pp-country', 'DE');
+      const there = where(page);
+      await back();
+      seen.push([there, where(page)]);
+    }
+
+    expect(seen).toEqual(Array(3).fill(['Germany', 'UzSU']));
+  });
+
+  it('holds the focus itself until it has arrived, so that a second Enter presses nothing', async () => {
+    const moving = slides();
+    const page = await app();
+    await moving.arrive();
+
+    await press(page, 'pp-country', 'DE');
+    const sliding = page.doc.activeElement === top(page);
+    await moving.arrive();
+
+    expect([sliding, page.doc.activeElement === page.find('.mback', top(page))]).toEqual([true, true]);
   });
 });
 

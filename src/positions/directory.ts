@@ -161,7 +161,10 @@ function removedFrom(own: readonly Position[], listed: readonly Pick<Position, '
   return own.filter((position) => wasRemoved(position) && !holds.has(position.country));
 }
 
-/** Everybody who was removed from such a country, named as the page names people. It is for the matching of rows alone. */
+/**
+ * Everybody who was removed from such a country, named by the form, the register or the files and never by Telegram.
+ * Without such a name only the register's tie makes a row theirs. It is for the matching of rows alone.
+ */
 async function removedPeople(sources: DirectorySources, directory: PeopleDirectory, keys: ReadonlyMap<string, number>): Promise<ListedPerson[]> {
   const listed = new Map(directory.people.flatMap(({ key, places }) => (keys.has(key) ? [[keys.get(key)!, places] as const] : [])));
   const own = new Map<number, Position[]>();
@@ -171,10 +174,15 @@ async function removedPeople(sources: DirectorySources, directory: PeopleDirecto
     return places.length === 0 ? [] : [{ userId, places }];
   });
   const { nameOf } = await namesOf(
-    sources,
+    { ...sources, telegramName: () => Promise.resolve(null) },
     removed.map(({ userId }) => userId),
   );
-  return Promise.all(removed.map(async ({ userId, places }) => ({ userId, places, name: await nameOf(userId) })));
+  return Promise.all(
+    removed.map(async ({ userId, places }) => {
+      const name = await nameOf(userId);
+      return { userId, places, name: name === UNNAMED_PERSON ? '' : name };
+    }),
+  );
 }
 
 /** The page as it is read: the directory with the rows of the Structure pages over it. */

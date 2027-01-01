@@ -18,7 +18,7 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .pptop{display:none}
 .ui .ppage .ppinvite-head{display:flex;flex:none;align-items:center;justify-content:flex-end;min-width:44px;height:44px;margin-left:auto;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
 .ui .ppage .ppinvite-head[hidden]{display:none}
-.ui .ppage h1[tabindex="-1"]:focus-visible{outline:0}
+.ui .ppage h1[tabindex="-1"]:focus-visible,.ui .rtpage.ppage:focus-visible{outline:0}
 .ppsr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .pptitle{display:flex;align-items:baseline;gap:var(--s2);min-height:42px}
 .ui .pptitle h1{min-width:0;overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
@@ -32,7 +32,8 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ui .ppage button.pptile{cursor:pointer}
 .ppcell{position:relative;display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
 .pph{display:flex;align-items:baseline;justify-content:space-between;gap:6px;align-self:stretch;font:600 17px/22px var(--sans)}
-.pph i{font:500 15px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.pph span{min-width:0;overflow-wrap:break-word}
+.pph i{flex:none;font:500 15px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
 .ppstack{display:flex;gap:4px}
 
 .ppf{position:relative;display:grid;place-items:center;flex:none;width:var(--s);height:var(--s);overflow:hidden;border-radius:50%;background:var(--g);color:var(--on);font:600 calc(var(--s) * .32)/1 var(--sans);letter-spacing:.01em}
@@ -71,7 +72,9 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 .ppleads>.ppf{margin-top:var(--s3)}
 .ppleads>.ppnm{margin-top:var(--s2);font:500 14px/18px var(--sans)}
 
-.ppteams{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s2)}
+/* Two to a row; a tile too narrow for its team's name and count, as with large text, takes a row of its own. */
+.ppteams{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.ppteams>.ppcell{flex:1 1 calc(50% - var(--s2));min-width:min-content;grid-template-columns:minmax(min-content,1fr)}
 .ui .ppage .ppteam{display:flex;flex-direction:column;align-items:flex-start;min-height:224px;padding:14px}
 .ppteam>.ppf{margin-top:var(--s3)}
 .ppwho{margin-top:var(--s2);max-width:100%;overflow-wrap:anywhere;font:500 14px/18px var(--sans)}
@@ -83,7 +86,8 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 @media (max-width:1023.98px){
   /* Up to three faces more, and an odd last tile over the whole row. */
   .ppteam .ppstack .ppf:nth-child(n+4){display:none}
-  .ppteams>.ppwide{grid-column:1/-1}
+  .ppteams>.ppwide{flex-basis:100%}
+  .ppwide .pph{flex-wrap:wrap}
   .ui .ppage .ppwide>.ppteam{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:14px;min-height:104px}
   .ppwide>.ppteam>*{grid-column:2}
   .ppwide>.ppteam>.ppf{grid-column:1;grid-row:1/span 4;align-self:center;margin:0}
@@ -211,7 +215,8 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
   .ui .ppage .pplead>.ppleads{padding-bottom:16px}
   .ui .ppage .pplead>.ppfill{bottom:38px;left:auto;width:200px}
 
-  .ppteams{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+  /* Four equal columns; with large text fewer and wider ones. */
+  .ppteams{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(25% - 12px,9em),1fr));gap:16px}
   .ui .ppage .ppteam{min-height:376px;padding:20px}
   .ppteam>.ppf{width:128px;height:128px;margin-top:20px;font-size:40px}
   .ppteam .ppwho{margin-top:14px;font:600 17px/22px var(--sans)}
@@ -248,7 +253,7 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.12)}
 }
 @media (min-width:1024px){
   @container pp (max-width:899px){
-    .ppteams{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ppteams{grid-template-columns:repeat(2,minmax(min-content,1fr))}
     /* Too narrow for three branches side by side with their emblems: one under another. */
     .ppbranches{grid-template-columns:minmax(0,480px);gap:12px}
     .ui .ppage .ppbranch,.ui .ppage .ppbranch.ppfirst,.ppbranches .ppbone,.ppbranches .ppbone.ppfirst{height:176px}

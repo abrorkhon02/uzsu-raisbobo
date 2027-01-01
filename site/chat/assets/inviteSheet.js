@@ -237,6 +237,8 @@ export function inviteSheet({ root, api, reduced, webApp, tell, moved, made, rer
     });
     view = v;
     fill(v, { country: wish.country, team: wish.team, position: wish.position ?? 'officer' });
+    inputs.name.value = wish.firstName ?? '';
+    inputs.title.value = wish.title ?? '';
 
     form.addEventListener('submit', (event) => {
       event.preventDefault();

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type FakeElement } from '../helpers/fakeDom';
 import { flush, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { slides } from '../helpers/slides';
 import { chat, EXEC, ok, toPeople } from '../helpers/tasksPage';
 
 // Inviting from the People page: the real page over a server that answers as the calls of the invites do. Everyone here
@@ -209,6 +210,25 @@ describe('inviting: the sheet', () => {
 });
 
 describe('inviting: an open invite', () => {
+  it('takes no press on its page while that slides in: no new link and no question', async () => {
+    const moving = slides();
+    const { page } = await app({ invites: [BEKZOD] }, { '/api/chat/invite_share': () => made(BEKZOD) });
+    await moving.arrive();
+    await toGermany(page);
+    await moving.arrive();
+    await page.click(page.find('[data-action="pp-team"][data-id="DE_finance-coop"]', top(page)));
+    await moving.arrive();
+    await page.click(page.find('[data-action="pp-invited"]', top(page)));
+
+    await page.click(page.find('.primary', page.find('.ppinvite')));
+    await page.click(page.find('.ivp-del', page.find('.ppinvite')));
+    const sliding = [calls(page, 'invite_share').length, up(page, '.sheet.choice').length];
+    await moving.arrive();
+    await page.click(page.find('.ivp-del', page.find('.ppinvite')));
+
+    expect([sliding, up(page, '.sheet.choice').length]).toEqual([[0, 0], 1]);
+  });
+
   it('stands grey in its team, counts as nobody and is found by the search', async () => {
     const { page } = await app({ invites: [BEKZOD] });
     await toTeam(page, 'finance-coop');

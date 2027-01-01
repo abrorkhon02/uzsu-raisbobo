@@ -168,6 +168,12 @@ const WRITTEN = {
   'Officer Region 4': 'Officer Region 4',
   'Team 2026-2027': 'Team 2026-2027',
   'Team 2026-27': 'Team 2026-27',
+  'Region 4 (2026-2027)': 'Region 4 (2026-2027)',
+  'Team 2 2026': 'Team 2 2026',
+  'Team 2026-270': 'Team',
+  'Team 12345 2026': 'Team',
+  'Officer 20 2000 12 34': 'Officer',
+  'Officer +49 2020 11': 'Officer',
 };
 
 it('answers somebody who holds no position with their name and places and nothing else', async () => {
@@ -177,14 +183,14 @@ it('answers somebody who holds no position with their name and places and nothin
     [[SABINA, 'Sabina Example']],
     { name: 'Sabina Example', branch: 'DE', team: 'it', level: 'officer', role: 'IT Officer 2026-2027' },
     { name: 'Bek Example @bek_secret 100000001', branch: 'UK', team: 'operations', level: 'officer', role: 'Regional Coordinator (London) bek@uzsu.example +44 (0) 20 0000-00.00' },
-    ...Object.keys(WRITTEN).map((role, at) => ({ name: `Row ${'abcdefgh'[at]!}`, branch: 'UK', team: 'it', level: 'officer', role }) as const),
+    ...Object.keys(WRITTEN).map((role, at) => ({ name: `Row ${'abcdefghijklmn'[at]!}`, branch: 'UK', team: 'it', level: 'officer', role }) as const),
   );
 
   const [, body] = await call(started, OWNER, 'people');
 
   expect((body as { others: unknown }).others).toStrictEqual([
     { name: 'Bek Example', known: false, places: [{ country: 'UK', team: 'operations', level: 'officer', title: 'Regional Coordinator', region: 'London' }] },
-    ...Object.values(WRITTEN).map((title, at) => ({ name: `Row ${'abcdefgh'[at]!}`, known: false, places: [{ country: 'UK', team: 'it', level: 'officer', title, region: null }] })),
+    ...Object.values(WRITTEN).map((title, at) => ({ name: `Row ${'abcdefghijklmn'[at]!}`, known: false, places: [{ country: 'UK', team: 'it', level: 'officer', title, region: null }] })),
     { name: 'Sabina Example', known: true, places: [{ country: 'DE', team: 'it', level: 'officer', title: 'IT Officer 2026-2027', region: null }] },
   ]);
 });

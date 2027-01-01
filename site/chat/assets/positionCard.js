@@ -4,7 +4,7 @@
 // what the card shows next. Names, titles and group names reach the page as text only; nothing of a claim is stored.
 
 import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=301175e102a2';
+import { movement } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=c06c213cca98';
 import { initials } from './taskParts.js?v=100ac097b8ad';

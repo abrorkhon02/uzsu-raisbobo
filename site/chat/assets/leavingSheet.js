@@ -3,7 +3,7 @@
 // right itself; a name and a title reach the page as text only, and nothing is stored here.
 
 import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=301175e102a2';
+import { dayOf } from './feedbackShared.js?v=d1b6d7fa44f7';
 import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
 import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=55d294cac42f';
 import { mount } from './markdown.js?v=2406815bce6b';
