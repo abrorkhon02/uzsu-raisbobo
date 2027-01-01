@@ -3,11 +3,11 @@
 // on. Each change goes to the server, which checks everything again and rewrites the card; until the check brings that
 // card, Send waits. A name is somebody's writing and reaches the page as text only.
 
-import { glyph, make } from './formSheet.js?v=4f20a49ffc70';
-import { paintProgress } from './files.js?v=cfae48d0ae43';
-import { mount } from './markdown.js?v=ec39611b2643';
-import { cardFileTree, chosenFiles } from './questionFiles.js?v=c6e79381918e';
-import { taskSurface } from './taskSurface.js?v=71cb6b842938';
+import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
+import { paintProgress } from './files.js?v=a281a60b0344';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { cardFileTree, chosenFiles } from './questionFiles.js?v=60c0741a924a';
+import { taskSurface } from './taskSurface.js?v=d530840244bb';
 
 const MOST_FILES = 5;
 /** A card that is not drawn anew this long after its change was taken can be pressed again. */

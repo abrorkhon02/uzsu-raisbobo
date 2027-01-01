@@ -7,14 +7,14 @@
 // A task for several people shows who asked and, above the text, its people with who is done. Its main task, which only
 // whoever asked can open, is read only.
 
-import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf, movement } from './feedbackShared.js?v=d7fc2d3e6142';
-import { glyph, make } from './formSheet.js?v=4f20a49ffc70';
-import { linkOf, openLink } from './links.js?v=659a81f6858a';
-import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=ec39611b2643';
+import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
+import { linkOf, openLink } from './links.js?v=b84a66fccd49';
+import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=c06235b31d11';
 import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
-import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
-import { chipNode, presentOf } from './taskSurface.js?v=71cb6b842938';
+import { finePointer, initials, isFinished } from './taskParts.js?v=e35178db8616';
+import { chipNode, presentOf } from './taskSurface.js?v=d530840244bb';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

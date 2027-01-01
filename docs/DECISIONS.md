@@ -1750,3 +1750,11 @@ Rulings of the orchestrator: no right widens; Task follows the rule of the butto
 Overrules: D-229 in the rows of My profile.
 Rules out: a Help row; anything shown for the later Events.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-236 2027-01-01 The places of the app as big tiles
+Decision: the side menu shows People, My tasks, Notion pages and Questions as large tiles in deep colours, each with its painted object in a pointed arch, with a number on My tasks and Questions only. My tasks is grouped by when a task is due, with the most urgent one on a tile. What's new is a front page and a timeline that wears the picture and colour of the place each note is about. Questions, Notion pages, Skills and Feedback carry a head of the same kind. These colours and objects are the default for the app's design.
+Decided by: owner on 2027-01-01 ("I like deep & rich. I'd say make it default for RB app icons now and overall design.").
+Rulings of the orchestrator: departments, countries and My profile follow in the next stage with the same colours and arch. No right changes; a number that is not known shows nothing.
+Overrules: the flat look of the menu rows (D-235 keeps their order and what lives where) and the grouping of My tasks by status.
+Rules out: two tiles side by side in the menu; covers in What's new.
+Status: built, goes live with the next release. Status of the decision: active.

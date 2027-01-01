@@ -77,7 +77,7 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
     news: (userId) =>
       admitted(access, userId, () => {
         if (!mayCall(userId)) return Promise.resolve({ kind: 'limited' });
-        const notes = latestNotes(PATCH_NOTES.length).map(({ version, date, title, items }) => ({ version, date: formatNoteDate(date), title, items }));
+        const notes = latestNotes(PATCH_NOTES.length).map(({ version, date, title, items, place }) => ({ version, date: formatNoteDate(date), day: date, title, items, ...(place === undefined ? {} : { place }) }));
         return Promise.resolve({ kind: 'ok', count: notes.length, body: { notes } });
       }),
     /** The switch "Stickers from Rais". */

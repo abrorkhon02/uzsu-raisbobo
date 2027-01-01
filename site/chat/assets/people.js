@@ -3,17 +3,17 @@
 // Whoever may invite finds Invite at the head and at a vacant place. peopleData.js reads the answer and peopleTiles.js
 // draws it. The last answer and the pictures read are held while the page is open and stored nowhere.
 
-import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { arrival, movement } from './feedbackShared.js?v=d7fc2d3e6142';
+import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=4f20a49ffc70';
-import { invitePage } from './invitePage.js?v=4c6e5afe592f';
-import { inviteSheet } from './inviteSheet.js?v=fccbdf647948';
-import { mount } from './markdown.js?v=ec39611b2643';
+import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
+import { invitePage } from './invitePage.js?v=d51eee06f403';
+import { inviteSheet } from './inviteSheet.js?v=9fb23f2c7941';
+import { mount } from './markdown.js?v=c06235b31d11';
 import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=e8be3cc72210';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=41f8c5ebf74d';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=b6ad1abbe5b0';
-import { initials } from './taskParts.js?v=100ac097b8ad';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes } from './peopleTiles.js?v=335cbe2869ae';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
+import { initials } from './taskParts.js?v=e35178db8616';
 
 /** How many thumbnails one call reads. */
 const FACE_BATCH = 50;

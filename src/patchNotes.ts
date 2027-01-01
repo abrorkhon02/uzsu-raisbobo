@@ -1,3 +1,6 @@
+/** The places of the app with a picture of their own, and Rais and Mosh. */
+export type NotePlace = 'people' | 'tasks' | 'pages' | 'questions' | 'skills' | 'feedback' | 'rais' | 'mosh';
+
 /** One release note: what people can do after an update, in plain words. */
 export interface PatchNote {
   /** `YYYY-MM-DD-n`, unique, listed oldest first. */
@@ -9,6 +12,8 @@ export interface PatchNote {
   title: string;
   /** One short sentence each, starting with what Rais can now do. */
   items: string[];
+  /** The place in the app the note is about, whose picture and colour What's new shows beside it; without one, a gift box. */
+  place?: NotePlace;
   /** Written after the release shipped: shown by /whatsnew, never announced. */
   backfilled?: true;
 }
@@ -181,6 +186,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-21-1',
     version: '0.13',
     date: '2026-12-21',
+    place: 'tasks',
     title: 'Bigger cards, videos and safer Linear changes',
     items: [
       'Ask for several Linear changes in one message and they arrive on one card: new issues, updates and comments together.',
@@ -195,6 +201,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-21-2',
     version: '0.14',
     date: '2026-12-21',
+    place: 'rais',
     title: 'Names heard right',
     items: [
       'Rais now spells UzSU, ORZU and member names right when he reads a voice note.',
@@ -204,6 +211,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-21-3',
     version: '0.15',
     date: '2026-12-21',
+    place: 'feedback',
     title: 'Ideas for the developer',
     items: [
       'Rais now offers to send an idea to the developer when you ask for something he cannot do yet, and sends it only when you press the button.',
@@ -213,6 +221,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-21-4',
     version: '0.16',
     date: '2026-12-21',
+    place: 'rais',
     title: 'Full answers and the Rais app',
     items: [
       'Rais now opens a long answer as a full page in the Rais app.',
@@ -241,6 +250,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-2',
     version: '0.19',
     date: '2026-12-22',
+    place: 'people',
     title: 'Getting to know you',
     items: [
       'New people fill in a short form first: name, email and position. Rais then answers what they asked meanwhile.',
@@ -262,6 +272,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-4',
     version: '0.21',
     date: '2026-12-22',
+    place: 'rais',
     title: 'Reactions in the chat',
     items: [
       'In the Rais chat you can put an emoji on any answer, and tap it again to take it off.',
@@ -289,6 +300,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-7',
     version: '0.24',
     date: '2026-12-22',
+    place: 'rais',
     title: 'Voice messages in the Rais chat',
     items: [
       'Rais now also takes voice messages in the Rais chat. Tap the microphone, speak and send, and the words show under your message.',
@@ -329,6 +341,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-12',
     version: '0.29',
     date: '2026-12-22',
+    place: 'rais',
     title: 'Answers that keep their sources',
     items: [
       'The pages an answer rests on stay under it when you come back to the Rais chat, and are listed on the full answer too. Web answers have a link you can open.',
@@ -363,6 +376,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-15',
     version: '0.32',
     date: '2026-12-22',
+    place: 'rais',
     title: 'Straighter answers',
     items: [
       'Rais says that something is noted, saved or tracked only when it really is.',
@@ -376,6 +390,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-23-1',
     version: '0.33',
     date: '2026-12-23',
+    place: 'rais',
     title: 'Threads and separate chats',
     items: [
       'You can start a thread on any answer in the Mini App and keep asking there, without filling up your main chat.',
@@ -389,6 +404,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-24-1',
     version: '0.34',
     date: '2026-12-24',
+    place: 'skills',
     title: 'Your own skills',
     items: [
       'Give a request you send often a name, then just send the name: /monday. Type / in the Mini App and choose New skill, or save a message you already sent.',
@@ -418,6 +434,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-25-2',
     version: '0.36',
     date: '2026-12-25',
+    place: 'tasks',
     title: 'My tasks and Settings',
     items: [
       'Press your name in the menu of the Mini App for Settings: your tasks, the morning brief, routines, reminders, memory, skills and your feedback in one place.',
@@ -432,6 +449,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-25-3',
     version: '0.37',
     date: '2026-12-25',
+    place: 'pages',
     title: 'The Notion pages in the app',
     items: [
       'Pages in the menu of the Mini App shows the Notion pages of your branch: guides, rules, events and partners, with a search over all of them. No Notion account needed, except for attached files, which open in Notion.',
@@ -444,6 +462,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-25-4',
     version: '0.38',
     date: '2026-12-25',
+    place: 'tasks',
     title: 'My tasks in the menu',
     items: [
       'My tasks now stands in the menu of the Mini App below Notion pages, with the number of your open tasks, and no longer in Settings.',
@@ -459,6 +478,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-26-1',
     version: '0.39',
     date: '2026-12-26',
+    place: 'tasks',
     title: 'New tasks come complete',
     items: [
       'Rais now proposes a priority and labels for every new task, and the card shows them with the column.',
@@ -471,6 +491,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-26-2',
     version: '0.40',
     date: '2026-12-26',
+    place: 'rais',
     title: 'A calmer chat',
     items: [
       'The actions of every message now stand right under it, on answers of Rais and on your own messages, with no tap first.',
@@ -488,6 +509,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-27-1',
     version: '0.41',
     date: '2026-12-27',
+    place: 'tasks',
     title: 'Quick actions on your tasks',
     items: [
       'Right click a task, or hold it on your phone, to change it straight from My tasks.',
@@ -502,6 +524,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-27-2',
     version: '0.42',
     date: '2026-12-27',
+    place: 'tasks',
     title: 'Tasks and pages from an answer, right in the app',
     items: [
       'Tap a link to one of your tasks or to a Notion page in an answer, and choose to open it in Rais or in the browser.',
@@ -523,6 +546,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-27-4',
     version: '0.44',
     date: '2026-12-27',
+    place: 'pages',
     title: 'Rais removes and changes text in Notion',
     items: [
       'Rais can now remove lines from a Notion page, on a card that shows them first. Notion keeps them in the page history.',
@@ -533,6 +557,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-27-5',
     version: '0.45',
     date: '2026-12-27',
+    place: 'tasks',
     title: 'Leaders can delete a task in the app',
     items: [
       'Leaders can delete one of their own tasks from its menu in My tasks. One question comes first, and sub-tasks go with it.',
@@ -543,6 +568,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-27-6',
     version: '0.46',
     date: '2026-12-27',
+    place: 'people',
     title: 'One card for Linear access',
     items: [
       'Leaders can invite somebody to several Linear workspaces with one card.',
@@ -553,6 +579,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-28-1',
     version: '0.47',
     date: '2026-12-28',
+    place: 'tasks',
     title: 'One task for several people',
     items: [
       'Name several people for one task and Rais makes a part for each of them, with one post in the group that shows who is done.',
@@ -564,6 +591,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-28-2',
     version: '0.48',
     date: '2026-12-28',
+    place: 'questions',
     title: 'Questions through Rais',
     items: [
       'Leaders, execs and officers can ask several people something through Rais, with files, and get all answers in one list.',
@@ -574,6 +602,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-28-3',
     version: '0.49',
     date: '2026-12-28',
+    place: 'people',
     title: 'Positions, people and invites',
     items: [
       'Name your position in Your details, and whoever is above you confirms it.',
@@ -585,6 +614,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-29-1',
     version: '0.50',
     date: '2026-12-29',
+    place: 'tasks',
     title: 'Remind and delete by asking Rais',
     items: [
       'Ask Rais to remind somebody of a task, now or at a time you name.',
@@ -596,6 +626,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-29-2',
     version: '0.51',
     date: '2026-12-29',
+    place: 'people',
     title: 'Somebody left UzSU',
     items: [
       'Leaders and execs can end what somebody who left UzSU had: open their page under People, or tell Rais.',
@@ -607,6 +638,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-30-1',
     version: '0.52',
     date: '2026-12-30',
+    place: 'mosh',
     title: 'Mosh sleeps on My tasks',
     items: ['Mosh sleeps on My tasks when nothing is open. Tap him to pet him, tap again to let him sleep.'],
   },
@@ -614,6 +646,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-31-1',
     version: '0.53',
     date: '2026-12-31',
+    place: 'tasks',
     title: 'The boards of your teams',
     items: [
       'Rais shows you the boards and tasks of the Linear teams you are in. Tasks assigned to you are always there.',
@@ -624,6 +657,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2027-01-01-1',
     version: '0.54',
     date: '2027-01-01',
+    place: 'tasks',
     title: 'The whole board of your team',
     items: [
       'Everybody in a Linear team sees its whole board: in the app from the title of My tasks, in the chat by asking Rais.',
@@ -635,6 +669,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2027-01-01-2',
     version: '0.55',
     date: '2027-01-01',
+    place: 'mosh',
     title: 'New Mosh pictures',
     items: ['The eight profile pictures of Mosh are new. If you picked one, it changes by itself.'],
   },
@@ -642,6 +677,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2027-01-01-3',
     version: '0.56',
     date: '2027-01-01',
+    place: 'people',
     title: 'Your own profile in the menu',
     items: [
       'Your picture and name stand at the bottom of the menu. They open My profile, where you change your picture and find the settings.',
@@ -653,6 +689,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2027-01-01-4',
     version: '0.57',
     date: '2027-01-01',
+    place: 'people',
     title: 'People, team by team',
     items: [
       'People shows UzSU as tiles: open a country, then a team with its own picture, and see who does what and in which region.',
@@ -664,6 +701,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2027-01-01-5',
     version: '0.58',
     date: '2027-01-01',
+    place: 'people',
     title: 'Your profile in tiles',
     items: [
       'My profile is made of tiles, and the one for reminders shows your next one.',
@@ -674,6 +712,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2027-01-01-6',
     version: '0.59',
     date: '2027-01-01',
+    place: 'rais',
     title: 'Rais at the top of the chat',
     items: [
       'Rais looks out large from the top of your chat, and steps back to a small picture while you read or type.',
@@ -691,6 +730,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Skills, with What Rais can do, is in My profile under Skills, and Morning brief is the first row of Routines.',
     ],
   },
+  {
+    id: '2027-01-01-8',
+    version: '0.61',
+    date: '2027-01-01',
+    title: 'A new look in colour',
+    items: [
+      'The menu shows large coloured tiles, with the number of your open tasks and of the questions waiting for you.',
+      'My tasks is grouped into Late, Next 7 days and Later, with the most urgent task on top.',
+      'What\'s new, Questions, Notion pages, Skills and Feedback carry the same colours and pictures.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
@@ -706,6 +756,11 @@ export function formatNoteDate(date: string): string {
 /** The note with this exact version, or undefined. */
 export function noteByVersion(version: string, notes: readonly PatchNote[] = PATCH_NOTES): PatchNote | undefined {
   return notes.find((note) => note.version === version);
+}
+
+/** A note as the chat's answer about what is new gets it: without what only the app's page shows. */
+export function toldNote({ place: _place, ...note }: PatchNote): Omit<PatchNote, 'place'> {
+  return note;
 }
 
 /** The newest `count` notes, newest first. */

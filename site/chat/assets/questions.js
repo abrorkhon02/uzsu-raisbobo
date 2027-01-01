@@ -1,19 +1,19 @@
-// The Questions page, opened from the side menu, from a link of Telegram or from the line under an answer: the questions
-// that wait for the person and those they asked. A tap opens one on top of the list. Somebody asked answers in a box
+// The Questions page, opened from the side menu, from a link of Telegram or from the line under an answer: the first
+// question that waits for the person on a tile, the others and those they asked below. A tap opens one on top of the list. Somebody asked answers in a box
 // with files; the asker reads the answers and has the menu (taskSurface.js). The open page is read again as an open
 // chat is checked (sync.js). A question, an answer and a name are somebody's writing: they reach the page as text only.
 // Nothing of it is stored; a draft is kept while the app is open.
 
-import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=d7fc2d3e6142';
-import { glyph, make, sheetFrame } from './formSheet.js?v=4f20a49ffc70';
-import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
-import { goesAlong, paintProgress } from './files.js?v=cfae48d0ae43';
-import { mount } from './markdown.js?v=ec39611b2643';
-import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=c6e79381918e';
-import { watchChanges } from './sync.js?v=d30f1c73a8e0';
-import { finePointer, initials } from './taskParts.js?v=100ac097b8ad';
-import { taskSurface } from './taskSurface.js?v=71cb6b842938';
+import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
+import { goesAlong, paintProgress } from './files.js?v=a281a60b0344';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=60c0741a924a';
+import { watchChanges } from './sync.js?v=c0f52b3beb01';
+import { finePointer, initials } from './taskParts.js?v=e35178db8616';
+import { taskSurface } from './taskSurface.js?v=d530840244bb';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */
@@ -34,32 +34,35 @@ const WITHDRAW_NOTE = 'Its answers are deleted and the messages taken back.';
 
 const kindLine = (from) => el('p', { class: 'qkind' }, icon('chat', 16, '2'), el('b', null, 'Question'), el('span', null, ` from ${from}`));
 
-const waitingTree = ({ id, from, question, answered }) =>
-  el(
+/** The first question that waits for an answer, on the place's tile with the way to answer it. */
+const headTree = ({ id, from, question }) =>
+  placeTile(
+    'questions',
     'div',
-    { class: 'qcard' },
-    el('span', { class: 'qsign', 'aria-hidden': 'true' }, icon('chat', 20, '2')),
-    el(
-      'div',
-      { class: 'qbody' },
-      el('p', { class: 'qfrom' }, el('b', null, 'Question'), ` from ${from}`),
-      el('h2', { class: 'qrowtext' }, question),
-      el('button', { class: answered ? 'mb sec answerbtn' : 'answerbtn', type: 'button', 'data-action': 'q-open', 'data-id': id, 'aria-label': `${answered ? 'Answered' : 'Answer'}: ${question}` }, answered ? 'Answered' : 'Answer'),
-    ),
+    { class: 'plhead qhead' },
+    el('div', { class: 'pltext' }, el('p', { class: 'qfrom plline' }, `From ${from}`), el('h2', { class: 'qrowtext plbig' }, question)),
+    el('button', { class: 'plbtn answerbtn', type: 'button', 'data-action': 'q-open', 'data-id': id, 'aria-label': `Answer: ${question}` }, 'Answer'),
   );
 
-const mineTree = ({ id, question, answered, total, closed }) =>
+const rowTree = ({ id }, words, line) =>
   el(
     'button',
     { class: 'qmine', type: 'button', 'data-action': 'q-open', 'data-id': id },
-    el('span', { class: 'qrowtext' }, question),
-    el('span', { class: 'qfrom' }, closed ? 'Closed' : `${answered} of ${total} ${total === 1 ? 'answer' : 'answers'}`),
+    el('span', { class: 'qtext' }, el('span', { class: 'qrowtext' }, words), el('span', { class: 'qfrom' }, line)),
+    icon('chevron', 18, '2'),
   );
 
-const listTrees = ({ waiting, mine }) => [
-  ...waiting.map(waitingTree),
-  ...(mine.length === 0 ? [] : [el('h2', { class: 'tkhead' }, 'From you', el('span', null, String(mine.length))), el('div', { class: 'tkgroup qgroup' }, ...mine.map(mineTree))]),
-];
+const section = (name, rows) => (rows.length === 0 ? [] : [el('h2', { class: 'tkhead' }, name, el('span', null, String(rows.length))), el('div', { class: 'tkgroup qgroup' }, ...rows)]);
+
+const listTrees = ({ waiting, mine }) => {
+  // The server puts the unanswered ones first.
+  const first = waiting.find((one) => !one.answered);
+  return [
+    first === undefined ? listNothing('Nothing to answer') : headTree(first),
+    ...section('For you', waiting.filter((one) => one !== first).map((one) => rowTree(one, one.question, one.answered ? `${one.from} · Answered` : one.from))),
+    ...section('From you', mine.map((one) => rowTree(one, one.question, one.closed ? 'Closed' : `${one.answered} of ${one.total} ${one.total === 1 ? 'answer' : 'answers'}`))),
+  ];
+};
 
 const personTree = ({ name, state, answer, files }, thumbs) =>
   el(
@@ -112,14 +115,20 @@ const failure = (words) => el('div', { class: 'mcenter', role: 'alert' }, el('p'
 const loading = () => el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2].map(() => el('span', { class: 'msk' })));
 const nothing = (words) => el('div', { class: 'rempty' }, el('p', null, words));
 
+/** What stands where the list would: while it loads, when it did not come and when it holds nothing. */
+const listWait = () => el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, placeWait('questions'), ...[0, 1, 2].map(() => el('span', { class: 'msk' })));
+const listFailure = (words) =>
+  placeTile('questions', 'div', { class: 'plhead mcenter', role: 'alert' }, el('div', { class: 'pltext' }, el('p', { class: 'plbig' }, words), reloadButton({ 'data-action': 'q-retry' })));
+const listNothing = (words) => placeTile('questions', 'div', { class: 'plhead rempty' }, el('div', { class: 'pltext' }, el('p', { class: 'plbig' }, words)));
+
 const filesOf = (view) => (view === null ? [] : [...view.files, ...(view.mine ? view.people.flatMap((person) => person.files) : (view.answer?.files ?? []))]);
 
 /**
  * `api.routine` posts the calls, `upload` sends one file and `initData` signs the read of a picture. `changed()` follows
- * an answer or an end, `behind` is what the pages slide over and `home()` the chat, `viewer` the picture viewer of the
+ * an answer or an end, `heard(count)` says how many of the list that was read still wait for an answer, `behind` is what the pages slide over and `home()` the chat, `viewer` the picture viewer of the
  * chat. The rest is as for the other pages.
  */
-export function questionsPage({ root, behind, home, initData, api, upload, viewer, reduced, webApp, toast, say, opened, moved, focusElse, changed }) {
+export function questionsPage({ root, behind, home, initData, api, upload, viewer, reduced, webApp, toast, say, opened, moved, focusElse, changed, heard }) {
   /** A picture may only be one the page holds: a thumbnail read back, or a file chosen here. */
   const html = (tree) => mount(document, tree, [...thumbs.values(), ...[...drafts.values()].flatMap((draft) => draft.files?.list().flatMap((file) => (file.url === undefined ? [] : [file.url])) ?? [])]);
   const { slide } = movement({ behind, reduced });
@@ -133,7 +142,7 @@ export function questionsPage({ root, behind, home, initData, api, upload, viewe
 
   const list = make('section', { class: 'rtpage tkpage qpage', 'aria-labelledby': 'qlisttitle' });
   list.hidden = true;
-  const listTitle = make('h1', { class: 'tktitle qlisttitle', id: 'qlisttitle', tabindex: '-1' }, glyph('chat', 26), 'Questions');
+  const listTitle = make('h1', { class: 'tktitle qlisttitle', id: 'qlisttitle', tabindex: '-1' }, 'Questions');
   const listSlot = make('div', { class: 'qslot' });
   const listBody = make('div', { class: 'mbody' }, listTitle, listSlot);
   list.append(make('header', { class: 'mhead' }, backButton('Chat')), listBody);
@@ -253,7 +262,7 @@ export function questionsPage({ root, behind, home, initData, api, upload, viewe
     const held = listSlot.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     const top = listBody.scrollTop;
     const trees =
-      listed === null ? [failed ? failure('Couldn’t load your questions') : loading()] : listed.waiting.length + listed.mine.length === 0 ? [nothing('No questions yet.')] : listTrees(listed);
+      listed === null ? [failed ? listFailure('Couldn’t load your questions') : listWait()] : listed.waiting.length + listed.mine.length === 0 ? [listNothing('No questions yet.')] : listTrees(listed);
     listSlot.replaceChildren(...trees.map(html));
     listBody.scrollTop = top;
     if (held !== null) (rowOf(held) ?? listTitle).focus({ preventScroll: true });
@@ -284,7 +293,10 @@ export function questionsPage({ root, behind, home, initData, api, upload, viewe
   const readList = async () => {
     const reply = await api.routine('questions', {});
     const ok = reply.status === 200 && Array.isArray(reply.body?.waiting);
-    if (ok) listed = reply.body;
+    if (ok) {
+      listed = reply.body;
+      heard(listed.waiting.filter((one) => !one.answered).length);
+    }
     failed = !ok;
     drawList();
     return ok;

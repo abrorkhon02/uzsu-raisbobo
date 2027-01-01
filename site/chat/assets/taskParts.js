@@ -1,7 +1,7 @@
 // What the pages of the tasks share: the names of statuses and priorities, their marks, initials and the days a deadline
 // is chosen from, all counted as in Berlin.
 
-import { icon } from './common.js?v=4c34d4c7f64a';
+import { icon } from './common.js?v=7b3fe16f990a';
 
 /** What the pages say when the server's limit refused a call. */
 export const LIMIT_LINE = 'Too many at once, try later';

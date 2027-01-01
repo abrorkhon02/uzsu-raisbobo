@@ -12,17 +12,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The My tasks page, top to bottom: the count, the first task's card, each heading and task, or what stands instead. A late day has a mark. */
+/** The My tasks page, top to bottom: the count, the first task's tile, each heading and task, or what stands instead. A late day has a mark. */
 const listed = (page: Page): string[] =>
   page
     .find('.tkpage')
     .querySelectorAll('.tkcount, .tkfirst, .tkhead, .tkrow, .mcenter p, .mcenter button, .rempty p')
     .map((node) => {
-      if (node.classList.contains('tkfirst')) return node.querySelectorAll('.tklabel, .tkpill, .tkbig, .tkstatus, .tkteam').map((part) => part.textContent).join(' | ');
+      if (node.classList.contains('tkfirst')) return node.querySelectorAll('.tkpill, .tkbig, .tkstatus, .tkteam').map((part) => part.textContent).join(' | ');
       if (node.classList.contains('tkhead')) return `# ${node.childNodes.map((part) => (part as FakeElement).textContent).join(' ')}`;
       if (!node.classList.contains('tkrow')) return node.getAttribute('aria-label') ?? node.textContent;
       const day = node.querySelector('.tkdue');
-      return [page.find('.tkname', node).textContent, page.find('.tkteam', node).textContent, ...(day === null ? [] : [`${day.textContent}${day.classList.contains('warn') ? ' !' : ''}`])].join(' | ');
+      return [page.find('.tkname', node).textContent, ...(day === null || day.textContent === '' ? [] : [`${day.textContent}${day.classList.contains('warn') ? ' !' : ''}`])].join(' | ');
     });
 
 /** Takes what Telegram is asked to open. */
@@ -139,24 +139,23 @@ describe('the My tasks page', () => {
     expect(steps).toEqual(Array(3).fill(['Chat', true, false, false, false]));
   });
 
-  it('lists the tasks by status in order, the first one only in its card, with the progress line and no finished day in red', async () => {
+  it('lists the tasks by when they are due, the most urgent one only in its tile, with the progress line and no finished day in red', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
     const page = await toTasks(await chat());
 
     expect({ listed: listed(page), bar: page.find('.tkbar').children.map((part) => `${part.className} ${(part.style as unknown as { flexGrow: string }).flexGrow}`) }).toEqual({
       listed: [
         '1 of 6 done',
-        'First today | 3 days late | Book the room | In progress | Superheroes',
-        '# In progress 1',
-        'Send the budget | Superheroes | 23 Dec 2025 !',
-        '# In review 1',
-        'Write the <b>invitation</b> | Superheroes | 27 Dec',
-        '# To do 1',
-        'Call the venue | Executive Circle | 8 Jan 2027',
-        '# Backlog 1',
-        'Collect photos | Superheroes',
+        '3 days late | Book the room | In progress | Superheroes',
+        '# Late 1',
+        'Send the budget | 23 Dec !',
+        '# Next 7 days 1',
+        'Write the <b>invitation</b> | Sun',
+        '# Later 2',
+        'Call the venue | 8 Jan 2027',
+        'Collect photos',
         '# Done 1',
-        'Print the flyers | Superheroes | 20 Dec',
+        'Print the flyers | 20 Dec',
       ],
       bar: ['is-done 1', 'is-review 1', 'is-progress 2', 'is-rest 2'],
     });
@@ -451,13 +450,13 @@ describe('the My tasks page', () => {
 
     expect({ count: meanwhile[0], meanwhile: meanwhile.slice(-5), after: listed(page), said: page.byId('toastw').textContent }).toEqual({
       count: '2 of 6 done',
-      meanwhile: ['# Backlog 1', 'Collect photos | Superheroes', '# Done 2', 'Call the venue | Executive Circle | 8 Jan 2027', 'Print the flyers | Superheroes | 20 Dec'],
+      meanwhile: ['# Later 1', 'Collect photos', '# Done 2', 'Call the venue | 8 Jan 2027', 'Print the flyers | 20 Dec'],
       after: before,
       said: 'Couldn’t move the task',
     });
   });
 
-  it('has no first task and no late day for the first one once it is marked done', async () => {
+  it('gives the tile to the next most urgent task, and no late day to the one just marked done', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
     const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES), '/api/chat/task_change': () => ok({ state: 'ok' }) }));
 
@@ -468,17 +467,15 @@ describe('the My tasks page', () => {
 
     expect(listed(page)).toEqual([
       '2 of 6 done',
-      '# In progress 1',
-      'Send the budget | Superheroes | 23 Dec 2025 !',
-      '# In review 1',
-      'Write the <b>invitation</b> | Superheroes | 27 Dec',
-      '# To do 1',
-      'Call the venue | Executive Circle | 8 Jan 2027',
-      '# Backlog 1',
-      'Collect photos | Superheroes',
+      '2 days late | Send the budget | In progress | Superheroes',
+      '# Next 7 days 1',
+      'Write the <b>invitation</b> | Sun',
+      '# Later 2',
+      'Call the venue | 8 Jan 2027',
+      'Collect photos',
       '# Done 2',
-      'Book the room | Superheroes | 22 Dec',
-      'Print the flyers | Superheroes | 20 Dec',
+      'Book the room | 22 Dec',
+      'Print the flyers | 20 Dec',
     ]);
   });
 
@@ -1374,7 +1371,7 @@ describe('the My tasks page', () => {
     await fromRow(page, 'Call the venue', 'state', 'DE:s2');
 
     expect({ rows: listed(page).slice(2, 6), said: page.byId('toastw').textContent }).toEqual({
-      rows: ['# In progress 2', 'Send the budget | Superheroes | 23 Dec 2025 !', 'Call the venue | Executive Circle | 8 Jan 2027', '# In review 1'],
+      rows: ['# Late 1', 'Send the budget | 23 Dec !', '# Next 7 days 1', 'Write the <b>invitation</b> | Sun'],
       said: 'Couldn’t confirm the move',
     });
   });
@@ -1489,7 +1486,7 @@ describe('the My tasks page', () => {
     await look();
 
     expect(seen).toEqual([
-      ['Print the flyers | Superheroes | 20 Dec', []],
+      ['Print the flyers | 20 Dec', []],
       ['Nothing found', []],
       ['No open tasks', []],
       ['No open tasks', ['enough', 'lean', 'places', 'sleep', 'wake']],
@@ -1505,16 +1502,20 @@ describe('the My tasks page', () => {
     await read(one);
     await see();
     answer = { ...one, open: 0, groups: [flyers], total: 1 };
-    await fromRow(page, 'Call the venue', 'state', 'DE:s9');
+    // The only open task stands in the tile, whose menu opens as a row's does.
+    fire(page.find('.tkfirst'), 'contextmenu', { clientX: 10, clientY: 10 });
+    await flush();
+    await page.click(page.find('.ta-sheet [data-kind="state"]'));
+    await page.click(page.find('.ta-sheet [data-value="DE:s9"]'));
     await see();
     answer = one;
     await page.click(page.find('.toast [data-nav="undo"]'));
     await see();
 
-    const open = ['1 of 2 done', '# To do 1', 'Call the venue | Executive Circle | 8 Jan 2027', '# Done 1', 'Print the flyers | Superheroes | 20 Dec'];
+    const open = ['1 of 2 done', 'Due 8 Jan 2027 | Call the venue | To do | Executive Circle', '# Done 1', 'Print the flyers | 20 Dec'];
     expect(shown).toEqual([
       [open, 0],
-      [['1 of 1 done', 'No open tasks', '# Done 1', 'Print the flyers | Superheroes | 20 Dec'], 1],
+      [['1 of 1 done', 'No open tasks', '# Done 1', 'Print the flyers | 20 Dec'], 1],
       [open, 0],
     ]);
   });
@@ -1557,7 +1558,7 @@ describe('the My tasks page', () => {
     expect([silent, listed(page)]).toEqual([['Linear did not answer', 'Try again'], ['No open tasks']]);
   });
 
-  it('narrows the tasks by every searched word and by the chosen filters, and sorts them inside their status', async () => {
+  it('narrows the tasks by every searched word and by the chosen filters, and sorts them inside their group, the first one following the list', async () => {
     // A Friday: the week ends on Sunday the 27th.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
     const made = (id: string, title: string, workspace: string, team: string, due: string | null, status: string, priority: number, changed: string, identifier: string) =>
@@ -1572,7 +1573,7 @@ describe('the My tasks page', () => {
         {
           key: 'todo',
           tasks: [
-            made('UK:3', 'Call the venue', 'UK', 'Events', '2026-12-27', 'todo', 0, '23', 'UKOP-3'),
+            made('UK:3', 'Call the venue', 'UK', 'Events', '2026-12-27', 'todo', 4, '26', 'UKOP-3'),
             made('UK:4', 'Order badges', 'UK', 'Website', '2026-12-28', 'todo', 2, '19', 'UKOP-4'),
             made('DE:5', 'Collect photos', 'Germany', 'Website', null, 'todo', 4, '25', 'DEOP-5'),
           ],
@@ -1629,28 +1630,29 @@ describe('the My tasks page', () => {
     seen.nothing = all();
     await page.click(page.find('[data-action="tk-clear"]'));
     seen.cleared = [chips(), all()[0]];
+    const week = () => all().slice(all().indexOf('# Next 7 days 3') + 1, all().indexOf('# Later 1'));
     await pick('Priority');
-    seen.byPriority = all().slice(all().indexOf('# To do 3'), all().indexOf('# Done 1'));
+    seen.byPriority = [all()[0], ...week()];
     await pick('Last changed');
-    seen.byChange = all().slice(all().indexOf('# To do 3'), all().indexOf('# Done 1'));
+    seen.byChange = [all()[0], ...week()];
 
-    const whole = ['First: Book the room', '# In progress 1', 'Oʻtkir’s café budget', '# To do 3', 'Call the venue', 'Order badges', 'Collect photos', '# Done 1', 'Print the flyers'];
+    const whole = ['First: Book the room', '# Next 7 days 3', 'Oʻtkir’s café budget', 'Call the venue', 'Order badges', '# Later 1', 'Collect photos', '# Done 1', 'Print the flyers'];
     expect(seen).toEqual({
       unfiltered: whole,
-      accentsAndApostrophes: ['# In progress 1', 'Oʻtkir’s café budget'],
-      wordsInTitleAndTeam: ['# To do 1', 'Order badges'],
-      identifier: ['# To do 1', 'Call the venue'],
-      late: ['# In progress 1', 'Book the room'],
-      week: ['# In progress 1', 'Oʻtkir’s café budget', '# To do 1', 'Call the venue'],
-      laterOrToday: ['# In progress 1', 'Oʻtkir’s café budget', '# To do 1', 'Order badges'],
+      accentsAndApostrophes: ['First: Oʻtkir’s café budget'],
+      wordsInTitleAndTeam: ['First: Order badges'],
+      identifier: ['First: Call the venue'],
+      late: ['First: Book the room'],
+      week: ['First: Oʻtkir’s café budget', '# Next 7 days 1', 'Call the venue'],
+      laterOrToday: ['First: Oʻtkir’s café budget', '# Next 7 days 1', 'Order badges'],
       teamsOfUk: ['Events', 'Website'],
       button: 'Show 1 task',
-      ukWebsite: [['UK', 'Website'], ['# To do 1', 'Order badges'], true],
+      ukWebsite: [['UK', 'Website'], ['First: Order badges'], true],
       workspaceDropped: [[], false],
       nothing: ['Nothing found'],
       cleared: [[], 'First: Book the room'],
-      byPriority: ['# To do 3', 'Order badges', 'Collect photos', 'Call the venue'],
-      byChange: ['# To do 3', 'Collect photos', 'Call the venue', 'Order badges'],
+      byPriority: ['First: Book the room', 'Order badges', 'Oʻtkir’s café budget', 'Call the venue'],
+      byChange: ['First: Book the room', 'Call the venue', 'Oʻtkir’s café budget', 'Order badges'],
     });
   });
 

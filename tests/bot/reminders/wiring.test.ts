@@ -49,7 +49,7 @@ describe('private chats', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
-    expect(String(sent[0]!.payload.text)).toContain("<b>What's new in Rais</b> · 1/12\n\n<b>Rais 0.60</b> · 1 Jan 2027 · Feedback and Skills have moved\n<blockquote expandable>• Give feedback and My feedback are now in My profile, under Feedback, and typing /feedback works as before.");
+    expect(String(sent[0]!.payload.text)).toContain("<b>What's new in Rais</b> · 1/13\n\n<b>Rais 0.61</b> · 1 Jan 2027 · A new look in colour\n<blockquote expandable>• The menu shows large coloured tiles, with the number of your open tasks and of the questions waiting for you.");
     expect(sent[0]!.payload.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Older ›', callback_data: 'wn:2' }]] });
   });
 

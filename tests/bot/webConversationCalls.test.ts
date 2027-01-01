@@ -97,11 +97,51 @@ describe('the list of conversations', () => {
           { id: TRIP, kind: 'chat', title: 'Harbour trip', at: ago(s.h, DAY).toISOString(), unread: true },
         ],
         tasks: true,
-        // The menu's Questions row, which an exec always has.
+        // The menu's Questions row, which an exec always has, with the number that waits for their answer.
         questions: true,
+        toAnswer: 0,
       },
     ]);
     expect(await listed(s, BEK)).toEqual([BEKS]);
+  });
+
+  it('counts on the Questions row only what waits for this person’s answer, not what they answered or asked others', async () => {
+    const s = await start();
+    const { questions } = s.h.rawStore;
+    const asked = async (n: number, from: number, to: number): Promise<string> => {
+      const id = `dddddddd-dddd-4ddd-8ddd-${String(n).padStart(12, '0')}`;
+      await questions.create({ id, askerId: from, text: `Question ${n}`, files: [], createdAt: ago(s.h, n * MINUTE) }, [to], { since: new Date(0), limit: 10 });
+      await questions.claimSend(id, to);
+      await questions.markSent(id, to, 950_000 + n);
+      return id;
+    };
+    await asked(1, BEK, AMINA);
+    const done = await asked(2, BEK, AMINA);
+    await questions.saveAnswer(done, AMINA, { text: 'Yes', files: [] }, ago(s.h, MINUTE));
+    await asked(3, AMINA, BEK);
+
+    const [, body] = outcome(await call(s, 'conversations', {})) as [number, { toAnswer?: number }];
+
+    expect(body.toAnswer).toBe(1);
+  });
+
+  it('keeps the Questions row of a member with a question to them when the open questions cannot be read', async () => {
+    const s = await start();
+    const { questions } = s.h.rawStore;
+    const id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    await questions.create({ id, askerId: BEK, text: 'Which hall?', files: [], createdAt: ago(s.h, MINUTE) }, [MEMBER], { since: new Date(0), limit: 10 });
+    await questions.claimSend(id, MEMBER);
+    await questions.markSent(id, MEMBER, 950_009);
+    const failing = vi.spyOn(questions, 'listOpenFor').mockRejectedValue(new Error('connection lost'));
+
+    const during = await call(s, 'conversations', {}, MEMBER);
+    // An exec has the row either way, and only its number is missing.
+    const [status, exec] = outcome(await call(s, 'conversations', {})) as [number, { questions?: true; toAnswer?: number }];
+    failing.mockRestore();
+    const [, after] = outcome(await call(s, 'conversations', {}, MEMBER)) as [number, { questions?: true; toAnswer?: number }];
+
+    // No list without the row is handed out: the page keeps what it has and asks again.
+    expect([during.status, status, exec.questions, exec.toAnswer, after.questions, after.toAnswer]).toEqual([500, 200, true, undefined, true, 1]);
   });
 
   it('names the answer a thread started from and the chat that is in', async () => {

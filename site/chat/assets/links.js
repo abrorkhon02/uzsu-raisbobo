@@ -2,9 +2,9 @@
 // any other. Everything is decided from the parsed address at the moment of the tap, never from a mark in the text.
 // Nothing here loads anything from a site, and no address is logged.
 
-import { askLink } from './linkQuestion.js?v=ec99729a7488';
+import { askLink } from './linkQuestion.js?v=353df4c44da7';
 
-export { askBrowser, askChoice, linkQuestion } from './linkQuestion.js?v=ec99729a7488';
+export { askBrowser, askChoice, linkQuestion } from './linkQuestion.js?v=353df4c44da7';
 
 // The same sites as `KNOWN_SITES` in src/format/links.ts.
 const KNOWN_HOSTS = ['linear.app', 'meet.google.com'];

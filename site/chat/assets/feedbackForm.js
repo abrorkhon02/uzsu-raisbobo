@@ -3,10 +3,10 @@
 // reaches the page only as a field value or a text node. Text, names and access keys live in memory only: none is
 // stored, logged or put into the address.
 
-import { el, icon, keepsOpen, keepsVertical } from './common.js?v=4c34d4c7f64a';
+import { el, icon, keepsOpen, keepsVertical } from './common.js?v=7b3fe16f990a';
 import {
   arrival, button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=d7fc2d3e6142';
+} from './feedbackShared.js?v=4815e7d2ef56';
 
 const FIND_AFTER_MS = 300;
 /** The fewest letters the register is searched with. */

@@ -2195,6 +2195,24 @@ without people), "Task" and "Reminder".
 - The morning brief is the first row of the Routines page and counts in its tile while it is on. Who gets it is leadership
   and so has that tile.
 - The page "What's new" lists every patch note of `src/patchNotes.ts`, newest first, the notes `/whatsnew` answers with.
+  The newest stands on a large tile with its lines below, the older ones under their day ("Today", "Yesterday", else the
+  weekday and date) with the picture of their place in the margin, every line written out. A note's optional `place`
+  (`people`, `tasks`, `pages`, `questions`, `skills`, `feedback`, `rais` or `mosh`) picks picture and colour; without one,
+  or with one the page does not know, a gift box.
+
+**Places and their tiles (D-236).** Each place has one deep colour, a second tone of it for a pointed arch and a painted
+picture: People, My tasks, Notion pages, Questions, Skills, Feedback and What's new. They stand as CSS custom properties
+in `chat.css`, the same in light and dark, and `placeTile` of `common.js` builds a tile of one. The pictures are the
+`tile-*.webp` files of the assets, each at most 25 KB, named by the stylesheet only, so nothing of them is asked for
+before a tile is on the page.
+- The four rows of the side menu are such tiles. Only "My tasks" (open tasks) and "Questions" (questions to this person
+  that wait for their answer) carry a number. A number that is not known yet, and none at all, show nothing.
+- The Questions page puts the first unanswered question to the person on a tile with "Answer", then "For you" and
+  "From you"; where none waits the tile says "Nothing to answer". Notion pages puts the home page of the branch on a
+  tile, and a tile with the branch's name where it has none. Skills has a tile with the number of own skills and
+  "New skill", Feedback one with the number of cases sent under the person's name and "Give feedback", with the cases
+  under "Yours" and "Open with a key" below.
+- The loading state of a page keeps the tile's colour and arch; a failed read and an empty list stand on the tile.
 
 **The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
 menu, which shows the person's picture and "My profile". On top stand the picture, the name and, for a person who
@@ -2206,7 +2224,7 @@ holds a position, "<position>, <country>" and the camera button that opens the s
 | --- | --- | --- |
 | `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, nextReminder?, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on (`routines` counts the morning brief too while it is on), `skills` that of the own ones. `nextReminder` is when the soonest own private reminder that is on and still to come, by the server's clock, comes, absent without one; the page says its time in Berlin where that is today, else its weekday within a week, else its date. Without one it says "Due now" while `reminders` is above 0, since what is counted is then past due and waits for its delivery, else "None". `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
 | `stickerswitch` | `on` | `{ on }`. See "Stickers". |
-| `news` | none | `{ notes: [{ version, date, title, items }] }`, every patch note, newest first, for every tier. `date` is written as `/whatsnew` writes it. |
+| `news` | none | `{ notes: [{ version, date, day, title, items, place? }] }`, every patch note, newest first, for every tier. `date` is written as `/whatsnew` writes it, `day` is the same day as `YYYY-MM-DD`, `place` as above. |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
@@ -2228,14 +2246,27 @@ second line. The parts of all main issues in the list are read with one `listPar
 that fails the list stands without the counts. The main task is never a row.
 
 **The rows of the side menu.** From the top the app's menu has "People", "My tasks" with the number of open tasks, "Notion
-pages", "Questions", the main chat, the other chats and at the bottom the own row. "People" stands as the call `settings`
+pages", "Questions" with the number that waits for the person's answer, the main chat, the other chats and at the bottom the own row. "People" stands as the call `settings`
 says, and its page goes back to the chat. The
 answer of `conversations` carries `pages: true` for a person who reads Notion pages and `tasks: true` for one `taskOwner`
 finds in Linear, from the cached list of Linear users, and for one with no linked Linear account, who reaches "Ask to be
 linked" there (the same rule as `nolink` of `board_teams`); either is left out otherwise, also when Linear is silent.
+`questions: true` stands for everybody but a member, and for a member with a question asked by or put to them; with it
+comes `toAnswer`, the open questions to the person that they have not answered. Where that read fails, a row that stands
+anyway comes without the number, and for a member whose row hangs on it the call fails and is made again, so the row is
+not lost. The Questions page says the number anew after each read of its list.
 Somebody without access to Rais gets no list at all. Settings has no row for My tasks. `none` is a person
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
 line has the number of open tasks only.
+
+**The My tasks page (D-236).** Search, filter and the plus stand as icons in the header; the search field takes the way
+back's place while it is used. Under the title are the progress line and "N of M done". The list is grouped by when a task
+is due, whatever its status: "Late", "Next 7 days" (today and the seven days after it), "Later", with the tasks without a
+date last in "Later", then "Done". The days and `late` are those of `taskParts.js` and the answer, in Berlin time. The
+most urgent open task of what is shown stands apart on a tile: a late one first, then the next date, then the priority.
+It follows the search and the filters. A row is one line with its status mark, title and day. The dots that open a task's
+menu are there for a keyboard and a screen reader at all times and show for a mouse on hover and focus; a finger holds the
+row.
 
 **Changing from the page.** A right click, a long press or the context menu key on a row, and "More" on the open task,
 open one menu: status, priority, assignee, deadline, labels, edit, Ask Rais, copy the link, open in Linear (the list
@@ -2251,7 +2282,7 @@ the server holds it, also under a pointer or the focus; for a delete the minute 
 with the keyboard the focus goes to Undo, then to the row that came back, or, when the note leaves instead, to the row in its
 place. An Undo refused for a task that can still be read says nothing wrong. A task whose choices are refused is gone: the
 delete question and the choices say so with Close, and the list is read again. For 350 ms after a sheet or a choice window
-closes, a tap lands on nothing, so a double tap never reaches what lay under it. The plus beside the filter makes a new
+closes, a tap lands on nothing, so a double tap never reaches what lay under it. The plus in the header makes a new
 task for somebody `task_teams` names a team for. Edit reads the task again as it opens; a title or text changed in Linear
 meanwhile is not overwritten without asking. A text too long for the app (`long`) is read only
 and only the title can be changed; words typed before the text grew that long stay in the field. The new task form is
@@ -5440,7 +5471,7 @@ no assignee, or with no place, are counted and ignored.
   and a date; at every start each note not yet
   announced is sent once to the owner (claim key `patch-note:<id>`; only the
   newest on the very first run). The `whats_new` tool returns version and date
-  per note and accepts an optional version. The menu of each group that shows tasks is
+  per note and accepts an optional version; it leaves a note's `place` out. The menu of each group that shows tasks is
   `pause, resume, tasks, board, whatsnew, help`. The Goose's
   profile-text sync is not ported.
 

@@ -3,9 +3,9 @@
 // switching shows it again as it was left. Also the calls of the chat, each bound to its conversation. No DOM here, and
 // nothing of it is written to the browser's storage.
 
-import { caller } from './common.js?v=4c34d4c7f64a';
-import { uploadRequest } from './files.js?v=cfae48d0ae43';
-import { voiceRequest } from './voice.js?v=23d3c02a455b';
+import { caller } from './common.js?v=7b3fe16f990a';
+import { uploadRequest } from './files.js?v=a281a60b0344';
+import { voiceRequest } from './voice.js?v=749fb3bee446';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -264,6 +264,10 @@ export function conversationStore(calls, dropped = () => {}) {
   let pages = false;
   let tasks = false;
   let questions = false;
+  /** How many questions wait for this person's answer; null until the server or the Questions page said. */
+  let toAnswer = null;
+  /** Counts what the Questions page said, so that a list asked before it does not put the older number back. */
+  let heard = 0;
 
   /** The threads under a conversation, and theirs. */
   const under = (entry) => (entry.id === null ? [] : entries.filter((item) => item.kind === 'thread' && item.parent === entry.id && !item.removed).flatMap((item) => [item, ...under(item)]));
@@ -283,6 +287,7 @@ export function conversationStore(calls, dropped = () => {}) {
   /** Reads the list. Entries the server no longer has go, unless `keep` says the page still shows or waits on one. */
   const refresh = async (keep = () => false) => {
     const before = new Set(entries.flatMap((entry) => (entry.id === null ? [] : [entry.id])));
+    const asked = heard;
     const { status, body } = await calls.list();
     if (status !== 200 || !Array.isArray(body?.conversations)) return false;
     feedback = body.feedback === true;
@@ -290,6 +295,7 @@ export function conversationStore(calls, dropped = () => {}) {
     pages ||= body.pages === true;
     tasks ||= body.tasks === true;
     questions ||= body.questions === true;
+    if (asked === heard && Number.isInteger(body.toAnswer)) toAnswer = body.toAnswer;
     const listedIds = new Set();
     for (const told of body.conversations.filter(isConversation)) {
       listedIds.add(told.id);
@@ -328,6 +334,12 @@ export function conversationStore(calls, dropped = () => {}) {
     hasPages: () => pages,
     hasTasks: () => tasks,
     hasQuestions: () => questions,
+    toAnswer: () => toAnswer,
+    /** The Questions page read its list: so many wait for an answer. */
+    heardToAnswer: (count) => {
+      heard += 1;
+      toAnswer = count;
+    },
     listed,
     count: () => listed('chat').length + listed('thread').length,
     find: (id) => byId(id),

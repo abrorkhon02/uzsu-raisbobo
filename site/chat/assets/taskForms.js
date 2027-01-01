@@ -1,12 +1,12 @@
 // The forms of the tasks: the title and text of one, a new one, and the question before one is deleted. What was typed is
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
-import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { make, sheetFrame } from './formSheet.js?v=4f20a49ffc70';
-import { mount } from './markdown.js?v=ec39611b2643';
+import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { mount } from './markdown.js?v=c06235b31d11';
 import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
-import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
-import { chipNode } from './taskSurface.js?v=71cb6b842938';
+import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=e35178db8616';
+import { chipNode } from './taskSurface.js?v=d530840244bb';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;

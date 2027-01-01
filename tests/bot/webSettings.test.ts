@@ -38,15 +38,15 @@ describe('the tiles and rows of the Settings page', () => {
 
   it('give every release note, newest first, to whoever has a tier, and nothing to a stranger', async () => {
     const server = await start();
-    const news = async (userId: number) => outcome(await call(server, 'news', {}, userId)) as [number, { notes?: { version: string; date: string; title: string; items: string[] }[] }];
+    const news = async (userId: number) => outcome(await call(server, 'news', {}, userId)) as [number, { notes?: { version: string; date: string; day: string; title: string; items: string[] }[] }];
 
     const [status, { notes }] = await news(MEMBER);
 
     expect([status, notes!.length, notes![0]!.version, notes!.at(-1)]).toEqual([
       200,
       PATCH_NOTES.length,
-      '0.60',
-      { version: '0.1', date: '9 Dec 2026', title: 'The member chat door', items: [expect.stringContaining('member chat door') as string] },
+      '0.61',
+      { version: '0.1', date: '9 Dec 2026', day: '2026-12-09', title: 'The member chat door', items: [expect.stringContaining('member chat door') as string] },
     ]);
     expect(await news(7999999)).toEqual([403, { state: 'not_available' }]);
   });

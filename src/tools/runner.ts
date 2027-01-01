@@ -50,7 +50,7 @@ import { parseWhen } from '../nudges/rules';
 import type { Nudges } from '../nudges/service';
 import type { Nudge } from '../nudges/types';
 import { changeQuestion, draftQuestion, listQuestions, QUESTION_UNCHECKED } from '../questions/tools';
-import { latestNotes, noteByVersion } from '../patchNotes';
+import { latestNotes, noteByVersion, toldNote } from '../patchNotes';
 import type { NamedPerson, People } from '../people';
 import type { MeantCard } from '../services/corrections';
 import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard, HalfMade } from '../services/actions';
@@ -3186,9 +3186,9 @@ export class ToolRunner {
     if (input.version !== undefined && input.version !== '') {
       const note = noteByVersion(input.version);
       if (note === undefined) throw new ToolInputError(`No release note has version ${JSON.stringify(input.version)}. Call whats_new without version for the latest notes.`);
-      return ok({ notes: [note] });
+      return ok({ notes: [toldNote(note)] });
     }
-    return ok({ notes: latestNotes(input.count ?? DEFAULT_WHATS_NEW_COUNT) });
+    return ok({ notes: latestNotes(input.count ?? DEFAULT_WHATS_NEW_COUNT).map(toldNote) });
   }
 
   /**

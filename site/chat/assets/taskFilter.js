@@ -1,9 +1,9 @@
 // The search, the filters and the order of the My tasks page, and the sheet or panel they are chosen in. All of it works
 // on the answer the page holds: nothing is asked of the server or stored.
 
-import { make, sheetFrame } from './formSheet.js?v=4f20a49ffc70';
+import { make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
 import { takeOff } from './motion.js?v=dc7539ad5c6e';
-import { PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=100ac097b8ad';
+import { addDays, PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=e35178db8616';
 
 const DUE_NAMES = { late: 'Late', today: 'Today', week: 'This week', later: 'Later', none: 'No date' };
 const SORT_NAMES = { due: 'Due date', priority: 'Priority', changed: 'Last changed' };
@@ -65,6 +65,24 @@ export function narrowed(groups, choice, today) {
     const left = tasks.filter(passes);
     return { key, tasks: key === 'done' ? left : left.sort(ORDERS[choice.sort]) };
   });
+}
+
+/** The task to do first: a late one before the next date, then by priority; one without a date comes after every date. */
+export const mostUrgent = (tasks) => [...tasks].sort((a, b) => ORDERS.due(a, b) || ORDERS.priority(a, b))[0];
+
+/**
+ * The tasks of these status groups as the list shows them: the open ones late, within the next seven days and later, each
+ * in the chosen order with those without a date last, then the finished ones. `late` is what taskParts.js counted.
+ */
+export function byDue(groups, sort, today) {
+  const week = addDays(today, 7);
+  const keyOf = ({ late, due }) => (late > 0 ? 'late' : due !== null && due <= week ? 'week' : 'later');
+  const open = groups
+    .filter(({ key }) => key !== 'done')
+    .flatMap(({ tasks }) => tasks)
+    .sort((a, b) => (a.due === null) - (b.due === null) || ORDERS[sort](a, b) || ORDERS.priority(a, b));
+  const done = groups.find(({ key }) => key === 'done')?.tasks ?? [];
+  return [...['late', 'week', 'later'].map((key) => ({ key, tasks: open.filter((task) => keyOf(task) === key) })), { key: 'done', tasks: done }];
 }
 
 const distinct = (values) => [...new Set(values.filter((value) => value !== undefined && value !== ''))];

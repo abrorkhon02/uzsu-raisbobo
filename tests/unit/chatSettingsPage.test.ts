@@ -95,7 +95,7 @@ describe('the Settings page', () => {
 
     await page.click(page.byId('menubtn'));
 
-    expect(page.byId('drawer').children.map((node) => node.className)).toEqual(['searchslot', 'peoplerow', 'tasksrow', 'pagesrow', 'questionsrow', 'mainrow on', 'dlist', 'merow']);
+    expect(page.byId('drawer').children.map((node) => node.className.replace(/^pltile pl-\w+ /, ''))).toEqual(['searchslot', 'peoplerow', 'tasksrow', 'pagesrow', 'questionsrow', 'mainrow on', 'dlist', 'merow']);
   });
 
   it('shows a member only what a member has, opened by /settings', async () => {
@@ -311,37 +311,34 @@ describe('the Settings page', () => {
     expect(page.find('.skpage').querySelectorAll('.rname, .sthead, .stex').map((node) => node.textContent)).toEqual(['/monday', 'UzSU', 'What is UzSU?']);
   });
 
-  it('lists the release notes on What’s new, each under its version and date', async () => {
+  it('lists the release notes on What’s new, the newest on its tile and the older under their day, each with the picture of its place', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-02T10:00:00Z') });
     const notes = [
-      { version: '0.2', date: '2 Jan 2027', title: 'Second', items: ['One thing.', 'Another thing.'] },
-      { version: '0.1', date: '1 Jan 2027', title: 'First', items: ['A start.'] },
+      { version: '0.3', date: '2 Jan 2027', day: '2027-01-02', place: 'tasks', title: 'Third', items: ['One thing.', 'Another thing.'] },
+      { version: '0.2', date: '1 Jan 2027', day: '2027-01-01', place: 'nowhere', title: 'Second', items: ['A step.'] },
+      { version: '0.1', date: '30 Dec 2026', day: '2026-12-30', title: 'First', items: ['A start.'] },
     ];
     const page = await fromMenu(await chat({ '/api/chat/news': () => ok({ notes }) }));
 
     await page.click(row(page, 'news'));
 
-    expect(page.find('.nwpage').querySelectorAll('h2, h3, p, li').map((node) => node.textContent)).toEqual([
-      'What’s new',
-      'Rais 0.2 · 2 Jan 2027',
-      'Second',
-      'One thing.',
-      'Another thing.',
-      'Rais 0.1 · 1 Jan 2027',
-      'First',
-      'A start.',
-    ]);
+    const shown = page.find('.nwpage');
+    expect({ words: shown.querySelectorAll('h1, h2, h3, p, li').map((node) => node.textContent), pictures: shown.querySelectorAll('.art').map((node) => node.className) }).toEqual({
+      words: ['What’s new', 'Today · 0.3', 'Third', 'One thing.', 'Another thing.', 'Yesterday', 'Second', 'A step.', 'Wednesday 30 December', 'First', 'A start.'],
+      pictures: ['art art-tasks', 'art art-news art-sm', 'art art-news art-sm'],
+    });
   });
 
   it('says that What’s new could not be read, and reads it at a press on Try again', async () => {
     let online = false;
-    const page = await fromMenu(await chat({ '/api/chat/news': () => (online ? ok({ notes: [{ version: '0.1', date: '1 Jan 2027', title: 'First', items: [] }] }) : { status: 0, body: null }) }));
+    const page = await fromMenu(await chat({ '/api/chat/news': () => (online ? ok({ notes: [{ version: '0.1', date: '1 Jan 2027', day: '2027-01-01', title: 'First', items: [] }] }) : { status: 0, body: null }) }));
     await page.click(row(page, 'news'));
-    const offline = page.find('.nwpage .mbody').textContent;
+    const offline = page.find('.nwpage .plbig').textContent;
 
     online = true;
     await page.click(page.find('[data-action="sk-retry"]', page.find('.nwpage')));
 
-    expect([offline, page.find('.nwpage h3').textContent]).toEqual(['Couldn’t load what’s new', 'Rais 0.1 · 1 Jan 2027']);
+    expect([offline, page.find('.nwpage .nwbig').textContent]).toEqual(['Couldn’t load what’s new', 'First']);
   });
 
   it('writes a tapped sentence into the empty field and sends nothing, and leaves a draft as it is', async () => {

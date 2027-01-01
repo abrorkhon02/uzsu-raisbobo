@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
@@ -101,8 +101,12 @@ describe('chat shell assets', () => {
   it('loads no remote font, image or style: the stylesheet names no external address', () => {
     const css = readFileSync(path.join(CHAT_ASSETS, 'chat.css'), 'utf8');
 
-    expect(css.match(/(?:url\(|@import)[^;}]*/g) ?? []).toEqual([]);
-    expect(css).not.toMatch(/https?:\/\//);
+    // The pictures it names are our own: each resolves to a file of the assets, on the page's own address.
+    const base = new URL('https://rais.invalid/app/assets/chat.css');
+    const named = [...css.matchAll(/url\(\s*["']?([^"')]*)/g)].map((match) => new URL(match[1]!, base));
+    const foreign = named.filter((at) => at.origin !== base.origin || !existsSync(path.join(SITE, 'chat', at.pathname.replace(/^\/app\//, ''))));
+    expect([named.length > 0, foreign.map(String)]).toEqual([true, []]);
+    expect(css).not.toMatch(/@import|https?:\/\//);
   });
 });
 

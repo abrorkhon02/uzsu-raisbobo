@@ -3,9 +3,9 @@
 // Telegram's share sheet; a name reaches the page as text only, and nothing typed is stored.
 
 import { countryWord, emailFits, fitted, LEADERSHIP, nameFits, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
-import { glyph, make, sheetFrame } from './formSheet.js?v=4f20a49ffc70';
-import { pickList } from './pickList.js?v=29016ee82764';
-import { initials } from './taskParts.js?v=100ac097b8ad';
+import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { pickList } from './pickList.js?v=59eac284ea4d';
+import { initials } from './taskParts.js?v=e35178db8616';
 
 /**
  * Telegram on Android drops a link opened more than ten seconds after the last touch, without a word. An answer that

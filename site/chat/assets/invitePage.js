@@ -1,12 +1,12 @@
 // One open invite, over the People list: whom it is for, when it was sent and when it ends, the one question before it
 // is withdrawn, and a new link to share, which ends the old one. A name reaches the page as text only.
 
-import { icon } from './common.js?v=4c34d4c7f64a';
-import { arrival, movement } from './feedbackShared.js?v=d7fc2d3e6142';
-import { glyph, make, sheetFrame } from './formSheet.js?v=4f20a49ffc70';
-import { linkField, passOn } from './inviteSheet.js?v=fccbdf647948';
-import { mount } from './markdown.js?v=ec39611b2643';
-import { initials } from './taskParts.js?v=100ac097b8ad';
+import { icon } from './common.js?v=7b3fe16f990a';
+import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { linkField, passOn } from './inviteSheet.js?v=9fb23f2c7941';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { initials } from './taskParts.js?v=e35178db8616';
 
 const OLD_ENDS = 'The old link stops working';
 const day = (iso) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(new Date(iso));

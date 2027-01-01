@@ -3,62 +3,62 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import './press.js?v=28a8f0ff262c';
-import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { cut, TEXT_MAX } from './formSheet.js?v=4f20a49ffc70';
-import { skillSheet } from './skillSheet.js?v=53edbab8edf0';
-import { linkOf, linkQuestion, openLink } from './links.js?v=659a81f6858a';
-import { linkChoice } from './linkChoice.js?v=e6501e4b4cfb';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=ec39611b2643';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7a83981d1ed9';
-import { sourceLayers, sourceRow } from './sources.js?v=d5c8e189723b';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=7390a5bf2120';
+import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { cut, TEXT_MAX } from './formSheet.js?v=b57ccf4131f3';
+import { skillSheet } from './skillSheet.js?v=b1921ac25481';
+import { linkOf, linkQuestion, openLink } from './links.js?v=b84a66fccd49';
+import { linkChoice } from './linkChoice.js?v=bfe07694c988';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=c06235b31d11';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f4392ef90776';
+import { sourceLayers, sourceRow } from './sources.js?v=478fc1a605e8';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=d3728a941a32';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=a281a60b0344';
 import { keyedList } from './list.js?v=ba275a713360';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=dc7539ad5c6e';
-import { longTexts } from './fold.js?v=ea1c1ca4edd3';
+import { longTexts } from './fold.js?v=6cbb26f271e3';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, startPosition, takeTarget } from './launchPlace.js?v=3c11991c77a6';
-import { positionCards, positionSlot } from './positionCard.js?v=5ea61af23766';
+import { positionCards, positionSlot } from './positionCard.js?v=d2e1af0667ef';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
-import { pictureViewer } from './viewer.js?v=26bfa5077820';
-import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
-import { memoryPage } from './notes.js?v=c005bab87513';
-import { detailsView } from './detailsView.js?v=aa61044db1b7';
-import { settingsPage } from './settings.js?v=8b7acf595d74';
-import { pagesPage } from './pages.js?v=cb19647ac92f';
-import { tasksPage } from './tasks.js?v=80fcb63b306e';
-import { remindersPage, routinesPage } from './routines.js?v=1a9ffd10fe8e';
-import { newsPage, skillsPage } from './skills.js?v=bb0f2bb7314b';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=016a2914f9dc';
-import { briefBlocks, isBrief } from './brief.js?v=69167e7fe837';
-import { feedbackForm } from './feedbackForm.js?v=571c53c8a027';
-import { feedbackCases } from './feedbackCases.js?v=343dd2c87e33';
-import { questionCards } from './questionCard.js?v=6d45b2b7875c';
-import { questionsPage } from './questions.js?v=80e6922d6b33';
-import { peoplePage } from './people.js?v=b051160523b6';
-import { chatCalls, conversationStore } from './conversations.js?v=5ee14f06ec0a';
-import { threadViews } from './thread.js?v=047f33907ca9';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=11e49841f629';
+import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
+import { pictureViewer } from './viewer.js?v=2dbefbb203c9';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=7418b04f45f1';
+import { memoryPage } from './notes.js?v=e96dca3ca85a';
+import { detailsView } from './detailsView.js?v=7a92c9c42016';
+import { settingsPage } from './settings.js?v=1b835241b169';
+import { pagesPage } from './pages.js?v=b15e7da4cf69';
+import { tasksPage } from './tasks.js?v=84063faced0e';
+import { remindersPage, routinesPage } from './routines.js?v=bbedcfbe1ba3';
+import { newsPage, skillsPage } from './skills.js?v=30abd22f229e';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=ba0df8a1b279';
+import { briefBlocks, isBrief } from './brief.js?v=04d32c2ef04a';
+import { feedbackForm } from './feedbackForm.js?v=c50b400523e2';
+import { feedbackCases } from './feedbackCases.js?v=27c953a4ec4b';
+import { questionCards } from './questionCard.js?v=841c187b23bc';
+import { questionsPage } from './questions.js?v=694dcbd2e66d';
+import { peoplePage } from './people.js?v=a0644c86dc71';
+import { chatCalls, conversationStore } from './conversations.js?v=be84ceb6d07c';
+import { threadViews } from './thread.js?v=8adc0421b6a8';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=ec54a516f528';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=e856f5eff99f';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=23d3c02a455b';
+import { DELETE_FAILED, navigation } from './menu.js?v=c9b6feb53183';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c0f52b3beb01';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=749fb3bee446';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=842760651f48';
-import { passOn as sendInvite } from './inviteSheet.js?v=fccbdf647948';
-import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=cd40738d8343';
-import { leavingSheet } from './leavingSheet.js?v=a5ee72324da3';
+import { cardsView } from './cards.js?v=af4d538c36a0';
+import { passOn as sendInvite } from './inviteSheet.js?v=9fb23f2c7941';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=4e99066f4b79';
+import { leavingSheet } from './leavingSheet.js?v=c620336d165b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { faceView } from './face.js?v=67044adfb23f';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=0d02b5587563';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=4b1d9381fa9a';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=2663e6aac5a0';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
-export { icon } from './common.js?v=4c34d4c7f64a';
-export { quoteOf } from './quote.js?v=7390a5bf2120';
+export { icon } from './common.js?v=7b3fe16f990a';
+export { quoteOf } from './quote.js?v=d3728a941a32';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
 /** Where the details form stands on its own, and the start parameter that asks for it at the launch. */
@@ -4868,6 +4868,13 @@ function boot() {
     }
   };
   let fileKeys = 0;
+  /** The cards and leavings of a chat, each with where it stands. */
+  const standsAt = (state) => [...(state.decks ?? []).flatMap((deck) => deck.items), ...(state.leavings ?? [])].map(({ id, state: at }) => [id, at]);
+  /** Whether one that was on the page got done, or stopped being done: what it changed in Linear is to be read again. */
+  const workDone = (before, after) => {
+    const was = new Map(standsAt(before));
+    return standsAt(after).some(([id, at]) => was.has(id) && was.get(id) !== at && (at === 'done' || was.get(id) === 'done'));
+  };
   const chatFor = (item) => {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
@@ -4877,6 +4884,7 @@ function boot() {
     let last = made.state;
     made.subscribe((state) => {
       const quiet = workOnly(last, state);
+      if (store.hasTasks() && workDone(last, state)) void myTasks.reread();
       last = state;
       if (item.kind === 'thread') follows(item, state);
       settleFollowUp(item, state);
@@ -4939,6 +4947,8 @@ function boot() {
     cameBack = Date.now();
     readNewest();
     if (positionsRead) void positions.read();
+    // Tasks may have changed in Linear meanwhile, and a menu that is on screen shows how many are open.
+    if (store.hasTasks() && document.getElementById('drawer')?.hidden === false) void myTasks.reread();
   };
 
   /** Puts away what belongs to the conversation on screen: what is open over it, its typed text and its place. */
@@ -5103,7 +5113,15 @@ function boot() {
       pageMoved();
     },
     focusElse: toMenuButton,
-    changed: () => watch.check(),
+    // After an answer or an end the chat catches up, and the list gives the menu its number.
+    changed: () => {
+      watch.check();
+      refreshList();
+    },
+    heard: (count) => {
+      store.heardToAnswer(count);
+      menu?.draw();
+    },
   });
 
   /** The sheets of somebody who leaves, over whatever page or chat opened them. */
@@ -5428,8 +5446,9 @@ function boot() {
     },
     count: () => (myTasks.answer()?.state === 'ok' ? myTasks.answer().open : null),
   };
-  /** The Questions row of the side menu. */
+  /** The Questions row of the side menu, with the number that waits for this person once it is known. */
   const questionList = {
+    count: () => store.toAnswer(),
     isOpen: () => questions.isOpen(),
     open: () => {
       if (clear(null, () => questionList.open())) questions.open();

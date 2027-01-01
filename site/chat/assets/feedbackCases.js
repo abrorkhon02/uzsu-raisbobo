@@ -3,8 +3,8 @@
 // while their view is open: none is stored, logged or put into the address, and they reach the page only as a field value
 // or a text node.
 
-import { el, icon, keepsOpen, keepsVertical, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { arrival, FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=d7fc2d3e6142';
+import { el, icon, keepsOpen, keepsVertical, placeTile, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { arrival, FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=4815e7d2ef56';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {
@@ -47,7 +47,22 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   ask.hidden = true;
   page.append(
     make(pageHead('fbc-back', 'fbctitle')),
-    make(el('div', { class: 'fbbody' }, button('mb pri fbgive', 'fbc-give', [icon('flag', 18), el('span', null, 'Give feedback')]), el('div', { class: 'fblist' }), el('div', { class: 'fbcaseview' }), el('div', { class: 'fbkeyin' }))),
+    make(
+      el(
+        'div',
+        { class: 'fbbody' },
+        // The list's own head: the large title, and on the place's tile how many were sent and the way to give one more.
+        el(
+          'div',
+          { class: 'fbtop' },
+          el('p', { class: 'tktitle pltitle', 'aria-hidden': 'true' }, 'Feedback'),
+          placeTile('feedback', 'div', { class: 'plhead fbhead' }, el('div', { class: 'pltext' }, el('p', { class: 'plbig fbsent' }), button('plbtn fbgive', 'fbc-give', [icon('plus', 18, '2.4'), el('span', null, 'Give feedback')]))),
+        ),
+        el('div', { class: 'fblist' }),
+        el('div', { class: 'fbcaseview' }),
+        el('div', { class: 'fbkeyin' }),
+      ),
+    ),
     make(el('div', { class: 'fbfoot' })),
   );
   root.append(page);
@@ -60,7 +75,8 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   const body = page.querySelector('.fbbody');
   const views = { list: page.querySelector('.fblist'), case: page.querySelector('.fbcaseview'), key: page.querySelector('.fbkeyin') };
   const foot = page.querySelector('.fbfoot');
-  const giveButton = page.querySelector('.fbgive');
+  const top = page.querySelector('.fbtop');
+  const sent = page.querySelector('.fbsent');
 
   const sendButton = (cls, action, children, attrs) => make(button(cls, action, [...children, el('span', { class: 'spin', 'aria-hidden': 'true' })], attrs));
 
@@ -145,7 +161,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
       const [word, glyph] = stateOf(at);
       return caseRow('fbc-case', reference, glyph, text, [el('b', null, word), ` · ${kindOf(kind)[1]} · `, el('span', { class: 'fbday' }, dayOf(day))]);
     });
-    return rows.length === 0 ? [keyRow] : [el('ul', { class: 'fbcases' }, ...rows), keyRow];
+    return rows.length === 0 ? [keyRow] : [el('h3', { class: 'tkhead' }, 'Yours'), el('ul', { class: 'fbcases' }, ...rows), keyRow];
   };
 
   const step = (glyph, what, day, text) =>
@@ -218,7 +234,9 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     page.setAttribute('aria-label', headOf());
     backName.textContent = { list: 'Feedback', key: 'Back' }[state.trail.at(-2)] ?? state.home;
     for (const [name, node] of Object.entries(views)) node.hidden = name !== at;
-    giveButton.hidden = at !== 'list';
+    top.hidden = at !== 'list';
+    // The list shows its title large in the body, and the one in the header stays for a screen reader and the focus.
+    title.classList.toggle('vh', at === 'list');
 
     line(keyError, state.keyError);
     keyField.setAttribute('aria-invalid', String(state.keyError === NO_REPORT));
@@ -249,7 +267,12 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     keepsVertical(webApp, on, 'cases');
   };
 
-  const drawList = () => redraw(views.list, listTrees());
+  const drawList = () => {
+    const { status, cases } = state.list;
+    // A number that is not known shows nothing.
+    sent.textContent = status !== 'ok' ? '' : cases.length === 0 ? 'Nothing sent yet' : `${cases.length} sent`;
+    redraw(views.list, listTrees());
+  };
   const drawCase = () => {
     redraw(views.case, caseTrees());
     paint();

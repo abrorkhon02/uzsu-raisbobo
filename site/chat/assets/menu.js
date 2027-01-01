@@ -1,9 +1,9 @@
 // How the reader moves between conversations: the title at the top, the menu at the side, the two actions of a chat or
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
-import { icon } from './common.js?v=4c34d4c7f64a';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=5ee14f06ec0a';
-import { mount } from './markdown.js?v=ec39611b2643';
+import { el, icon, placeTile } from './common.js?v=7b3fe16f990a';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=be84ceb6d07c';
+import { mount } from './markdown.js?v=c06235b31d11';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=dc7539ad5c6e';
 
 const SEARCH_ABOVE = 8;
@@ -360,24 +360,41 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     else if (query === '') clear?.remove();
   };
 
-  /** The rows above the chats, in their order, each for a person whom the server said has it. */
+  /**
+   * The tiles above the chats, in their order, each for a person whom the server said has it. Two of them carry a number,
+   * with the word a screen reader hears after it.
+   */
   const ROWS = [
-    { cls: 'peoplerow', nav: 'people', name: 'team', words: 'People', has: () => settings.hasPeople() },
-    { cls: 'tasksrow', nav: 'tasks', name: 'tasks', words: 'My tasks', has: () => store.hasTasks() },
-    { cls: 'pagesrow', nav: 'pages', name: 'book', words: 'Notion pages', has: () => store.hasPages() },
-    { cls: 'questionsrow', nav: 'questions', name: 'chat', words: 'Questions', has: () => store.hasQuestions() },
+    { cls: 'peoplerow', nav: 'people', place: 'people', words: 'People', has: () => settings.hasPeople() },
+    { cls: 'tasksrow', nav: 'tasks', place: 'tasks', words: 'My tasks', has: () => store.hasTasks(), count: () => taskList.count(), unit: 'open' },
+    { cls: 'pagesrow', nav: 'pages', place: 'pages', words: 'Notion pages', has: () => store.hasPages() },
+    { cls: 'questionsrow', nav: 'questions', place: 'questions', words: 'Questions', has: () => store.hasQuestions(), count: () => questionList.count(), unit: 'to answer' },
   ];
 
   const addRows = () => {
     // From the lowest up, each in front of the one already below it.
     let below = drawer.querySelector('.mainrow');
-    for (const { cls, nav, name, words, has } of [...ROWS].reverse()) {
+    for (const { cls, nav, place, words, has, count } of [...ROWS].reverse()) {
       let node = drawer.querySelector(`.${cls}`);
       if (node === null && has()) {
-        node = make('button', { class: cls, type: 'button', 'data-nav': nav }, make('span', { class: 'pic', 'aria-hidden': 'true' }, glyph(name, 20)), make('span', {}, words), ...(cls === 'tasksrow' ? [make('span', { class: 'count' })] : []));
+        node = mount(document, placeTile(place, 'button', { class: cls, type: 'button' }, el('span', { class: 'plwords' }, el('span', null, words), ...(count ? [el('span', { class: 'count' })] : []))));
+        node.setAttribute('data-nav', nav);
         drawer.insertBefore(node, below);
       }
       below = node ?? below;
+    }
+  };
+
+  /** A number that is not known yet, and none at all, show nothing. */
+  const drawCounts = () => {
+    for (const { cls, words, count, unit } of ROWS) {
+      const node = count === undefined ? null : drawer.querySelector(`.${cls}`);
+      if (node === null) continue;
+      const known = count();
+      const shown = known > 0 ? String(known) : '';
+      node.querySelector('.count').textContent = shown;
+      if (shown === '') node.removeAttribute('aria-label');
+      else node.setAttribute('aria-label', `${words}, ${shown} ${unit}`);
     }
   };
 
@@ -416,8 +433,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     drawer.querySelector('.pagesrow')?.classList.toggle('on', beside() && library.isOpen());
     drawer.querySelector('.tasksrow')?.classList.toggle('on', beside() && taskList.isOpen());
     drawer.querySelector('.questionsrow')?.classList.toggle('on', beside() && questionList.isOpen());
-    const count = drawer.querySelector('.tasksrow .count');
-    if (count !== null) count.textContent = String(taskList.count() ?? '');
+    drawCounts();
     drawer.querySelector('.merow')?.classList.toggle('on', beside() && settings.isOpen());
     drawSearch();
     drawList();

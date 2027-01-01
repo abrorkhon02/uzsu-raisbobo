@@ -104,7 +104,20 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
       });
       const tasks = await hasTasks(userId);
       // The Questions row: for everybody who may ask or be asked, and for anybody else who has a question.
-      const questions = answer.questionDesk !== undefined && (tier.kind !== 'member' || (await store.questions.countAsked(userId, new Date(0))) > 0 || (await store.questions.listOpenFor(userId)).length > 0);
+      const holds = answer.questionDesk !== undefined && (tier.kind !== 'member' || (await store.questions.countAsked(userId, new Date(0))) > 0);
+      // The open questions to this person, for the number on the row. A read that fails leaves a row that stands anyway
+      // without its number; where the row hangs on that read, the list fails as a whole and is asked again.
+      const open =
+        answer.questionDesk === undefined
+          ? null
+          : await store.questions.listOpenFor(userId).catch((error: unknown) => {
+              if (!holds) throw error;
+              answer.logger.warn({ event: 'questions_check_failed', err: { name: (error as Error).name } }, 'questions check failed');
+              return null;
+            });
+      const questions = holds || (open?.length ?? 0) > 0;
+      // Only what waits for this person's answer counts.
+      const toAnswer = open?.filter((view) => view.people[0]?.answeredAt == null).length;
       const threads = rows.filter((row) => row.kind === 'thread').map((row) => row.id);
       const messages = threads.length === 0 ? new Map<string, number>() : await store.countConversationMessages(userId, threads);
       return {
@@ -114,7 +127,7 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
           ...(feedback ? { feedback } : {}),
           ...(pages ? { pages } : {}),
           ...(tasks ? { tasks } : {}),
-          ...(questions ? { questions } : {}),
+          ...(questions ? { questions, ...(toAnswer === undefined ? {} : { toAnswer }) } : {}),
           conversations: rows.map((row) => ({
             ...conversationName(row),
             at: row.lastMessageAt.toISOString(),

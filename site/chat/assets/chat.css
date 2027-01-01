@@ -21,6 +21,83 @@ html[data-scheme="dark"] body{background:#000000;color:#ededed}
   --tline:color-mix(in srgb,var(--text) 20%,var(--surface));
 }
 html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surface:#161616;--card:#1f1f1f;--line:#2b2b2b;--raise:#1f1f1f;--accent:#6ab3f3;--ink:#6ab3f3;--soft:#161616;--on-accent:#000000;--danger:#ff9a8f;--on-danger:#000000;--pillbg:#1f1f1f;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;--bad:#ff9a8f;--kard:#1c1c1c;--kline:#333333}
+/* The places and their tiles (D-236): one deep colour each, a second flat tone of it for the pointed arch the object stands
+   in, and the painted objects. Fixed values, the same in light and dark, each at 4.5:1 or better under white words. */
+.ui{
+  --pl-people:#852a43;--pl-people-arch:#9e4157;
+  --pl-tasks:#0b5872;--pl-tasks-arch:#296d89;
+  --pl-pages:#573d8b;--pl-pages-arch:#6c53a3;
+  --pl-questions:#41641f;--pl-questions-arch:#567a35;
+  --pl-skills:#354395;--pl-skills-arch:#4859ae;
+  --pl-feedback:#884117;--pl-feedback-arch:#a0572f;
+  --pl-news:#7d2d5f;--pl-news-arch:#954375;
+  --pl-rais:#2e4a67;--pl-rais-arch:#425f7d;
+  --pl-mosh:#654a29;--pl-mosh-arch:#7b5f3e;
+  --arch:polygon(0% 100%,0% 46%,0.1% 42.4%,0.5% 39.1%,1.2% 36.1%,2.1% 33.4%,3.2% 31%,4.6% 28.7%,6.1% 26.7%,7.9% 24.9%,9.8% 23.2%,11.9% 21.7%,14.1% 20.4%,16.5% 19.1%,18.9% 18%,21.5% 16.9%,24.2% 16%,27% 15%,31% 13.5%,34.7% 12%,38.1% 10.3%,41.1% 8.6%,43.9% 6.8%,46.3% 4.7%,48.3% 2.5%,50% 0%,51.7% 2.5%,53.7% 4.7%,56.1% 6.8%,58.9% 8.6%,61.9% 10.3%,65.3% 12%,69% 13.5%,73% 15%,75.8% 16%,78.5% 16.9%,81.1% 18%,83.5% 19.1%,85.9% 20.4%,88.1% 21.7%,90.2% 23.2%,92.1% 24.9%,93.9% 26.7%,95.4% 28.7%,96.8% 31%,97.9% 33.4%,98.8% 36.1%,99.5% 39.1%,99.9% 42.4%,100% 46%,100% 100%);
+  --plhair:rgba(0,0,0,.08);
+}
+html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
+.pl-people{--g:var(--pl-people);--niche:var(--pl-people-arch)}
+.pl-tasks{--g:var(--pl-tasks);--niche:var(--pl-tasks-arch)}
+.pl-pages{--g:var(--pl-pages);--niche:var(--pl-pages-arch)}
+.pl-questions{--g:var(--pl-questions);--niche:var(--pl-questions-arch)}
+.pl-skills{--g:var(--pl-skills);--niche:var(--pl-skills-arch)}
+.pl-feedback{--g:var(--pl-feedback);--niche:var(--pl-feedback-arch)}
+.pl-news{--g:var(--pl-news);--niche:var(--pl-news-arch)}
+.pl-rais{--g:var(--pl-rais);--niche:var(--pl-rais-arch)}
+.pl-mosh{--g:var(--pl-mosh);--niche:var(--pl-mosh-arch)}
+.ui .pltile{position:relative;overflow:hidden;background:var(--g);color:#fff;box-shadow:inset 0 0 0 1px var(--plhair)}
+.plarch{position:absolute;right:0;bottom:0;pointer-events:none;background:var(--niche);clip-path:var(--arch)}
+/* A picture is the box its paint fills; --s, set where it stands, is the longer side of that box. */
+.art{display:block;flex:none;pointer-events:none;width:calc(var(--s) * var(--aw,1));height:calc(var(--s) * var(--ah,1));background:center/contain no-repeat;filter:drop-shadow(0 3px 5px rgba(0,0,0,.3))}
+.art-people{--ah:.89;background-image:url(tile-people.webp?v=5f06682b6fa5)}
+.art-tasks{--aw:.86;background-image:url(tile-tasks.webp?v=237e22d08bd2)}
+.art-pages{--ah:.783;background-image:url(tile-pages.webp?v=b17708a8d5f3)}
+.art-questions{--aw:.987;background-image:url(tile-questions.webp?v=0d8d7710ac19)}
+.art-skills{--aw:.72;background-image:url(tile-skills.webp?v=fce320e6c156)}
+.art-feedback{--aw:.977;background-image:url(tile-feedback.webp?v=dea0ebbc4085)}
+.art-news{--aw:.767;background-image:url(tile-news.webp?v=a565ea450444)}
+.art-people.art-sm{background-image:url(tile-people-s.webp?v=a687e2b9c5a8)}
+.art-tasks.art-sm{background-image:url(tile-tasks-s.webp?v=fa1c8b65cb50)}
+.art-pages.art-sm{background-image:url(tile-pages-s.webp?v=aab99214436d)}
+.art-questions.art-sm{background-image:url(tile-questions-s.webp?v=7de9c8e83324)}
+.art-skills.art-sm{background-image:url(tile-skills-s.webp?v=efaf16f145ea)}
+.art-feedback.art-sm{background-image:url(tile-feedback-s.webp?v=601b5fdab1de)}
+.art-news.art-sm{background-image:url(tile-news-s.webp?v=74ecba4ffef7)}
+/* Rais and Mosh are faces, each in a circle. */
+.art-rais,.art-mosh{border-radius:50%;filter:none;background-color:#fdcf12;background-size:cover}
+.art-rais{background-image:url(rest-312.webp?v=4f2127165896)}
+.art-mosh{background-color:#1a4a40;background-image:url(tile-mosh.webp?v=0575139a79fa)}
+/* A white button on a tile, its words in the tile's colour. */
+.ui .plbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:44px;padding:6px 18px;border:0;border-radius:22px;background:#fff;color:var(--g);font:650 15px/20px var(--sans);text-align:center;cursor:pointer}
+.ui .plbtn:has(>svg){padding-left:14px}
+.ui .plbtn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+/* The head of a page: its one first thing in the place's colour, the words first and the picture beside them. */
+.ui .plhead{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:124px;margin:0;padding:16px 14px 16px 20px;border:0;border-radius:24px;text-align:left}
+.pltext{position:relative;z-index:1;display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;overflow-wrap:anywhere}
+.plhead>.plarch{right:10px;width:112px;height:calc(100% - 10px)}
+.plhead>.art{position:relative;--s:96px;margin-right:6px}
+.ui .pltext .plbig{margin:0;font:700 22px/28px var(--sans);letter-spacing:-.01em;text-wrap:balance}
+.ui .pltext .plline{margin:0;font:500 14px/20px var(--sans)}
+.ui .plhead .pltext p{color:inherit}
+.plwait{display:block;flex:none;min-height:124px;border-radius:24px;animation:skPulse 1.4s ease-in-out infinite alternate}
+.plwait>.plarch{right:10px;width:112px;height:calc(100% - 10px)}
+@container vp (max-width:340px){
+  .ui .plhead{gap:8px;padding:14px 10px 14px 14px}
+  .plhead>.art{--s:56px;margin-right:0}
+  .plhead>.plarch,.plwait>.plarch{right:0;width:72px}
+  .ui .pltext .plbig{font-size:18px;line-height:24px}
+  .ui .plbtn{padding-inline:12px}
+}
+@container vp (max-width:240px){
+  .ui .plhead:not(.qhead){flex-direction:column-reverse;align-items:stretch}
+  .plhead>.art{--s:44px;align-self:flex-end}
+  .plhead>.plarch,.plwait>.plarch{width:60px;height:64px}
+  .ui .pltext .plbtn{align-self:stretch;padding-inline:8px}
+  .ui .pltext .plbtn>svg{display:none}
+}
+@media (hover:hover) and (pointer:fine){.ui button.plhead:hover,.ui .plbtn:hover{filter:brightness(1.08)}}
+@media (prefers-reduced-motion:reduce){.plwait{animation:none}}
 .ui :where(button,textarea,input){font:inherit;color:inherit}
 .ui p,.ui h1,.ui h2,.ui h3,.ui ul,.ui ol{margin:0}
 .av{display:block;border-radius:50%;flex:none;object-fit:cover}
@@ -1457,18 +1534,60 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
    it takes. */
 .ui .skpage .ropen{padding-right:var(--s3)}
 .skpage .rline>span{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
-.skpage .rempty{min-height:0;padding:var(--s5) 0 var(--s2)}
 .skpage .strow{min-height:48px}
 .skpage .strow+.strow::before{left:42px}
 .stico{display:grid;flex:none;color:var(--ink)}
 .stex{flex:1;min-width:0;font:400 15px/20px var(--sans);overflow-wrap:anywhere}
 
 /* What's new: a card for each release under its version and date. */
-.nwnote{padding:var(--s3)}
-.ui .nwnote p{margin:0;font:600 16px/22px var(--sans)}
-.ui .nwnote ul{margin:var(--s2) 0 0;padding-left:18px}
-.nwnote li{font:400 15px/21px var(--sans);overflow-wrap:anywhere}
-.nwnote li+li{margin-top:var(--s1)}
+/* Skills, Feedback and What's new have the large left title of the other pages. */
+.ui .pltitle{margin-bottom:12px;overflow-wrap:anywhere}
+.ui .pltitle:focus-visible{outline:0}
+.rtpage:is(.skpage,.nwpage) .mbody{padding-top:0}
+.plslot{display:flex;flex-direction:column}
+.skpage .plslot>.tkhead{margin:14px 2px 6px}
+.ui .skpage .sthead{margin:14px 2px 6px;color:var(--text);font:650 15px/20px var(--sans)}
+.skpage .rlist{gap:0;overflow:hidden;border-radius:18px;background:var(--card)}
+.skpage .rlist.mloading{gap:var(--s2);background:none}
+.skpage .rrow{border-radius:0;background:none}
+.skpage .rrow+.rrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.ui .skpage .ropen{min-height:56px;border-radius:0}
+.ui .skpage .ropen:focus-visible{outline-offset:-2px}
+.skpage .rtile{width:20px;height:20px;background:none;color:var(--ink)}
+.skpage .ropen>svg{flex:none;color:var(--muted)}
+/* What's new: the newest note on a tile, then a line of notes by day, every line written out. */
+.ui .nwcover{display:flex;flex:none;flex-direction:column;justify-content:space-between;gap:12px;min-height:196px;padding:16px 18px 20px;border-radius:26px}
+.ui .nwwhen{position:relative;z-index:1;margin:0;font:600 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+.ui .nwbig{position:relative;z-index:1;max-width:min(192px,58%);margin:0;overflow-wrap:anywhere;font:700 27px/32px var(--sans);letter-spacing:-.018em;text-wrap:balance}
+.nwcover>.plarch{right:4px;width:168px;height:calc(100% - 12px)}
+.nwcover>.art{position:absolute;right:20px;bottom:-14px;--s:144px}
+.nwcover>:is(.art-rais,.art-mosh){bottom:24px;--s:124px}
+.ui .nwlead{margin:14px 2px 0;font:400 16px/23px var(--sans);overflow-wrap:anywhere}
+.ui ul.nwlead,.ui ul.nwlist{padding-left:18px}
+:is(.nwlead,.nwlist) li+li{margin-top:6px}
+:is(.nwlead,.nwlist) li::marker{color:var(--muted)}
+.ui .nwday{margin:32px 0 0;font:700 21px/26px var(--sans);letter-spacing:-.01em}
+.nwentry{display:grid;grid-template-columns:56px minmax(0,1fr);column-gap:14px;margin-top:28px}
+.nwlead+.nwentry,.nwcover+.nwentry{margin-top:32px}
+.nwday+.nwentry{margin-top:16px}
+.nwmargin{display:flex;flex-direction:column;align-items:center;gap:6px;padding-top:2px}
+.nwmargin>.art{--s:52px}
+.nwmargin>:is(.art-rais,.art-mosh){--s:48px}
+.nwmargin>span{color:var(--muted);font:500 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.nwwords{padding-top:14px}
+.ui .nwwords h3{overflow-wrap:anywhere;font:650 18px/23px var(--sans);letter-spacing:-.008em}
+.ui .nwwords .nwlist{margin-top:10px;overflow-wrap:anywhere;color:color-mix(in srgb,var(--text) 82%,var(--ground));font:400 15px/21px var(--sans)}
+@container vp (max-width:300px){
+  .ui .nwcover{min-height:0}
+  .ui .nwbig{max-width:none;font-size:22px;line-height:27px}
+  .nwcover>.art{position:relative;right:auto;bottom:auto;align-self:flex-end;--s:88px}
+  .nwcover>:is(.art-rais,.art-mosh){bottom:auto;--s:80px}
+  .nwentry{grid-template-columns:32px minmax(0,1fr);column-gap:8px}
+  .nwmargin>.art{--s:32px}
+  .nwmargin>:is(.art-rais,.art-mosh){--s:28px}
+  .nwmargin>span{font-size:11px}
+  .nwwords{padding-top:4px}
+}
 
 /* My tasks and one task. Colour stands only in the status marks, the progress line and what is late or urgent. */
 .ui{--tk-progress:#b86e0c;--tk-review:#2c7d46;--tk-todo:#6b7280;--tk-backlog:#8a8f98;--tk-done:#1a64a5;--tk-face:#dfe3e8}
@@ -1482,7 +1601,11 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkknock{stroke:var(--on-accent)}
 .rtpage.tkpage .mhead,.rtpage.tdpage .mhead{display:flex;justify-content:space-between;padding:6px 12px}
 .tkpage .mbody,.tdpage .mbody{padding-top:0;padding-right:max(16px,calc((100% - 640px)/2));padding-left:max(16px,calc((100% - 640px)/2))}
-.tkpage .rempty{min-height:0;padding-top:64px}
+.tkpage .rempty:not(.plhead){min-height:0;padding-top:64px}
+.ui .tkpet:not(.kept)+.tkslot>.plhead{margin-top:12px}
+.ui .tkpet.kept+.tkslot .plhead.rempty{padding-top:64px}
+.ui .tkpet.glide+.tkslot .plhead.rempty{transition:padding-top .24s cubic-bezier(.2,.8,.2,1)}
+@media (prefers-reduced-motion:reduce){.ui .tkpet.glide+.tkslot .plhead.rempty{transition:none}}
 .tkpage .mloading,.tdpage .mloading{margin-top:var(--s4)}
 /* Mosh asleep above the words of an own list with no open task (petMosh.js). His room opens once his pictures are in;
    his box reaches into the empty space above those words, over which its lower part lies. Brought by a change in the
@@ -1502,41 +1625,77 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 @media (prefers-reduced-motion:reduce){.tkpet.glide{transition:none}.tkpet.glide+.tkslot{animation:icIn .12s}.tkpet.glide.later{transition:height 0s .28s}.tkpet.glide.later+.tkslot{animation:none}}
 .ui .tktitle{font:700 30px/36px var(--sans);letter-spacing:-.02em}
 .ui div h1[tabindex="-1"]:focus-visible{outline:0}
-.tkbar{display:flex;gap:4px;margin-top:12px}
+.tkbar{display:flex;gap:4px;margin-top:8px}
 .tkbar i{flex:1 1 0;min-width:8px;height:8px;border-radius:4px}
 .tkbar .is-done{background:var(--tk-done)}
 .tkbar .is-review{background:var(--tk-review)}
 .tkbar .is-progress{background:var(--tk-progress)}
 .tkbar .is-rest{background:var(--line)}
-.ui .tkcount{margin:6px 0 16px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
-.ui .tkfirst{display:block;width:100%;padding:14px 16px 16px;border:0;border-radius:20px;background:none;box-shadow:0 0 0 1px var(--line);color:var(--text);text-align:left;cursor:pointer}
-.tktop{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:26px}
-.tklabel{color:var(--muted);font:600 13px/18px var(--sans)}
-.tkpill{flex:none;padding:0 11px;border-radius:13px;background:var(--card);font:650 13px/26px var(--sans);font-variant-numeric:tabular-nums}
-.tkpill.warn{background:color-mix(in srgb,var(--danger) 13%,var(--ground));color:var(--danger)}
-.tkbig{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin:2px 0 4px;overflow-wrap:anywhere;font:650 20px/26px var(--sans)}
-.tkmeta{display:flex;align-items:center;gap:7px;min-width:0;margin-top:8px;color:var(--muted);font:400 14px/20px var(--sans)}
+.ui .tkcount{margin:4px 0 12px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+/* The one task to do first, as a tile of the place. */
+.ui .tkfirst{display:flex;align-items:center;gap:12px;width:100%;min-height:128px;padding:14px 14px 14px 18px;border:0;border-radius:24px;text-align:left;cursor:pointer}
+.tkfirsttext{position:relative;z-index:1;display:flex;flex:1;flex-direction:column;align-items:flex-start;min-width:0}
+.tkfirst>.plarch{right:6px;width:112px;height:calc(100% - 10px)}
+.tkfirst>.art{position:relative;margin-right:8px;--s:96px}
+.tkpill{flex:none;margin-bottom:10px;padding:0 11px;border-radius:13px;background:#fff;color:var(--g,var(--text));font:650 13px/26px var(--sans);font-variant-numeric:tabular-nums}
+.tkpill.warn{color:#a1241a}
+.tkbig{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-bottom:6px;overflow-wrap:anywhere;font:700 22px/28px var(--sans);letter-spacing:-.01em}
+.tkmeta{display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;min-width:0;max-width:100%;font:500 14px/20px var(--sans)}
 .tkstatus{flex:none}
-.tkmeta .tkteam{margin-left:8px}
-/* The first task's card has room to grow: the count of a part goes to a line of its own before the team is cut short. */
-.tkmeta:has(>.tkparts){flex-wrap:wrap;row-gap:2px}
-.ui .tkhead{display:flex;align-items:baseline;gap:7px;margin:18px 2px 8px;font:650 15px/20px var(--sans)}
+.tkmeta .tkprio{color:inherit}
+.tkmeta .tkteam::before{content:"\00b7\00a0 "}
+.tkmeta .tkparts::before{content:"\00b7\00a0 "}
+.ui .tkhead{display:flex;align-items:baseline;gap:7px;margin:14px 2px 6px;font:650 15px/20px var(--sans)}
 .tkhead span{color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
-.tkgroup{padding:4px 14px;border-radius:18px;background:var(--card)}
-.ui .tkrow{display:flex;align-items:center;gap:12px;width:100%;min-width:0;padding:11px 32px 11px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.tkfirst+.tkdots+.tkhead,.tkit+.tkhead{margin-top:14px}
+.tkgroup{padding:0 14px;border-radius:18px;background:var(--card)}
+.ui .tkrow{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:48px;padding:8px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
 .ui .tkit+.tkit>.tkrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
 .tktext{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0}
-.tkname{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font:600 16px/21px var(--sans)}
-.tkline{display:flex;gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 66%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.tkname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 16px/21px var(--sans)}
+.tkline{display:flex;gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .tkteam{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
-.tkdue,.tkparts{flex:none}
+.tkparts{flex:none}
+/* The day keeps its slot, also an empty one, where the dots come to lie. */
+.tkdue{flex:none;min-width:44px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tkdue.warn{color:var(--danger);font-weight:600}
-/* Search, filters and the chosen ones as chips; a long group ends in a way to show more of it. */
-.tktools{display:flex;gap:8px;margin-bottom:12px}
+@container vp (max-width:340px){
+  .ui .tkfirst{gap:8px;padding:12px 10px 12px 14px}
+  .tkfirst>.art{--s:52px;margin-right:0;align-self:flex-start}
+  .tkfirst>.plarch{right:0;width:68px}
+  .tkbig{-webkit-line-clamp:3;font-size:18px;line-height:23px}
+  .tkgroup{padding:0 10px}
+  .ui .tkrow{gap:8px}
+  .tkname{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;white-space:normal}
+}
+/* Too narrow for a picture or a day beside the words. */
+@container vp (max-width:240px){
+  .ui .tkfirst{flex-direction:column-reverse;align-items:stretch}
+  .tkfirst>.art{align-self:flex-end;--s:44px}
+  .tkfirst>.plarch{top:0;bottom:auto;width:60px;height:60px}
+  .ui .tkrow{flex-wrap:wrap;row-gap:2px}
+  .tktext{flex-basis:calc(100% - 28px)}
+  .tkrow>.vh+*{margin-left:28px}
+  .tkdue{min-width:0;text-align:left}
+}
+/* Search, filter and the plus stand as icons in the header. The field takes the way back's place while it is used. */
+.tktools{display:flex;gap:4px;margin-left:auto;min-width:0}
 .tktools[hidden],.tkchips[hidden]{display:none}
-.tktools .tksearch{flex:1;min-width:0;margin:0}
-.ui .tkfilterbtn{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:14px;background:var(--card);color:var(--text);cursor:pointer}
+.tktools .tksearch{display:none;flex:1;min-width:0;height:44px;margin:0;padding:0 0 0 14px;cursor:auto}
+.ui .tksearch input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;color:var(--text);font:400 16px/22px var(--sans);outline:0}
+.ui .tkx,.ui .tksearchbtn,.ui .tkfilterbtn,.ui .tkaddbtn{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:14px;background:none;color:var(--text);cursor:pointer}
+.ui .tkx{color:var(--muted)}
+/* The field has one way to close it, the app's own. */
+.tksearch input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .ui .tkfilterbtn.on{background:var(--accent);color:var(--on-accent)}
+.tkfinding .mhead>.mback,.tkfinding .tksearchbtn{display:none}
+.tkfinding .tktools{flex:1}
+.tkfinding .tktools .tksearch{display:flex}
+@container vp (max-width:240px){
+  .tkpage .mback{min-width:44px}
+  .tkpage .mback>span{display:none}
+  .tktools{gap:0}
+}
 .tkchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .ui .tkchip,.ui .tkopt{position:relative;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:34px;padding:0 12px;border:0;border-radius:18px;background:var(--card);color:var(--text);font:500 15px/20px var(--sans);cursor:pointer}
 /* A finger has 44 px to hit. */
@@ -1613,28 +1772,27 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tdfield>.tdsend:disabled{opacity:.4;cursor:default}
 #root.tkdock>.toastw{bottom:var(--dock)!important}
 .tkmark.is-canceled{color:var(--muted)}
-/* The plus stands beside the filter button. */
-.ui .tkaddbtn{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:14px;background:var(--card);color:var(--text);cursor:pointer}
 .ui .tkaddbtn[hidden]{display:none}
 .tknew{display:flex;justify-content:center;margin-top:16px}
 .tkprio{display:inline-flex;flex:none;align-self:center;color:var(--muted)}
-/* The dots lie over the right end of their row, centred to it, or of the lower line of the first card. */
+/* The dots are there for a keyboard and a screen reader at all times, and for a mouse on the task under it. They lie in
+   the slot of the day, and on the top corner of the first task. A finger holds the row instead. */
 .tkit{position:relative}
-.ui .tkdots{position:absolute;top:50%;right:-12px;display:grid;place-items:center;width:44px;height:44px;margin-top:-22px;padding:0;border:0;border-radius:12px;background:none;color:color-mix(in srgb,var(--text) 66%,var(--card));cursor:pointer}
-.ui .tkfirst+.tkdots{top:auto;right:2px;bottom:4px;margin:0}
+.ui .tkdots{position:absolute;top:50%;right:-10px;display:grid;place-items:center;width:44px;height:44px;margin-top:-22px;padding:0;border:0;border-radius:12px;background:none;color:color-mix(in srgb,var(--text) 68%,var(--card));opacity:0;pointer-events:none;cursor:pointer}
+.ui .tkfirst+.tkdots{top:6px;right:6px;margin:0;border-radius:50%;background:rgba(0,0,0,.45);color:#fff}
 .ui .tkdots:focus-visible{outline-offset:-2px}
-.tkfirst .tkmeta{padding-right:32px}
-/* With a mouse they show for the task under the pointer, with the keyboard's focus in it or with its menu open. */
+.ui .tkit:has(:focus-visible)>.tkdots,.ui .tkit>.held+.tkdots{opacity:1;pointer-events:auto}
+.ui .tkit:has(:focus-visible)>.tkrow>.tkdue,.ui .tkit>.tkrow.held>.tkdue{visibility:hidden}
 @media (hover:hover) and (pointer:fine){
-  .ui .tkdots{opacity:0}
-  .ui .tkit:hover>.tkdots,.ui .tkit:has(:focus-visible)>.tkdots,.ui .tkit>.held+.tkdots{opacity:1}
+  .ui .tkit:hover>.tkdots{opacity:1;pointer-events:auto}
+  .ui .tkit:hover>.tkrow>.tkdue{visibility:hidden}
 }
 /* A long press opens a row's menu, so it selects no words. */
 .ui :is(.tkrow,.tkfirst,.tkdots){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 /* The row whose menu is open. */
-.ui .tkit>.tkrow.held{width:calc(100% + 16px);margin:0 -8px;padding-inline:8px 40px;border-radius:12px;background:color-mix(in srgb,var(--text) 9%,var(--card));border-top-color:transparent}
+.ui .tkit>.tkrow.held{width:calc(100% + 16px);margin:0 -8px;padding-inline:8px;border-radius:12px;background:color-mix(in srgb,var(--text) 9%,var(--card));border-top-color:transparent}
 .ui .tkit:has(>.held)+.tkit>.tkrow{border-top-color:transparent}
-.ui .tkfirst.held{background:var(--card)}
+.ui .tkfirst.held{filter:brightness(1.12)}
 
 /* The menu of a task and its choices (taskSurface.js). One entry: mark, name, present value, chevron. */
 .ui .ta-item{display:flex;align-items:center;gap:10px;flex:none;width:100%;min-width:0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
@@ -1823,7 +1981,6 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui[data-side="closed"]>.fbpage .mback{margin-left:96px}
 /* The form lies over the page Feedback, which comes after it in the document. */
 .ui:has(>.fbmine:not([hidden]))>.fbpage:not(.fbmine){z-index:5}
-.ui .fbmine .fbgive{display:flex;width:100%;height:48px;margin-bottom:var(--s4);border-radius:24px}
 .fbdlg .dlg p{margin-top:var(--s2);text-align:center;color:var(--muted);font:400 15px/21px var(--sans);text-wrap:balance}
 .fbbody{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:var(--s2) max(16px,calc((100% - 560px) / 2)) var(--s4)}
 .fbbody::-webkit-scrollbar{display:none}
@@ -1914,6 +2071,21 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .fbcases .msk{height:68px}
 .fbmine .mloading .msk{animation:skPulse 1.4s ease-in-out infinite alternate}
 .fbcases.fbkeyrow{margin-top:var(--s5)}
+/* The list under its tile: the person's own cases in one card, the way to an anonymous report in another. */
+.fbmine .fbsent{min-height:28px}
+/* The title of the list stands where the other pages have theirs. */
+.ui .fbmine .fbbody{padding-top:0}
+.fbmine .fbcaseview,.fbmine .fbkeyin{padding-top:var(--s2)}
+.fbmine .fblist>.tkhead{margin:14px 2px 6px}
+.fbmine .fblist{margin-top:14px}
+.fbmine .fblist>.fbcases{gap:0;overflow:hidden;border-radius:18px;background:var(--card)}
+.fbmine .fblist>.fbkeyrow{margin-top:14px}
+.fbmine .fblist>.fbkeyrow:first-child{margin-top:0}
+.fbmine .fblist .fbcases>li+li{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.fbmine .fblist .fbcase{grid-template-columns:20px minmax(0,1fr) 16px;min-height:56px;padding:8px 14px;border-radius:0;background:none}
+.fbmine .fblist .fbcase:focus-visible{outline-offset:-2px}
+.fbmine .fblist .fbdot{width:20px;height:20px;background:none}
+@media (hover:hover) and (pointer:fine){.ui .fbmine .fblist .fbcase:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}
 .fbday{white-space:nowrap}
 .fbcase{display:grid;grid-template-columns:36px minmax(0,1fr) 16px;align-items:center;column-gap:var(--s3);width:100%;min-height:68px;padding:12px;border:0;border-radius:16px;background:var(--kard);text-align:left;cursor:pointer;font:400 16px/22px var(--sans)}
 .ui .fbcase>svg{color:var(--muted)}
@@ -2048,12 +2220,45 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
   .ai.brief{width:440px}
 }
 
-/* The rows above the chats in the side menu, then Notion pages: the front with its search and tiles, and the groups */
-.ui :is(.peoplerow,.pagesrow,.tasksrow,.questionsrow){display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
-:is(.peoplerow,.pagesrow,.tasksrow,.questionsrow) .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
-@media (hover:hover) and (pointer:fine){.ui :is(.peoplerow,.pagesrow,.tasksrow,.questionsrow):hover{background:var(--hover)}}
-.ui :is(.peoplerow,.pagesrow,.tasksrow,.questionsrow).on{background:var(--mark)}
-.tasksrow .count{margin-left:auto;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+/* The rows above the chats in the side menu are big tiles (D-236), each with the object of its place. A number stands on
+   My tasks and on Questions, once it is known. */
+.drawer{container:drawer/inline-size}
+.ui :is(.peoplerow,.pagesrow,.tasksrow,.questionsrow){--th:clamp(66px,calc(19.2dvh - 74px),88px);display:flex;flex:none;align-items:center;width:100%;min-height:var(--th);margin-bottom:var(--s2);padding:8px 0 8px 18px;border:0;border-radius:22px;text-align:left;cursor:pointer;font:650 19px/24px var(--sans);letter-spacing:-.008em;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.ui[data-side]>.drawer>:is(.peoplerow,.pagesrow,.tasksrow,.questionsrow){--th:64px}
+.plwords{position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;max-width:calc(100% - var(--th) * 1.24);overflow-wrap:anywhere}
+.count{display:grid;place-items:center;min-width:26px;height:24px;padding:0 8px;border-radius:12px;background:#fff;color:var(--g);font:700 14px/18px var(--sans);font-variant-numeric:tabular-nums}
+.count:empty{display:none}
+.drawer .pltile>.plarch{right:18px;width:calc(var(--th) * 1.08);height:calc(var(--th) - 8px)}
+.drawer .pltile>.art{position:absolute;right:22px;bottom:calc(var(--th) * -.14);--s:calc(var(--th) * 1.04)}
+.drawer .pltile>.art-people{right:18px;bottom:calc(var(--th) * -.14);--s:calc(var(--th) * 1.12)}
+.drawer .pltile>.art-pages{right:16px;bottom:calc(var(--th) * -.11);--s:calc(var(--th) * 1.18)}
+.ui .drawer>.pltile.on{outline:2px solid var(--accent);outline-offset:2px}
+.ui .drawer>.pltile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ui .drawer>.pltile:active{transform:scale(.98)}
+@media (hover:hover) and (pointer:fine){.ui .drawer>.pltile:hover{filter:brightness(1.08)}}
+@container drawer (max-width:272px){
+  .ui .drawer>.pltile{padding-left:14px;font-size:17px}
+  .drawer .pltile>.plarch{right:8px;width:calc(var(--th) * .92)}
+  .drawer .pltile>.art{right:8px;--s:calc(var(--th) * .92)}
+  .plwords{max-width:calc(100% - var(--th) * 1.02)}
+}
+@container drawer (max-width:200px){
+  .ui .drawer>.pltile{padding-left:10px;font-size:15px;line-height:20px}
+  .drawer .pltile>.plarch{right:2px;width:calc(var(--th) * .62)}
+  .drawer .pltile>.art{right:4px;bottom:calc(var(--th) * -.06);--s:calc(var(--th) * .58)}
+  .plwords{max-width:calc(100% - var(--th) * .66)}
+}
+/* A short window gives the chats the room; a very short one, as at 200 %, scrolls the whole menu. */
+@media (max-height:599px){
+  .ui .drawer>:is(.peoplerow,.pagesrow,.tasksrow,.questionsrow){--th:56px}
+  .ui .drawer:has(.search input:not(:placeholder-shown))>:is(.peoplerow,.pagesrow,.tasksrow,.questionsrow){display:none}
+}
+@media (max-height:479px){
+  .drawer{overflow-y:auto;overscroll-behavior:contain}
+  .drawer>.dlist{flex:none;overflow:visible}
+  .drawer>.dlist .dg{position:static}
+}
+@media (prefers-reduced-motion:reduce){.ui .drawer>.pltile:active{transform:none}}
 .pgpage{--tile-ink:#1a1a1a;--tile-muted:#4a4a4a;--tile-box:#ffffff}
 .pgpage .t1{--tone:#ffe3d3}
 .pgpage .t2{--tone:#dcefdc}
@@ -2090,32 +2295,40 @@ html[data-scheme="dark"] .ui .pgswitch button[aria-pressed="true"]{background:co
 .pgline{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:4px;overflow-wrap:anywhere;color:var(--muted);font:400 15px/21px var(--sans)}
 .pgmeta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:6px;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgdraft{justify-self:start;padding:0 8px;border-radius:9px;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 35%,transparent);color:var(--muted);font:500 12px/18px var(--sans)}
-.ui .pghero{display:block;width:100%;overflow:hidden;padding:0;border:0;border-radius:20px;background:var(--card);color:var(--text);text-align:left;cursor:pointer}
-.pgcover{display:flex;align-items:flex-end;height:104px;padding:14px;background:linear-gradient(120deg,#f6c453,#ef8f5b)}
-.pgcover .pgicon{background:var(--tile-box);color:var(--tile-ink)}
-.pghero .pgtext{padding:14px 16px 16px}
-.pghero .pgmeta{margin:0 0 2px;font-weight:600}
-.pghero .pgname{font:650 20px/26px var(--sans)}
-.pgtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.pghero+.pgtiles{margin-top:12px}
+/* The front of Notion pages: the home page on the place's tile, the groups as cards and the other pages as rows. */
+.ui .pghero{flex:none;cursor:pointer}
+.pgslot>.plhead{flex:none}
+.pgslot>.plhead+.pgtiles{margin-top:8px}
+.pghero .pgtext{gap:6px}
+.pghero .pgline{margin-top:0;color:inherit}
+.pghero .pgmeta{margin-top:0;color:inherit}
+.pghero .pgdraft{color:inherit}
+.pgtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media (min-width:768px){.pgtiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.ui .pgtile{display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding:14px;border:0;border-radius:18px;background:var(--tone);color:var(--tile-ink);text-align:left;cursor:pointer}
-.pgtile .pgicon{background:var(--tile-box);color:var(--tile-ink)}
-.pgtile .pgname{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;max-width:100%;margin-top:14px;font:650 16px/21px var(--sans)}
-.pgcount{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--tile-muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
-.pgtile .pgdraft{color:var(--tile-muted)}
+@container vp (max-width:240px){.pgtiles{grid-template-columns:minmax(0,1fr)}.ui .pgcards .pgicon,.ui .pgcards .pgrow>svg{display:none}}
+.ui .pgtile{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:4px;min-width:0;min-height:76px;padding:12px 14px;border:0;border-radius:18px;background:var(--card);color:var(--text);text-align:left;cursor:pointer}
+.pgtile .pgname{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;max-width:100%;font:600 16px/21px var(--sans)}
+.pgcount{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgrows{margin-top:16px}
 .pgslot>.pgrows:first-child{margin-top:0}
 .ui .pgrow{display:flex;align-items:flex-start;gap:14px;width:100%;min-width:0;padding:16px 0;border:0;border-top:1px solid var(--line);background:none;color:var(--text);text-align:left;cursor:pointer}
 .pgrow .pgname{font:650 17px/23px var(--sans)}
-.pghead{display:flex;align-items:center;gap:16px;padding:8px 0 16px}
+.ui .pgslot>.tkhead{margin:14px 2px 6px}
+.ui .pgslot>.tkhead+.pgrows{margin-top:0}
+.pgcards{padding:0 14px;border-radius:18px;background:var(--card)}
+.ui .pgcards>.pgrow{align-items:center;gap:12px;padding:8px 0;border-top:0}
+.ui .pgcards>.pgrow+.pgrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.pgcards .pgicon{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;background:none;color:var(--muted);font-size:18px}
+.pgcards .pgname{font:600 16px/21px var(--sans)}
+.pgcards .pgline{margin-top:0;font:400 13px/18px var(--sans)}
+.pgcards .pgmeta{margin-top:0}
+.pgcards .pgrow>svg{flex:none;color:var(--muted)}
 .pghead .pgicon{background:var(--tone);color:var(--tile-ink)}
 .ui .pgtitle{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;min-width:0;overflow-wrap:anywhere;font:700 30px/36px var(--sans);letter-spacing:-.02em}
 .pgslot>span.pgdraft{display:inline-block;margin-bottom:12px}
-.pgpage .rempty{min-height:0;padding-top:48px}
+.pgpage .rempty:not(.plhead){min-height:0;padding-top:48px}
 .pgwait{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-.pgwait .msk.pgsk-hero{height:226px;border-radius:20px}
-.pgwait .msk.pgsk-tile{height:122px;border-radius:18px}
+.pgwait .msk.pgsk-tile{height:76px;border-radius:18px}
 .pgwait .msk.pgsk-row{height:96px}
 
 /* One Notion page. Its cover lies under the header, so the body starts at the top of the layer. */
@@ -2258,26 +2471,41 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 #root:has(>.pgdoc.noted:not([hidden]))>.toastw{bottom:calc(82px + var(--safe))!important}
 /* The line over the composer stands above every page; here it would lie on the field or the note. */
 #root:has(>.pgpage:is(.asking,.noted):not([hidden])) .composer .note{visibility:hidden}
-@media (hover:hover) and (pointer:fine){.ui .pghero:hover{background:color-mix(in srgb,var(--tile-ink) 4%,var(--card))}.ui .pgtile:hover{background:color-mix(in srgb,var(--tile-ink) 6%,var(--tone))}.ui .pgrow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}
+@media (hover:hover) and (pointer:fine){.ui .pgtile:hover{background:color-mix(in srgb,var(--text) 8%,var(--card))}.ui .pgrow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}
 
 /* Questions: the list, one question and what a question card can still be changed in. */
-.ui .tktitle.qlisttitle{display:flex;align-items:center;gap:10px}
-.tktitle.qlisttitle svg{flex:none}
+.ui .tktitle.qlisttitle{margin-bottom:12px}
 .qpage .qslot{display:flex;flex-direction:column;min-height:0;padding-bottom:var(--s2)}
 .qpage .qslot:has(>.rempty,>.mcenter){flex:1}
 .qpage .qslot>.mloading{margin-top:var(--s4)}
 .qpage .qslot>.tkgroup{flex:none;margin:0;list-style:none}
-.qcard{display:flex;gap:12px;margin-top:12px;padding:16px 14px;border-radius:18px;background:var(--card)}
-.qsign{flex:none;margin-top:1px}
-.qbody{min-width:0;flex:1}
-.ui .qfrom{display:block;color:var(--muted);font:400 14px/20px var(--sans);overflow-wrap:anywhere}
-.qfrom b{color:var(--text);font-weight:700}
-.ui .qrowtext{display:block;margin-top:4px;font:700 21px/27px var(--sans);letter-spacing:-.018em;overflow-wrap:anywhere;text-wrap:balance}
-.ui .answerbtn{height:44px;margin-top:14px;padding:0 28px;border:0;border-radius:22px;background:var(--accent);color:var(--on-accent);font:600 15px/20px var(--sans);cursor:pointer}
-.ui .mb.answerbtn{background:color-mix(in srgb,var(--text) 10%,var(--card));color:var(--text);border-radius:22px}
-.ui .qmine{display:block;width:100%;padding:12px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
-.qmine+.qmine{border-top:1px solid var(--line)}
-.ui .qmine .qrowtext{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin:0 0 2px;overflow:hidden;font:600 16px/22px var(--sans);letter-spacing:0}
+/* The first question that waits stands on the place's tile, the button under its words and beside them the picture. */
+.ui .qpage .qslot>.plhead{margin-top:0}
+.ui .qhead{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:14px 12px;padding:16px 16px 14px 18px}
+.qhead>.pltext{grid-area:1/1}
+.qhead>.art{grid-area:1/2;--s:80px}
+.ui .qhead>.plarch{right:8px;height:calc(100% - 10px);width:96px}
+.ui .qhead>.answerbtn{position:relative;z-index:1;grid-column:1/-1;width:100%;min-height:48px}
+.ui .qhead .qfrom{color:inherit;font:600 14px/20px var(--sans)}
+.ui .qhead .qrowtext{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;overflow-wrap:anywhere}
+@container vp (max-width:340px){
+  .ui .qhead{padding:14px 12px 12px 14px}
+  .qhead>.art{--s:52px}
+  .ui .qhead>.plarch{right:4px;width:64px}
+}
+@container vp (max-width:240px){
+  .ui .qhead{grid-template-columns:minmax(0,1fr)}
+  .qhead>.art{grid-area:1/1;justify-self:end;--s:44px}
+  .qhead>.pltext{grid-area:2/1}
+  .ui .qhead>.plarch{top:0;bottom:auto;width:60px;height:64px}
+}
+.ui .qfrom{display:block;color:var(--muted);font:400 13px/18px var(--sans);overflow-wrap:anywhere}
+.ui .qrowtext{display:block;overflow-wrap:anywhere}
+.ui .qmine{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.ui .qmine>svg{flex:none;color:var(--muted)}
+.qtext,.qbody{flex:1;min-width:0}
+.qmine+.qmine{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.ui .qmine .qrowtext{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:600 16px/21px var(--sans)}
 .qkind{display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;font:400 14px/20px var(--sans);overflow-wrap:anywhere}
 .qkind svg{flex:none}
 .qkind b{font-weight:700}

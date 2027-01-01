@@ -3,12 +3,12 @@
 // confirms. The server says what may be done: its places are the only ones offered, and what it answers to a press is
 // what the card shows next. Names, titles and group names reach the page as text only; nothing of a claim is stored.
 
-import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=d7fc2d3e6142';
+import { el, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=4f20a49ffc70';
-import { initials } from './taskParts.js?v=100ac097b8ad';
-import { mount } from './markdown.js?v=ec39611b2643';
+import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
+import { initials } from './taskParts.js?v=e35178db8616';
+import { mount } from './markdown.js?v=c06235b31d11';
 
 /** How long the claimant sees that their place was confirmed: the card is news, not a standing badge. */
 const NEWS_MS = 24 * 60 * 60 * 1000;

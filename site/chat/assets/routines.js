@@ -2,9 +2,9 @@
 // row has a switch and opens a sheet. The pages slide over the chat like Memory. Names and texts reach them only as text
 // nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
-import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { arrival } from './feedbackShared.js?v=d7fc2d3e6142';
-import { mount } from './markdown.js?v=ec39611b2643';
+import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { arrival } from './feedbackShared.js?v=4815e7d2ef56';
+import { mount } from './markdown.js?v=c06235b31d11';
 import { CALM_MS, CURVE } from './motion.js?v=dc7539ad5c6e';
 
 const IN_MS = 320;
