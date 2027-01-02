@@ -27,12 +27,12 @@ export const slotGround = (slot) => GROUNDS[slot];
 
 /** The object of the leadership and of each team, a picture with a clear ground; `other` has none. */
 export const SLOT_OBJECTS = {
-  [LEADERSHIP]: '/app/assets/team-leadership.webp?v=c4e999b289d9',
-  operations: '/app/assets/team-operations.webp?v=b4a389f0fa44',
-  infocom: '/app/assets/team-infocom.webp?v=6770dd9f7b6f',
-  'finance-coop': '/app/assets/team-finance-coop.webp?v=9ca7bee8226b',
-  it: '/app/assets/team-it.webp?v=a1d5362451e7',
-  strategy: '/app/assets/team-strategy.webp?v=7c64a97422cb',
+  [LEADERSHIP]: '/app/assets/team-leadership.webp?v=d403ea51cc13',
+  operations: '/app/assets/team-operations.webp?v=55955b9fc93c',
+  infocom: '/app/assets/team-infocom.webp?v=0f426a5de1f2',
+  'finance-coop': '/app/assets/team-finance-coop.webp?v=7542372766c1',
+  it: '/app/assets/team-it.webp?v=9965ebac35da',
+  strategy: '/app/assets/team-strategy.webp?v=a13f6318a6d1',
 };
 
 /** The highest first. */

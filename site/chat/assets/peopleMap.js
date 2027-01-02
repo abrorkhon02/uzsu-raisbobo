@@ -5,8 +5,8 @@
 
 import { LEADERSHIP } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { branchesOf, COUNTRY_NAMES, EMBLEMS, firstNameOf, notOnRais, roleLine, SLOT_OBJECTS, slotGround, slotName, slotView, teamsOf } from './peopleData.js?v=65987f6647d9';
-import { emptyFace, face, fillButton, invitedRow, personRow, roleOfInvite, vacantRow, waitingInvites } from './peopleTiles.js?v=291a15890795';
+import { branchesOf, COUNTRY_NAMES, EMBLEMS, firstNameOf, notOnRais, roleLine, SLOT_OBJECTS, slotGround, slotName, slotView, teamsOf } from './peopleData.js?v=2ba31e138cab';
+import { emptyFace, face, fillButton, invitedRow, personRow, roleOfInvite, vacantRow, waitingInvites } from './peopleTiles.js?v=24864e893fd8';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const OPEN_MS = 250;

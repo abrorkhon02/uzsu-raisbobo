@@ -11,9 +11,9 @@ import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
 import { invitePage } from './invitePage.js?v=d51eee06f403';
 import { inviteSheet } from './inviteSheet.js?v=9fb23f2c7941';
 import { mount } from './markdown.js?v=c06235b31d11';
-import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=65987f6647d9';
-import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=54405629cfbf';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=291a15890795';
+import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=2ba31e138cab';
+import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=454b384db775';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=24864e893fd8';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
 import { initials } from './taskParts.js?v=e35178db8616';
 

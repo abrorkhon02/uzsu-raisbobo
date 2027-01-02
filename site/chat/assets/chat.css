@@ -62,25 +62,25 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 .plarch{position:absolute;right:0;bottom:0;pointer-events:none;background:var(--niche);clip-path:var(--arch)}
 /* A picture is the box its paint fills; --s, set where it stands, is the longer side of that box. */
 .art{display:block;flex:none;pointer-events:none;width:calc(var(--s) * var(--aw,1));height:calc(var(--s) * var(--ah,1));background:center/contain no-repeat;filter:drop-shadow(0 3px 5px rgba(0,0,0,.3))}
-.art-people{--ah:.89;background-image:url(tile-people.webp?v=5f06682b6fa5)}
-.art-tasks{--aw:.86;background-image:url(tile-tasks.webp?v=237e22d08bd2)}
-.art-pages{--ah:.783;background-image:url(tile-pages.webp?v=b17708a8d5f3)}
-.art-questions{--aw:.987;background-image:url(tile-questions.webp?v=0d8d7710ac19)}
-.art-skills{--aw:.72;background-image:url(tile-skills.webp?v=fce320e6c156)}
-.art-feedback{--aw:.977;background-image:url(tile-feedback.webp?v=dea0ebbc4085)}
-.art-news{--aw:.767;background-image:url(tile-news.webp?v=a565ea450444)}
+.art-people{--ah:.835;background-image:url(tile-people.webp?v=640bb96bf850)}
+.art-tasks{--aw:.783;background-image:url(tile-tasks.webp?v=a8cf74d899d1)}
+.art-pages{--ah:.773;background-image:url(tile-pages.webp?v=c276c3b5ab0c)}
+.art-questions{--ah:.983;background-image:url(tile-questions.webp?v=e86e8fdc2796)}
+.art-skills{--aw:.683;background-image:url(tile-skills.webp?v=6899d33ebd53)}
+.art-feedback{--aw:.752;background-image:url(tile-feedback.webp?v=b8aaa00d68a1)}
+.art-news{--aw:.714;background-image:url(tile-news.webp?v=55aee5d99fa9)}
 /* The objects of My profile, each set into a box of its tile; skills has the one of its place. */
-.art-details{background-image:url(tile-details.webp?v=b356c6380338)}
-.art-routines{background-image:url(tile-routines.webp?v=b447d7823c16)}
-.art-reminders{background-image:url(tile-reminders.webp?v=b652efded8a8)}
-.art-memory{background-image:url(tile-memory.webp?v=69d674dd3f4e)}
-.art-people.art-sm{background-image:url(tile-people-s.webp?v=a687e2b9c5a8)}
-.art-tasks.art-sm{background-image:url(tile-tasks-s.webp?v=fa1c8b65cb50)}
-.art-pages.art-sm{background-image:url(tile-pages-s.webp?v=aab99214436d)}
-.art-questions.art-sm{background-image:url(tile-questions-s.webp?v=7de9c8e83324)}
-.art-skills.art-sm{background-image:url(tile-skills-s.webp?v=efaf16f145ea)}
-.art-feedback.art-sm{background-image:url(tile-feedback-s.webp?v=601b5fdab1de)}
-.art-news.art-sm{background-image:url(tile-news-s.webp?v=74ecba4ffef7)}
+.art-details{background-image:url(tile-details.webp?v=a4078e11cf5f)}
+.art-routines{background-image:url(tile-routines.webp?v=a685ab0616e4)}
+.art-reminders{background-image:url(tile-reminders.webp?v=8f98760eea77)}
+.art-memory{background-image:url(tile-memory.webp?v=4c6ea93d624d)}
+.art-people.art-sm{background-image:url(tile-people-s.webp?v=aed3d9e383df)}
+.art-tasks.art-sm{background-image:url(tile-tasks-s.webp?v=cfc1fce559bc)}
+.art-pages.art-sm{background-image:url(tile-pages-s.webp?v=66b39fbad140)}
+.art-questions.art-sm{background-image:url(tile-questions-s.webp?v=2fc2840598ce)}
+.art-skills.art-sm{background-image:url(tile-skills-s.webp?v=5c3a5e90ddd5)}
+.art-feedback.art-sm{background-image:url(tile-feedback-s.webp?v=3278e0df80b4)}
+.art-news.art-sm{background-image:url(tile-news-s.webp?v=dd188fb42745)}
 /* Rais and Mosh are faces, each in a circle. */
 .art-rais,.art-mosh{border-radius:50%;filter:none;background-color:#fdcf12;background-size:cover}
 .art-rais{background-image:url(rest-312.webp?v=4f2127165896)}
