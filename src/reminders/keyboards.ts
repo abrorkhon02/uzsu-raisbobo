@@ -1,4 +1,5 @@
 import { InlineKeyboard } from 'grammy';
+import type { InlineKeyboardButton } from 'grammy/types';
 import { button } from './copy';
 import { safeUrl } from './html';
 
@@ -48,15 +49,19 @@ export interface AppLink {
   url: string;
 }
 
+/** The keyboard with these rows directly above Open in Linear, or last where it has none. */
+export function aboveLinear(keyboard: InlineKeyboard, rows: InlineKeyboardButton[][]): InlineKeyboard {
+  const all = keyboard.inline_keyboard.filter((row) => row.length > 0);
+  const at = all.findIndex((row) => row.some(({ text }) => text === button.openInLinear));
+  all.splice(at === -1 ? all.length : at, 0, ...rows);
+  return new InlineKeyboard(all);
+}
+
 /** The buttons of a private message with one more for each task that is reached through the app, named when there are several. */
 export function withApp(keyboard: InlineKeyboard | undefined, links: readonly AppLink[]): InlineKeyboard | undefined {
   if (links.length === 0) return keyboard;
-  const full = keyboard ?? new InlineKeyboard();
-  for (const { identifier, url } of links.slice(0, TASKS_KEYBOARD_LIMIT)) {
-    if (full.inline_keyboard.at(-1)?.length !== 0) full.row();
-    full.webApp(links.length === 1 ? button.openInRais : `Open ${identifier} in Rais`, url);
-  }
-  return full;
+  const rows = links.slice(0, TASKS_KEYBOARD_LIMIT).map(({ identifier, url }) => [InlineKeyboard.webApp(links.length === 1 ? button.openInRais : `Open ${identifier} in Rais`, url)]);
+  return aboveLinear(keyboard ?? new InlineKeyboard(), rows);
 }
 
 export const walkData = (from: number): string => `${WALK_PREFIX}${from}`;

@@ -162,7 +162,7 @@ describe('a task given on the board of a team', () => {
 });
 
 describe('a new assignment', () => {
-  it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons, Open in Linear and Open Rais, silently', async () => {
+  it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons, Open in Rais App and Open in Linear, silently', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03', url: 'https://linear.app/example/issue/OPS-9' });
 
@@ -178,8 +178,8 @@ describe('a new assignment', () => {
       { text: '👍 Got it', data: `g:${qid('new1')}` },
       { text: '💤 Tomorrow', data: `z:${qid('new1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('new1')}` },
+      { text: 'Open in Rais App', url: 'https://t.me/raisbobo_test_bot' },
       { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-9' },
-      { text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' },
     ]);
   });
 
@@ -834,8 +834,8 @@ describe('a task for several people', () => {
       { text: '👍 Got it', data: `g:${qid('main')}` },
       { text: '💤 Tomorrow', data: `z:${qid('main')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('main')}` },
+      { text: 'Open in Rais App', url: 'https://t.me/raisbobo_test_bot' },
       { text: 'Open in Linear', url: URL },
-      { text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' },
     ]);
     const url = `https://t.me/c/1000000300/11/${posts()[0]!.messageId}`;
     const told = (who: { id: number }) => h.tg.messagesTo(who.id).map((call) => h.tg.message(who.id, call.messageId!));
@@ -852,20 +852,20 @@ describe('a task for several people', () => {
       const call = h.tg.messagesTo(who.id).at(-1)!;
       return h.tg.message(who.id, call.messageId!).buttons.filter((button) => button.url !== undefined || button.webApp !== undefined).map((button) => [button.text, button.webApp ?? 'group']);
     };
-    const inApp = ['Open in Rais', 'https://rais.example.org/app?target=t_example_OPS-22'];
+    const inApp = ['Open in Rais App', 'https://rais.example.org/app?target=t_example_OPS-22'];
 
     await h.app.poll();
 
     const newTask = (who: { id: number }) => h.tg.message(who.id, h.tg.messagesTo(who.id).at(-1)!.messageId!).buttons.map((button) => button.text);
     expect(newTask(TG.amina)).toEqual(['✅ Done', 'Open in group']);
-    expect(newTask(TG.dilnoza)).toEqual(['✅ Done', 'Open in Rais']);
+    expect(newTask(TG.dilnoza)).toEqual(['✅ Done', 'Open in Rais App']);
     expect(offered(TG.dilnoza)).toEqual([inApp]);
 
     at('2026-11-03T08:00:00.000Z');
     await h.app.reminders.run();
 
-    expect(offered(TG.dilnoza)).toEqual([['Open in Linear', 'group'], inApp]);
-    expect(offered(TG.amina).map(([words]) => words)).not.toContain('Open in Rais');
+    expect(offered(TG.dilnoza)).toEqual([inApp, ['Open in Linear', 'group']]);
+    expect(offered(TG.amina).map(([words]) => words)).not.toContain('Open in Rais App');
 
     // The task is for leadership now, which this group may not show: the post Amina was linked to is emptied.
     h.linear.labels.push({ id: 'lead', name: 'Leadership' });
@@ -873,7 +873,7 @@ describe('a task for several people', () => {
     at('2026-11-04T08:00:00.000Z');
     await h.app.reminders.run();
 
-    expect(offered(TG.amina)).toEqual([['Open in Linear', 'group'], ['Open in Rais', 'https://rais.example.org/app?target=t_example_OPS-21']]);
+    expect(offered(TG.amina)).toEqual([['Open in Rais App', 'https://rais.example.org/app?target=t_example_OPS-21'], ['Open in Linear', 'group']]);
   });
 
   it('names somebody who is not in the group without a mention', async () => {
@@ -1305,7 +1305,7 @@ describe('a task for several people', () => {
     expect(posts()[1]!.payload.disable_notification).toBe(true);
     expect(latestPost().text).toBe(REMINDER('Amina, Bekzod'));
     expect(latestPost().html).toContain(`${mentionOfTg(TG.amina, 'Amina')}, ${mentionOfTg(TG.bek, 'Bekzod')}`);
-    expect(latestPost().buttons.map((button) => button.text)).toEqual(['✅ Done', '👍 Got it', '💤 Tomorrow', '🔕 Stop for this task', 'Open in Linear', 'Open Rais']);
+    expect(latestPost().buttons.map((button) => button.text)).toEqual(['✅ Done', '👍 Got it', '💤 Tomorrow', '🔕 Stop for this task', 'Open in Rais App', 'Open in Linear']);
     expect(h.tg.isDeleted(GROUP.chatId, before.messageId)).toBe(true);
     const url = `https://t.me/c/1000000300/${latestPost().messageId}`;
     for (const [who, own, other] of [[TG.amina, 'OPS-21', 'Bekzod'], [TG.bek, 'OPS-22', 'Amina']] as const) {

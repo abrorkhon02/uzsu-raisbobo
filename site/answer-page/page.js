@@ -4,10 +4,10 @@
 
 import { feedbackWords, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import './press.js?v=9c4bf0f99266';
-import { linkOf, linkQuestion, openLink } from './links.js?v=b84a66fccd49';
+import { linkOf, linkQuestion, opensInApp, openLink } from './links.js?v=b84a66fccd49';
 import { farewell } from './motion.js?v=dc7539ad5c6e';
 import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=c06235b31d11';
-import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
+import { FOLLOWUP_KEY, followUpEntry, keyShaped, STARTED_KEY, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=18e5f0c1c4dc';
 import { sourceLayers, sourceRow } from './sources.js?v=478fc1a605e8';
 import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=d3728a941a32';
@@ -93,6 +93,42 @@ export function answerTree(answer, locale, timeZone) {
 export function backToChat({ fromChat, hash, back, replace }) {
   if (fromChat) back();
   else replace(`/app${hash}`);
+}
+
+/**
+ * The value that starts the app at a link it may show, by the rule of `startValue` in src/format/appLinks.ts; null when
+ * the address has none.
+ */
+export function startOf(address) {
+  if (!opensInApp(address)) return null;
+  const url = new URL(address);
+  if (url.hostname === 'linear.app') {
+    const [, workspace, , identifier] = url.pathname.split('/');
+    const value = `t_${workspace.toLowerCase()}_${identifier.toUpperCase()}`;
+    return value.length <= 64 && /^t_[a-z0-9-]+_[A-Z0-9]+-\d+$/.test(value) ? value : null;
+  }
+  // `p` opens a second page over the one in the path.
+  return url.searchParams.has('p') ? null : `n_${url.pathname.replace(/\/$/, '').replaceAll('-', '').slice(-32).toLowerCase()}`;
+}
+
+/**
+ * Goes to the app at what a link leads to, with the launch hash; false where it cannot: outside Telegram, for an address
+ * without a start value, or while storage refuses, which the app needs to open it.
+ */
+function openInApp(webApp, storage, address) {
+  const value = startOf(address);
+  if (value === null || !webApp?.initData || storage === undefined) return false;
+  const { start_param: param, auth_date: at } = webApp.initDataUnsafe ?? {};
+  try {
+    // The app keeps one note of what a launch has started. It names the launch's own value again, so that the app is not
+    // sent back to where that led and opens the same link a second time.
+    if (param === value) storage.removeItem(STARTED_KEY);
+    else storage.setItem(STARTED_KEY, `${param}@${at}`);
+  } catch {
+    return false;
+  }
+  location.replace(`/app?target=${value}${location.hash}`);
+  return true;
 }
 
 /** Stores the follow-up, with `quote` as the place of the quoted words, and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
@@ -216,7 +252,11 @@ function boot() {
   }
   const fromChat = takeFromChat(storage, id);
   let holdPage = () => {};
-  const sources = sourceLayers({ host: document.body, webApp, changed: () => holdPage() });
+  /** A link of the answer or of its sources: to the app where that can show it, else as every link. */
+  const openAt = (address, leave) => {
+    if (!openInApp(webApp, storage, address)) void openLink(webApp, address, leave);
+  };
+  const sources = sourceLayers({ host: document.body, webApp, changed: () => holdPage(), go: (row, address, leave) => openAt(address, leave) });
   // Telegram's Back closes the question about a link first, then the sources, then leaves the page.
   startTelegram(webApp, () => {
     if (linkQuestion.isOpen()) return linkQuestion.close();
@@ -370,7 +410,7 @@ function boot() {
     const address = linkOf(event);
     if (address === null) return;
     event.preventDefault();
-    void openLink(webApp, address);
+    openAt(address);
   };
   document.addEventListener('click', (event) => {
     const control = event.target instanceof Element ? event.target.closest('[data-action]') : null;
