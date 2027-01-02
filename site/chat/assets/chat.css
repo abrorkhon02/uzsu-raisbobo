@@ -2128,7 +2128,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui[data-side="open"] .fbpick{--fbx:312px}
 .ui[data-side] .fbpick .grab{visibility:hidden;height:0}
 @media (prefers-reduced-motion:reduce){
-  .fbwait{animation:none}
+  .fbwait,.fbgone+.fbwait{animation:none}
+  .fbgone{opacity:0;animation:none}
 }
 
 /* "My cases": the list, one case and the key entry, on the same page as the form. */

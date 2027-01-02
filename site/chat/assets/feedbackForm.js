@@ -234,7 +234,9 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, li
         if (drawn[i] !== before[i]) swapRow(node, trees[i]);
       });
     }
-    if (held !== null) (rows.querySelector(`[data-action="${held}"]`) ?? rows.querySelector('.fbrow'))?.focus({ preventScroll: true });
+    // Who reads is asked again from its own row, which then has another action.
+    const at = held === 'fb-reload' && rows.querySelector('[data-action="fb-reload"]') === null ? 'fb-seen' : held;
+    if (at !== null) (rows.querySelector(`[data-action="${at}"]`) ?? rows.querySelector('.fbrow'))?.focus({ preventScroll: true });
 
     line(textError, state.errors.text);
     area.setAttribute('aria-invalid', String(state.errors.text !== null));

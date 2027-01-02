@@ -5266,7 +5266,8 @@ converter (see "Answer format").
 - One private message per person and day, with sound, for all their tasks of
   every board. One task: its line, link, team and date, with the four buttons and
   `Open in Linear`, and `Open in Rais App` directly above it, which opens the task in the Mini App; without an address of
-  the app the button is left out. The same holds for the message about one new task without a post to link. Several tasks: the sections `Today`, `In 3 days`, `Late` and
+  the app the button is left out. The same holds for the message about one new task without a post to link;
+  a part of a task for several people has only `Done` and `Open in Rais App` there. Several tasks: the sections `Today`, `In 3 days`, `Late` and
   `Back from yesterday`, at most 15 tasks, then `and N more in Linear`, with the
   one button `Go through them`. The first message a person ever gets ends with one
   line that says why it comes and that `/pause` stops it.
@@ -5444,8 +5445,8 @@ Then one private message with sound, `PSST. New task for you.` (or `PSST. 3 new 
 per posted task (identifier, title and due date) linked to its post, at most 15,
 then `and N more in Linear`. With a single line it has one button,
 `Open in group`; it has no other button. A task without a post to link gets the
-card in private instead, one per task, with the four buttons and
-`Open in Linear`: a board without a group, private reminders only, a person who
+card in private instead, one per task, with the four buttons, `Open in Rais App` and
+`Open in Linear` (a part of a task for several people: `Done` and `Open in Rais App`): a board without a group, private reminders only, a person who
 is not in the group or cannot be checked, and a post that failed or may not be
 out. No task is in both forms.
 
