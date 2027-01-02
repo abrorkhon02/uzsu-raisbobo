@@ -754,6 +754,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Open in Rais App comes first under a task in Telegram, and task links in an answer open in Rais too.',
     ],
   },
+  {
+    id: '2027-01-02-2',
+    version: '0.63',
+    date: '2027-01-02',
+    title: 'Sent and read',
+    place: 'rais',
+    items: [
+      'Rais now shows the time on your messages in the app, with one check once they have arrived and two once he has read them.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

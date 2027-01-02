@@ -96,7 +96,7 @@ export function whenLabel(iso, ctx) {
   const format = (options) => new Intl.DateTimeFormat(ctx.locale, { ...zone, ...options }).format(date);
   const here = day.format(date);
   const today = day.format(new Date(ctx.now));
-  if (here === today) return format({ hour: 'numeric', minute: '2-digit' });
+  if (here === today) return format({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const days = Math.round((Date.parse(today) - Date.parse(here)) / DAY_MS);
   if (days > 0 && days < 7) return format({ weekday: 'short' });
   return format(here.slice(0, 4) === today.slice(0, 4) ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });

@@ -4,7 +4,7 @@
 
 import { countryWord, emailFits, fitted, LEADERSHIP, nameFits, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
 import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
-import { pickList } from './pickList.js?v=62ab6b9505cd';
+import { pickList } from './pickList.js?v=6961316bced4';
 import { initials } from './taskParts.js?v=321a80cb7f9b';
 
 /**

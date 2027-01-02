@@ -1,7 +1,7 @@
 // What the list and the page of a task share about changing one: what it shows and may be changed to (the call
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
-import { dayOf } from './feedbackShared.js?v=84eb0643f0ab';
+import { dayOf } from './feedbackShared.js?v=0a261d5f106a';
 import { openLink } from './links.js?v=639101a03f4e';
 import { taskChanges } from './taskChanges.js?v=81e4f63a4a30';
 import { GONE_LINE, isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, stateName, today } from './taskParts.js?v=321a80cb7f9b';

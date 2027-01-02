@@ -2,11 +2,11 @@
 // each change of the card under the pointer or in focus, and the list of them behind "?".
 
 import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { mount } from './markdown.js?v=3520b6c98633';
 import { dueWords, firstName } from './boardData.js?v=eb7f2df42d38';
-import { face, free, hidden, label, mark, press } from './boardView.js?v=d73c1efa7f88';
+import { face, free, hidden, label, mark, press } from './boardView.js?v=4d051232834d';
 import { linkOf, openLink } from './links.js?v=639101a03f4e';
-import { textTrees } from './task.js?v=387c6c6b770a';
+import { textTrees } from './task.js?v=d5baacc6dd75';
 import { PRIORITY_NAMES, today } from './taskParts.js?v=321a80cb7f9b';
 
 /** A space held longer than this looks only while it is held. */

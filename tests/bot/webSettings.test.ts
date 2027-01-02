@@ -45,7 +45,7 @@ describe('the tiles and rows of the Settings page', () => {
     expect([status, notes!.length, notes![0]!.version, notes!.at(-1)]).toEqual([
       200,
       PATCH_NOTES.length,
-      '0.62',
+      '0.63',
       { version: '0.1', date: '9 Dec 2026', day: '2026-12-09', title: 'The member chat door', items: [expect.stringContaining('member chat door') as string] },
     ]);
     expect(await news(7999999)).toEqual([403, { state: 'not_available' }]);

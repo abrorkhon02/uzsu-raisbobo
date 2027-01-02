@@ -3,7 +3,7 @@
 // created here, so what a person writes reaches a page only as a field value or a text node.
 
 import { el, icon } from './common.js?v=7b3fe16f990a';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { mount } from './markdown.js?v=3520b6c98633';
 import { CALM_MS, comeIn, ENTER, travel } from './motion.js?v=3b9f05f6c709';
 
 /** How far the chat underneath gives way, as a share of the width, and how much it darkens: as for a thread. */

@@ -3,8 +3,8 @@
 // nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival } from './feedbackShared.js?v=84eb0643f0ab';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { arrival } from './feedbackShared.js?v=0a261d5f106a';
+import { mount } from './markdown.js?v=3520b6c98633';
 import { CALM_MS, travel } from './motion.js?v=3b9f05f6c709';
 
 /** How far the chat underneath gives way, as a share of the width, and how much it darkens: as for a thread. */

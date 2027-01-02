@@ -112,8 +112,13 @@ export function longTexts({ msgs, build, rows, reduced, clear, closeToEnd, resiz
   /** Brings every own text in line with its height. Returns whether any changed. */
   const apply = () => {
     const found = texts().filter(({ text }) => !text.classList.contains('moving'));
-    // All heights are read before the first change.
+    // All heights are read before the first change, without the room at the end of the words for the time, which can take a
+    // line of its own. A list that stood at its end is put back there.
+    const top = msgs.scrollTop;
+    msgs.classList.add('measuring');
     const long = found.map(({ text }) => linesOf(text) > LINES);
+    msgs.classList.remove('measuring');
+    if (msgs.scrollTop !== top) msgs.scrollTop = top;
     let changed = false;
     found.forEach(({ text, action, id }, at) => {
       let button = buttonOf(text);

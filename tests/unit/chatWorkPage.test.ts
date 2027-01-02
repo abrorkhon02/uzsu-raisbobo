@@ -252,6 +252,66 @@ describe('the card of an answer being made', () => {
   });
 });
 
+/** What a screen reader hears of the mark on each message of the person, '' for a time alone. */
+const marks = (page: Page): string[] => page.byId('msgs').querySelectorAll('.rcpt').map((node) => node.getAttribute('aria-label')!.split(', ')[1] ?? '');
+
+describe('the check marks on a message of the person', () => {
+  it('has none on its way, one once the server has it and two once Rais is at work on it', async () => {
+    const server = world();
+    const page = await open(server);
+    const seen: string[][] = [];
+
+    await ask(page, 'What is left?');
+    await pass(1500);
+    seen.push(marks(page));
+    server.check = ok({ mark: 'm1', answering: true });
+    await pass(1500);
+    seen.push(marks(page));
+    server.check = null;
+    server.work.main = workOf('Thinking it over');
+    await pass(1500);
+    seen.push(marks(page));
+
+    expect(seen).toEqual([['read', ''], ['read', 'sent'], ['read', 'read']]);
+  });
+
+  it('keeps two when the send breaks after Rais had started on it', async () => {
+    const server = world();
+    const page = await open(server);
+    server.work.main = workOf('Thinking it over');
+    await ask(page, 'What is left?');
+    await pass(1500);
+
+    delete server.work.main;
+    await server.sends.main!.finish({ status: 500, body: null });
+
+    expect(marks(page)).toEqual(['read', 'read']);
+  });
+
+  it('keeps two when work shows up only after the message stood there as read', async () => {
+    const server = world();
+    server.rows.main = [row(1, 'user', 'Who approves leave?')];
+    const page = await open(server);
+    expect(marks(page)).toEqual(['read']);
+
+    server.check = ok({ mark: 'm1', answering: true });
+    await pass(4000);
+
+    expect([card(page) !== null, marks(page)]).toEqual([true, ['read']]);
+  });
+
+  it('gives a message that was not sent neither a time nor a mark', async () => {
+    const server = world();
+    const page = await open(server);
+    await ask(page, 'What is left?');
+
+    await server.sends.main!.finish({ status: 503, body: { state: 'busy' } });
+
+    const unsent = page.find('.mw .me', page.byId('msgs'));
+    expect([unsent.textContent, unsent.querySelector('.rcpt') !== null, marks(page)]).toEqual(['What is left?', false, ['read']]);
+  });
+});
+
 describe('his face at the top of the chat', () => {
   const header = (page: Page): FakeElement => page.byId('chathdr');
   const stands = (page: Page): string => (header(page).classList.contains('big') ? 'large' : 'folded');

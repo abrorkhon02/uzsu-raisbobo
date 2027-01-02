@@ -3,11 +3,11 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon, reloadButton } from './common.js?v=7b3fe16f990a';
-import { cutTitle } from './conversations.js?v=c86ab23e629a';
+import { cutTitle } from './conversations.js?v=62a1aad456b4';
 import { byAge } from './sync.js?v=c0f52b3beb01';
-import { cards, keyLinks, withCopy } from './markdown.js?v=aec4a23e30e5';
-import { sourceRow } from './sources.js?v=604f81a02516';
-import { answerText } from './quote.js?v=b117f8774c01';
+import { cards, keyLinks, withCopy } from './markdown.js?v=3520b6c98633';
+import { sourceRow } from './sources.js?v=96b20ef590cf';
+import { answerText } from './quote.js?v=cf67e54a6386';
 import { appear, CALM_MS, CURVE, farewell, travel } from './motion.js?v=3b9f05f6c709';
 
 /** How far the view underneath gives way, as a share of the width, and how much it darkens. */

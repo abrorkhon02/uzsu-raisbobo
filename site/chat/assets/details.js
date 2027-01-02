@@ -9,7 +9,7 @@ import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from 
 import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=837359d504e4';
 import { announcer, backSteps } from './layers.js?v=18e5f0c1c4dc';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { mount } from './markdown.js?v=3520b6c98633';
 import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, SLOT_OBJECTS, slotGround } from './peopleData.js?v=29630077e7cd';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen among radios. */

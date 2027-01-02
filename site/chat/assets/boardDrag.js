@@ -5,7 +5,7 @@
 
 import { keepsVertical } from './common.js?v=7b3fe16f990a';
 import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { face, free, groupMark } from './boardView.js?v=d73c1efa7f88';
+import { face, free, groupMark } from './boardView.js?v=4d051232834d';
 
 /** A finger held this long lifts a card. */
 const HOLD_MS = 380;

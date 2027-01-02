@@ -5,12 +5,12 @@
 // are held while the page is open and stored nowhere.
 
 import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { arrival, movement } from './feedbackShared.js?v=0a261d5f106a';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { invitePage } from './invitePage.js?v=8359432f235b';
-import { inviteSheet } from './inviteSheet.js?v=744d6b25c5fa';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { invitePage } from './invitePage.js?v=00f035eafea6';
+import { inviteSheet } from './inviteSheet.js?v=3ec654aafbf5';
+import { mount } from './markdown.js?v=3520b6c98633';
 import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=29630077e7cd';
 import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=7ed637ef4411';
 import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=455700325029';

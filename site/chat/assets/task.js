@@ -8,13 +8,13 @@
 // whoever asked can open, is read only.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { dayOf, movement } from './feedbackShared.js?v=0a261d5f106a';
 import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
 import { linkOf, openLink } from './links.js?v=639101a03f4e';
-import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=aec4a23e30e5';
+import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=3520b6c98633';
 import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
 import { finePointer, initials, isFinished } from './taskParts.js?v=321a80cb7f9b';
-import { chipNode, presentOf } from './taskSurface.js?v=d3df32adf31a';
+import { chipNode, presentOf } from './taskSurface.js?v=debf297e14c2';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

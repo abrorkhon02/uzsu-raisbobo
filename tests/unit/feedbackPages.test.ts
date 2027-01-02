@@ -175,6 +175,17 @@ describe('the feedback pages', () => {
     expect(await after(() => page.back())).toEqual([true, focused]);
   });
 
+  it('keeps the focus on Seen by when asking again who reads fails once more', async () => {
+    const page = await open({ readers: () => ({ status: 500, body: null }) });
+    await fromChat(page, 'form');
+    const again = page.find('[data-action="fb-reload"]');
+    again.focus();
+
+    await page.click(again);
+
+    expect(page.doc.activeElement?.dataset.action).toBe('fb-reload');
+  });
+
   it('turns the Anonymous switch where it stands, so that it moves rather than jumps', async () => {
     const page = await open();
     await fromChat(page, 'form');
