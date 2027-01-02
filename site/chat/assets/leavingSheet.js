@@ -2,13 +2,13 @@
 // open tasks, opened from the card there or in the chat. The server words the card and every outcome and asks every
 // right itself; a name and a title reach the page as text only, and nothing is stored here.
 
-import { el, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf } from './feedbackShared.js?v=0a261d5f106a';
-import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
-import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=538d4ae5ca03';
-import { mount } from './markdown.js?v=3520b6c98633';
-import { pickList } from './pickList.js?v=6961316bced4';
-import { LIMIT_LINE, statusMark } from './taskParts.js?v=321a80cb7f9b';
+import { el, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { dayOf } from './feedbackShared.js?v=7d29c4f79653';
+import { glyph, make, sheetFrame } from './formSheet.js?v=7e57fb6cb4a6';
+import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=ce22c6c5a963';
+import { mount } from './markdown.js?v=f8b54a388319';
+import { pickList } from './pickList.js?v=19c80b69e4c2';
+import { LIMIT_LINE, statusMark } from './taskParts.js?v=5cd4b6c25f2c';
 
 /** How often a card that is at work is read again. */
 export const CARD_POLL_MS = 2000;

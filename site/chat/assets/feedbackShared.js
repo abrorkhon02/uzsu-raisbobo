@@ -2,8 +2,8 @@
 // the lines of errors and the question before something is lost. Trees are mounted by the Markdown module and fields are
 // created here, so what a person writes reaches a page only as a field value or a text node.
 
-import { el, icon } from './common.js?v=7b3fe16f990a';
-import { mount } from './markdown.js?v=3520b6c98633';
+import { el, icon } from './common.js?v=d2b1d9a14eb6';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { CALM_MS, comeIn, ENTER, travel } from './motion.js?v=3b9f05f6c709';
 
 /** How far the chat underneath gives way, as a share of the width, and how much it darkens: as for a thread. */

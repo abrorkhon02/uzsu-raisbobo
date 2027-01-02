@@ -3,62 +3,62 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import './press.js?v=9c4bf0f99266';
-import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { cut, TEXT_MAX } from './formSheet.js?v=8c4e6ea50aeb';
-import { skillSheet } from './skillSheet.js?v=2168b2e9ec02';
-import { linkOf, linkQuestion, openLink } from './links.js?v=639101a03f4e';
-import { linkChoice } from './linkChoice.js?v=7a31ddafa816';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=3520b6c98633';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=35121cd8a32a';
-import { sourceLayers, sourceRow } from './sources.js?v=96b20ef590cf';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=cf67e54a6386';
+import { applyTheme, centered, clockOf, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { cut, TEXT_MAX } from './formSheet.js?v=7e57fb6cb4a6';
+import { skillSheet } from './skillSheet.js?v=cc0c022dfb3b';
+import { linkOf, linkQuestion, openLink } from './links.js?v=de05b181a43f';
+import { linkChoice } from './linkChoice.js?v=6851408cd261';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=f8b54a388319';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=297539751342';
+import { sourceLayers, sourceRow } from './sources.js?v=1dc2801d399d';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=1f1044da0681';
 import { CAME_KEY, DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, markFromChat, sessionStore, STARTED_KEY, takeCame, takeFollowUp } from './handoff.js?v=837359d504e4';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=a281a60b0344';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=50557ae96fa1';
 import { keyedList } from './list.js?v=ba275a713360';
 import { afterDraw, appear, CALM_MS, CURVE, ENTER, enterSheet, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=3b9f05f6c709';
-import { longTexts } from './fold.js?v=9c6e6cbc60b4';
+import { longTexts } from './fold.js?v=b16892e9d113';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, startPosition, takeTarget } from './launchPlace.js?v=3c11991c77a6';
-import { positionCards, positionSlot } from './positionCard.js?v=bdb4fde2f720';
+import { positionCards, positionSlot } from './positionCard.js?v=9d790105e1b7';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
-import { pictureViewer } from './viewer.js?v=6b0b4c3813e5';
-import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=7418b04f45f1';
-import { memoryPage } from './notes.js?v=2be42b8d1885';
-import { detailsView } from './detailsView.js?v=1228f0ba430f';
-import { settingsPage } from './settings.js?v=90ac7bd35c98';
-import { pagesPage } from './pages.js?v=e57dae8f0195';
-import { tasksPage } from './tasks.js?v=cddfcbcc173e';
-import { remindersPage, routinesPage } from './routines.js?v=1007c7a761d7';
-import { newsPage, skillsPage } from './skills.js?v=80dceea1dace';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=2a5771e1f36a';
-import { briefBlocks, isBrief } from './brief.js?v=cb0b145cefbb';
-import { feedbackForm } from './feedbackForm.js?v=93ba244b5eed';
-import { feedbackCases } from './feedbackCases.js?v=733eb17ba912';
-import { questionCards } from './questionCard.js?v=a16c71f83d14';
-import { questionsPage } from './questions.js?v=2ba5489961e2';
-import { peoplePage } from './people.js?v=f4e559a21bf9';
-import { chatCalls, conversationStore } from './conversations.js?v=62a1aad456b4';
-import { threadViews } from './thread.js?v=68cf0a2e2ae5';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=e44764096039';
+import { attachMenu, trayDrawing } from './attach.js?v=b20d3984fc07';
+import { pictureViewer } from './viewer.js?v=f4c4eb5aae3a';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=991e1c59592e';
+import { memoryPage } from './notes.js?v=41891e3e64d6';
+import { detailsView } from './detailsView.js?v=9cc786b7aca8';
+import { settingsPage } from './settings.js?v=9035fe794ea4';
+import { pagesPage } from './pages.js?v=fc6d1db181f4';
+import { tasksPage } from './tasks.js?v=d1579ffe1aca';
+import { remindersPage, routinesPage } from './routines.js?v=37eb183f1759';
+import { newsPage, skillsPage } from './skills.js?v=dc97fb01d883';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=31fe34d0557c';
+import { briefBlocks, isBrief } from './brief.js?v=8e32ab987c8c';
+import { feedbackForm } from './feedbackForm.js?v=2e89715c2805';
+import { feedbackCases } from './feedbackCases.js?v=f1e40d286dfa';
+import { questionCards } from './questionCard.js?v=96e44a9b0003';
+import { questionsPage } from './questions.js?v=cda4c6d28271';
+import { peoplePage } from './people.js?v=ac41a285010d';
+import { chatCalls, conversationStore } from './conversations.js?v=8ea0f6bc2e33';
+import { threadViews } from './thread.js?v=95e663738364';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=782383d9f428';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=d617f1181b3a';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c0f52b3beb01';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=4a66dd4788a6';
+import { DELETE_FAILED, navigation } from './menu.js?v=9b9222579948';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c7870b4df82b';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=d87bf6fd4ff8';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=00712d47a898';
-import { passOn as sendInvite } from './inviteSheet.js?v=3ec654aafbf5';
-import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=538d4ae5ca03';
-import { leavingSheet } from './leavingSheet.js?v=11a06cb40302';
+import { cardsView } from './cards.js?v=67663edaede2';
+import { passOn as sendInvite } from './inviteSheet.js?v=f10e66549fc3';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=ce22c6c5a963';
+import { leavingSheet } from './leavingSheet.js?v=a1839dab3382';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { faceView } from './face.js?v=ed029d984c52';
-import { keepRead, markOf, nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=694190c5c649';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=bd4a1bdf1f36';
+import { keepRead, markOf, nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=fe18a26bd7cd';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=1f8e0de7a7f4';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=837359d504e4';
-export { icon } from './common.js?v=7b3fe16f990a';
-export { quoteOf } from './quote.js?v=cf67e54a6386';
+export { icon } from './common.js?v=d2b1d9a14eb6';
+export { quoteOf } from './quote.js?v=1f1044da0681';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
 /** Where the details form stands on its own, and the start parameter that asks for it at the launch. */
@@ -2023,22 +2023,6 @@ function dayKey(date, timeZone) {
   return Number.isNaN(date.getTime()) ? '' : dayFormat(timeZone).format(date);
 }
 
-/** The hour and minute of a message, of 24 hours in every language: one formatter for each time zone, for the same reason. */
-const clockFormats = new Map();
-function clockOf(iso, { timeZone }) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  if (!clockFormats.has(timeZone)) {
-    const parts = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-    try {
-      clockFormats.set(timeZone, new Intl.DateTimeFormat('en-GB', { ...parts, timeZone }));
-    } catch {
-      clockFormats.set(timeZone, new Intl.DateTimeFormat('en-GB', parts));
-    }
-  }
-  return clockFormats.get(timeZone).format(date);
-}
-
 /** What a screen reader hears at the end of a bubble. */
 const receiptName = (time, mark) => (mark === '' ? time : `${time}, ${mark}`);
 
@@ -2072,14 +2056,13 @@ export function formatStamp(iso, ctx) {
       return new Intl.DateTimeFormat(undefined, options).format(date);
     }
   };
-  const hours = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-  const time = clock(hours);
+  const time = clockOf(iso, ctx);
   const day = dayKey(date, ctx.timeZone);
   const today = new Date(ctx.now);
   if (day === dayKey(today, ctx.timeZone)) return `Today ${time}`;
   if (day === dayKey(new Date(today.getTime() - 24 * 60 * 60 * 1000), ctx.timeZone)) return `Yesterday ${time}`;
   const sameYear = day.slice(0, 4) === dayKey(today, ctx.timeZone).slice(0, 4);
-  return clock({ ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric', ...hours });
+  return `${clock({ ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric' })}, ${time}`;
 }
 
 /** A stored message of the person or of Rais, which can be deleted and, as an answer, start a thread. */
@@ -2380,7 +2363,7 @@ function failedBlock(row, state, ctx) {
   const words = ownWords(row, ctx.skills);
   const parts = [...quoted, ...files, ...pickRow(row), ...words];
   // The server broke on the way: the question arrived, and the card says so.
-  const inside = failure.broke === true ? timed(parts, words, row, markOf(row, undefined, state.run) || 'sent', ctx) : parts;
+  const inside = failure.broke === true ? timed(parts, words, row, markOf(row, undefined, state.run), ctx) : parts;
   const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...inside);
   if (failure.broke === true) return el('div', { class: 'broke mw' }, bubble, ...wordsUnder(row), el('div', { class: 'again' }, removeButton(row)), errorCard({ 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }));
   return el(

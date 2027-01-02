@@ -1,7 +1,7 @@
 // Files in the chat: the limits the page knows before asking the server, the record of one chosen file, the tray chip
 // and bubble tiles it is drawn as, and the one upload request. Names reach the page through the mount, as text only.
 
-import { el, icon } from './common.js?v=7b3fe16f990a';
+import { el, icon } from './common.js?v=d2b1d9a14eb6';
 
 /** The server's limits (src/model/files.ts, BURST_MAX_FILES), checked here first so a refused file is never sent. */
 export const MAX_FILES = 5;

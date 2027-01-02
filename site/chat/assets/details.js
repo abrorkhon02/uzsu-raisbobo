@@ -5,11 +5,11 @@
 // With the code of an invite behind the "#" it is that invite's form; the code is held in memory and nowhere else.
 
 import './press.js?v=9c4bf0f99266';
-import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
 import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=837359d504e4';
 import { announcer, backSteps } from './layers.js?v=18e5f0c1c4dc';
-import { mount } from './markdown.js?v=3520b6c98633';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, SLOT_OBJECTS, slotGround } from './peopleData.js?v=29630077e7cd';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen among radios. */

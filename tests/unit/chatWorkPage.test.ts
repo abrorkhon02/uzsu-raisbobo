@@ -10,7 +10,7 @@ const CHANGES = '/api/chat/changes';
 const SEND = '/api/chat/send';
 const TRIP = 'trip';
 
-const row = (id: number, role: 'user' | 'rais', markdown: string) => ({ id, role, at: new Date(Date.UTC(2026, 2, 10, 9, 0, id)).toISOString(), markdown });
+const row = (id: number, role: 'user' | 'rais', markdown: string): { id: number; role: 'user' | 'rais'; at: string; markdown: string; clientId?: string } => ({ id, role, at: new Date(Date.UTC(2026, 2, 10, 9, 0, id)).toISOString(), markdown });
 const stepsNamed = (...texts: string[]) => texts.map((text, at) => ({ id: String(at + 1), text, state: at === 0 ? 'running' : 'waiting' }));
 const workOf = (verb: string, ...texts: string[]) => ({ verb, startedAt: '2026-03-10T10:00:00.000Z', ...(texts.length === 0 ? {} : { steps: stepsNamed(...texts) }) });
 
@@ -256,15 +256,25 @@ describe('the card of an answer being made', () => {
 const marks = (page: Page): string[] => page.byId('msgs').querySelectorAll('.rcpt').map((node) => node.getAttribute('aria-label')!.split(', ')[1] ?? '');
 
 describe('the check marks on a message of the person', () => {
-  it('has none on its way, one once the server has it and two once Rais is at work on it', async () => {
+  /** The server has stored the question of the page that is under way. */
+  const store = (server: ReturnType<typeof world>, page: Page): void => {
+    const { clientId } = page.requests.find((request) => request.path === SEND)!.body as { clientId: string };
+    server.rows.main = [...(server.rows.main ?? []), { ...row(60, 'user', 'What is left?'), clientId }];
+    server.check = ok({ mark: 'm-stored', answering: true });
+  };
+
+  it('has none on its way, also while an earlier turn of the chat is at work, one once the server has it and two once Rais is at work on it', async () => {
     const server = world();
     const page = await open(server);
     const seen: string[][] = [];
 
+    server.work.main = workOf('Answering in Telegram');
     await ask(page, 'What is left?');
     await pass(1500);
+    expect(card(page)!.textContent).toContain('Answering in Telegram');
     seen.push(marks(page));
-    server.check = ok({ mark: 'm1', answering: true });
+    delete server.work.main;
+    store(server, page);
     await pass(1500);
     seen.push(marks(page));
     server.check = null;
@@ -278,8 +288,11 @@ describe('the check marks on a message of the person', () => {
   it('keeps two when the send breaks after Rais had started on it', async () => {
     const server = world();
     const page = await open(server);
-    server.work.main = workOf('Thinking it over');
     await ask(page, 'What is left?');
+    store(server, page);
+    await pass(1500);
+    server.check = null;
+    server.work.main = workOf('Thinking it over');
     await pass(1500);
 
     delete server.work.main;

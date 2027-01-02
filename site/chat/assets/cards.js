@@ -3,8 +3,8 @@
 import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=f1325bc62fa7';
 import { kit, rehome } from './draw.js?v=d8d141a208ed';
 import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=592dee7f0ae4';
-import { linkAttributes, webAddress } from './links.js?v=639101a03f4e';
-import { berlin, whenOf } from './routines.js?v=1007c7a761d7';
+import { linkAttributes, webAddress } from './links.js?v=de05b181a43f';
+import { berlin, whenOf } from './routines.js?v=37eb183f1759';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */

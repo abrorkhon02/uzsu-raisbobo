@@ -2,15 +2,15 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { feedbackWords, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { feedbackWords, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
 import './press.js?v=9c4bf0f99266';
-import { linkOf, linkQuestion, opensInApp, openLink } from './links.js?v=639101a03f4e';
+import { linkOf, linkQuestion, opensInApp, openLink } from './links.js?v=de05b181a43f';
 import { farewell } from './motion.js?v=3b9f05f6c709';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=3520b6c98633';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=f8b54a388319';
 import { CAME_KEY, FOLLOWUP_KEY, followUpEntry, keyShaped, STARTED_KEY, takeCame, takeFromChat } from './handoff.js?v=837359d504e4';
 import { pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { sourceLayers, sourceRow } from './sources.js?v=96b20ef590cf';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=cf67e54a6386';
+import { sourceLayers, sourceRow } from './sources.js?v=1dc2801d399d';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=1f1044da0681';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=837359d504e4';
 

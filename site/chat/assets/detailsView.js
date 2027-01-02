@@ -1,11 +1,11 @@
 // "My details" inside the app: the form of /app/details in a page that slides over the chat or My profile, with the
 // sheet of pictures for whoever may change theirs.
 
-import { caller, el, icon } from './common.js?v=7b3fe16f990a';
-import { detailsForm } from './details.js?v=cbb7322fd39a';
-import { arrival, movement } from './feedbackShared.js?v=0a261d5f106a';
-import { mount } from './markdown.js?v=3520b6c98633';
-import { pictureSheet } from './pictureSheet.js?v=f04c7b3fb63f';
+import { caller, el, icon } from './common.js?v=d2b1d9a14eb6';
+import { detailsForm } from './details.js?v=3c99f8f2681e';
+import { arrival, movement } from './feedbackShared.js?v=7d29c4f79653';
+import { mount } from './markdown.js?v=f8b54a388319';
+import { pictureSheet } from './pictureSheet.js?v=2f8a938d55fc';
 
 /**
  * `saved()` runs after a save that was kept, whether or not the page is still open, `left()` once the page is closed.

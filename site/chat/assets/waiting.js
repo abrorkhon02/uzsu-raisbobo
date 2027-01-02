@@ -8,10 +8,10 @@
 //             one goes only when the reader sends it, or tries the failed question again and that is answered.
 //   behind    the bubble of the question it was held behind, when that question ended without an answer
 
-import { el, icon } from './common.js?v=7b3fe16f990a';
-import { joinPicks, MAX_PICKS } from './mention.js?v=e44764096039';
+import { el, icon } from './common.js?v=d2b1d9a14eb6';
+import { joinPicks, MAX_PICKS } from './mention.js?v=782383d9f428';
 import { MAX_TEXT_CHARS } from './handoff.js?v=837359d504e4';
-import { clock } from './voice.js?v=4a66dd4788a6';
+import { clock } from './voice.js?v=d87bf6fd4ff8';
 
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';

@@ -3,8 +3,8 @@
 // while their view is open: none is stored, logged or put into the address, and they reach the page only as a field value
 // or a text node.
 
-import { el, icon, keepsOpen, keepsVertical, placeTile, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival, FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=0a261d5f106a';
+import { el, icon, keepsOpen, keepsVertical, placeTile, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { arrival, FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=7d29c4f79653';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {

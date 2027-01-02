@@ -3,19 +3,19 @@
 // those of one task. What is changed shows at once over the last answer (taskActions.js), and the task opens in a drawer
 // (taskDrawer.js) with the app's own task page. The last board seen is kept on the device for one person (boardData.js).
 
-import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { movement } from './feedbackShared.js?v=0a261d5f106a';
-import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
-import { mount } from './markdown.js?v=3520b6c98633';
+import { el, icon, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { movement } from './feedbackShared.js?v=7d29c4f79653';
+import { glyph, make, sheetFrame } from './formSheet.js?v=7e57fb6cb4a6';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
-import { boardDrag } from './boardDrag.js?v=78386d69afeb';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, named, narrowedBy, statusParts } from './boardData.js?v=eb7f2df42d38';
-import { boardNew } from './boardNew.js?v=8e280b9025d1';
-import { boardKeys } from './boardKeys.js?v=06b20d1abd05';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=4d051232834d';
-import { taskDrawer } from './taskDrawer.js?v=16d8690b1770';
-import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=321a80cb7f9b';
-import { MIXED } from './taskSurface.js?v=debf297e14c2';
+import { boardDrag } from './boardDrag.js?v=e46647395dd3';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, named, narrowedBy, statusParts } from './boardData.js?v=2183b1942566';
+import { boardNew } from './boardNew.js?v=f8b1c58812ef';
+import { boardKeys } from './boardKeys.js?v=7dee306d6943';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=7f887551f6c8';
+import { taskDrawer } from './taskDrawer.js?v=e2f5ae092f68';
+import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=5cd4b6c25f2c';
+import { MIXED } from './taskSurface.js?v=1da8dd90ed82';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;

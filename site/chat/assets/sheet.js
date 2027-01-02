@@ -2,7 +2,7 @@
 // it closes. One owner for every sheet; how a sheet comes in and leaves stays with the module that draws it.
 
 import { CURVE, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3b9f05f6c709';
-import { keepsVertical } from './common.js?v=7b3fe16f990a';
+import { keepsVertical } from './common.js?v=d2b1d9a14eb6';
 
 export { keepsVertical };
 

@@ -131,9 +131,9 @@ export interface ChatRun {
   own: boolean;
   /** When the server last told of the work. */
   news: number;
-  /** A check has said the server is answering. */
-  heard: boolean;
   worked: boolean;
+  /** Work was told of while the server held the question, so that it is the work on this one. */
+  seen: boolean;
   /** Checks with no work after one that had some. */
   blank: number;
   verb: string;

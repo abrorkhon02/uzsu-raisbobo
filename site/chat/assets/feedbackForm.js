@@ -3,10 +3,10 @@
 // reaches the page only as a field value or a text node. Text, names and access keys live in memory only: none is
 // stored, logged or put into the address.
 
-import { el, icon, keepsOpen, keepsVertical } from './common.js?v=7b3fe16f990a';
+import { el, icon, keepsOpen, keepsVertical } from './common.js?v=d2b1d9a14eb6';
 import {
   arrival, button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=0a261d5f106a';
+} from './feedbackShared.js?v=7d29c4f79653';
 import { CALM_MS, CURVE, GLIDE_MS } from './motion.js?v=3b9f05f6c709';
 
 const FIND_AFTER_MS = 300;
