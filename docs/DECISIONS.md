@@ -1766,3 +1766,10 @@ Rulings of the orchestrator: same answer, same access and same rows as the tiles
 Overrules: D-231 in that a map stands beside the tiles again. D-211's map with grey circles, zoom and plus and minus buttons stays gone.
 Rules out: large portraits in rows.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-238 2027-01-02 Pictures of the app are modelled in 3D
+Decision: a picture generated or painted for the app is a reference. It is approved first, then modelled as a real 3D object, matt and without smear, and only the modelled one goes live. The seventeen pictures of places, teams and My profile are made this way. The globe, the Brandenburg Gate and Big Ben stay as they are. The animals people can choose as their picture follow later.
+Decided by: owner on 2027-01-01 ("the generated icons are a good reference") and 2027-01-02 ("Yes. Looks good, worth it. I'd redo the animals too").
+Overrules: the painted pictures of D-236.
+Rules out: a generated picture as the final one.
+Status: built for the seventeen, goes live with the next release; animals not started. Status of the decision: active.
