@@ -2222,7 +2222,7 @@ before a tile is on the page.
   stand in an arch. A team without an object, Other, shows large faces instead. The tiles of My profile carry a painted
   object instead of a glyph, My details in an arch; a loading tile of My profile is plain.
 - `node site/pictures.mjs <folder>` makes every size of the painted pictures from 1024 px PNG files named after what they
-  show, so exchanging an object is that one command. The objects of departments, places and My profile are placeholders.
+  show, so exchanging an object is that one command. The objects of departments, places and My profile are modelled in 3D (D-238).
 
 **The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
 menu, which shows the person's picture and "My profile". On top stand the picture, the name and, for a person who

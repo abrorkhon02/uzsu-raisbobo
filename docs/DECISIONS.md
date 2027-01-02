@@ -1735,7 +1735,7 @@ Decision: the chat's header shows Rais large in the middle without a name title.
 Decided by: owner on 2027-01-01 ("the dynamic Rais img on top mid is good", "the one in the chat itself isnt necessary at all", "use Big head, folds, remove name title").
 Overrules: D-229 in the picture of the main chat's header, and the bob and halo while he works.
 Rules out: a face in the messages (drawing Steps down to answer).
-Status: built, goes live with the next release. The pictures are drafts and are replaced under the same names. Status of the decision: active.
+Status: built, goes live with the next release. The two pictures are short loops of the modelled figure, with a still each for reduced motion. Status of the decision: active.
 
 ### D-234 2027-01-01 A reaction on the corner of its bubble
 Decision: a reaction in the web chat stands as a circle on the upper corner of its bubble, top left on the person's own message and top right on an answer, with the emoji alone and no count.
