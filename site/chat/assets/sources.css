@@ -35,13 +35,14 @@ html[data-scheme="dark"] :is(.src,.src-layer){--src-tile:#35363b;--src-ink:#d2d4
 .src-layer{position:fixed;inset:0;z-index:9;display:flex;align-items:flex-end;justify-content:center;color:var(--text);font-family:var(--sans);overflow-wrap:normal}
 .src-scrim{position:absolute;inset:0;background:rgba(0,0,0,.4)}
 html[data-scheme="dark"] .src-scrim{background:rgba(0,0,0,.6)}
-.src-sheet{position:relative;display:flex;flex-direction:column;width:100%;max-height:calc(100% - 52px);padding-bottom:env(safe-area-inset-bottom,0px);border-radius:24px 24px 0 0;background:var(--src-raise);box-shadow:0 0 0 1px var(--line);outline:0;animation:src-rise .24s var(--src-ease) both}
+.src-sheet{position:relative;display:flex;flex-direction:column;width:100%;max-height:calc(100% - 52px);padding-bottom:env(safe-area-inset-bottom,0px);border-radius:24px 24px 0 0;background:var(--src-raise);box-shadow:0 0 0 1px var(--line);outline:0;animation:src-rise var(--enter-ms) var(--enter-ease) both}
 .src-grab{flex:none;align-self:center;width:36px;height:5px;margin:8px 0 0;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)}
 .src-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px 4px 24px}
 .src-layer .src-head h2{margin:0;font:600 20px/26px var(--sans)}
 .src-layer .src-x{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
 .src-x i{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--src-box)}
-.src-scrim{animation:src-fade .24s var(--src-ease) both}
+.src-scrim{animation:src-fade var(--enter-ms) var(--enter-ease) both}
+.src-layer.held :is(.src-scrim,.src-sheet){animation-play-state:paused}
 
 /* The answer page scrolls as a whole: it stands still behind a sheet. */
 html:has(.src-sheet){overflow:hidden}
@@ -74,8 +75,8 @@ html:has(.src-sheet){overflow:hidden}
 /* A finger has the sheet: it stands where the finger puts it. */
 .src-layer.taken :is(.src-scrim,.src-sheet){animation:none}
 .src-layer.leaving{pointer-events:none}
-.src-layer.leaving .src-scrim{animation:src-gone var(--src-ms,.18s) var(--src-out,var(--src-ease)) both}
-.src-layer.leaving .src-sheet{animation:src-sink var(--src-ms,.18s) var(--src-out,var(--src-ease)) both}
+.src-layer.leaving .src-scrim{animation:src-gone var(--src-ms,var(--leave-ms)) var(--src-out,var(--leave-ease)) both}
+.src-layer.leaving .src-sheet{animation:src-sink var(--src-ms,var(--leave-ms)) var(--src-out,var(--leave-ease)) both}
 .src-layer.leaving .src-pop{pointer-events:none;animation:src-gone .12s var(--src-ease) both}
 
 @keyframes src-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}

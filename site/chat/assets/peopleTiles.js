@@ -3,9 +3,9 @@
 // writing: they reach the page as text only.
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
 import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, branchesOf, countryCount, countryFaces, EMBLEMS, everybody, firstNameOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf, withoutOwnName } from './peopleData.js?v=4d8fd014dec0';
-import { initials } from './taskParts.js?v=3d5562c40e38';
+import { initials } from './taskParts.js?v=28c61287d975';
 
 /** From this size a face shows the large photo, not the thumbnail. */
 const LARGE_PX = 96;

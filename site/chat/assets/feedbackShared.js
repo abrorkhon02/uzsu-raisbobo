@@ -3,11 +3,9 @@
 // created here, so what a person writes reaches a page only as a field value or a text node.
 
 import { el, icon } from './common.js?v=7b3fe16f990a';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { CALM_MS, CURVE } from './motion.js?v=dc7539ad5c6e';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { CALM_MS, comeIn, ENTER, travel } from './motion.js?v=3b9f05f6c709';
 
-const IN_MS = 280;
-const OUT_MS = 200;
 /** How far the chat underneath gives way, as a share of the width, and how much it darkens: as for a thread. */
 const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
@@ -125,7 +123,9 @@ export function movement({ behind, reduced }) {
     const still = reduced();
     const to = show ? { transform: 'none', opacity: 1 } : away;
     const frames = still ? [{ opacity: was ? 0 : from.opacity }, { opacity: show ? 1 : 0 }] : [from, to];
-    const run = node.animate(frames, { duration: still ? CALM_MS : show ? IN_MS : OUT_MS, easing: still ? 'linear' : CURVE, fill: 'both' });
+    const timing = { fill: 'both', ...(still ? { duration: CALM_MS, easing: 'linear' } : {}) };
+    // One that turns round is on the page already and goes on at once; one just put there is drawn first.
+    const run = show && !was ? node.animate(frames, { ...ENTER, ...timing }) : travel(show, node, frames, timing);
     run.onfinish = () => {
       if (node.turn !== turn) return;
       if (!show) node.hidden = true;
@@ -140,7 +140,7 @@ export function movement({ behind, reduced }) {
     if (reduced()) return run;
     const flat = { transform: 'none', filter: 'none' };
     const under = { transform: `translateX(${-UNDER * 100}%)`, filter: SHADED };
-    for (const node of behind) node.animate?.(coming ? [flat, under] : [under, flat], { duration: coming ? IN_MS : OUT_MS, easing: CURVE });
+    for (const node of behind) if (typeof node.animate === 'function') travel(coming, node, coming ? [flat, under] : [under, flat]);
     return run;
   };
 
@@ -148,10 +148,7 @@ export function movement({ behind, reduced }) {
   const swap = (nodes, way) => {
     const still = reduced();
     for (const node of nodes)
-      node.animate?.(still ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateX(${way * 24}px)` }, { opacity: 1, transform: 'none' }], {
-        duration: still ? CALM_MS : IN_MS,
-        easing: still ? 'linear' : CURVE,
-      });
+      if (typeof node.animate === 'function') comeIn(node, still ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateX(${way * 24}px)` }, { opacity: 1, transform: 'none' }], still ? { duration: CALM_MS, easing: 'linear' } : {});
   };
 
   return { layer, slide, swap };

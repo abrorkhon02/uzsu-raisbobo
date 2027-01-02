@@ -2,11 +2,11 @@
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
 import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { linkOf, openLink } from './links.js?v=b84a66fccd49';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { pageAsk } from './pageAsk.js?v=ed0ce895f4d5';
-import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=1efe0e41792a';
+import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { linkOf, openLink } from './links.js?v=639101a03f4e';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { pageAsk } from './pageAsk.js?v=fa31c3d71724';
+import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=7c9efa40c761';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;

@@ -4,61 +4,61 @@
 
 import './press.js?v=9c4bf0f99266';
 import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { cut, TEXT_MAX } from './formSheet.js?v=b57ccf4131f3';
-import { skillSheet } from './skillSheet.js?v=b1921ac25481';
-import { linkOf, linkQuestion, openLink } from './links.js?v=b84a66fccd49';
-import { linkChoice } from './linkChoice.js?v=12bc63e54ade';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=c06235b31d11';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f4392ef90776';
-import { sourceLayers, sourceRow } from './sources.js?v=478fc1a605e8';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=d3728a941a32';
-import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
+import { cut, TEXT_MAX } from './formSheet.js?v=8c4e6ea50aeb';
+import { skillSheet } from './skillSheet.js?v=2168b2e9ec02';
+import { linkOf, linkQuestion, openLink } from './links.js?v=639101a03f4e';
+import { linkChoice } from './linkChoice.js?v=e576bca4e8a2';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=aec4a23e30e5';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=35121cd8a32a';
+import { sourceLayers, sourceRow } from './sources.js?v=604f81a02516';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=b117f8774c01';
+import { CAME_KEY, DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, markFromChat, sessionStore, STARTED_KEY, takeCame, takeFollowUp } from './handoff.js?v=837359d504e4';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=a281a60b0344';
 import { keyedList } from './list.js?v=ba275a713360';
-import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=dc7539ad5c6e';
-import { longTexts } from './fold.js?v=6cbb26f271e3';
+import { afterDraw, appear, CALM_MS, CURVE, ENTER, enterSheet, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=3b9f05f6c709';
+import { longTexts } from './fold.js?v=03df941690b6';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, startPosition, takeTarget } from './launchPlace.js?v=3c11991c77a6';
-import { positionCards, positionSlot } from './positionCard.js?v=8e0cac66fb22';
+import { positionCards, positionSlot } from './positionCard.js?v=43bd8b206d84';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
-import { pictureViewer } from './viewer.js?v=2dbefbb203c9';
+import { pictureViewer } from './viewer.js?v=6b0b4c3813e5';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=7418b04f45f1';
-import { memoryPage } from './notes.js?v=864554994209';
-import { detailsView } from './detailsView.js?v=bef43ab344f0';
-import { settingsPage } from './settings.js?v=6eb2e0d89426';
-import { pagesPage } from './pages.js?v=cf6cff72d57c';
-import { tasksPage } from './tasks.js?v=7505dda63c8f';
-import { remindersPage, routinesPage } from './routines.js?v=bbedcfbe1ba3';
-import { newsPage, skillsPage } from './skills.js?v=acd1bb8439cf';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=ba0df8a1b279';
-import { briefBlocks, isBrief } from './brief.js?v=04d32c2ef04a';
-import { feedbackForm } from './feedbackForm.js?v=c50b400523e2';
-import { feedbackCases } from './feedbackCases.js?v=27c953a4ec4b';
-import { questionCards } from './questionCard.js?v=b914b41841bf';
-import { questionsPage } from './questions.js?v=0d5fad827f70';
-import { peoplePage } from './people.js?v=494273216e07';
-import { chatCalls, conversationStore } from './conversations.js?v=be84ceb6d07c';
-import { threadViews } from './thread.js?v=8adc0421b6a8';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=ec54a516f528';
+import { memoryPage } from './notes.js?v=07c85ddd8b87';
+import { detailsView } from './detailsView.js?v=72b8a2843a19';
+import { settingsPage } from './settings.js?v=b6e808dc1043';
+import { pagesPage } from './pages.js?v=64d9aa9f5ff0';
+import { tasksPage } from './tasks.js?v=c27dd00f4c81';
+import { remindersPage, routinesPage } from './routines.js?v=bf5450b37948';
+import { newsPage, skillsPage } from './skills.js?v=22ad191522f2';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=2a5771e1f36a';
+import { briefBlocks, isBrief } from './brief.js?v=8dc80fedcf31';
+import { feedbackForm } from './feedbackForm.js?v=9603995618f6';
+import { feedbackCases } from './feedbackCases.js?v=2370450ef79c';
+import { questionCards } from './questionCard.js?v=59c3ca888e84';
+import { questionsPage } from './questions.js?v=4b66ade21cce';
+import { peoplePage } from './people.js?v=7a9a65207691';
+import { chatCalls, conversationStore } from './conversations.js?v=c86ab23e629a';
+import { threadViews } from './thread.js?v=89e7e55ff071';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=bed8de9d731c';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=fd1ea3ab2c0f';
+import { DELETE_FAILED, navigation } from './menu.js?v=951125448820';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c0f52b3beb01';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=749fb3bee446';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=4a66dd4788a6';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=af4d538c36a0';
-import { passOn as sendInvite } from './inviteSheet.js?v=7a2af62696c7';
-import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=245352919327';
-import { leavingSheet } from './leavingSheet.js?v=a12779f36c60';
+import { cardsView } from './cards.js?v=e05ab407a23d';
+import { passOn as sendInvite } from './inviteSheet.js?v=75ab1eeb3231';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=0d1e847d6a78';
+import { leavingSheet } from './leavingSheet.js?v=8f626b7a3f6d';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { faceView } from './face.js?v=91e61e611e93';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=0d02b5587563';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=2663e6aac5a0';
+import { faceView } from './face.js?v=ed029d984c52';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a68277214796';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=10765e55da0e';
 
-export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
+export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=837359d504e4';
 export { icon } from './common.js?v=7b3fe16f990a';
-export { quoteOf } from './quote.js?v=d3728a941a32';
+export { quoteOf } from './quote.js?v=b117f8774c01';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
 /** Where the details form stands on its own, and the start parameter that asks for it at the launch. */
@@ -2815,6 +2815,9 @@ function boot() {
     location.replace(target);
     return;
   }
+  // An answer page opened the app at a task or a page: Back leads there again while nothing else is done first.
+  const came = takeCame(storage);
+  let wayBack = came !== null && came.target !== null && came.target === tapped ? came : null;
   const root = document.getElementById('root');
   const msgs = document.getElementById('msgs');
   const stage = document.getElementById('stage');
@@ -2923,7 +2926,7 @@ function boot() {
   /** The header height and the line where the top mask reaches full opacity. */
   const HEADER = 72;
   const CLEAR = HEADER + 12;
-  const faces = faceView({ root, header: document.getElementById('chathdr'), face: document.getElementById('face'), msgs, stage, webApp, still: AVATAR_SRC });
+  const faces = faceView({ root, header: document.getElementById('chathdr'), face: document.getElementById('face'), msgs, webApp, still: AVATAR_SRC });
   /** What the header covers where the list is brought to a message: while he works, his face stays large over it. */
   const covered = () => Math.max(HEADER, root.classList.contains('thinking') ? faces.reach() : 0);
 
@@ -3778,7 +3781,7 @@ function boot() {
     window.clearTimeout(sheetEnterTimer);
     sheetEnterTimer = 0;
     for (const node of layer.querySelectorAll('.scrim, .sheet')) {
-      node.classList.remove('entering');
+      node.classList.remove('entering', 'held');
       node.style.animationDelay = '';
     }
   };
@@ -3808,19 +3811,27 @@ function boot() {
       sheetOpen = true;
       keepsVertical(webApp, true);
       sheetEntering = true;
-      sheetEnteredAt = nowMs;
-      for (const node of nodes) if (isSheetNode(node)) node.classList.add('entering');
+      sheetEnteredAt = null;
+      const entering = nodes.filter(isSheetNode);
+      for (const node of entering) node.classList.add('entering', 'held');
       swapSheet(layer, nodes);
+      enterSheet(...entering);
       window.clearTimeout(sheetEnterTimer);
-      sheetEnterTimer = window.setTimeout(stopSheetEnter, 300);
+      // Its time runs from when it sets out.
+      afterDraw(() => {
+        if (!sheetEntering || sheetEnteredAt !== null) return;
+        sheetEnteredAt = globalThis.performance?.now?.() ?? Date.now();
+        sheetEnterTimer = window.setTimeout(stopSheetEnter, ENTER.duration);
+      });
       return;
     }
     if (sheetGrip.pulling()) return sheetGrip.keep(() => swapSheet(layer, nodes));
     const grown = sheetGrowth();
     swapSheet(layer, nodes);
-    if (sheetEntering) {
+    if (sheetEntering && sheetEnteredAt === null) enterSheet(...layer.querySelectorAll('.scrim, .sheet'));
+    else if (sheetEntering) {
       const elapsed = nowMs - sheetEnteredAt;
-      if (elapsed < 300) {
+      if (elapsed < ENTER.duration) {
         for (const node of layer.querySelectorAll('.scrim, .sheet')) {
           node.classList.add('entering');
           node.style.animationDelay = `-${Math.round(elapsed)}ms`;
@@ -3875,7 +3886,7 @@ function boot() {
     sheetGrip.drop();
     keepsVertical(webApp, false);
     holdSheet();
-    const { duration, easing } = sheetExit ?? wayOut(0);
+    const { duration, easing } = sheetExit ?? wayOut();
     sheetExit = null;
     layer.style.setProperty('--sheet-ms', `${Math.round(duration)}ms`);
     layer.style.setProperty('--sheet-ease', easing);
@@ -3892,7 +3903,7 @@ function boot() {
       swapSheet(layer, []);
       sheetOpen = false;
       sheetLeaving = false;
-    }, reduced() ? CALM_MS : 200);
+    }, reduced() ? CALM_MS : duration);
   };
 
   const hideNote = () => {
@@ -5025,7 +5036,7 @@ function boot() {
   /** What the other pages slide over: the chat, and My profile when it lies there. */
   const underPages = [root.querySelector('.hdr'), stage, composer, settings.node].filter((node) => node !== null);
   /** What a page's way back is named after. */
-  const home = () => (settings.isOpen() ? 'My profile' : 'Chat');
+  const home = () => (wayBack !== null ? 'Answer' : settings.isOpen() ? 'My profile' : 'Chat');
   /** Where the focus goes when a page has nothing of its own to give it back to: the row of My profile, else `elsewhere`. */
   const elseTo = (elsewhere) => () => (settings.isOpen() ? settings.refocus() : elsewhere());
   /** Follows every change of what a page shows. */
@@ -5585,6 +5596,8 @@ function boot() {
     chat.closeMenu();
   };
   menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: () => {
+      // Also a pull from the edge, which presses nothing.
+      dropWayBack();
       refreshList();
       if (store.hasTasks()) void myTasks.read();
       // The person's row in the menu leads to My profile; a read that failed at the start is asked again.
@@ -5643,8 +5656,45 @@ function boot() {
   // A recording is not left: its own buttons send or discard it.
   const recording = { quiet: true, open: () => recorder.active() };
   const inThread = { open: () => entry.kind === 'thread', close: back };
+  /** Whether what the app was started at still stands as it came, with the answer page as its way back. */
+  const fromAnswer = () => wayBack !== null && (myTasks.isOpen() || notionPages.isOpen());
+  const returnToAnswer = () => {
+    const { page, y, chat: fromChat } = wayBack;
+    wayBack = null;
+    const { start_param: param, auth_date: at } = webApp?.initDataUnsafe ?? {};
+    try {
+      // A launch by the answer's own link would otherwise send the chat to the answer once more.
+      if (param != null) storage.setItem(STARTED_KEY, `${param}@${at}`);
+      storage.setItem(CAME_KEY, JSON.stringify({ page, y }));
+    } catch {
+      // The page opens at its top.
+    }
+    // The page's own Back goes through history where it did before.
+    if (fromChat) markFromChat(storage, page);
+    location.replace(`${page}${location.hash}`);
+  };
+  /** Anything else done first: Back is the app's own again, and the labels say so. */
+  const dropWayBack = () => {
+    if (wayBack === null) return;
+    wayBack = null;
+    for (const label of root.querySelectorAll('.mback span')) if (label.textContent === 'Answer') label.textContent = home();
+  };
+  root.addEventListener(
+    'click',
+    (event) => {
+      if (event.target.closest('.mback') !== null && fromAnswer()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return returnToAnswer();
+      }
+      if (event.target.closest('button, a, input, textarea, select, summary, label, [data-action], [role="button"]') !== null) dropWayBack();
+    },
+    true,
+  );
+  root.addEventListener('input', dropWayBack, true);
   /** Everything that can be open, the topmost first: Escape and Telegram's Back take one step each. */
   const layers = [
+    { open: fromAnswer, close: returnToAnswer },
     { open: viewer.isOpen, close: viewer.close },
     { open: linkQuestion.isOpen, close: linkQuestion.close },
     { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },

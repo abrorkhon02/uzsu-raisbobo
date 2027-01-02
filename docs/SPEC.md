@@ -792,8 +792,10 @@ the pages holds for answers too.
   works this out from the stored text. A link that is part of a sentence stays there, and
   on the answer page every link stays in the text. There, a tap on a link to a Linear task or a Notion page, in
   the text or in the sources, opens the app at it (`/app?target=...`) in the same window; outside Telegram, and for
-  an address without a start value, it opens in the browser like every other link. Telegram's Back does not lead
-  from there back to the answer.
+  an address without a start value, it opens in the browser like every other link. The answer page leaves its own
+  address in `sessionStorage` under `rais.came`. While nothing else is done first, Telegram's Back, Escape and the back
+  button of that task or page, which then reads "Answer", lead back to the answer page, scrolled as it was left. A press
+  on any control, typing or opening the menu drops the note, and Back is the app's own again.
 - A table in the chat or on an answer page is drawn with at most 20 columns and 2,000 cells, the head included, and the rest is shown as text.
 
 ### Live status while answering
@@ -836,10 +838,17 @@ question asked in Telegram, a reload) the card makes way for the answer. The lin
 the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
 without news.
 
-**His face.** The chat's header shows Rais large in the middle (96 px, 104 px from a 1024 px window on) with no
-name under it, the heading "Rais" kept for screen readers (`site/chat/assets/face.js`). He folds to 44 px when
-messages run under him or the keyboard is up, and is large again when the chat is empty, at its top or while he
-works, the keyboard winning. Folding moves only transform and opacity: the list keeps the room of the large size.
+**The top of the chat.** No bar and no line stands there. On a phone the menu and New chat are round buttons of
+48 px with a solid ground and a hairline edge, and so is the tick that saves a name; beside the open side menu they
+have no ground. On the lower edge of Rais's picture, 8 px over it, stands a small pill with the name "Rais". A chat with
+its own name shows that name in the pill, on one line, cut at the end, at most as wide as the room between the buttons
+less 16 px, and a press on it opens what the title opens. Messages run behind all of it up to the upper edge of the
+window and fade over about 150 px, from full to about 12 %. Beside the open side menu the main chat has no pill, since
+the menu's own row names Rais. A thread keeps its own header.
+
+**His face.** The chat's header shows Rais large in the middle (96 px, 104 px from a 1024 px window on)
+(`site/chat/assets/face.js`). He folds to 44 px when messages run under him or the keyboard is up, and is large again
+when the chat is empty, at its top or while he works, the keyboard winning. Folding moves only transform and opacity: the list keeps the room of the large size.
 While a tool runs he shows the picture with the glass, otherwise the one at rest, each for at least 1.2 s; a check
 that does not reach the server brings back the one at rest. A chat with its own name shows him above its title only
 while he works or while nothing was said in it, a thread not at all. With reduced motion both pictures are stills
@@ -1375,6 +1384,11 @@ height of the list from `motion.height()`. The arrow beside the newest question 
 third of its height or on a flick, else it goes back; its list keeps its own scroll. A finger that starts within 24 px of
 the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
 the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
+
+**Drawers.** What slides over the page (a sheet, a drawer, the side menu, a whole page) comes in over 300 ms and leaves
+over 240 ms, the dark ground fading over the same time, and it starts once its content is drawn. After a flick it leaves
+at the finger's speed instead. The two curves are `ENTER` and `LEAVE` in `site/chat/assets/motion.js`, and the same
+values stand in `press.css` for stylesheets.
 
 **The menu beside the chat.** From 872 px of width and 600 px of height the menu stands open beside the chat as a
 column of 312 px, part of the page: no scrim, nothing inert, no swipe, no Escape or Telegram Back, and choosing a
@@ -2277,7 +2291,10 @@ back's place while it is used. Under the title are the progress line and "N of M
 is due, whatever its status: "Late", "Next 7 days" (today and the seven days after it), "Later", with the tasks without a
 date last in "Later", then "Done". The days and `late` are those of `taskParts.js` and the answer, in Berlin time. The
 most urgent open task of what is shown stands apart on a tile: a late one first, then the next date, then the priority.
-It follows the search and the filters. On a phone a row is its status mark, the title on up to two lines and under it one
+It follows the search and the filters. "Clear" in the filter shows only while a filter is set, its room staying. A
+status reads the same on every page (`stateName` in `taskParts.js`): where a team's name differs from the app's word only
+in spelling, as Linear's "Todo" and "In Progress", the app writes "To do" and "In progress", and a team's own name stays
+as it is. On a phone a row is its status mark, the title on up to two lines and under it one
 small line with the day, the priority mark and the count of a shared task, where there are any; from 1024 px it is one line,
 the day at its end. A day of this year or of the last twelve months is written without its year. Every task, the first one
 too, shows three small dots that open its menu; with a mouse they show on the task under it and on focus. Opening, using and

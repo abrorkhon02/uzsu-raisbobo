@@ -4,11 +4,11 @@
 // what the card shows next. Names, titles and group names reach the page as text only; nothing of a claim is stored.
 
 import { el, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { movement } from './feedbackShared.js?v=84eb0643f0ab';
 import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { initials } from './taskParts.js?v=3d5562c40e38';
-import { mount } from './markdown.js?v=c06235b31d11';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
+import { initials } from './taskParts.js?v=28c61287d975';
+import { mount } from './markdown.js?v=aec4a23e30e5';
 
 /** How long the claimant sees that their place was confirmed: the card is news, not a standing badge. */
 const NEWS_MS = 24 * 60 * 60 * 1000;

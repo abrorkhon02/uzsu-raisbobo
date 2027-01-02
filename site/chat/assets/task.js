@@ -8,13 +8,13 @@
 // whoever asked can open, is read only.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { linkOf, openLink } from './links.js?v=b84a66fccd49';
-import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=c06235b31d11';
+import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
+import { linkOf, openLink } from './links.js?v=639101a03f4e';
+import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=aec4a23e30e5';
 import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
-import { finePointer, initials, isFinished } from './taskParts.js?v=3d5562c40e38';
-import { chipNode, presentOf } from './taskSurface.js?v=cb8932e11ff6';
+import { finePointer, initials, isFinished } from './taskParts.js?v=28c61287d975';
+import { chipNode, presentOf } from './taskSurface.js?v=2caf1240ae49';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

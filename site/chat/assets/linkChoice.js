@@ -2,8 +2,8 @@
 // person, and if it can, a window offers both ways. Answers are held in memory only, and no address is logged.
 
 import { icon } from './common.js?v=7b3fe16f990a';
-import { askBrowser, askChoice, openLink, opensInApp } from './links.js?v=b84a66fccd49';
-import { statusMark } from './taskParts.js?v=3d5562c40e38';
+import { askBrowser, askChoice, openLink, opensInApp } from './links.js?v=639101a03f4e';
+import { statusMark } from './taskParts.js?v=28c61287d975';
 
 /** How long the server may take before the link opens in the browser like any other. */
 const WAIT_MS = 2500;

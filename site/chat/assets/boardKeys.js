@@ -1,13 +1,13 @@
 // The keys of the wide board: arrows between cards, Enter to open, Space held or pressed for a look inside, a letter for
 // each change of the card under the pointer or in focus, and the list of them behind "?".
 
-import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { dueWords, firstName } from './boardData.js?v=efc7b18e15d1';
-import { face, free, hidden, label, mark, press } from './boardView.js?v=55bbced03a13';
-import { linkOf, openLink } from './links.js?v=b84a66fccd49';
-import { textTrees } from './task.js?v=ac1a559d25b8';
-import { PRIORITY_NAMES, today } from './taskParts.js?v=3d5562c40e38';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { dueWords, firstName } from './boardData.js?v=4f5c1b34a055';
+import { face, free, hidden, label, mark, press } from './boardView.js?v=c5f20d6941b6';
+import { linkOf, openLink } from './links.js?v=639101a03f4e';
+import { textTrees } from './task.js?v=d115a64c3c95';
+import { PRIORITY_NAMES, today } from './taskParts.js?v=28c61287d975';
 
 /** A space held longer than this looks only while it is held. */
 const HELD_MS = 260;

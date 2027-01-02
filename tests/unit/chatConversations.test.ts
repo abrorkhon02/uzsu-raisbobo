@@ -650,6 +650,16 @@ describe('pulling the post sheet down', () => {
   };
   const leaving = (page: Page) => sheet(page)!.classList.contains('leaving');
 
+  it('starts to come in only in the frame after it is drawn', async () => {
+    const page = await opened();
+    const held = () => sheet(page)!.classList.contains('held');
+    const drawn = held();
+
+    await vi.advanceTimersByTimeAsync(32);
+
+    expect({ drawn, after: held() }).toEqual({ drawn: true, after: false });
+  });
+
   it('follows the finger from the handle and closes when let go past a third', async () => {
     const page = await opened();
     await finger(page, 'pointerdown', 100, 0, { on: '.grab' });
@@ -659,7 +669,9 @@ describe('pulling the post sheet down', () => {
     await finger(page, 'pointerup', 301, 900, { on: '.grab' });
 
     expect(leaving(page)).toBe(true);
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(239);
+    expect(sheet(page) === null).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     expect(sheet(page)).toBeNull();
   });
 

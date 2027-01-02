@@ -34,8 +34,8 @@ async function openChat(markdown: string, extra: Record<string, unknown> = {}, n
   return { ...page, webApp, telegram: telegram(webApp), asked, choose, links, anchor: (): FakeElement => page.find('a', page.find('.ai')) };
 }
 
-/** The answer page booted on one stored answer. */
-async function openAnswer(markdown: string, sources: Array<{ title: string; url: string }> = []) {
+/** The answer page booted on one stored answer. `stored` is what an earlier page of the same session left behind. */
+async function openAnswer(markdown: string, sources: Array<{ title: string; url: string }> = [], { id = 'Abcd1234Efgh5678', stored = new Map<string, string>(), scrolledTo = 0 } = {}) {
   const doc = new FakeDocument();
   const app = doc.make('main', { id: 'app' });
   doc.body.appendChild(app);
@@ -45,10 +45,11 @@ async function openAnswer(markdown: string, sources: Array<{ title: string; url:
   const answer = { question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: '2027-01-20T10:00:00Z', markdown, sources };
   vi.stubGlobal('document', doc);
   stubPageWindow();
-  vi.stubGlobal('scrollTo', () => {});
+  const scrolls: number[] = [];
+  vi.stubGlobal('scrollTo', (_x: number, y: number) => scrolls.push(y));
+  vi.stubGlobal('scrollY', scrolledTo);
   const navigations: string[] = [];
-  vi.stubGlobal('location', { pathname: '/a/Abcd1234Efgh5678', hash: '#tgWebAppData=TEST', replace: (url: string) => navigations.push(url) });
-  const stored = new Map<string, string>();
+  vi.stubGlobal('location', { pathname: `/a/${id}`, hash: '#tgWebAppData=TEST', replace: (url: string) => navigations.push(url) });
   vi.stubGlobal('sessionStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) });
   vi.stubGlobal('Element', FakeElement);
   vi.stubGlobal('Telegram', { WebApp: webApp });
@@ -60,7 +61,7 @@ async function openAnswer(markdown: string, sources: Array<{ title: string; url:
   const links = (): FakeElement[] => app.querySelectorAll('a');
   const asked = (): string[] | null => lines(question(doc.body));
   const choose = (words: 'Open' | 'Copy link' | 'Cancel') => tap(answerButton(doc.body, words));
-  return { telegram: asTelegram, navigations, stored, asked, choose, links };
+  return { telegram: asTelegram, navigations, stored, scrolls, asked, choose, links };
 }
 
 const attributes = (link: FakeElement) => Object.fromEntries(link.attrs);
@@ -200,7 +201,8 @@ describe('a link in a chat answer', () => {
 
     await tap(chat.anchor());
 
-    expect([question(chat.doc.body)!.className, question(chat.doc.body)!.querySelectorAll('button').map((button) => button.textContent)]).toEqual([form, buttons]);
+    // `held` stands on a sheet only until it has been drawn.
+    expect([question(chat.doc.body)!.className.replace(' held', ''), question(chat.doc.body)!.querySelectorAll('button').map((button) => button.textContent)]).toEqual([form, buttons]);
   });
 
   it('asks when Enter is pressed on a focused unknown link', async () => {
@@ -612,6 +614,47 @@ describe('a link to a task or a page in a chat answer', () => {
     expect(views(chat, title)).toEqual([]);
     expect(chat.find('.ai').closest('[inert]')).toBeNull();
     expect(chat.doc.activeElement).toBe(chat.byId('menubtn'));
+  });
+
+  /** The app as a link of an answer page starts it, after that page was scrolled down: the launch names the answer. */
+  const ANSWER = 'Abcd1234Efgh5678Ijkl90';
+  const fromAnswer = async () => {
+    const stored = new Map([['rais.fromChat', ANSWER]]);
+    const answer = await openAnswer(`[task](${TASK_URL})`, [], { id: ANSWER, stored, scrolledTo: 340 });
+    await tap(answer.links()[0]!);
+    const launch = { startParam: ANSWER, authDate: '7', storage: stored };
+    vi.stubGlobal('history', { state: null, replaceState: () => {} });
+    const app = await startedAt({ ...launch, search: answer.navigations[0]!.slice('/app'.length).split('#')[0]! }, { '/api/chat/link_target': () => read(TASK), '/api/chat/task': () => read(TASK_DETAIL) });
+    return { stored, launch, app };
+  };
+
+  it.each<[string, (app: Chat) => Promise<void>]>([
+    ['Telegram’s Back', (app) => app.back()],
+    ['the back button of the page', (app) => tap(app.find('.mback', app.find('.tdpage')))],
+  ])('leads back to the answer it was opened from, where the reader stood, on %s', async (_how, goBack) => {
+    const { stored, launch, app } = await fromAnswer();
+    expect(views(app, '.tdtitle')).toEqual([['Website texts in English', 'Answer']]);
+
+    await goBack(app);
+
+    expect(app.navigations).toEqual([`/a/${ANSWER}#tgWebAppData=TEST`]);
+    // The answer stands where it was left, still knows that the chat opened it, and its own way to the chat stays one.
+    expect(stored.get('rais.fromChat')).toBe(ANSWER);
+    const answer = await openAnswer(`[task](${TASK_URL})`, [], { id: ANSWER, stored });
+    expect(answer.scrolls.at(-1)).toBe(340);
+    const chat = await startedAt(launch, {});
+    expect(chat.navigations).toEqual([]);
+  });
+
+  it('forgets the answer once anything else is done first, and Back is the app’s own again', async () => {
+    const { app } = await fromAnswer();
+
+    await tap(app.find('.tdmore'));
+    await app.back();
+    expect(views(app, '.tdtitle')).toEqual([['Website texts in English', 'Chat']]);
+    await app.back();
+
+    expect([views(app, '.tdtitle'), app.navigations]).toEqual([[], []]);
   });
 
   it('says that a task of somebody else is not open here, and offers the browser with its bare address', async () => {

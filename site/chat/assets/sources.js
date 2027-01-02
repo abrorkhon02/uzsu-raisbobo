@@ -3,10 +3,10 @@
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
 import { el, icon } from './common.js?v=7b3fe16f990a';
-import { linkOf, linkQuestion, openLink } from './links.js?v=b84a66fccd49';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=c06235b31d11';
-import { CALM_MS, wayOut } from './motion.js?v=dc7539ad5c6e';
-import { keepsVertical, sheetPull } from './sheet.js?v=f4392ef90776';
+import { linkOf, linkQuestion, openLink } from './links.js?v=639101a03f4e';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=aec4a23e30e5';
+import { CALM_MS, holdUntilDrawn, wayOut } from './motion.js?v=3b9f05f6c709';
+import { keepsVertical, sheetPull } from './sheet.js?v=35121cd8a32a';
 
 const POPOVER_FROM = '(min-width: 560px)';
 /** Room between a popover and the window's edges, and between it and what opened it. */
@@ -16,7 +16,6 @@ const GAP = 8;
 const HELD_MS = 500;
 const MOVED_PX = 10;
 /** How long a sheet that was not pulled and a popover take to leave; sources.css draws it. */
-const SHEET_OUT_MS = 180;
 const POPOVER_OUT_MS = 120;
 /** A scroll this soon after a wheel, a finger or a key that scrolls is the person's own. */
 const OWN_MS = 200;
@@ -144,15 +143,16 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
   };
 
   /** Closes what is open. `back` returns the focus to what opened it; `exit` is how a sheet that was pulled leaves. */
-  const close = (back = true, exit = wayOut(0, 0, SHEET_OUT_MS)) => {
+  const close = (back = true, exit = wayOut()) => {
     if (open === null) return;
     const gone = open;
     const held = gone.layer.contains(document.activeElement);
     open = null;
     gone.trigger.setAttribute('aria-expanded', 'false');
     if (!gone.popover) letGo(gone, exit);
+    gone.layer.classList.remove('held');
     gone.layer.classList.add('leaving');
-    window.setTimeout(() => gone.layer.remove(), gone.popover ? POPOVER_OUT_MS : Math.max(exit.duration, reduced() ? CALM_MS : 0));
+    window.setTimeout(() => gone.layer.remove(), gone.popover ? POPOVER_OUT_MS : reduced() ? CALM_MS : exit.duration);
     // What was held behind a sheet is freed before the focus goes back into it.
     changed();
     if (back) refocus(gone, held);
@@ -242,7 +242,10 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
     // Focused as a whole, so a screen reader starts at its name and Tab at its first control.
     dialog.setAttribute('tabindex', '-1');
     host.appendChild(layer);
-    if (!popover) keepsVertical(webApp, true);
+    if (!popover) {
+      holdUntilDrawn(layer);
+      keepsVertical(webApp, true);
+    }
     open = { layer, dialog, trigger, place: placeOf(trigger), popover };
     trigger.setAttribute('aria-expanded', 'true');
 

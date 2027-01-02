@@ -6,18 +6,18 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { mount } from './markdown.js?v=c06235b31d11';
+import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { mount } from './markdown.js?v=aec4a23e30e5';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
-import { boardPage, linkStep } from './board.js?v=06d93c41e798';
-import { boardCopy } from './boardData.js?v=efc7b18e15d1';
-import { boardMenu } from './boardMenu.js?v=b0dcbb643e4a';
-import { taskPage } from './task.js?v=ac1a559d25b8';
-import { taskActions } from './taskActions.js?v=00cf4359e256';
-import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=9cabdf51ef62';
-import { taskForms } from './taskForms.js?v=8fd2c5321ea1';
-import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=3d5562c40e38';
-import { taskSurface } from './taskSurface.js?v=cb8932e11ff6';
+import { boardPage, linkStep } from './board.js?v=5499aa31128a';
+import { boardCopy } from './boardData.js?v=4f5c1b34a055';
+import { boardMenu } from './boardMenu.js?v=fd34e8bf78c3';
+import { taskPage } from './task.js?v=d115a64c3c95';
+import { taskActions } from './taskActions.js?v=315952e98e2c';
+import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=0d029197d11a';
+import { taskForms } from './taskForms.js?v=7b7dc4ce86b6';
+import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=28c61287d975';
+import { taskSurface } from './taskSurface.js?v=2caf1240ae49';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

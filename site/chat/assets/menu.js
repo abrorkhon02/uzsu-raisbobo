@@ -2,9 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { el, icon, placeTile } from './common.js?v=7b3fe16f990a';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=be84ceb6d07c';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=dc7539ad5c6e';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=c86ab23e629a';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { appear, CALM_MS, comeIn, CURVE as OUT, ENTER, farewell, fingerSpeed, FLICK_PX_PER_MS, LEAVE, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3b9f05f6c709';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
 
 const SEARCH_ABOVE = 8;
@@ -141,6 +141,13 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   const restored = (node) => {
     for (const running of node.getAnimations?.() ?? []) running.cancel();
   };
+  /** The side menu, what dims for it and what makes room for it as it comes; `held` waits until it has been drawn. */
+  const arrive = (node, frames, held) => {
+    if (!held) return animate(node, frames, ENTER.duration, ENTER.easing);
+    if (typeof node?.animate !== 'function') return Promise.resolve();
+    const shown = reduced() ? frames.map((frame) => ({ opacity: frame.opacity ?? 1 })) : frames;
+    return comeIn(node, shown, reduced() ? { duration: CALM_MS, easing: 'linear' } : {}).finished.catch(() => {});
+  };
 
   /** Where the drawer and the scrim stand now, in a move or under a finger: what moves them next starts there. */
   const stands = () => {
@@ -156,11 +163,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       node.style.transform = node.style.opacity = '';
     }
   };
-  /** Brings the drawer and the scrim to their open places. */
+  /** Brings the drawer and the scrim to their open places. One under a finger goes on at once. */
   const rise = (from) => {
     settle();
-    void animate(scrim, [from.scrim, { opacity: 1 }], 240);
-    void animate(drawer, [from.drawer, { transform: 'none', opacity: 1 }], 280);
+    const held = from === AWAY;
+    void arrive(scrim, [from.scrim, { opacity: 1 }], held);
+    void arrive(drawer, [from.drawer, { transform: 'none', opacity: 1 }], held);
   };
 
   const renameField = (entry) => make('input', { class: 'rin', maxlength: 60, 'aria-label': entry.kind === 'thread' ? 'Thread name' : 'Chat name', 'data-key': entry.key, value: titleFor(entry), enterkeyhint: 'done' });
@@ -611,12 +619,13 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     });
     if (!tucked) opened();
     const to = pill.getBoundingClientRect();
-    const [duration, easing] = tucked ? [200, IN] : [280, OUT];
     const moved = from.left + from.width / 2 - (to.left + to.width / 2);
-    void animate(pane, [{ transform: `translateX(${moved}px)`, opacity: reduced() ? 0 : 1 }, here], duration, easing);
-    void animate(newchat, [{ transform: `translateX(${cornerWas - newchat.getBoundingClientRect().left}px)` }, { transform: 'none' }], duration, easing);
+    // What makes room, or takes it, moves in the menu's own time.
+    const along = (node, frames) => (tucked ? animate(node, frames, LEAVE.duration, LEAVE.easing) : arrive(node, frames, true));
+    void along(pane, [{ transform: `translateX(${moved}px)`, opacity: reduced() ? 0 : 1 }, here]);
+    void along(newchat, [{ transform: `translateX(${cornerWas - newchat.getBoundingClientRect().left}px)` }, { transform: 'none' }]);
     if (Math.abs(from.width - to.width) > 1) void animate(byId('msgs'), [{ opacity: 0 }, { opacity: 1 }], 160, 'linear');
-    await (tucked ? leave(drawer, [drawerWas, away], duration, easing) : animate(drawer, [drawerWas, here], duration, easing));
+    await (tucked ? leave(drawer, [drawerWas, away], LEAVE.duration, LEAVE.easing) : arrive(drawer, [drawerWas, here], true));
     if (mine !== turn) return;
     drawer.hidden = tucked;
     restored(drawer);

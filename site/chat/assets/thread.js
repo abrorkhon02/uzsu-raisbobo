@@ -3,15 +3,13 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon, reloadButton } from './common.js?v=7b3fe16f990a';
-import { cutTitle } from './conversations.js?v=be84ceb6d07c';
+import { cutTitle } from './conversations.js?v=c86ab23e629a';
 import { byAge } from './sync.js?v=c0f52b3beb01';
-import { cards, keyLinks, withCopy } from './markdown.js?v=c06235b31d11';
-import { sourceRow } from './sources.js?v=478fc1a605e8';
-import { answerText } from './quote.js?v=d3728a941a32';
-import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=dc7539ad5c6e';
+import { cards, keyLinks, withCopy } from './markdown.js?v=aec4a23e30e5';
+import { sourceRow } from './sources.js?v=604f81a02516';
+import { answerText } from './quote.js?v=b117f8774c01';
+import { appear, CALM_MS, CURVE, farewell, travel } from './motion.js?v=3b9f05f6c709';
 
-const IN_MS = 320;
-const OUT_MS = 240;
 /** How far the view underneath gives way, as a share of the width, and how much it darkens. */
 const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
@@ -137,12 +135,14 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (list !== null) list.scrollTop = top;
     const done = swap();
     const slide = (node, from, to, shade) =>
-      node.animate(
+      travel(
+        into,
+        node,
         [
           { transform: `translateX(${from}px)`, ...(shade === undefined ? {} : { filter: shade[0] }) },
           { transform: `translateX(${to}px)`, ...(shade === undefined ? {} : { filter: shade[1] }) },
         ],
-        { duration: into ? IN_MS : OUT_MS, easing: CURVE, fill: 'both' },
+        { fill: 'both' },
       );
     root.classList.add('sliding');
     ghost.classList.toggle('over', !into);

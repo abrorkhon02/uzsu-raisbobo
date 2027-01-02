@@ -1,7 +1,12 @@
 // The movement of the message list. A change is applied at once, with its final scroll place; what stays in view then
 // travels there from where it was, by transform alone, so nothing is laid out again on the way.
 
+/** What moves within a page that stays: rows of the list, a sheet that changes its height or springs back. */
 export const CURVE = 'cubic-bezier(.2,.8,.2,1)';
+/** A sheet, a drawer, the side menu or a page as it comes; the dimmed ground under it takes the same time. */
+export const ENTER = Object.freeze({ duration: 300, easing: 'cubic-bezier(.32,.72,0,1)' });
+/** The same as it leaves without a flick. It sets out slowly, so its first frame is all but where it stood. */
+export const LEAVE = Object.freeze({ duration: 240, easing: 'cubic-bezier(.4,0,.2,1)' });
 export const GLIDE_MS = 240;
 const SEND_MS = 280;
 /** A change that takes the reader further than one view, as from the top of a long answer to the question under it. */
@@ -209,17 +214,53 @@ export function rowSlot({ slot, reduced }) {
 }
 
 /**
- * The timing of what leaves over `distance` px. After a flick of `speed` px per ms it sets out as fast as the finger
- * was; `ms` is the longest it takes.
+ * Calls `run` in the frame after the one that draws what was just put on the page, so that drawing it takes nothing from
+ * the movement that follows.
  */
-export function wayOut(distance, speed = 0, ms = 200) {
-  if (speed <= 0 || distance <= 0) return { duration: ms, easing: CURVE };
-  const duration = Math.max(80, Math.min(ms, (5 * distance) / speed));
-  return { duration, easing: `cubic-bezier(.2,${Math.min(1, (0.2 * speed * duration) / distance).toFixed(3)},.2,1)` };
+export const afterDraw = (run) => {
+  if (typeof globalThis.requestAnimationFrame !== 'function') return void run();
+  globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(() => run()));
+};
+
+/**
+ * Moves `node` in over `frames`. It stands on the first of them until the page has been drawn; one cancelled meanwhile
+ * stays cancelled.
+ */
+export function comeIn(node, frames, timing = {}) {
+  const run = node.animate(frames, { ...ENTER, fill: 'backwards', ...timing });
+  if (typeof run?.pause !== 'function') return run;
+  run.pause();
+  afterDraw(() => run.playState === 'paused' && run.play());
+  return run;
+}
+
+/** Slides `node` over `frames`, as it comes in or as it leaves; `timing` overrides what that way takes. */
+export const travel = (coming, node, frames, timing = {}) => (coming ? comeIn(node, frames, timing) : node.animate(frames, { ...LEAVE, ...timing }));
+
+/** The same for what its styles move: `held` stops that movement at its start until the page has been drawn. */
+export function holdUntilDrawn(...nodes) {
+  for (const node of nodes) node.classList.add('held');
+  afterDraw(() => nodes.forEach((node) => node.classList.remove('held')));
+}
+
+/** A sheet whose `entering` starts the movement. */
+export function enterSheet(...nodes) {
+  for (const node of nodes) node.classList.add('entering');
+  holdUntilDrawn(...nodes);
 }
 
 /** A drag that ends faster than this, in px per ms, is a flick. */
 export const FLICK_PX_PER_MS = 0.4;
+
+/**
+ * The timing of what leaves over `distance` px. After a flick of `speed` px per ms it sets out as fast as the finger
+ * was, and takes no longer than without one.
+ */
+export function wayOut(distance = 0, speed = 0) {
+  if (speed <= FLICK_PX_PER_MS || distance <= 0) return { ...LEAVE };
+  const duration = Math.max(80, Math.min(LEAVE.duration, (5 * distance) / speed));
+  return { duration, easing: `cubic-bezier(.2,${Math.min(1, (0.2 * speed * duration) / distance).toFixed(3)},.2,1)` };
+}
 /** How far a finger goes before it counts as a drag. */
 export const SWIPE_SLOP_PX = 8;
 /** The speed a finger has at `now`, in px per ms along the way it went; `trail` holds where it was as { pos, at }. */

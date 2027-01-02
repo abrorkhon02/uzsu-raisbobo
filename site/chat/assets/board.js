@@ -4,18 +4,18 @@
 // (taskDrawer.js) with the app's own task page. The last board seen is kept on the device for one person (boardData.js).
 
 import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { mount } from './markdown.js?v=c06235b31d11';
+import { movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { mount } from './markdown.js?v=aec4a23e30e5';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
-import { boardDrag } from './boardDrag.js?v=d657073be5d8';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=efc7b18e15d1';
-import { boardNew } from './boardNew.js?v=acc9b6cab7a4';
-import { boardKeys } from './boardKeys.js?v=cc1f9a777ed5';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=55bbced03a13';
-import { taskDrawer } from './taskDrawer.js?v=a56805e53828';
-import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=3d5562c40e38';
-import { MIXED } from './taskSurface.js?v=cb8932e11ff6';
+import { boardDrag } from './boardDrag.js?v=f98e9640443c';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, named, narrowedBy, statusParts } from './boardData.js?v=4f5c1b34a055';
+import { boardNew } from './boardNew.js?v=f1fab7e5af69';
+import { boardKeys } from './boardKeys.js?v=4848120e4b60';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=c5f20d6941b6';
+import { taskDrawer } from './taskDrawer.js?v=16d8690b1770';
+import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=28c61287d975';
+import { MIXED } from './taskSurface.js?v=2caf1240ae49';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;
@@ -844,7 +844,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       if (reply.status === 200 && reply.body?.state === 'ok') {
         // The same copy once more knows nothing of what was changed since it was first read.
         if (data === null || reply.body.at !== data.at) dataMark = since;
-        data = reply.body;
+        data = named(reply.body);
         seenAt = Date.parse(data.at);
         old = Date.now() - seenAt > OLD_MS;
         failed = false;
@@ -1116,7 +1116,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       if (open) clearOver();
       team = next;
       const held = copy.of(next.id);
-      data = held?.board ?? null;
+      data = held === null || held === undefined ? null : named(held.board);
       dataMark = 0;
       seenAt = held?.seen ?? null;
       failed = false;

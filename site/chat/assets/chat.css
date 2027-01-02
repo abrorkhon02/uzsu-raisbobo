@@ -168,13 +168,12 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 .hdr .rin{width:100%;max-width:448px;height:36px;margin-top:4px}
 
 /* His face at the top of the chat. It stands large or folds to an avatar by transform alone, so the messages never move:
-   their room is that of the large face at all times. */
+   their room is that of the large face and the pill under it at all times. */
 .ui{--face:96px;--folded:.4583}
 @media (min-width:1024px){.ui{--face:104px;--folded:.4231}}
-.chatstage{--hh:calc(var(--face) + 16px);--fade:68px}
-/* A chat with its own name keeps today's fade: its title stands where it did. */
-.chatstage.own{--hh:calc(var(--face) + 28px);--fade:84px}
-.rface{position:absolute;left:50%;top:6px;width:var(--face);height:var(--face);margin-left:calc(var(--face) / -2);border-radius:50%;box-shadow:0 0 0 6px var(--ground);transform-origin:50% 0;transform:scale(var(--folded));opacity:0;visibility:hidden;pointer-events:none}
+/* In em of the list's 17 px, so that larger text gets more room under the taller pill. */
+.chatstage{--hh:calc(var(--face) + 6px + 1.53em)}
+.rface{position:absolute;left:50%;top:6px;width:var(--face);height:var(--face);margin-left:calc(var(--face) / -2);border-radius:50%;transform-origin:50% 0;transform:scale(var(--folded));opacity:0;visibility:hidden;pointer-events:none}
 .rface .av{position:absolute;inset:0;width:100%;height:100%}
 /* A picture that does not show is hidden too, so that its loop is not drawn. */
 .rface .lookpic,.rface.look .restpic{opacity:0;visibility:hidden}
@@ -183,24 +182,34 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 /* A thread has its own header, with the way back where the face would stand. */
 .chathdr.thdr .rface{visibility:hidden}
 .chathdr.big .rface{transform:none}
-/* Under the large face, messages that run that far give way to the ground. */
-.chathdr::before{content:"";position:absolute;left:0;right:0;top:0;z-index:-1;height:calc(var(--face) + 28px);background:linear-gradient(to bottom,var(--ground) calc(100% - 26px),transparent);opacity:0;pointer-events:none}
-.chathdr.own::before{height:calc(var(--face) + 40px)}
-.chathdr.own.faced:not(.big)::before{height:86px;background:linear-gradient(to bottom,var(--ground) 68px,transparent)}
-.chathdr.veil::before{opacity:1}
-/* A chat's own name stands below the face. */
-.chathdr.faced :is(.who.chattl,.rin){translate:0 28px}
-.chathdr.big :is(.who.chattl,.rin){translate:0 calc(var(--face) - 16px)}
+
+/* The top of the chat floats over the messages, with no bar and no line. On a phone its buttons, and the pill on the lower
+   edge of his picture, stand on a solid ground of their own, so that no word behind them shines through. */
+.ui{--float:color-mix(in srgb,var(--text) 12%,var(--bg));--float-down:color-mix(in srgb,var(--text) 18%,var(--bg));--float-edge:inset 0 0 0 1px color-mix(in srgb,var(--text) 14%,transparent)}
+.ui #chathdr:not(.thdr){grid-template-columns:48px 1fr 48px;padding-top:8px}
+.ui #chathdr:not(.thdr)>.ib{width:48px;height:48px;color:var(--text);background:var(--float);box-shadow:var(--float-edge)}
+.ui #chathdr:not(.thdr)>.ib .nd{right:10px;top:11px;box-shadow:0 0 0 2px var(--float)}
+/* Its top stays where it is, so a taller pill grows downwards and not over the picture. */
+.ui #chathdr .who{height:auto;min-height:44px;padding-top:9px;align-content:start}
+.ui:not([data-side]) #chathdr .who.chattl{max-width:calc(100% - 16px)}
+.ui #chathdr .who .nm{min-height:26px;height:auto;margin:0;padding:4px 12px;border-radius:13px;background:var(--float);box-shadow:var(--float-edge);color:var(--text);font:600 14px/18px var(--sans)}
+.ui #chathdr .who.chattl:not(.plain) .nm{padding-right:8px}
+.ui #chathdr .who.chattl[data-press]{background-color:transparent}
+.ui #chathdr .who.chattl[data-press="down"] .nm,.ui #chathdr:not(.thdr)>.ib[data-press="down"]{background-color:var(--float-down)}
+/* The pill, and in its place the field a name is typed in, lie 8 px over the foot of the picture. Without one they stand
+   in line with the buttons. */
+.chathdr:not(.thdr) :is(#who,.who.chattl,.rin){translate:0 2px}
+.chathdr.faced :is(#who,.who.chattl,.rin){translate:0 25px}
+.chathdr.big :is(#who,.who.chattl,.rin){translate:0 calc(var(--face) - 19px)}
 .chathdr.easing .rface{transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s ease-out,visibility .22s}
-.chathdr.easing::before{transition:opacity .22s ease-out}
-.chathdr.easing :is(.who.chattl,.rin){--pt:translate .22s cubic-bezier(.2,.8,.2,1);transition:var(--pt)}
+.chathdr.easing :is(#who,.who.chattl,.rin){--pt:translate .22s cubic-bezier(.2,.8,.2,1);transition:var(--pt)}
 /* The picture that comes lies over the one that goes, which leaves once it is covered, so the circle never thins. */
 .chathdr.easing .restpic{transition:opacity 0s}
 .chathdr.easing .rface.look .restpic{transition:opacity 0s .22s,visibility 0s .22s}
 .chathdr.easing .lookpic{transition:opacity .22s linear,visibility .22s}
 @media (prefers-reduced-motion:reduce){
   .chathdr.easing .rface{transition:opacity .12s linear,visibility .12s}
-  .chathdr.easing :is(.who.chattl,.rin){--pt:visibility 0s}
+  .chathdr.easing :is(#who,.who.chattl,.rin){--pt:visibility 0s}
   .chathdr.easing .lookpic{transition:opacity .12s linear,visibility .12s}
   .chathdr.easing .rface.look .restpic{transition:opacity 0s .12s,visibility 0s .12s}
 }
@@ -221,10 +230,12 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 /* Only the code moves focus to a card or an answer, so nothing was chosen there to mark */
 .ui :is(div,section)[tabindex="-1"]:focus-visible{outline:0}
 
-/* Messages: one scroller, bottom anchored; older ones slide under the header */
+/* Messages: one scroller, bottom anchored; older ones run up to the edge of the window and fade there */
+/* At 84 px, where a message or a row that was asked for is brought to, the words still read well. */
+.ui{--top-fade:rgba(0,0,0,.12) 0,rgba(0,0,0,.3) 50px,rgba(0,0,0,.7) 84px,#000 150px}
 .stage{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.msgs{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;padding:var(--hh) var(--pad) var(--s4);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)))}
-.msgs.up{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)),#000 calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)),#000 calc(100% - 20px),transparent 100%)}
+.msgs{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;padding:var(--hh) var(--pad) var(--s4);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,var(--top-fade));mask-image:linear-gradient(to bottom,var(--top-fade))}
+.msgs.up{-webkit-mask-image:linear-gradient(to bottom,var(--top-fade),#000 calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,var(--top-fade),#000 calc(100% - 20px),transparent 100%)}
 .msgs>:first-child{margin-top:auto}
 .msgs.lim{padding-bottom:52px}
 .msgs>*{flex:none}
@@ -458,7 +469,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 ::highlight(quoted){background-color:var(--quoted)}
 @media (prefers-reduced-motion:reduce){.words{animation:none;--quoted:color-mix(in srgb,var(--accent) 42%,transparent)}}
 /* The same words boxed where the browser cannot highlight them; they fade under the header as the list does. */
-.quotemarks{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;animation:quotemarks 1.8s ease-out both;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)))}
+.quotemarks{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;animation:quotemarks 1.8s ease-out both;-webkit-mask-image:linear-gradient(to bottom,var(--top-fade));mask-image:linear-gradient(to bottom,var(--top-fade))}
 .quotemarks>i{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--accent) 32%,transparent)}
 @keyframes quotemarks{0%,55%{opacity:1}100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.quotemarks{animation:none}}
@@ -912,11 +923,13 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .pv.leaving{pointer-events:none;animation:pvOut .12s ease-in both}
 @keyframes pvOut{to{opacity:0}}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
-.scrim.entering{animation:scrimIn .24s ease-out both}
-.scrim.leaving:not(.navscrim){animation:scrimOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
+.scrim.entering{animation:scrimIn var(--enter-ms) var(--enter-ease) both}
+.scrim.leaving:not(.navscrim){animation:scrimOut var(--sheet-ms,var(--leave-ms)) var(--sheet-ease,var(--leave-ease)) both}
 .sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:var(--s2) var(--pad) calc(var(--s4) + var(--safe));border-radius:24px 24px 0 0;background:var(--bg);box-shadow:0 -1px 0 var(--line);font-family:var(--sans);max-height:90%;display:flex;flex-direction:column;overflow:hidden}
-.sheet.entering{animation:sheetIn .28s cubic-bezier(.2,.8,.2,1) both}
-.sheet.leaving{animation:sheetOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
+.sheet.entering{animation:sheetIn var(--enter-ms) var(--enter-ease) both}
+/* What was just put on the page stands at its start until it has been drawn. */
+.scrim.entering.held,.sheet.entering.held{animation-play-state:paused}
+.sheet.leaving{animation:sheetOut var(--sheet-ms,var(--leave-ms)) var(--sheet-ease,var(--leave-ease)) both}
 @keyframes scrimIn{from{opacity:var(--scrim-from,0)}to{opacity:1}}
 @keyframes scrimOut{from{opacity:var(--scrim-from,1)}to{opacity:0}}
 @keyframes sheetIn{from{transform:var(--sheet-from,translateY(100%))}to{transform:translateY(0)}}
@@ -1041,7 +1054,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ui[data-side]>.pane:has(>#layer>*){z-index:6;overflow:visible}
 .ui[data-side="open"]>.pane>#layer>.scrim{left:-312px}
 .ui[data-side]>.drawer{width:312px;padding-top:calc(60px + var(--s3));border-right:1px solid var(--line);box-shadow:none}
-.ui[data-side]>.ib{position:absolute;top:6px;left:8px;z-index:6}
+.ui[data-side]>.ib{position:absolute;top:6px;left:8px;z-index:6;color:var(--text)}
 .ui[data-side]>#newchat{left:56px}
 .ui[data-side="open"]>#newchat{left:260px}
 .ui[data-side]>.ib[hidden]{display:none}
@@ -1759,6 +1772,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkopts{display:flex;flex-wrap:wrap;gap:8px}
 .ui .tkclear{position:relative;flex:none;min-width:44px;height:36px;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);text-align:right;cursor:pointer}
 .tkclear::after{content:"";position:absolute;inset:-4px -8px}
+.tkclear:disabled{visibility:hidden}
 .tkfoot{flex:none;padding:4px var(--s4) calc(var(--s4) + var(--safe))}
 .ui .tkshow{width:100%;height:50px;padding:0 var(--s4);border:0;border-radius:25px;background:var(--accent);color:var(--on-accent);font:650 16px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
 /* On a wide window the choices stand in a panel at their button; a press beside it closes it. */
@@ -1924,7 +1938,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui .ta-way{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;margin-left:-8px;margin-right:-6px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer}
 .ui .ta-way::after{content:"";position:absolute;inset:-4px}
 .ui .ta-way[hidden]{display:none}
-.ta-list{display:flex;flex:0 1 auto;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px calc(16px + var(--safe))}
+.ta-list{display:flex;flex:0 1 auto;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px calc(16px + var(--safe))}
 .ui .ta-list .ta-item{gap:14px;height:44px;padding:0 12px;border-radius:12px;font:500 16px/22px var(--sans)}
 .ui .ta-list .ta-item:active,.ui .ta-list .ta-item.on{background:color-mix(in srgb,var(--text) 9%,var(--bg))}
 .ta-list .ta-ico{width:22px;height:22px}

@@ -14,7 +14,7 @@ const KEYBOARD_PX = 120;
  * `face` holds the picture at rest and, over it, the one with the glass, each a still whose `data-loop` moves; `still`
  * stands in for one that did not load. Whether he works is the `thinking` class of `root`.
  */
-export function faceView({ root, header, face, msgs, stage, webApp, still }) {
+export function faceView({ root, header, face, msgs, webApp, still }) {
   let shown = { key: undefined, kind: 'main', tool: false, ready: false };
   let under = false;
   let keyboard = false;
@@ -69,8 +69,6 @@ export function faceView({ root, header, face, msgs, stage, webApp, still }) {
     const big = faced && !keyboard && (working || !under);
     header.classList.toggle('faced', faced);
     header.classList.toggle('big', big);
-    // A name under the folded face stands lower than it otherwise would, so the ground has to reach behind it there too.
-    header.classList.toggle('veil', (big || (kind === 'own' && faced)) && msgs.scrollTop > GROW_AT);
     picture(working && tool);
     // A chat that just opened stands as it is; what changes from then on moves.
     if (ready && !settled) {
@@ -131,7 +129,6 @@ export function faceView({ root, header, face, msgs, stage, webApp, still }) {
      * of the list is set at once, since the list is placed by it.
      */
     draw(next) {
-      for (const node of [header, stage]) node.classList.toggle('own', next.kind === 'own');
       if (next.key !== shown.key) {
         under = false;
         since = -Infinity;

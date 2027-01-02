@@ -4,9 +4,9 @@
 // labels, and nothing of them is stored or logged.
 
 import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { addDays, today } from './taskParts.js?v=3d5562c40e38';
+import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { addDays, today } from './taskParts.js?v=28c61287d975';
 
 /** Each heading of what Rais can do with its glyph and the server's groups that stand under it. */
 const HEADINGS = [

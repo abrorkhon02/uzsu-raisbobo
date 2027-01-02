@@ -1,9 +1,9 @@
 // The search, the filters and the order of the My tasks page, and the sheet or panel they are chosen in. All of it works
 // on the answer the page holds: nothing is asked of the server or stored.
 
-import { make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { takeOff } from './motion.js?v=dc7539ad5c6e';
-import { addDays, PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=3d5562c40e38';
+import { make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { takeOff } from './motion.js?v=3b9f05f6c709';
+import { addDays, PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=28c61287d975';
 
 const DUE_NAMES = { late: 'Late', today: 'Today', week: 'This week', later: 'Later', none: 'No date' };
 const SORT_NAMES = { due: 'Due date', priority: 'Priority', changed: 'Last changed' };
@@ -163,7 +163,7 @@ export function filterSheet({ root, anchor, page, choice, groups, shown, changed
     const frame = root.getBoundingClientRect();
     panel.style.setProperty('--top', `${Math.max(12, Math.min(box.bottom - frame.top + 8, frame.height - 320))}px`);
     panel.style.setProperty('--right', `${Math.max(12, frame.right - box.right)}px`);
-    return { sheet: panel, leave: () => takeOff(layer), stops: () => [...panel.querySelectorAll('button')] };
+    return { sheet: panel, leave: () => takeOff(layer), stops: () => [...panel.querySelectorAll('button')].filter((node) => !node.disabled) };
   };
 
   const show = () => {
@@ -186,6 +186,8 @@ export function filterSheet({ root, anchor, page, choice, groups, shown, changed
         ),
       );
       body.scrollTop = top;
+      // Nothing to clear leaves the button's room and takes the button.
+      clear.disabled = !hasFilter(choice);
       if (done !== null) done.textContent = `Show ${shown()} ${shown() === 1 ? 'task' : 'tasks'}`;
     };
 
@@ -202,6 +204,8 @@ export function filterSheet({ root, anchor, page, choice, groups, shown, changed
       clearFilters(choice);
       changed();
       draw();
+      // The button that was pressed is gone, so the focus goes back to the sheet.
+      open.sheet.focus({ preventScroll: true });
     });
 
     if (wide) open = panelFrame(clear, body);

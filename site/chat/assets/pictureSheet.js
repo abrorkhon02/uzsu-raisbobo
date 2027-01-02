@@ -3,8 +3,8 @@
 // small files drawn here, so that nothing else of the chosen file is sent.
 
 import { keepsVertical } from './common.js?v=7b3fe16f990a';
-import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { spendTap } from './motion.js?v=dc7539ad5c6e';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { spendTap } from './motion.js?v=3b9f05f6c709';
 
 /** Written by site/stamp.mjs from the avatar files, so that a repainted one is read anew. */
 const FACES = '8f7b36a50772';

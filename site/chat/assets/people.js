@@ -5,17 +5,17 @@
 // are held while the page is open and stored nowhere.
 
 import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { invitePage } from './invitePage.js?v=536a5dcb986f';
-import { inviteSheet } from './inviteSheet.js?v=7a2af62696c7';
-import { mount } from './markdown.js?v=c06235b31d11';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
+import { invitePage } from './invitePage.js?v=235482b0f894';
+import { inviteSheet } from './inviteSheet.js?v=75ab1eeb3231';
+import { mount } from './markdown.js?v=aec4a23e30e5';
 import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=4d8fd014dec0';
-import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=06dca3375dd1';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=4415c12ca1a0';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
-import { initials } from './taskParts.js?v=3d5562c40e38';
+import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=bf6926fbcfaf';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=259cc42ded16';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=f04c7b3fb63f';
+import { initials } from './taskParts.js?v=28c61287d975';
 
 /** How many thumbnails one call reads. */
 const FACE_BATCH = 50;

@@ -3,10 +3,9 @@
 // small window at the link. Nothing is loaded from the site, and an address only ever goes into the page as text.
 
 import { icon, keepsVertical } from './common.js?v=7b3fe16f990a';
-import { CALM_MS, spendTap, wayOut } from './motion.js?v=dc7539ad5c6e';
-import { sheetPull } from './sheet.js?v=f4392ef90776';
+import { CALM_MS, CURVE, holdUntilDrawn, spendTap, wayOut } from './motion.js?v=3b9f05f6c709';
+import { sheetPull } from './sheet.js?v=35121cd8a32a';
 
-const SHEET_OUT_MS = 180;
 const BOX_OUT_MS = 120;
 const DOUBLE_TAP_MS = 400;
 const TICK_MS = 2000;
@@ -202,7 +201,7 @@ function stand({ webApp, kind, labels, ask, first, from, pressed, fit = () => {}
       gone();
       if (dialog.parentElement) spendTap(dialog.parentElement);
       globalThis.removeEventListener?.('resize', fit);
-      const way = exit ?? wayOut(0, 0, sheet ? SHEET_OUT_MS : BOX_OUT_MS);
+      const way = exit ?? (sheet ? wayOut() : { duration: BOX_OUT_MS, easing: CURVE });
       const ms = reduced() ? CALM_MS : way.duration;
       // It leaves from where it stands: under a finger, or halfway in.
       for (const node of [ask, scrim]) {
@@ -216,6 +215,7 @@ function stand({ webApp, kind, labels, ask, first, from, pressed, fit = () => {}
       if (sheet) keepsVertical(webApp, false, 'link');
       if (typeof dialog.close === 'function') dialog.close();
       else dialog.removeAttribute('open');
+      dialog.classList.remove('held');
       dialog.classList.add('lq-leaving');
       dialog.inert = true;
       window.setTimeout(() => dialog.remove(), ms);
@@ -250,6 +250,7 @@ function stand({ webApp, kind, labels, ask, first, from, pressed, fit = () => {}
     fit();
     globalThis.addEventListener?.('resize', fit);
     if (sheet) {
+      holdUntilDrawn(dialog);
       keepsVertical(webApp, true, 'link');
       grip = sheetPull({
         root: dialog,

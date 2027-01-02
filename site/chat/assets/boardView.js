@@ -1,10 +1,10 @@
 // How the parts of a board are drawn: a card, a row of the list, the head of a column and the places a held card can be
 // let go on. Titles, names and labels are somebody's writing, so they reach the page as text nodes alone.
 
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { dueWords, firstName, longDay } from './boardData.js?v=efc7b18e15d1';
-import { initials, PRIORITY_NAMES, priorityMark, statusMark } from './taskParts.js?v=3d5562c40e38';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { dueWords, firstName, longDay } from './boardData.js?v=4f5c1b34a055';
+import { initials, PRIORITY_NAMES, priorityMark, statusMark } from './taskParts.js?v=28c61287d975';
 
 const tree = (node) => mount(document, node);
 export const mark = (name, size = 18) => tree(statusMark(name, size));

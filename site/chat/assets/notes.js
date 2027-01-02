@@ -3,13 +3,13 @@
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival } from './feedbackShared.js?v=4815e7d2ef56';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { CALM_MS, CURVE } from './motion.js?v=dc7539ad5c6e';
+import { arrival } from './feedbackShared.js?v=84eb0643f0ab';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { CALM_MS, CURVE, travel } from './motion.js?v=3b9f05f6c709';
 import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=7418b04f45f1';
 
-const IN_MS = 320;
-const OUT_MS = 240;
+/** How long a row takes to its new place in the list. */
+const MOVE_MS = 240;
 /** How far the chat underneath gives way, as a share of the width, and how much it darkens: as for a thread. */
 const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
@@ -214,7 +214,7 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
         continue;
       }
       const moved = was - node.getBoundingClientRect().top;
-      if (!reduced() && Math.abs(moved) > 1) node.animate?.([{ transform: `translateY(${moved}px)` }, { transform: 'none' }], { duration: OUT_MS, easing: CURVE });
+      if (!reduced() && Math.abs(moved) > 1) node.animate?.([{ transform: `translateY(${moved}px)` }, { transform: 'none' }], { duration: MOVE_MS, easing: CURVE });
       if (node.dataset.id === state.edit && wasEditing !== state.edit) node.querySelector('.ed').animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: reduced() ? CALM_MS : 200, easing: 'linear' });
     }
   };
@@ -531,10 +531,10 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
     if (typeof page.animate !== 'function') return done();
     page.getAnimations?.().forEach((running) => running.cancel());
     const calm = reduced();
-    const timing = { duration: calm ? CALM_MS : coming ? IN_MS : OUT_MS, easing: CURVE };
+    const timing = calm ? { duration: CALM_MS, easing: 'linear' } : {};
     const away = calm ? { opacity: 0 } : { transform: 'translateX(100%)' };
     const here = calm ? { opacity: 1 } : { transform: 'none' };
-    const running = page.animate(coming ? [away, here] : [here, away], { ...timing, fill: coming ? 'backwards' : 'forwards' });
+    const running = travel(coming, page, coming ? [away, here] : [here, away], { ...timing, fill: coming ? 'backwards' : 'forwards' });
     running.onfinish = () => {
       done();
       running.cancel();
@@ -542,7 +542,7 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
     if (calm) return running;
     const under = { transform: `translateX(-${UNDER * 100}%)`, filter: SHADED };
     const flat = { transform: 'none', filter: 'none' };
-    for (const node of behind) node.animate(coming ? [flat, under] : [under, flat], timing);
+    for (const node of behind) travel(coming, node, coming ? [flat, under] : [under, flat]);
     return running;
   };
 

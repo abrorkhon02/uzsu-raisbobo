@@ -8,6 +8,9 @@
  */
 @property --pt{syntax:'*';inherits:false}
 
+/* How a sheet, a drawer or a page comes and leaves, where its styles move it; ENTER and LEAVE of motion.js say the same. */
+:root{--enter-ms:.3s;--enter-ease:cubic-bezier(.32,.72,0,1);--leave-ms:.24s;--leave-ease:cubic-bezier(.4,0,.2,1)}
+
 [data-press="down"]{--pms:80ms}
 [data-press="up"]{--pms:220ms}
 [data-press]{transition:scale var(--pms) cubic-bezier(.2,.8,.2,1),background-color var(--pms) cubic-bezier(.2,.8,.2,1),filter var(--pms) cubic-bezier(.2,.8,.2,1),opacity var(--pms) cubic-bezier(.2,.8,.2,1),var(--pt,visibility 0s)!important}
