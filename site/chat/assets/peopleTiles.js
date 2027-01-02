@@ -4,7 +4,7 @@
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, branchesOf, countryCount, countryFaces, EMBLEMS, everybody, firstNameOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf, withoutOwnName } from './peopleData.js?v=4d8fd014dec0';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, branchesOf, countryCount, countryFaces, EMBLEMS, everybody, firstNameOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf, withoutOwnName } from './peopleData.js?v=29630077e7cd';
 import { initials } from './taskParts.js?v=321a80cb7f9b';
 
 /** From this size a face shows the large photo, not the thumbnail. */

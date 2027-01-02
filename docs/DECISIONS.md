@@ -1772,7 +1772,7 @@ Decision: a picture generated or painted for the app is a reference. It is appro
 Decided by: owner on 2027-01-01 ("the generated icons are a good reference") and 2027-01-02 ("Yes. Looks good, worth it. I'd redo the animals too").
 Overrules: the painted pictures of D-236.
 Rules out: a generated picture as the final one.
-Status: built for the seventeen, goes live with the next release; animals not started. Status of the decision: active.
+Status: built for the seventeen and live. Superseded by D-243 for the landmarks and the animals; otherwise active.
 
 ### D-239 2027-01-02 People: small faces, rows and one way to fill a place
 Decision: every tile of a country or a department shows its faces in one small size with the number of everybody else. The leadership is a list of rows. A free place, and somebody who is not on Rais yet, is a dashed circle, with a small plus that invites for whoever may invite there. A role under its department's heading leaves the department's name out, a part that says a post is vacant is not shown, and the map shows a role's first part. Global has nothing above its leadership. Tiles and map change places with a movement, and a department on the map opens by transform, opacity and clip-path alone.
@@ -1798,4 +1798,11 @@ Status: built, goes live with the next release. Status of the decision: active.
 Decision: under a message about a task in a group, and about a part of a shared task, "Open in Rais App" stands above "Open in Linear" and opens that task. A link to a task or a Notion page on an answer page opens it in the app, and Back leads to the same place in the answer while nothing else was done first.
 Decided by: owner on 2027-01-02 ("Open rais => Open in Rais App. Also put it above linear"; "Links here lead to linear instead of rais app").
 Overrules: the label and order of D-119, and D-199 in that links on an answer page stayed as they were.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-243 2027-01-02 The landmarks are modelled too, the animals stay as they are
+Decision: the globe, the Brandenburg Gate and Big Ben are modelled 3D objects like the other pictures of the app, with a small pin on Uzbekistan on the globe. The animals people choose as their picture keep the generated pictures.
+Decided by: owner on 2027-01-02 ("we need to get rid of all older deep&rich ai slop icons even for landmarks"; the three pictures approved; "Animals, keep the generated ones").
+Overrules: D-238 in that the landmarks stay as they are and the animals follow in 3D.
+Rules out: 3D versions of the animals.
 Status: built, goes live with the next release. Status of the decision: active.

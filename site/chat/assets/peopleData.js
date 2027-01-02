@@ -15,9 +15,9 @@ const SLOTS = Object.keys(NAMES).slice(1);
 
 /** The painted emblem of each branch. */
 export const EMBLEMS = {
-  Global: '/app/assets/emblem-global.webp?v=5b54bef7608b',
-  DE: '/app/assets/emblem-germany.webp?v=caac328f789d',
-  UK: '/app/assets/emblem-uk.webp?v=b26b873ae0e5',
+  Global: '/app/assets/emblem-global.webp?v=44a71716865d',
+  DE: '/app/assets/emblem-germany.webp?v=afac17f47aca',
+  UK: '/app/assets/emblem-uk.webp?v=cdc324c278fc',
 };
 
 /** The grounds of the painted pictures: a branch and a team each have their own. */

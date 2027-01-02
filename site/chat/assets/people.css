@@ -66,6 +66,8 @@ html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.14)}
 .ppscene>.plarch{top:14px;right:3%;width:94%}
 .ppfirst .ppscene>.plarch{top:18px}
 .ppart{width:100%;height:auto;aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 3px 6px rgba(0,0,0,.3))}
+/* The clock tower is narrow, so it stands taller than the others to look as large. */
+.ppart[src*="emblem-uk"]{scale:1.05;transform-origin:50% 100%}
 .ppbranch>.ppfaces{position:absolute;bottom:20px;left:20px}
 .ppbranches .ppbone{height:204px;border-radius:24px}
 .ppbranches .ppbone.ppfirst{height:232px}
