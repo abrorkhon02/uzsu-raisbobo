@@ -11,8 +11,8 @@ const GROW_AT = 8;
 const KEYBOARD_PX = 120;
 
 /**
- * `face` holds the picture at rest and, over it, the one with the glass; `still` stands in for one that did not load.
- * Whether he works is the `thinking` class of `root`.
+ * `face` holds the picture at rest and, over it, the one with the glass, each a still whose `data-loop` moves; `still`
+ * stands in for one that did not load. Whether he works is the `thinking` class of `root`.
  */
 export function faceView({ root, header, face, msgs, stage, webApp, still }) {
   let shown = { key: undefined, kind: 'main', tool: false, ready: false };
@@ -25,6 +25,26 @@ export function faceView({ root, header, face, msgs, stage, webApp, still }) {
   let settled = false;
   /** The tallest the window has been at each width: a keyboard takes from it. */
   const tallest = new Map();
+  /** Whether a page stands over the chat. */
+  let away = false;
+  /** Each picture with the still the page came with, and its loop once that has arrived. */
+  const pictures = [...face.querySelectorAll('img')].map((img) => ({ img, quiet: img.getAttribute('src'), loop: img.dataset.loop, moves: false }));
+  /** A still behind a page, which looks the same and gives the browser nothing to draw over and over. */
+  const move = () => {
+    for (const { img, quiet, loop, moves } of pictures) if (moves) img.src = away ? quiet : loop;
+  };
+  /** The loops are fetched once the chat stands, so that opening it waits for the stills alone. */
+  const fetchLoops = () => {
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true || globalThis.Image === undefined) return;
+    for (const each of pictures) {
+      const loading = new globalThis.Image();
+      loading.onload = () => {
+        each.moves = true;
+        move();
+      };
+      loading.src = each.loop;
+    }
+  };
 
   const picture = (wanted) => {
     window.clearTimeout(timer);
@@ -55,7 +75,12 @@ export function faceView({ root, header, face, msgs, stage, webApp, still }) {
     // A chat that just opened stands as it is; what changes from then on moves.
     if (ready && !settled) {
       settled = true;
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => header.classList.add('easing')));
+      window.requestAnimationFrame(() =>
+        window.requestAnimationFrame(() => {
+          header.classList.add('easing');
+          fetchLoops();
+        }),
+      );
     }
   };
   /** Once per task, after whatever draws the list has also placed it. */
@@ -88,10 +113,12 @@ export function faceView({ root, header, face, msgs, stage, webApp, still }) {
   document.addEventListener('focusout', judge);
   msgs.addEventListener('scroll', later);
 
-  for (const img of face.querySelectorAll('img')) {
+  for (const each of pictures) {
+    const { img } = each;
     const fail = () => {
       // The still for reduced motion would win over the address set here.
-      if (img.parentElement !== face) img.parentElement.querySelector('source')?.remove();
+      img.parentElement.querySelector('source')?.remove();
+      each.quiet = still;
       img.src = still;
     };
     if (img.complete === true && img.naturalWidth === 0) fail();
@@ -111,6 +138,12 @@ export function faceView({ root, header, face, msgs, stage, webApp, still }) {
       }
       shown = next;
       later();
+    },
+    /** Says whether a page stands over the chat. */
+    behind(page) {
+      if (page === away) return;
+      away = page;
+      move();
     },
     /** How far down from the top of the list the large face reaches now; 0 while it is folded or not there. */
     reach: () => (header.classList.contains('big') ? Number.parseFloat(globalThis.getComputedStyle(msgs).paddingTop) || 0 : 0),

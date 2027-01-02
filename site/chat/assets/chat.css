@@ -83,7 +83,7 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 .art-news.art-sm{background-image:url(tile-news-s.webp?v=dd188fb42745)}
 /* Rais and Mosh are faces, each in a circle. */
 .art-rais,.art-mosh{border-radius:50%;filter:none;background-color:#fdcf12;background-size:cover}
-.art-rais{background-image:url(rest-312.webp?v=4f2127165896)}
+.art-rais{background-image:url(rest-still-312.webp?v=9c482b04e756)}
 .art-mosh{background-color:#1a4a40;background-image:url(tile-mosh.webp?v=0575139a79fa)}
 /* A white button on a tile, its words in the tile's colour. */
 .ui .plbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:44px;padding:6px 18px;border:0;border-radius:22px;background:#fff;color:var(--g);font:650 15px/20px var(--sans);text-align:center;cursor:pointer}
@@ -174,11 +174,12 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 .chatstage{--hh:calc(var(--face) + 16px);--fade:68px}
 /* A chat with its own name keeps today's fade: its title stands where it did. */
 .chatstage.own{--hh:calc(var(--face) + 28px);--fade:84px}
-.rface{position:absolute;left:50%;top:6px;width:var(--face);height:var(--face);margin-left:calc(var(--face) / -2);border-radius:50%;box-shadow:0 0 0 6px var(--ground);transform-origin:50% 0;transform:scale(var(--folded));opacity:0;pointer-events:none}
+.rface{position:absolute;left:50%;top:6px;width:var(--face);height:var(--face);margin-left:calc(var(--face) / -2);border-radius:50%;box-shadow:0 0 0 6px var(--ground);transform-origin:50% 0;transform:scale(var(--folded));opacity:0;visibility:hidden;pointer-events:none}
 .rface .av{position:absolute;inset:0;width:100%;height:100%}
-.rface .lookpic,.rface.look .restpic{opacity:0}
-.rface.look .lookpic{opacity:1}
-.chathdr.faced .rface{opacity:1}
+/* A picture that does not show is hidden too, so that its loop is not drawn. */
+.rface .lookpic,.rface.look .restpic{opacity:0;visibility:hidden}
+.rface.look .lookpic{opacity:1;visibility:inherit}
+.chathdr.faced .rface{opacity:1;visibility:visible}
 /* A thread has its own header, with the way back where the face would stand. */
 .chathdr.thdr .rface{visibility:hidden}
 .chathdr.big .rface{transform:none}
@@ -190,18 +191,18 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 /* A chat's own name stands below the face. */
 .chathdr.faced :is(.who.chattl,.rin){translate:0 28px}
 .chathdr.big :is(.who.chattl,.rin){translate:0 calc(var(--face) - 16px)}
-.chathdr.easing .rface{transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s ease-out}
+.chathdr.easing .rface{transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s ease-out,visibility .22s}
 .chathdr.easing::before{transition:opacity .22s ease-out}
 .chathdr.easing :is(.who.chattl,.rin){--pt:translate .22s cubic-bezier(.2,.8,.2,1);transition:var(--pt)}
 /* The picture that comes lies over the one that goes, which leaves once it is covered, so the circle never thins. */
 .chathdr.easing .restpic{transition:opacity 0s}
-.chathdr.easing .rface.look .restpic{transition:opacity 0s .22s}
-.chathdr.easing .lookpic{transition:opacity .22s linear}
+.chathdr.easing .rface.look .restpic{transition:opacity 0s .22s,visibility 0s .22s}
+.chathdr.easing .lookpic{transition:opacity .22s linear,visibility .22s}
 @media (prefers-reduced-motion:reduce){
-  .chathdr.easing .rface{transition:opacity .12s linear}
+  .chathdr.easing .rface{transition:opacity .12s linear,visibility .12s}
   .chathdr.easing :is(.who.chattl,.rin){--pt:visibility 0s}
-  .chathdr.easing .lookpic{transition:opacity .12s linear}
-  .chathdr.easing .rface.look .restpic{transition:opacity 0s .12s}
+  .chathdr.easing .lookpic{transition:opacity .12s linear,visibility .12s}
+  .chathdr.easing .rface.look .restpic{transition:opacity 0s .12s,visibility 0s .12s}
 }
 
 /* Copy icon: copy and check stacked, cross-fading in place on copy and on reset */

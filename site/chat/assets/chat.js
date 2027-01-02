@@ -52,7 +52,7 @@ import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nex
 import { leavingSheet } from './leavingSheet.js?v=c620336d165b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { faceView } from './face.js?v=67044adfb23f';
+import { faceView } from './face.js?v=91e61e611e93';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=0d02b5587563';
 import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=2663e6aac5a0';
 
@@ -5598,7 +5598,7 @@ function boot() {
     },
   });
 
-  holdPage = pageHold({
+  const holdBehind = pageHold({
     sheet: () => leavers.stops() ?? viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? cardQuestions.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     page: pageOpen,
@@ -5606,6 +5606,11 @@ function boot() {
     // On a wide window the menu's two buttons stand outside the header.
     behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
   });
+  holdPage = () => {
+    holdBehind();
+    // His face does not move behind a page.
+    faces.behind(pageOpen());
+  };
 
   linkQuestion.watch(() => {
     holdPage();
