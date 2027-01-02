@@ -8,14 +8,14 @@ import { movement } from './feedbackShared.js?v=84eb0643f0ab';
 import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
 import { mount } from './markdown.js?v=aec4a23e30e5';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
-import { boardDrag } from './boardDrag.js?v=f98e9640443c';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, named, narrowedBy, statusParts } from './boardData.js?v=4f5c1b34a055';
-import { boardNew } from './boardNew.js?v=f1fab7e5af69';
-import { boardKeys } from './boardKeys.js?v=4848120e4b60';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=c5f20d6941b6';
+import { boardDrag } from './boardDrag.js?v=b8db4d56d6db';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, named, narrowedBy, statusParts } from './boardData.js?v=eb7f2df42d38';
+import { boardNew } from './boardNew.js?v=8010ca9d748f';
+import { boardKeys } from './boardKeys.js?v=a41a4b7e10ec';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=d73c1efa7f88';
 import { taskDrawer } from './taskDrawer.js?v=16d8690b1770';
-import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=28c61287d975';
-import { MIXED } from './taskSurface.js?v=2caf1240ae49';
+import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=321a80cb7f9b';
+import { MIXED } from './taskSurface.js?v=d3df32adf31a';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;

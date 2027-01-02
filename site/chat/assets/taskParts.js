@@ -11,7 +11,7 @@ export const GONE_LINE = 'This task is not there any more.';
 export const STATUS_NAMES = { progress: 'In progress', review: 'In review', todo: 'To do', backlog: 'Backlog', done: 'Done', canceled: 'Canceled' };
 /** A status as every page says it: a team's own name, or the app's words where that name differs from them only in spelling. */
 export function stateName(name) {
-  const same = (words) => words.toLowerCase().replace(/[\s-]/g, '');
+  const same = (words) => words.toLowerCase().replace(/[\s-]/g, '').replace('cancelled', 'canceled');
   return Object.values(STATUS_NAMES).find((words) => same(words) === same(name)) ?? name;
 }
 export const PRIORITY_NAMES = { 0: 'No priority', 1: 'Urgent', 2: 'High', 3: 'Medium', 4: 'Low' };

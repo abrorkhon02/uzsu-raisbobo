@@ -618,13 +618,13 @@ describe('a link to a task or a page in a chat answer', () => {
 
   /** The app as a link of an answer page starts it, after that page was scrolled down: the launch names the answer. */
   const ANSWER = 'Abcd1234Efgh5678Ijkl90';
-  const fromAnswer = async () => {
+  const fromAnswer = async (text: string | null = null) => {
     const stored = new Map([['rais.fromChat', ANSWER]]);
     const answer = await openAnswer(`[task](${TASK_URL})`, [], { id: ANSWER, stored, scrolledTo: 340 });
     await tap(answer.links()[0]!);
     const launch = { startParam: ANSWER, authDate: '7', storage: stored };
     vi.stubGlobal('history', { state: null, replaceState: () => {} });
-    const app = await startedAt({ ...launch, search: answer.navigations[0]!.slice('/app'.length).split('#')[0]! }, { '/api/chat/link_target': () => read(TASK), '/api/chat/task': () => read(TASK_DETAIL) });
+    const app = await startedAt({ ...launch, search: answer.navigations[0]!.slice('/app'.length).split('#')[0]! }, { '/api/chat/link_target': () => read(TASK), '/api/chat/task': () => read({ ...TASK_DETAIL, task: { ...TASK_DETAIL.task, text } }) });
     return { stored, launch, app };
   };
 
@@ -644,6 +644,18 @@ describe('a link to a task or a page in a chat answer', () => {
     expect(answer.scrolls.at(-1)).toBe(340);
     const chat = await startedAt(launch, {});
     expect(chat.navigations).toEqual([]);
+  });
+
+  it('closes what lies over the task first, and leads back to the answer after that', async () => {
+    const { app } = await fromAnswer('See [the hall](https://unknown.example/hall).');
+    await press(app.find('a[data-url]', app.find('.tdpage')), 'Enter');
+    expect(question(app.doc.body)).not.toBeNull();
+
+    await app.back();
+    expect([question(app.doc.body), app.navigations]).toEqual([null, []]);
+
+    await app.back();
+    expect(app.navigations).toEqual([`/a/${ANSWER}#tgWebAppData=TEST`]);
   });
 
   it('forgets the answer once anything else is done first, and Back is the app’s own again', async () => {

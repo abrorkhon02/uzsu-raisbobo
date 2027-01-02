@@ -5,7 +5,7 @@
 import { countryWord, emailFits, fitted, LEADERSHIP, nameFits, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
 import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
 import { pickList } from './pickList.js?v=62ab6b9505cd';
-import { initials } from './taskParts.js?v=28c61287d975';
+import { initials } from './taskParts.js?v=321a80cb7f9b';
 
 /**
  * Telegram on Android drops a link opened more than ten seconds after the last touch, without a word. An answer that

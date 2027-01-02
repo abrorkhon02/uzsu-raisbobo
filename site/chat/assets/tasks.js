@@ -9,15 +9,15 @@ import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './
 import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
 import { mount } from './markdown.js?v=aec4a23e30e5';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
-import { boardPage, linkStep } from './board.js?v=5499aa31128a';
-import { boardCopy } from './boardData.js?v=4f5c1b34a055';
-import { boardMenu } from './boardMenu.js?v=fd34e8bf78c3';
-import { taskPage } from './task.js?v=d115a64c3c95';
-import { taskActions } from './taskActions.js?v=315952e98e2c';
-import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=0d029197d11a';
-import { taskForms } from './taskForms.js?v=7b7dc4ce86b6';
-import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=28c61287d975';
-import { taskSurface } from './taskSurface.js?v=2caf1240ae49';
+import { boardPage, linkStep } from './board.js?v=d1c92c5bcca1';
+import { boardCopy } from './boardData.js?v=eb7f2df42d38';
+import { boardMenu } from './boardMenu.js?v=1679913a2fc7';
+import { taskPage } from './task.js?v=387c6c6b770a';
+import { taskActions } from './taskActions.js?v=b45bebe9a0fe';
+import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=65149704f100';
+import { taskForms } from './taskForms.js?v=18dee5883a41';
+import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=321a80cb7f9b';
+import { taskSurface } from './taskSurface.js?v=d3df32adf31a';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -1040,7 +1040,10 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     answer: () => adjusted(),
     /** The controls of the sheet that is open over the list or a task, for the page to hold Tab inside. */
     stops: () => surface.stops() ?? forms.stops() ?? filters.stops() ?? menus.stops() ?? link.stops() ?? board.stops(),
-    /** For Telegram's Back and Escape: a choice, the menu or a form, the filters, the note with Undo, then the task, then the list. */
+    /**
+     * For Telegram's Back and Escape: a choice, the menu or a form, the filters, the note with Undo, then the task, then the
+     * list. `arrival` marks what a link opens.
+     */
     layers: [
       { open: surface.isOpen, close: () => surface.back() },
       { open: forms.isOpen, close: () => forms.close() },
@@ -1049,7 +1052,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       { open: link.isOpen, close: () => link.close() },
       ...board.layers,
       { open: (byKey) => (open || detail.isOpen()) && toast.layer.open(byKey), close: toast.layer.close },
-      { open: detail.isOpen, close: closeTask },
+      { arrival: true, open: detail.isOpen, close: closeTask },
       { open: () => open && alone === null && !board.isOpen() && searchShown(), close: closeSearch },
       { open: () => open, close: () => close() },
     ],

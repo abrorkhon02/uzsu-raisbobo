@@ -460,6 +460,7 @@ describe('the page with the Structure pages', () => {
     await roles(
       role({ name: 'Dilshod Example', branch: 'DE', team: 'infocom', level: 'officer', role: 'InfoCom Head of Office: vacant (recruiting) / Video Creator / Editor' }),
       role({ name: 'Kamila Example', branch: 'DE', team: 'it', level: 'officer', role: 'Head of Office (vacant)' }),
+      role({ name: 'Malika Example', branch: 'DE', team: 'it', level: 'officer', role: 'Vacancy Coordinator' }),
     );
 
     const answer = await page();
@@ -467,6 +468,7 @@ describe('the page with the Structure pages', () => {
     expect(answer.others.map(({ name, places }) => [name, places[0]!.title])).toEqual([
       ['Dilshod Example', 'Video Creator / Editor'],
       ['Kamila Example', 'IT officer'],
+      ['Malika Example', 'Vacancy Coordinator'],
     ]);
   });
 

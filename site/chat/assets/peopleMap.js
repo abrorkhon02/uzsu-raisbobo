@@ -7,7 +7,7 @@ import { LEADERSHIP } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
 import { CALM_MS, CURVE } from './motion.js?v=3b9f05f6c709';
 import { branchesOf, COUNTRY_NAMES, EMBLEMS, firstNameOf, levelOf, notOnRais, roleLine, SLOT_OBJECTS, slotGround, slotName, slotView, teamsOf } from './peopleData.js?v=4d8fd014dec0';
-import { emptyFace, face, headedRole, invitedRow, personRow, vacantRow, waitingInvites } from './peopleTiles.js?v=259cc42ded16';
+import { emptyFace, face, headedRole, invitedRow, personRow, vacantRow, waitingInvites } from './peopleTiles.js?v=6240fda67f6b';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const OPEN_MS = 250;

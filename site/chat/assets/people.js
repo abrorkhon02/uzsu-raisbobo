@@ -8,14 +8,14 @@ import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { invitePage } from './invitePage.js?v=235482b0f894';
-import { inviteSheet } from './inviteSheet.js?v=75ab1eeb3231';
+import { invitePage } from './invitePage.js?v=8359432f235b';
+import { inviteSheet } from './inviteSheet.js?v=744d6b25c5fa';
 import { mount } from './markdown.js?v=aec4a23e30e5';
 import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=4d8fd014dec0';
-import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=bf6926fbcfaf';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=259cc42ded16';
+import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=3ff6315e360c';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=6240fda67f6b';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=f04c7b3fb63f';
-import { initials } from './taskParts.js?v=28c61287d975';
+import { initials } from './taskParts.js?v=321a80cb7f9b';
 
 /** How many thumbnails one call reads. */
 const FACE_BATCH = 50;

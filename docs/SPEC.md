@@ -4182,7 +4182,7 @@ where those fit and tell apart, and a coordinator under a region's heading has n
 role line. From 1024 px several may be open, the departments stand in one row
 that scrolls sideways, and a department that is wholly off a side shows its name
 there as a button. Opening takes 250 ms and the pressed circle stays where it
-was; with reduced motion, and from the keyboard, it opens at once. Where a panel
+was; from the keyboard it opens at once, and with reduced motion it fades in. Where a panel
 closes above the pressed circle and nothing is left to scroll back, the map is
 held down and the space above it is given back once it is scrolled past. Below
 about 270 px of map, as on a phone at 200 % zoom, it is one column with the

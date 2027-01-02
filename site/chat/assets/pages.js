@@ -6,7 +6,7 @@ import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
 import { linkOf, openLink } from './links.js?v=639101a03f4e';
 import { mount } from './markdown.js?v=aec4a23e30e5';
 import { pageAsk } from './pageAsk.js?v=fa31c3d71724';
-import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=7c9efa40c761';
+import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=79aaccdbdba8';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -459,10 +459,10 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     openAt,
     close,
     isOpen: () => open,
-    /** For Telegram's Back and Escape: the field and the bar at selected words, what lies on top, then the front. */
+    /** For Telegram's Back and Escape: the field and the bar at selected words, what lies on top, then the front. `arrival` marks what a link opens. */
     layers: [
       ...asks.layers,
-      { open: () => stack.length > 0, close: () => back() },
+      { arrival: true, open: () => stack.length > 0, close: () => back() },
       {
         open: () => open,
         close: (byKey) => {

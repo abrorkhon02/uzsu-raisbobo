@@ -3,11 +3,11 @@
 
 import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
 import { mount } from './markdown.js?v=aec4a23e30e5';
-import { dueWords, firstName } from './boardData.js?v=4f5c1b34a055';
-import { face, free, hidden, label, mark, press } from './boardView.js?v=c5f20d6941b6';
+import { dueWords, firstName } from './boardData.js?v=eb7f2df42d38';
+import { face, free, hidden, label, mark, press } from './boardView.js?v=d73c1efa7f88';
 import { linkOf, openLink } from './links.js?v=639101a03f4e';
-import { textTrees } from './task.js?v=d115a64c3c95';
-import { PRIORITY_NAMES, today } from './taskParts.js?v=28c61287d975';
+import { textTrees } from './task.js?v=387c6c6b770a';
+import { PRIORITY_NAMES, today } from './taskParts.js?v=321a80cb7f9b';
 
 /** A space held longer than this looks only while it is held. */
 const HELD_MS = 260;

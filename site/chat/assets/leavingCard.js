@@ -4,7 +4,7 @@
 
 import { el } from './common.js?v=7b3fe16f990a';
 import { make } from './formSheet.js?v=8c4e6ea50aeb';
-import { initials } from './taskParts.js?v=28c61287d975';
+import { initials } from './taskParts.js?v=321a80cb7f9b';
 
 const PRESSES = new Set(['remove', 'cancel', 'back', 'again', 'again_back', 'hand']);
 const LINES = { failed: 'Try again', limited: 'Too many for now. Try later', refused: 'You can’t do this' };

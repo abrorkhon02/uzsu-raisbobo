@@ -7,7 +7,7 @@ import { el, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { movement } from './feedbackShared.js?v=84eb0643f0ab';
 import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { initials } from './taskParts.js?v=28c61287d975';
+import { initials } from './taskParts.js?v=321a80cb7f9b';
 import { mount } from './markdown.js?v=aec4a23e30e5';
 
 /** How long the claimant sees that their place was confirmed: the card is news, not a standing badge. */

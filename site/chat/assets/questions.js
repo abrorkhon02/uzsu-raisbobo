@@ -12,8 +12,8 @@ import { goesAlong, paintProgress } from './files.js?v=a281a60b0344';
 import { mount } from './markdown.js?v=aec4a23e30e5';
 import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=60c0741a924a';
 import { watchChanges } from './sync.js?v=c0f52b3beb01';
-import { finePointer, initials } from './taskParts.js?v=28c61287d975';
-import { taskSurface } from './taskSurface.js?v=2caf1240ae49';
+import { finePointer, initials } from './taskParts.js?v=321a80cb7f9b';
+import { taskSurface } from './taskSurface.js?v=d3df32adf31a';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */

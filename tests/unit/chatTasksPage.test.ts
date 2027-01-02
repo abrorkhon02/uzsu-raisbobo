@@ -360,7 +360,7 @@ describe('the My tasks page', () => {
 
   /** The menu of a row in a wide window, at the pointer; `onto` brings the mouse to one of its entries and rests it there. */
   const menuAtPointer = async () => {
-    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES) }));
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok({ ...CHOICES, states: [...CHOICES.states, { id: 'DE:s9', name: 'Cancelled', key: 'canceled' }] }) }));
     page.byId('root').setAttribute('data-side', 'open');
     fire(rowNamed(page, 'Call the venue'), 'contextmenu', { clientX: 10, clientY: 10 });
     await flush();
@@ -390,7 +390,7 @@ describe('the My tasks page', () => {
       expanded: [entry('state').getAttribute('aria-expanded'), entry('priority').getAttribute('aria-expanded')],
     }).toEqual({
       // The app's words where Linear's differ only in spelling, and a team's own name as it is.
-      first: ['In progress', 'To do', 'Blocked', 'Done'],
+      first: ['In progress', 'To do', 'Blocked', 'Done', 'Canceled'],
       then: ['No priority', 'Urgent', 'High', 'Medium', 'Low'],
       sameWindow: true,
       sameEntries: [true, true],
