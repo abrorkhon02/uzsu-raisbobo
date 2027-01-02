@@ -456,6 +456,20 @@ describe('the page with the Structure pages', () => {
     expect(answer.vacancies.map(({ country, team }) => `${country} ${team ?? 'leadership'}`)).toEqual(['DE infocom', 'DE it', 'UK leadership', 'Global leadership', 'Global infocom']);
   });
 
+  it('leaves out the part of a role that says a post is vacant, and names the place by team and rank where nothing else is left', async () => {
+    await roles(
+      role({ name: 'Dilshod Example', branch: 'DE', team: 'infocom', level: 'officer', role: 'InfoCom Head of Office: vacant (recruiting) / Video Creator / Editor' }),
+      role({ name: 'Kamila Example', branch: 'DE', team: 'it', level: 'officer', role: 'Head of Office (vacant)' }),
+    );
+
+    const answer = await page();
+
+    expect(answer.others.map(({ name, places }) => [name, places[0]!.title])).toEqual([
+      ['Dilshod Example', 'Video Creator / Editor'],
+      ['Kamila Example', 'IT officer'],
+    ]);
+  });
+
   const removed = { state: 'ended', endedBy: OWNER, endedAt: NOW, endedWhy: 'removed' } as const;
   const rowsShown = (answer: PeoplePageAnswer) => [...answer.people, ...answer.others].flatMap(({ name, places }) => places.map(({ country, title }) => `${name}: ${country} ${title}`));
   const vacant = (answer: PeoplePageAnswer) => answer.vacancies.map(({ country, team }) => `${country} ${team ?? 'leadership'}`);

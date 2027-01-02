@@ -3,7 +3,7 @@
 
 import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
 import { spendTap, takeOff } from './motion.js?v=dc7539ad5c6e';
-import { finePointer } from './taskParts.js?v=e35178db8616';
+import { finePointer } from './taskParts.js?v=3d5562c40e38';
 
 const EDGE = 8;
 

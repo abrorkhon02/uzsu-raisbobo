@@ -35,12 +35,12 @@ export function priorityMark(priority, size = 16) {
   return mark;
 }
 
+/** The first letter or digit of each of the first two words that have one. */
 export const initials = (name) =>
   String(name ?? '')
     .split(/\s+/)
-    .filter((word) => word !== '')
+    .flatMap((word) => word.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() ?? [])
     .slice(0, 2)
-    .map((word) => [...word][0].toUpperCase())
     .join('');
 
 /** Today as the server counts what is late. */

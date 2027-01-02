@@ -4,9 +4,9 @@
 import { icon } from './common.js?v=7b3fe16f990a';
 import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { linkField, passOn } from './inviteSheet.js?v=9fb23f2c7941';
+import { linkField, passOn } from './inviteSheet.js?v=7a2af62696c7';
 import { mount } from './markdown.js?v=c06235b31d11';
-import { initials } from './taskParts.js?v=e35178db8616';
+import { initials } from './taskParts.js?v=3d5562c40e38';
 
 const OLD_ENDS = 'The old link stops working';
 const day = (iso) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(new Date(iso));

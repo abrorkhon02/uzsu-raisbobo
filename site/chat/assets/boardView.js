@@ -3,8 +3,8 @@
 
 import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
 import { mount } from './markdown.js?v=c06235b31d11';
-import { dueWords, firstName, longDay } from './boardData.js?v=881683d7be5e';
-import { initials, PRIORITY_NAMES, priorityMark, statusMark } from './taskParts.js?v=e35178db8616';
+import { dueWords, firstName, longDay } from './boardData.js?v=efc7b18e15d1';
+import { initials, PRIORITY_NAMES, priorityMark, statusMark } from './taskParts.js?v=3d5562c40e38';
 
 const tree = (node) => mount(document, node);
 export const mark = (name, size = 18) => tree(statusMark(name, size));

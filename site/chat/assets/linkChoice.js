@@ -3,7 +3,7 @@
 
 import { icon } from './common.js?v=7b3fe16f990a';
 import { askBrowser, askChoice, openLink, opensInApp } from './links.js?v=b84a66fccd49';
-import { statusMark } from './taskParts.js?v=e35178db8616';
+import { statusMark } from './taskParts.js?v=3d5562c40e38';
 
 /** How long the server may take before the link opens in the browser like any other. */
 const WAIT_MS = 2500;
