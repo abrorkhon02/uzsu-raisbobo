@@ -14,10 +14,25 @@
 
 @media (prefers-reduced-motion:no-preference){
   /* round */
-  :root :is(.ib,.ab,.emo-b,button.rmk,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.pcopy,.turn .pager button,.turn .rdrop,.turn .snd,.pv-b,.reload)[data-press="down"]{scale:.9}
+  :root :is(.ib,.ab,.emo-b,button.rmk,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.pcopy,.turn .pager button,.turn .rdrop,.turn .snd,.pv-b,.reload,.tkdots,.tksearchbtn,.tkfilterbtn,.tkaddbtn,.tdmore,.ta-way,.ppview,.bd-tool:not(.wide),.bd-st,.bd-takefree)[data-press="down"]{scale:.9}
   /* pills, words, cards */
-  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,.qblock,.sug,.primary,.gr:not(.sk),.src .src-line,.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn,.seepic,.sttile)[data-press="down"]{scale:.97}
+  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,.qblock,.sug,.primary,.gr:not(.sk),.src .src-line,.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn,.seepic,.sttile,.tkfirst,.bd-card,.mback,.bd-titlebtn,.bd-views button,.bd-tool.wide,.bd-tab,.tkmore,.ta-chip:not(.still),.tdask,.mb,.plbtn,.pgtile,.ppinvite-head,.ppmnode,.ppmglobe,.peoplerow,.pagesrow,.tasksrow,.questionsrow,.bd-take,.pgswitch button)[data-press="down"]{scale:.97}
+  /* what opens a menu by holding goes on shrinking under the finger until the menu comes */
+  :root :is(.tkrow,.tkfirst,.bd-card,.bd-row)[data-hold][data-press="down"],:root .trow:has(>.row[data-hold][data-press="down"]){scale:.96}
 }
+:root :is(.tkrow,.tkfirst,.bd-card,.bd-row)[data-hold][data-press="down"],:root .trow:has(>.row[data-hold][data-press="down"]){transition:scale .4s ease-out,background-color 80ms cubic-bezier(.2,.8,.2,1),filter 80ms cubic-bezier(.2,.8,.2,1)!important}
+/* and springs back as it comes */
+:root :is(.tkrow,.tkfirst,.bd-card,.bd-row)[data-hold][data-press="up"],:root .trow:has(>.row[data-hold][data-press="up"]){transition:scale .2s cubic-bezier(.34,1.56,.64,1),background-color .2s cubic-bezier(.2,.8,.2,1),filter .2s cubic-bezier(.2,.8,.2,1)!important}
+/* rows of lists and menus, on the ground or on a card: a fill */
+:root :is(.strow,.merow,.pgrow,.qmine,.ta-item,.swrow)[data-press="down"]{background-color:color-mix(in srgb,var(--text) 9%,var(--card))}
+/* bare icons and words of the task, board and place pages */
+:root :is(.mback,.bd-titlebtn,.bd-tab,.tkmore,.tksearchbtn,.tkfilterbtn:not(.on),.tkaddbtn,.tdmore,.ta-way,.ppview,.ppinvite-head,.bd-views button:not([aria-pressed="true"]),.tkit>.tkdots,.bd-st,.bd-take,.bd-takefree,.bd-more,.pgswitch button:not([aria-pressed="true"]))[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
+:root :is(.mback,.bd-titlebtn,.tksearchbtn,.tkfilterbtn,.tkaddbtn,.tdmore,.ppview,.ppinvite-head)[data-press="down"]{border-radius:999px}
+/* the dots of the first task stand on a ground of their own, which the press keeps */
+:root .tkfirst+.tkdots[data-press="down"]{background-color:rgba(0,0,0,.2)}
+/* rows and cards on a card of their own: one step toward the text */
+:root .tkrow[data-press="down"]{background-color:color-mix(in srgb,var(--text) 9%,var(--card))}
+:root :is(.bd-card,.bd-row)[data-press="down"]{background-color:color-mix(in srgb,var(--text) 9%,var(--tile))}
 
 /* bare icons: a round fill; the radius stays while it fades */
 :root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.pcopy,.turn .pager button,.turn .rdrop)[data-press]{border-radius:999px}
@@ -26,7 +41,7 @@
 /* the selection popover is filled with the accent: its buttons darken what is under them */
 :root .qp[data-press="down"]{background-color:rgba(0,0,0,.16)}
 /* filled: slightly darker */
-:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rmk,.qblock,.sug,.primary,.gr:not(.sk),.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy,.pv-b,.seepic,.reload,.sttile)[data-press="down"]{filter:brightness(.9)}
+:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rmk,.qblock,.sug,.primary,.gr:not(.sk),.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy,.pv-b,.seepic,.reload,.sttile,.tkfirst,.tkfilterbtn.on,.bd-tool,.bd-views button[aria-pressed="true"],.pgswitch button[aria-pressed="true"],.ta-chip:not(.still),.tdask,.mb.pri,.mb.sec,.mb.dang,.plbtn,.pgtile,.peoplerow,.pagesrow,.tasksrow,.questionsrow)[data-press="down"]{filter:brightness(.9)}
 /* links in text, buttons of bare words with no room for a fill, the voice waveform */
 :root :is(a:not(.src-row),.fold,.foot>button.open,.vw,.turn .more,.turn .ask-again.link,.lq-cancel,button.lq-addr)[data-press="down"]{opacity:.6}
 

@@ -7,6 +7,7 @@ import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
 import { mount } from './markdown.js?v=c06235b31d11';
+import { pressTaken } from './press.js?v=9c4bf0f99266';
 import { boardDrag } from './boardDrag.js?v=fded04da0c80';
 import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=881683d7be5e';
 import { boardNew } from './boardNew.js?v=c66c475c52ff';
@@ -962,8 +963,15 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     groups: () => shownGroups(),
     picked: (id) => (selected.has(id) ? [...selected] : [id]),
     drop: (ids, group) => moveTo(ids, group),
-    menu: (ids, point, id) => openMenu(ids, point, false, id),
-    lifted: () => keys.shut(),
+    // A row held long enough has its menu under the finger; a card has tapped already, as it lifted.
+    menu: (ids, point, id) => {
+      pressTaken();
+      openMenu(ids, point, false, id);
+    },
+    lifted: () => {
+      pressTaken(false);
+      keys.shut();
+    },
     redraw: () => render(),
     covered: () => drawer.width(),
     unfold: (id) => {

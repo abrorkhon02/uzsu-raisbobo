@@ -1175,6 +1175,51 @@ describe('the My tasks page', () => {
     });
   });
 
+  it('leaves the list where it is when a task’s menu opens and closes, on the first task, a middle one and the last', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES) }, true, { finePointer: false }));
+    // A sheet that is high enough to lie over every row.
+    page.doc.layout = (node) => (node.classList.contains('sheet') ? 400 : undefined);
+    const list = page.find('.tkpage .mbody');
+    Object.assign(list, { scrollHeight: 2000, clientHeight: 600 });
+    list.scrollTop = 120;
+    const opener = (name: string) => page.find('.tkpage').querySelectorAll('[data-action="tk-open"]').find((node) => node.textContent.includes(name))!;
+    const ways: Record<string, (name: string) => Promise<unknown>> = {
+      hold: async (name) => {
+        fire(opener(name), 'pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 100 });
+        await vi.advanceTimersByTimeAsync(450);
+        fire(opener(name), 'pointerup', { pointerType: 'touch' });
+        // The click that ends a long press, which does nothing.
+        await page.click(opener(name));
+      },
+      dots: (name) => page.click(page.find(`[aria-label="More for ${name}"]`)),
+      keyboard: async (name) => (fire(opener(name), 'keydown', { key: 'ContextMenu' }), flush()),
+    };
+    const moved: unknown[] = [];
+
+    for (const name of ['Book the room', 'Call the venue', 'Print the flyers']) {
+      for (const [way, press] of Object.entries(ways)) {
+        await press(name);
+        const opened = [page.find('.ta-sheet h2').textContent, list.scrollTop];
+        await page.back();
+        // A closed sheet takes the presses that fall right after it.
+        await vi.advanceTimersByTimeAsync(1000);
+        moved.push([way, ...opened, list.scrollTop]);
+      }
+    }
+
+    expect(moved).toEqual(['Book the room', 'Call the venue', 'Print the flyers'].flatMap((name) => ['hold', 'dots', 'keyboard'].map((way) => [way, name, 120, 120])));
+  });
+
+  it('writes a day without its year when it is of this year or of the last twelve months', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-02T10:00:00Z') });
+    const days = ['2020-05-05', '2026-01-01', '2026-01-02', '2026-10-30', '2027-12-31', '2028-01-01'];
+    const tasks = days.map((due, at) => task(`DE:${at + 1}`, `Task ${at + 1}`, 'Superheroes', due, due < '2027-01-02' ? 1 : 0, 'todo'));
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok({ state: 'ok', open: 6, late: 4, first: 'DE:1', groups: [{ key: 'todo', tasks }], done: 0, total: 6 }) }));
+
+    expect(listed(page).filter((line) => line.startsWith('Task '))).toEqual(['Task 2 | 1 Jan 2026 !', 'Task 3 | 2 Jan !', 'Task 4 | 30 Oct !', 'Task 5 | 31 Dec', 'Task 6 | 1 Jan 2028']);
+  });
+
   const EVENTS = { state: 'ok', teams: [{ id: 'DE:team', name: 'Events', workspace: 'Germany' }] };
   const taskRow = async (page: Page): Promise<FakeElement> => {
     await page.click(page.byId('add'));

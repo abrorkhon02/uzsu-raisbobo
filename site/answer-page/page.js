@@ -3,7 +3,7 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { feedbackWords, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import './press.js?v=28a8f0ff262c';
+import './press.js?v=9c4bf0f99266';
 import { linkOf, linkQuestion, openLink } from './links.js?v=b84a66fccd49';
 import { farewell } from './motion.js?v=dc7539ad5c6e';
 import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=c06235b31d11';

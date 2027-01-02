@@ -2,7 +2,7 @@
 // that turns the state into plain node trees, and the browser glue. Answer and history text is only ever put on the
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
-import './press.js?v=28a8f0ff262c';
+import './press.js?v=9c4bf0f99266';
 import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { cut, TEXT_MAX } from './formSheet.js?v=b57ccf4131f3';
 import { skillSheet } from './skillSheet.js?v=b1921ac25481';
@@ -24,11 +24,11 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
 import { pictureViewer } from './viewer.js?v=2dbefbb203c9';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=7418b04f45f1';
-import { memoryPage } from './notes.js?v=e96dca3ca85a';
-import { detailsView } from './detailsView.js?v=127eacde0a4e';
-import { settingsPage } from './settings.js?v=219d7292a5b4';
+import { memoryPage } from './notes.js?v=864554994209';
+import { detailsView } from './detailsView.js?v=60fbf989ac71';
+import { settingsPage } from './settings.js?v=6eb2e0d89426';
 import { pagesPage } from './pages.js?v=b15e7da4cf69';
-import { tasksPage } from './tasks.js?v=84063faced0e';
+import { tasksPage } from './tasks.js?v=2408fd63250b';
 import { remindersPage, routinesPage } from './routines.js?v=bbedcfbe1ba3';
 import { newsPage, skillsPage } from './skills.js?v=30abd22f229e';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=ba0df8a1b279';
@@ -42,7 +42,7 @@ import { chatCalls, conversationStore } from './conversations.js?v=be84ceb6d07c'
 import { threadViews } from './thread.js?v=8adc0421b6a8';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=ec54a516f528';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=c9b6feb53183';
+import { DELETE_FAILED, navigation } from './menu.js?v=fd1ea3ab2c0f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c0f52b3beb01';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=749fb3bee446';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -5257,6 +5257,7 @@ function boot() {
     reduced,
     toast: { offer: (offer, keyboard) => menu?.offer(offer, keyboard), tell: (words) => menu?.tell(words), drop: (offer) => menu?.drop(offer) },
     source: (conversation) => void show(conversation === null ? store.main : store.known(conversation)),
+    tell: () => remember(),
     // Lines and arrows of notes that changed here are stale in every chat read so far.
     changed: () => {
       for (const item of store.all()) item.chat?.reread();
@@ -5284,6 +5285,13 @@ function boot() {
     clear(null);
     text.focus({ preventScroll: true });
     mention.lead('Remind me ');
+  };
+  /** The same with "Remember that " in the main chat, for the Memory page. Nothing is sent. */
+  const remember = () => {
+    clear(null);
+    void show(store.main);
+    text.focus({ preventScroll: true });
+    mention.lead('Remember that ');
   };
   /** What the Routines page and the Reminders page are both given. */
   const listed = (page) => ({

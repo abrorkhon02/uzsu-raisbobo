@@ -5,6 +5,7 @@ import { el, icon, placeTile } from './common.js?v=7b3fe16f990a';
 import { isUsed, titleFor, whenLabel } from './conversations.js?v=be84ceb6d07c';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=dc7539ad5c6e';
+import { pressTaken } from './press.js?v=9c4bf0f99266';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
@@ -1006,7 +1007,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   const rowOf = (event) => (event.target instanceof Element ? event.target.closest('[data-nav="open"]') : null);
   const hold = (button) => {
     const entry = entryAt(button.dataset.key);
-    if (entry !== undefined && entry.id !== null) openPop(entry, 'row');
+    if (entry === undefined || entry.id === null) return;
+    pressTaken();
+    openPop(entry, 'row');
   };
   let from = null;
   root.addEventListener('pointerdown', (event) => {

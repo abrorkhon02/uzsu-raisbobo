@@ -1408,7 +1408,8 @@ button.cmdtag:active{transform:scale(.97)}
 .mb.busy{cursor:default}
 .mb.busy .lb{visibility:hidden}
 .mb .spin{position:absolute;left:50%;top:50%;margin:-9px 0 0 -9px}
-.mempage .mempty{margin:var(--s6) 0 0;text-align:center;color:var(--muted);font:400 15px/22px var(--sans)}
+.mempage .mbody:has(>.rempty){display:flex;flex-direction:column}
+.mempage .mbody>.rempty{flex:1 0 auto;min-height:0;text-align:center}
 .mcenter{display:grid;justify-items:center;gap:var(--s4);padding-top:64px;color:var(--text);font:500 17px/24px var(--sans);text-align:center}
 .mcenter p{margin:0}
 .mcenter .mb{padding:0 20px}
@@ -1514,6 +1515,10 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
 :is(.stt-routines,.stt-reminders) strong{font-size:44px;line-height:48px}
 /* A date or words, unlike a time, are set smaller, so that they stand in half a phone's width. */
 .sttile strong.stwords{font-size:30px}
+/* Where there is nothing to count, a way in stands in the number's place and takes its height. */
+.sttile .stinvite{display:flex;align-items:center;gap:4px;min-height:40px;font:600 17px/22px var(--sans)}
+.stinvite svg{flex:none}
+:is(.stt-routines,.stt-reminders) .stinvite{min-height:48px}
 .sttile:not(:only-child) .stpre{display:block;margin-bottom:-2px}
 /* A tile alone on its line: its object, the label, then its state. */
 .ui .sttile:only-child{flex-direction:row;flex-wrap:wrap;align-content:center;align-items:center;gap:4px 14px;min-height:80px;padding:8px 20px}
@@ -1665,10 +1670,11 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkbar .is-rest{background:var(--line)}
 .ui .tkcount{margin:4px 0 12px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
 /* The one task to do first, as a tile of the place. */
-.ui .tkfirst{display:flex;align-items:center;gap:12px;width:100%;min-height:128px;padding:14px 14px 14px 18px;border:0;border-radius:24px;text-align:left;cursor:pointer}
+.ui .tkfirst{display:flex;align-items:center;gap:12px;width:100%;min-height:140px;padding:14px 14px 14px 18px;border:0;border-radius:24px;text-align:left;cursor:pointer}
 .tkfirsttext{position:relative;z-index:1;display:flex;flex:1;flex-direction:column;align-items:flex-start;min-width:0}
-.tkfirst>.plarch{right:6px;width:112px;height:calc(100% - 10px)}
-.tkfirst>.art{position:relative;margin-right:8px;--s:96px}
+/* The clipboard stands low, clear of the dots above it, and the words end 12 px before its arch. */
+.tkfirst>.plarch{right:6px;width:85px;height:calc(100% - 10px)}
+.tkfirst>.art{position:relative;align-self:flex-end;margin:0 8px -4px 0;--s:88px}
 .tkpill{flex:none;margin-bottom:10px;padding:0 11px;border-radius:13px;background:#fff;color:var(--g,var(--text));font:650 13px/26px var(--sans);font-variant-numeric:tabular-nums}
 .tkpill.warn{color:#a1241a}
 .tkbig{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-bottom:6px;overflow-wrap:anywhere;font:700 22px/28px var(--sans);letter-spacing:-.01em}
@@ -1681,34 +1687,45 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkhead span{color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
 .tkfirst+.tkdots+.tkhead,.tkit+.tkhead{margin-top:14px}
 .tkgroup{padding:0 14px;border-radius:18px;background:var(--card)}
-.ui .tkrow{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:48px;padding:8px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
-.ui .tkit+.tkit>.tkrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+/* The line between two tasks lies on their box, so that a pressed row may shrink under it. */
+.tkit+.tkit::before{content:"";position:absolute;top:0;right:0;left:0;height:1px;background:color-mix(in srgb,var(--text) 9%,transparent)}
+.tkit:has(>[data-press="down"],>.held)::before,.tkit:has(>[data-press="down"],>.held)+.tkit::before{background:none}
+/* Mark, title on up to two lines, the day and marks under it, and room at the end for the dots. */
+.ui .tkrow{display:grid;grid-template-columns:20px minmax(0,1fr);align-content:center;align-items:start;column-gap:12px;width:calc(100% + 16px);min-width:0;min-height:56px;margin:0 -8px;padding:8px 44px 8px 8px;border:0;border-radius:12px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .tktext{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0}
 .tkname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 16px/21px var(--sans)}
 .tkline{display:flex;gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .tkteam{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
 .tkparts{flex:none}
-/* The day keeps its slot, also an empty one, where the dots come to lie. */
-.tkdue{flex:none;min-width:44px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tkrow .tkname{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;white-space:normal}
+.tksub{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.tksub.bare,.tksub>.tkdue:empty{display:none}
+.tkdue{flex:none;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tkdue.warn{color:var(--danger);font-weight:600}
+/* A wide window has one line for a row. The day keeps a slot there, also an empty one, where a mouse finds the dots. */
+@media (min-width:1024px){
+  .ui .tkrow{display:flex;align-items:center;gap:12px;min-height:48px}
+  .tkrow .tktext{grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+  .tkrow .tksub,.tkrow .tksub.bare{display:contents}
+  .tkrow .tkname{display:block;grid-column:1;grid-row:1;white-space:nowrap}
+  .tkrow .tkparts{grid-column:1;grid-row:2;margin-top:2px}
+  .tkrow .tkprio{grid-column:2;grid-row:1;margin-left:12px}
+  .tksub>.tkdue,.tksub>.tkdue:empty{display:block;grid-column:3;grid-row:1;min-width:44px;margin-left:12px}
+  .tkrow .tksub:has(>.tkparts)>:is(.tkprio,.tkdue){grid-row:1/span 2}
+}
 @container vp (max-width:340px){
-  .ui .tkfirst{gap:8px;padding:12px 10px 12px 14px}
-  .tkfirst>.art{--s:52px;margin-right:0;align-self:flex-start}
-  .tkfirst>.plarch{right:0;width:68px}
+  .ui .tkfirst{min-height:128px;padding:12px 10px 12px 14px}
+  .tkfirst>.art{--s:52px;margin:0}
+  .tkfirst>.plarch{right:0;width:51px}
   .tkbig{-webkit-line-clamp:3;font-size:18px;line-height:23px}
   .tkgroup{padding:0 10px}
-  .ui .tkrow{gap:8px}
-  .tkname{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;white-space:normal}
+  .ui .tkrow{column-gap:8px}
 }
-/* Too narrow for a picture or a day beside the words. */
+/* Too narrow for a picture beside the words; it stands above them, clear of the dots. */
 @container vp (max-width:240px){
   .ui .tkfirst{flex-direction:column-reverse;align-items:stretch}
-  .tkfirst>.art{align-self:flex-end;--s:44px}
-  .tkfirst>.plarch{top:0;bottom:auto;width:60px;height:60px}
-  .ui .tkrow{flex-wrap:wrap;row-gap:2px}
-  .tktext{flex-basis:calc(100% - 28px)}
-  .tkrow>.vh+*{margin-left:28px}
-  .tkdue{min-width:0;text-align:left}
+  .tkfirst>.art{align-self:flex-start;--s:44px}
+  .tkfirst>.plarch{top:0;right:auto;bottom:auto;left:0;width:60px;height:60px}
 }
 /* Search, filter and the plus stand as icons in the header. The field takes the way back's place while it is used. */
 .tktools{display:flex;gap:4px;margin-left:auto;min-width:0}
@@ -1807,23 +1824,25 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui .tkaddbtn[hidden]{display:none}
 .tknew{display:flex;justify-content:center;margin-top:16px}
 .tkprio{display:inline-flex;flex:none;align-self:center;color:var(--muted)}
-/* The dots are there for a keyboard and a screen reader at all times, and for a mouse on the task under it. They lie in
-   the slot of the day, and on the top corner of the first task. A finger holds the row instead. */
+/* Every task shows the dots that open its menu, at the end of its row and on the top corner of the first one. A mouse
+   sees them on the task under it; for a keyboard and a screen reader they are there at all times. */
 .tkit{position:relative}
-.ui .tkdots{position:absolute;top:50%;right:-10px;display:grid;place-items:center;width:44px;height:44px;margin-top:-22px;padding:0;border:0;border-radius:12px;background:none;color:color-mix(in srgb,var(--text) 68%,var(--card));opacity:0;pointer-events:none;cursor:pointer}
-.ui .tkfirst+.tkdots{top:6px;right:6px;margin:0;border-radius:50%;background:rgba(0,0,0,.45);color:#fff}
+.ui .tkdots{position:absolute;top:50%;right:-10px;display:grid;place-items:center;width:44px;height:44px;margin-top:-22px;padding:0;border:0;border-radius:50%;background:none;color:color-mix(in srgb,var(--text) 68%,var(--card));cursor:pointer}
+.ui .tkfirst+.tkdots{top:0;right:0;margin:0;background:radial-gradient(circle,rgba(0,0,0,.28) 16px,transparent 16.5px);color:#fff}
 .ui .tkdots:focus-visible{outline-offset:-2px}
-.ui .tkit:has(:focus-visible)>.tkdots,.ui .tkit>.held+.tkdots{opacity:1;pointer-events:auto}
-.ui .tkit:has(:focus-visible)>.tkrow>.tkdue,.ui .tkit>.tkrow.held>.tkdue{visibility:hidden}
 @media (hover:hover) and (pointer:fine){
-  .ui .tkit:hover>.tkdots{opacity:1;pointer-events:auto}
-  .ui .tkit:hover>.tkrow>.tkdue{visibility:hidden}
+  .ui .tkdots{opacity:0;pointer-events:none}
+  .ui .tkit:is(:hover,:has(:focus-visible))>.tkdots,.ui .tkit>.held+.tkdots{opacity:1;pointer-events:auto}
+}
+/* With a mouse on a wide window the dots lie in the slot of the day instead. */
+@media (hover:hover) and (pointer:fine) and (min-width:1024px){
+  .ui .tkrow{padding-right:8px}
+  .ui .tkit:is(:hover,:has(:focus-visible))>.tkrow .tkdue,.ui .tkit>.tkrow.held .tkdue{visibility:hidden}
 }
 /* A long press opens a row's menu, so it selects no words. */
 .ui :is(.tkrow,.tkfirst,.tkdots){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 /* The row whose menu is open. */
-.ui .tkit>.tkrow.held{width:calc(100% + 16px);margin:0 -8px;padding-inline:8px;border-radius:12px;background:color-mix(in srgb,var(--text) 9%,var(--card));border-top-color:transparent}
-.ui .tkit:has(>.held)+.tkit>.tkrow{border-top-color:transparent}
+.ui .tkit>.tkrow.held{background-color:color-mix(in srgb,var(--text) 9%,var(--card))}
 .ui .tkfirst.held{filter:brightness(1.12)}
 
 /* The menu of a task and its choices (taskSurface.js). One entry: mark, name, present value, chevron. */

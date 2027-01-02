@@ -2,7 +2,7 @@
 // sheet of pictures for whoever may change theirs.
 
 import { caller, el, icon } from './common.js?v=7b3fe16f990a';
-import { detailsForm } from './details.js?v=46f2f4218102';
+import { detailsForm } from './details.js?v=1baf7cf02b72';
 import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';

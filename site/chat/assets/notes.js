@@ -51,9 +51,10 @@ const button = (cls, act, children, attrs = {}) => el('button', { class: cls, ty
  * `api.note(action, body)` is the call; `behind` what the page slides over; `toast` the app's one toast, with
  * `offer(toast, keyboard)`, `tell(words)` and `drop(toast)`. `source(conversation)` opens the chat a note came from,
  * `changed()` reads the chat again, `opened()` runs before the page comes in, `moved()` after anything opened or
- * closed, and `focusElse()` when what the page was opened from is gone.
+ * closed, and `focusElse()` when what the page was opened from is gone. `tell()` opens the main chat with the start of a
+ * sentence to remember.
  */
-export function memoryPage({ root, behind, home, api, ctx, reduced, toast, source, changed, opened, moved, focusElse }) {
+export function memoryPage({ root, behind, home, api, ctx, reduced, toast, source, tell, changed, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const page = make(el('section', { class: 'mempage', 'aria-labelledby': 'memtitle' }));
   const popw = make(el('div', { class: 'mempop' }));
@@ -153,7 +154,9 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
     if (state.load === 'failed') return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Couldn’t load memory'), reloadButton({ 'data-action': 'mem-retry' }))];
     return [
       button('swrow', 'mem-switch', [el('span', null, 'Use memory'), el('span', { class: 'sw', 'aria-hidden': 'true' })], { role: 'switch', 'aria-checked': String(state.enabled) }),
-      state.notes.length === 0 ? el('p', { class: 'mempty' }, 'Nothing remembered') : el('ul', { class: state.enabled ? 'notes' : 'notes off' }, ...state.notes.map(noteTree)),
+      state.notes.length === 0
+        ? el('div', { class: 'rempty' }, el('p', null, 'Nothing remembered yet'), ...(state.enabled ? [button('mb sec', 'mem-tell', [icon('plus', 20, '2'), el('span', null, 'Tell Rais something')])] : []))
+        : el('ul', { class: state.enabled ? 'notes' : 'notes off' }, ...state.notes.map(noteTree)),
     ];
   };
 
@@ -591,6 +594,7 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
       if (!state.clearing) closeAsk();
     } else if (name === 'mem-yes') void clearAll();
     else if (name === 'mem-switch') void flip();
+    else if (name === 'mem-tell') tell();
     else if (name === 'mem-edit') startEdit(target.dataset.id);
     else if (name === 'mem-cancel') stopEdit();
     else if (name === 'mem-save') void save();

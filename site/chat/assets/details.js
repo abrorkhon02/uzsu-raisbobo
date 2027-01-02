@@ -4,7 +4,7 @@
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 // With the code of an invite behind the "#" it is that invite's form; the code is held in memory and nowhere else.
 
-import './press.js?v=28a8f0ff262c';
+import './press.js?v=9c4bf0f99266';
 import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
