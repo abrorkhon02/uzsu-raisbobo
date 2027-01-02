@@ -4,18 +4,18 @@
 // draws it and peopleMap.js draws a branch as a map, whichever was chosen last. The last answer and the pictures read
 // are held while the page is open and stored nowhere.
 
-import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { arrival, movement } from './feedbackShared.js?v=7d29c4f79653';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { invitePage } from './invitePage.js?v=8359432f235b';
-import { inviteSheet } from './inviteSheet.js?v=744d6b25c5fa';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { glyph, make } from './formSheet.js?v=7e57fb6cb4a6';
+import { invitePage } from './invitePage.js?v=6d14286c9664';
+import { inviteSheet } from './inviteSheet.js?v=f10e66549fc3';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=29630077e7cd';
-import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=7ed637ef4411';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=455700325029';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=f04c7b3fb63f';
-import { initials } from './taskParts.js?v=321a80cb7f9b';
+import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=f7eb3f460f51';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=363471e9068d';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=2f8a938d55fc';
+import { initials } from './taskParts.js?v=5cd4b6c25f2c';
 
 /** How many thumbnails one call reads. */
 const FACE_BATCH = 50;

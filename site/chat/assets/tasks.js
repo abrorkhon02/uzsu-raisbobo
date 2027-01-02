@@ -5,19 +5,19 @@
 // (taskForms.js). What is changed shows at once over the answer (taskActions.js). It also holds the answer of the call
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
-import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { dayOf, movement } from './feedbackShared.js?v=7d29c4f79653';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
-import { boardPage, linkStep } from './board.js?v=d1c92c5bcca1';
-import { boardCopy } from './boardData.js?v=eb7f2df42d38';
-import { boardMenu } from './boardMenu.js?v=1679913a2fc7';
-import { taskPage } from './task.js?v=387c6c6b770a';
-import { taskActions } from './taskActions.js?v=b45bebe9a0fe';
-import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=65149704f100';
-import { taskForms } from './taskForms.js?v=18dee5883a41';
-import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=321a80cb7f9b';
-import { taskSurface } from './taskSurface.js?v=d3df32adf31a';
+import { boardPage, linkStep } from './board.js?v=96c0706f08c8';
+import { boardCopy } from './boardData.js?v=2183b1942566';
+import { boardMenu } from './boardMenu.js?v=8a8e82d797f6';
+import { taskPage } from './task.js?v=6b9697687dd0';
+import { taskActions } from './taskActions.js?v=4680fa8161db';
+import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=b0308bb4e799';
+import { taskForms } from './taskForms.js?v=efe625111208';
+import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=5cd4b6c25f2c';
+import { taskSurface } from './taskSurface.js?v=1da8dd90ed82';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

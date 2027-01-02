@@ -1,12 +1,12 @@
 // The Pages part: the Notion pages of the person's branches. The front with its search, and on top of it the groups,
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
-import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
-import { linkOf, openLink } from './links.js?v=639101a03f4e';
-import { mount } from './markdown.js?v=aec4a23e30e5';
-import { pageAsk } from './pageAsk.js?v=fa31c3d71724';
-import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=79aaccdbdba8';
+import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { dayOf, movement } from './feedbackShared.js?v=7d29c4f79653';
+import { linkOf, openLink } from './links.js?v=de05b181a43f';
+import { mount } from './markdown.js?v=f8b54a388319';
+import { pageAsk } from './pageAsk.js?v=c6a4713409b3';
+import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=cb6a461d0b7d';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;

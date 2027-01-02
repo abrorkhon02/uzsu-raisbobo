@@ -10,7 +10,7 @@ const CHANGES = '/api/chat/changes';
 const SEND = '/api/chat/send';
 const TRIP = 'trip';
 
-const row = (id: number, role: 'user' | 'rais', markdown: string) => ({ id, role, at: new Date(Date.UTC(2026, 2, 10, 9, 0, id)).toISOString(), markdown });
+const row = (id: number, role: 'user' | 'rais', markdown: string): { id: number; role: 'user' | 'rais'; at: string; markdown: string; clientId?: string } => ({ id, role, at: new Date(Date.UTC(2026, 2, 10, 9, 0, id)).toISOString(), markdown });
 const stepsNamed = (...texts: string[]) => texts.map((text, at) => ({ id: String(at + 1), text, state: at === 0 ? 'running' : 'waiting' }));
 const workOf = (verb: string, ...texts: string[]) => ({ verb, startedAt: '2026-03-10T10:00:00.000Z', ...(texts.length === 0 ? {} : { steps: stepsNamed(...texts) }) });
 
@@ -249,6 +249,79 @@ describe('the card of an answer being made', () => {
 
     const order = page.byId('msgs').querySelectorAll('.ai, .open, .kard').map((node) => node.className.split(' ')[0]);
     expect(order).toEqual(['ai', 'open', 'kard']);
+  });
+});
+
+/** What a screen reader hears of the mark on each message of the person, '' for a time alone. */
+const marks = (page: Page): string[] => page.byId('msgs').querySelectorAll('.rcpt').map((node) => node.getAttribute('aria-label')!.split(', ')[1] ?? '');
+
+describe('the check marks on a message of the person', () => {
+  /** The server has stored the question of the page that is under way. */
+  const store = (server: ReturnType<typeof world>, page: Page): void => {
+    const { clientId } = page.requests.find((request) => request.path === SEND)!.body as { clientId: string };
+    server.rows.main = [...(server.rows.main ?? []), { ...row(60, 'user', 'What is left?'), clientId }];
+    server.check = ok({ mark: 'm-stored', answering: true });
+  };
+
+  it('has none on its way, also while an earlier turn of the chat is at work, one once the server has it and two once Rais is at work on it', async () => {
+    const server = world();
+    const page = await open(server);
+    const seen: string[][] = [];
+
+    server.work.main = workOf('Answering in Telegram');
+    await ask(page, 'What is left?');
+    await pass(1500);
+    expect(card(page)!.textContent).toContain('Answering in Telegram');
+    seen.push(marks(page));
+    delete server.work.main;
+    store(server, page);
+    await pass(1500);
+    seen.push(marks(page));
+    server.check = null;
+    server.work.main = workOf('Thinking it over');
+    await pass(1500);
+    seen.push(marks(page));
+
+    expect(seen).toEqual([['read', ''], ['read', 'sent'], ['read', 'read']]);
+  });
+
+  it('keeps two when the send breaks after Rais had started on it', async () => {
+    const server = world();
+    const page = await open(server);
+    await ask(page, 'What is left?');
+    store(server, page);
+    await pass(1500);
+    server.check = null;
+    server.work.main = workOf('Thinking it over');
+    await pass(1500);
+
+    delete server.work.main;
+    await server.sends.main!.finish({ status: 500, body: null });
+
+    expect(marks(page)).toEqual(['read', 'read']);
+  });
+
+  it('keeps two when work shows up only after the message stood there as read', async () => {
+    const server = world();
+    server.rows.main = [row(1, 'user', 'Who approves leave?')];
+    const page = await open(server);
+    expect(marks(page)).toEqual(['read']);
+
+    server.check = ok({ mark: 'm1', answering: true });
+    await pass(4000);
+
+    expect([card(page) !== null, marks(page)]).toEqual([true, ['read']]);
+  });
+
+  it('gives a message that was not sent neither a time nor a mark', async () => {
+    const server = world();
+    const page = await open(server);
+    await ask(page, 'What is left?');
+
+    await server.sends.main!.finish({ status: 503, body: { state: 'busy' } });
+
+    const unsent = page.find('.mw .me', page.byId('msgs'));
+    expect([unsent.textContent, unsent.querySelector('.rcpt') !== null, marks(page)]).toEqual(['What is left?', false, ['read']]);
   });
 });
 

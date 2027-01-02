@@ -1806,3 +1806,9 @@ Decided by: owner on 2027-01-02 ("we need to get rid of all older deep&rich ai s
 Overrules: D-238 in that the landmarks are modelled too and the animals keep the generated pictures.
 Rules out: 3D versions of the animals.
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-244 2027-01-02 A time and check marks on the person's own messages
+Decision: every message of the person in the app's chat ends in its time and a mark, as in Telegram. One check says the server has it, two say Rais is at it or has answered. A message on its way has the time alone, one that was not sent has neither, and two checks never go back to one. The time is written as 14:24 in every language, in the day lines of the chat too.
+Decided by: owner on 2027-01-02 ("Add check/double check icons for msgs that were seen in RB chat", "Sent/read etc meaning", and with a picture of a Telegram message "add a time so that it looks just like on tg").
+Rules out: a time or a mark on the messages of Rais, and a mark that needs anything new from the server.
+Status: built, goes live with the next release. Status of the decision: active.

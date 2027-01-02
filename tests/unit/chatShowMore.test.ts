@@ -88,7 +88,7 @@ describe('show more: which messages are shortened', () => {
     const page = await open(chatServer([q(1, lines(13)), a(2, 'Noted.')]));
 
     expect(shown(page, 1)).toEqual(SHORTENED);
-    expect(bubble(page, 1).children.map((node) => node.tagName)).toEqual(['P', 'BUTTON']);
+    expect(bubble(page, 1).children.map((node) => node.tagName)).toEqual(['P', 'BUTTON', 'SPAN']);
   });
 
   it('leaves an answer of Rais whole however long it is', async () => {

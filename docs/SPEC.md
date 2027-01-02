@@ -1352,6 +1352,17 @@ An own message, typed or a voice transcript, of more than 12 lines shows its fir
 in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). A list that `Show less` leaves
 within the reach of its end goes to the end.
 
+**Time and check marks on an own message.** At the bottom right of its bubble stand the time it was sent, as
+14:24 in every language and in the person's time zone, and a mark. The day lines of the chat and the list of chats write the hour the same way. On its way, until the server has it: the time alone. One
+check once the message is stored on the server; `answering` and `work` say nothing of it before that, as they can be of
+an earlier turn of the same chat. Two checks once Rais is at it (a check brought its `work`) or an answer to it exists; a stored message that
+nothing is under way for has two. Two never go back to one, also after the turn was stopped or failed. A message that
+was not sent and the waiting message carry no mark, and no message of Rais carries a time. The group stands on the line
+of the last words where there is room, else on a line of its own at the right; without words, as with pictures, files
+or a recording alone, it stands below at the right, and it stays when a long message is folded. A screen reader hears it
+as the end of the bubble, as "14:24, read", and a change is not announced. Copy, a quote and a selection never take the
+time along (`markOf` in `site/chat/assets/work.js`, `timed` in `site/chat/assets/chat.js`).
+
 **Rows under messages.** A row of quiet grey icons stands under every message, with no tap: under an answer of Rais
 Copy, the reaction, Reply and More, as far as each applies to it, after "Continue in a thread" where it has that; under
 an own message, at its right, Copy, "Save as skill" where it applies, and Delete. A screen reader hears each row as a

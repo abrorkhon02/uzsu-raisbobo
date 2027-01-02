@@ -3,12 +3,12 @@
 // stays underneath. It holds counts, states, the time of the next reminder and the person's own picture, stored and logged
 // nowhere. The menu shows that picture from here.
 
-import { art, el, icon } from './common.js?v=7b3fe16f990a';
-import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
-import { make as element } from './formSheet.js?v=8c4e6ea50aeb';
-import { mount } from './markdown.js?v=aec4a23e30e5';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=f04c7b3fb63f';
-import { berlin } from './routines.js?v=bf5450b37948';
+import { art, el, icon } from './common.js?v=d2b1d9a14eb6';
+import { arrival, movement } from './feedbackShared.js?v=7d29c4f79653';
+import { make as element } from './formSheet.js?v=7e57fb6cb4a6';
+import { mount } from './markdown.js?v=f8b54a388319';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=2f8a938d55fc';
+import { berlin } from './routines.js?v=37eb183f1759';
 
 /** The large tiles as [name, label], line by line; a tile left alone on its line takes all of it. */
 const TILES = [

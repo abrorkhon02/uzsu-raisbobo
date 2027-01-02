@@ -34,15 +34,44 @@ function runOf(run, state, told) {
   return asked === null ? null : { key: `q${asked.id}`, question: asked.id, own: false };
 }
 
+/** Whether the server holds the message. What it tells of a turn before that can be of an earlier one of the same chat. */
+const isStored = (row) => row.local !== true || row.storedId !== undefined;
+
 /** The run after a change of the chat. `told` is what a check or a read brought, undefined for a change of the page. */
 export function nextRun(run, state, told, now) {
   const at = runOf(run, state, told);
   if (at === null) return null;
-  const held = run?.key === at.key ? run : { ...at, news: now, worked: false, blank: 0, verb: '', steps: [], tool: false };
+  const held = run?.key === at.key ? run : { ...at, news: now, worked: false, seen: false, blank: 0, verb: '', steps: [], tool: false };
   if (told === undefined) return held;
   const { work } = told;
   if (!work) return held.worked ? { ...held, blank: held.blank + 1, tool: false } : held;
-  return { ...held, news: now, worked: true, blank: 0, verb: typeof work.verb === 'string' ? work.verb : '', steps: stepsOf(work.steps), tool: work.tool === true };
+  const seen = held.seen || state.rows.some((row) => row.id === at.question && isStored(row));
+  return { ...held, news: now, worked: true, seen, blank: 0, verb: typeof work.verb === 'string' ? work.verb : '', steps: stepsOf(work.steps), tool: work.tool === true };
+}
+
+/**
+ * How far the person's own message got: '' while it is on its way, 'sent' once the server holds it, 'read' once Rais is
+ * at it or has answered. `next` is the row under it. A stored one that nothing is under way for is an old one, and read.
+ */
+export function markOf(row, next, run) {
+  if (row.read === true) return 'read';
+  if (!isStored(row)) return '';
+  const mine = run?.question === row.id ? run : null;
+  const old = mine === null && row.local !== true;
+  return old || mine?.seen === true || (next?.role === 'rais' && next.card !== true) ? 'read' : 'sent';
+}
+
+/**
+ * The rows with `read` noted on a question whose mark would else go back: one the work on which has ended while its
+ * bubble stays the page's own, and one that stood in `shown`, as read, before work on it was first told of.
+ */
+export function keepRead(rows, shown, before, run) {
+  if (before?.key === run?.key) return rows;
+  const ids = new Set();
+  if (before?.seen === true) ids.add(before.question);
+  if (run !== null && !run.own && shown.some((row) => row.id === run.question)) ids.add(run.question);
+  const back = (row) => ids.has(row.id) && row.read !== true;
+  return rows.some(back) ? rows.map((row) => (back(row) ? { ...row, read: true } : row)) : rows;
 }
 
 /** Whether there is a run to show: an end the server has told of, or two minutes without news, takes its line away. */

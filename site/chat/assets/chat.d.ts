@@ -35,6 +35,10 @@ export interface ChatRow {
   local?: boolean;
   /** The id a question of this visit had on the page before the server gave it its own. */
   localId?: string;
+  /** The id of the stored row of a question still under way. */
+  storedId?: number;
+  /** Noted on a question that was read, where the page could no longer tell. */
+  read?: boolean;
   /** The files of a question; a stored one has their names only. */
   files?: ChatFile[];
   /** A voice message; its words are the row's `markdown`. */
@@ -128,6 +132,8 @@ export interface ChatRun {
   /** When the server last told of the work. */
   news: number;
   worked: boolean;
+  /** Work was told of while the server held the question, so that it is the work on this one. */
+  seen: boolean;
   /** Checks with no work after one that had some. */
   blank: number;
   verb: string;

@@ -3,9 +3,9 @@
 // switching shows it again as it was left. Also the calls of the chat, each bound to its conversation. No DOM here, and
 // nothing of it is written to the browser's storage.
 
-import { caller } from './common.js?v=7b3fe16f990a';
-import { uploadRequest } from './files.js?v=a281a60b0344';
-import { voiceRequest } from './voice.js?v=4a66dd4788a6';
+import { caller, clockOf } from './common.js?v=d2b1d9a14eb6';
+import { uploadRequest } from './files.js?v=50557ae96fa1';
+import { voiceRequest } from './voice.js?v=d87bf6fd4ff8';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -96,7 +96,7 @@ export function whenLabel(iso, ctx) {
   const format = (options) => new Intl.DateTimeFormat(ctx.locale, { ...zone, ...options }).format(date);
   const here = day.format(date);
   const today = day.format(new Date(ctx.now));
-  if (here === today) return format({ hour: 'numeric', minute: '2-digit' });
+  if (here === today) return clockOf(iso, ctx);
   const days = Math.round((Date.parse(today) - Date.parse(here)) / DAY_MS);
   if (days > 0 && days < 7) return format({ weekday: 'short' });
   return format(here.slice(0, 4) === today.slice(0, 4) ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });

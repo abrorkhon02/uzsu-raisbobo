@@ -13,14 +13,14 @@ html[data-scheme="dark"] body{background:#000000;color:#ededed}
   --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
   --hh:72px;
   --safe:env(safe-area-inset-bottom,0px);
-  --bg:#ffffff;--ground:#ffffff;--text:#000000;--surface:#f1f1f1;--card:#f1f1f1;--line:#dddddd;--raise:#ffffff;--accent:#1a64a5;--ink:#1a64a5;--soft:#f1f1f1;--on-accent:#ffffff;--danger:#b3261e;--on-danger:#ffffff;--pillbg:#1c1c1c;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;
+  --bg:#ffffff;--ground:#ffffff;--text:#000000;--surface:#f1f1f1;--card:#f1f1f1;--line:#dddddd;--raise:#ffffff;--accent:#1a64a5;--ink:#1a64a5;--soft:#f1f1f1;--on-accent:#ffffff;--danger:#b3261e;--on-danger:#ffffff;--pillbg:#1c1c1c;--you:#50709b;--you-ink:#ffffff;--you-time:color-mix(in srgb,#fff 88%,#6ab3f3);--you-mark:#a8dcff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;
   --bad:#b3261e;--kard:#f6f6f6;--kline:#dedede;
   --muted:color-mix(in srgb,var(--text) 64%,var(--ground));
   --edge:color-mix(in srgb,var(--text) 50%,var(--ground));
   --box:color-mix(in srgb,var(--text) 9%,var(--ground));
   --tline:color-mix(in srgb,var(--text) 20%,var(--surface));
 }
-html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surface:#161616;--card:#1f1f1f;--line:#2b2b2b;--raise:#1f1f1f;--accent:#6ab3f3;--ink:#6ab3f3;--soft:#161616;--on-accent:#000000;--danger:#ff9a8f;--on-danger:#000000;--pillbg:#1f1f1f;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;--bad:#ff9a8f;--kard:#1c1c1c;--kline:#333333}
+html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surface:#161616;--card:#1f1f1f;--line:#2b2b2b;--raise:#1f1f1f;--accent:#6ab3f3;--ink:#6ab3f3;--soft:#161616;--on-accent:#000000;--danger:#ff9a8f;--on-danger:#000000;--pillbg:#1f1f1f;--you:#50709b;--you-ink:#ffffff;--you-time:color-mix(in srgb,#fff 88%,#6ab3f3);--you-mark:#a8dcff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;--bad:#ff9a8f;--kard:#1c1c1c;--kline:#333333}
 /* The places and their tiles (D-236): one deep colour each, a second flat tone of it for the pointed arch the object stands
    in, and the painted objects. Fixed values, the same in light and dark, each at 4.5:1 or better under white words. */
 .ui{
@@ -268,6 +268,23 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 
 .me{position:relative;align-self:flex-end;width:fit-content;max-width:80%;padding:14px 20px;border-radius:24px;background:var(--you);color:var(--you-ink)}
 .me p,.ai p{text-wrap:pretty}
+/* The time and mark of an own message, in the corner of its bubble. The words end in room of the same size, drawn unseen,
+   which takes a line of its own where the last words leave none. */
+.me>.rcpt{position:absolute;right:14px;bottom:13px;display:flex;align-items:center;gap:5px;white-space:nowrap;-webkit-user-select:none;user-select:none}
+.rcpt,.rroom{color:var(--you-time);font:400 13px/16px var(--sans);font-variant-numeric:tabular-nums}
+.rcpt::before,.rroom::after{content:attr(data-time)}
+/* As wide as the time, the gap and the two ticks, less what the corner takes of the bubble's padding. */
+.rroom{display:inline-block;height:0;overflow:hidden;visibility:hidden;white-space:nowrap;margin-left:var(--s3);padding-right:18px}
+.rcpt svg{color:var(--you-mark)}
+.rcpt use{opacity:0;transition:opacity .15s ease-out}
+.rcpt.sent use:first-child,.rcpt.read use{opacity:1}
+@media (prefers-reduced-motion:reduce){.rcpt use{transition:none}}
+.me>.rcpt.below{position:static;justify-self:end;width:max-content;margin:var(--s1) -6px -6px auto}
+.me.media>.rcpt{bottom:11px}
+.me.media>.rcpt.below{margin:0 var(--s2) 2px auto}
+.me.voice>.rcpt{bottom:9px}
+.me.voice>.rcpt.below{margin:0 0 -2px auto}
+.msgs.measuring .rroom,.me>p:has(+.fold)>.rroom{display:none}
 .ui blockquote{margin:var(--s3) 0 0;padding-inline-start:var(--s3);border-inline-start:3px solid var(--line)}
 .ui blockquote:first-child{margin-top:0}
 .ui blockquote+*{margin-top:var(--s3)}
@@ -434,6 +451,8 @@ button.rmk::after{content:"";position:absolute;inset:-12px -6px 0}
 .me.reply>.fold{margin-top:-8px}
 .me.media>.fold{margin:0 0 -4px;padding-inline:14px}
 .me.voice>.fold{margin-inline:0}
+/* Room beside the button for the time and mark. */
+.me>.fold:has(~.rcpt){margin-inline-end:5.6em}
 .me>.fold:focus-visible{outline:2px solid #ffffff;outline-offset:-4px;border-radius:12px}
 .msgs>.fold{align-self:flex-end;margin-top:0;padding-inline:12px 0;color:var(--muted);font-size:14px}
 .msgs>.tr+.fold{margin-top:-4px}

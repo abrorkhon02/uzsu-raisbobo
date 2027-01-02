@@ -1,9 +1,9 @@
 // How the reader moves between conversations: the title at the top, the menu at the side, the two actions of a chat or
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
-import { el, icon, placeTile } from './common.js?v=7b3fe16f990a';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=c86ab23e629a';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { el, icon, placeTile } from './common.js?v=d2b1d9a14eb6';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=8ea0f6bc2e33';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { appear, CALM_MS, comeIn, CURVE as OUT, ENTER, farewell, fingerSpeed, FLICK_PX_PER_MS, LEAVE, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3b9f05f6c709';
 import { pressTaken } from './press.js?v=9c4bf0f99266';
 

@@ -2,8 +2,8 @@
 // the finger, and from the right on a wide window, as wide as it was last pulled. It moves and sizes the page and gives
 // its head the controls of a drawer; what the page shows stays the page's.
 
-import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { keepsVertical } from './common.js?v=7b3fe16f990a';
+import { glyph, make } from './formSheet.js?v=7e57fb6cb4a6';
+import { keepsVertical } from './common.js?v=d2b1d9a14eb6';
 import { comeIn, LEAVE, travel, wayOut } from './motion.js?v=3b9f05f6c709';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';

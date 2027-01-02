@@ -1,8 +1,10 @@
-import type { ChatPlan, ChatRun, ChatState, ChatStep } from './chat.js';
+import type { ChatPlan, ChatRow, ChatRun, ChatState, ChatStep } from './chat.js';
 
 export const QUIET_MS: number;
 /** `told` is what a check or a read brought, undefined for a change of the page. */
 export function nextRun(run: ChatRun | null, state: ChatState, told: object | undefined, now: number): ChatRun | null;
+export function markOf(row: ChatRow, next: ChatRow | undefined, run: ChatRun | null): '' | 'sent' | 'read';
+export function keepRead(rows: ChatRow[], shown: ChatRow[], before: ChatRun | null, run: ChatRun | null): ChatRow[];
 export function showsRun(run: ChatRun | null, now: number): boolean;
 export function planOf(run: ChatRun, state: ChatState, finals: unknown): ChatPlan | null;
 export function summaryOf(steps: ChatStep[]): { worst: 'done' | 'failed' | 'you'; note: string };

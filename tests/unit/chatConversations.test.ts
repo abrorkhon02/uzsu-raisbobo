@@ -161,7 +161,7 @@ describe('the menu of chats', () => {
 
     expect(headings(page)).toEqual(['Chats', 'Threads']);
     expect(rowTitles(page)).toEqual(['Budget', 'Venue', 'Spring fair', 'Old charter', 'Leave rules']);
-    expect(drawer(page).querySelectorAll('.trow').map((node) => node.querySelector('.rm2')!.textContent)).toEqual(['9:30 AM', 'Sat', 'Feb 20', 'Nov 5, 2025', '8:00 AM']);
+    expect(drawer(page).querySelectorAll('.trow').map((node) => node.querySelector('.rm2')!.textContent)).toEqual(['09:30', 'Sat', 'Feb 20', 'Nov 5, 2025', '08:00']);
   });
 
   const mainRow = (page: Page): FakeElement => drawer(page).querySelector('.mainrow')!;
@@ -171,7 +171,7 @@ describe('the menu of chats', () => {
     const page = await open(world());
     await openMenu(page);
 
-    expect([mainRow(page).querySelector('.mt')!.textContent, mainRow(page).querySelector('.ms')!.textContent, mainTime(page)]).toEqual(['Main chat', 'Same as in Telegram', '9:00 AM']);
+    expect([mainRow(page).querySelector('.mt')!.textContent, mainRow(page).querySelector('.ms')!.textContent, mainTime(page)]).toEqual(['Main chat', 'Same as in Telegram', '09:00']);
     expect(mainRow(page).getAttribute('aria-label')).toBe('Main chat with RaisBobo');
   });
 

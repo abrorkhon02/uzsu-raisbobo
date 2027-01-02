@@ -4,16 +4,16 @@
 // chat is checked (sync.js). A question, an answer and a name are somebody's writing: they reach the page as text only.
 // Nothing of it is stored; a draft is kept while the app is open.
 
-import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { movement } from './feedbackShared.js?v=84eb0643f0ab';
-import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
-import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
-import { goesAlong, paintProgress } from './files.js?v=a281a60b0344';
-import { mount } from './markdown.js?v=aec4a23e30e5';
-import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=60c0741a924a';
-import { watchChanges } from './sync.js?v=c0f52b3beb01';
-import { finePointer, initials } from './taskParts.js?v=321a80cb7f9b';
-import { taskSurface } from './taskSurface.js?v=d3df32adf31a';
+import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { movement } from './feedbackShared.js?v=7d29c4f79653';
+import { glyph, make, sheetFrame } from './formSheet.js?v=7e57fb6cb4a6';
+import { attachMenu, trayDrawing } from './attach.js?v=b20d3984fc07';
+import { goesAlong, paintProgress } from './files.js?v=50557ae96fa1';
+import { mount } from './markdown.js?v=f8b54a388319';
+import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=750d0d00ab22';
+import { watchChanges } from './sync.js?v=c7870b4df82b';
+import { finePointer, initials } from './taskParts.js?v=5cd4b6c25f2c';
+import { taskSurface } from './taskSurface.js?v=1da8dd90ed82';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */

@@ -2,11 +2,11 @@
 // thread. Trees are mounted by the Markdown module and the edit field is created here, so the text of a note reaches
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
-import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival } from './feedbackShared.js?v=84eb0643f0ab';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { el, icon, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { arrival } from './feedbackShared.js?v=7d29c4f79653';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { CALM_MS, CURVE, travel } from './motion.js?v=3b9f05f6c709';
-import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=7418b04f45f1';
+import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=991e1c59592e';
 
 /** How long a row takes to its new place in the list. */
 const MOVE_MS = 240;

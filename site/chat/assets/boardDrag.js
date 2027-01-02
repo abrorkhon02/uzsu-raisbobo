@@ -3,9 +3,9 @@
 // first move; let go without one, it opens the card's menu. A row of the list is only held, which opens its menu. Only
 // the pointer that began it moves or ends any of this.
 
-import { keepsVertical } from './common.js?v=7b3fe16f990a';
-import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
-import { face, free, groupMark } from './boardView.js?v=d73c1efa7f88';
+import { keepsVertical } from './common.js?v=d2b1d9a14eb6';
+import { glyph, make } from './formSheet.js?v=7e57fb6cb4a6';
+import { face, free, groupMark } from './boardView.js?v=7f887551f6c8';
 
 /** A finger held this long lifts a card. */
 const HOLD_MS = 380;

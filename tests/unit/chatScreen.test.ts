@@ -115,9 +115,22 @@ describe('chat screen: history', () => {
 
     expect(screen.msgs.className).toBe('msgs');
     // Each message has its row of actions; its buttons are icons, so only the thread button has words.
-    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', '', 'Your line manager approves it.', 'Continue in a thread', 'Thanks', '']);
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 09:12', 'Who approves leave?', '', 'Your line manager approves it.', 'Continue in a thread', 'Thanks', '']);
     const open = withClass(screen.msgs.nodes, 'open');
     expect(open.map((node) => [node.tag, node.attrs?.['data-id']])).toEqual([['button', '2']]);
+  });
+
+  it('ends the bubble of a stored message with its time and two checks, also where no answer stands under it', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+
+    const ends = withClass(view(chat.state, CTX).msgs.nodes, 'me').map((node) => node.children!.at(-1) as Exclude<ViewNode, string>);
+    expect(ends.map((node) => [node.attrs?.role, node.attrs?.['aria-label']])).toEqual([
+      ['img', '09:12, read'],
+      ['img', '09:13, read'],
+    ]);
   });
 
   it('drops a pageId that is not a page id, so no other path is asked for', async () => {
@@ -991,9 +1004,9 @@ describe('chat screen: sending', () => {
 
 describe('chat screen: stamps', () => {
   it('names today, yesterday and an older date in the reader’s zone', () => {
-    expect(formatStamp('2026-03-10T09:12:00.000Z', CTX)).toBe('Today 9:12 AM');
-    expect(formatStamp('2026-03-09T17:47:00.000Z', CTX)).toBe('Yesterday 5:47 PM');
-    expect(formatStamp('2026-01-04T08:05:00.000Z', CTX)).toBe('Jan 4, 8:05 AM');
+    expect(formatStamp('2026-03-10T09:12:00.000Z', CTX)).toBe('Today 09:12');
+    expect(formatStamp('2026-03-09T17:47:00.000Z', CTX)).toBe('Yesterday 17:47');
+    expect(formatStamp('2026-01-04T08:05:00.000Z', CTX)).toBe('Jan 4, 08:05');
   });
 
   it('gives no stamp for an invalid time', () => {

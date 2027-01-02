@@ -2,8 +2,8 @@
 // under, and the one question before another person's picture is removed. A photo leaves the device only as the two
 // small files drawn here, so that nothing else of the chosen file is sent.
 
-import { keepsVertical } from './common.js?v=7b3fe16f990a';
-import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { keepsVertical } from './common.js?v=d2b1d9a14eb6';
+import { glyph, make, sheetFrame } from './formSheet.js?v=7e57fb6cb4a6';
 import { spendTap } from './motion.js?v=3b9f05f6c709';
 
 /** Written by site/stamp.mjs from the avatar files, so that a repainted one is read anew. */

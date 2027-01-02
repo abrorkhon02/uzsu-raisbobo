@@ -2,9 +2,9 @@
 // lists hold, then the part of the page that shows it. A pick carries kind and id, or the words of a search. A name the
 // server told is shown and never sent, stored or logged.
 
-import { el, feedbackWords, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { openLink, webAddress } from './links.js?v=639101a03f4e';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { el, feedbackWords, icon, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { openLink, webAddress } from './links.js?v=de05b181a43f';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { takeOff } from './motion.js?v=3b9f05f6c709';
 
 export { feedbackWords };

@@ -3,10 +3,10 @@
 // colour of the place it is about. Both lie on top of My profile. Names and sentences reach them only as text nodes and
 // labels, and nothing of them is stored or logged.
 
-import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
-import { mount } from './markdown.js?v=aec4a23e30e5';
-import { addDays, today } from './taskParts.js?v=321a80cb7f9b';
+import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { arrival, movement } from './feedbackShared.js?v=7d29c4f79653';
+import { mount } from './markdown.js?v=f8b54a388319';
+import { addDays, today } from './taskParts.js?v=5cd4b6c25f2c';
 
 /** Each heading of what Rais can do with its glyph and the server's groups that stand under it. */
 const HEADINGS = [

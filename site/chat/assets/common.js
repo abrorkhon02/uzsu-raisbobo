@@ -134,3 +134,20 @@ export function feedbackWords(value) {
   const command = /^\s*\/feedback(?:@\w+)?(?!\w)[\s:;,.!?\-\u2013\u2014]*([\s\S]*)$/i.exec(value);
   return command === null ? null : command[1].trim();
 }
+
+const clocks = new Map();
+
+/** The hour and minute of a moment, as 14:24 in every language. One formatter for each time zone: making one costs far more than using it. */
+export function clockOf(iso, { timeZone }) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  if (!clocks.has(timeZone)) {
+    const parts = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    try {
+      clocks.set(timeZone, new Intl.DateTimeFormat('en-GB', { ...parts, timeZone }));
+    } catch {
+      clocks.set(timeZone, new Intl.DateTimeFormat('en-GB', parts));
+    }
+  }
+  return clocks.get(timeZone).format(date);
+}

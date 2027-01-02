@@ -3,62 +3,62 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import './press.js?v=9c4bf0f99266';
-import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { cut, TEXT_MAX } from './formSheet.js?v=8c4e6ea50aeb';
-import { skillSheet } from './skillSheet.js?v=2168b2e9ec02';
-import { linkOf, linkQuestion, openLink } from './links.js?v=639101a03f4e';
-import { linkChoice } from './linkChoice.js?v=7a31ddafa816';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=aec4a23e30e5';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=35121cd8a32a';
-import { sourceLayers, sourceRow } from './sources.js?v=604f81a02516';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=b117f8774c01';
+import { applyTheme, centered, clockOf, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { cut, TEXT_MAX } from './formSheet.js?v=7e57fb6cb4a6';
+import { skillSheet } from './skillSheet.js?v=cc0c022dfb3b';
+import { linkOf, linkQuestion, openLink } from './links.js?v=de05b181a43f';
+import { linkChoice } from './linkChoice.js?v=6851408cd261';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=f8b54a388319';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=297539751342';
+import { sourceLayers, sourceRow } from './sources.js?v=1dc2801d399d';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=1f1044da0681';
 import { CAME_KEY, DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, markFromChat, sessionStore, STARTED_KEY, takeCame, takeFollowUp } from './handoff.js?v=837359d504e4';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=a281a60b0344';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=50557ae96fa1';
 import { keyedList } from './list.js?v=ba275a713360';
 import { afterDraw, appear, CALM_MS, CURVE, ENTER, enterSheet, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=3b9f05f6c709';
-import { longTexts } from './fold.js?v=03df941690b6';
+import { longTexts } from './fold.js?v=b16892e9d113';
 import { messageJump, startAddress, startHandOver, startQuestion, takePlace, startPosition, takeTarget } from './launchPlace.js?v=3c11991c77a6';
-import { positionCards, positionSlot } from './positionCard.js?v=d96f742d7b0e';
+import { positionCards, positionSlot } from './positionCard.js?v=9d790105e1b7';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
-import { pictureViewer } from './viewer.js?v=6b0b4c3813e5';
-import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=7418b04f45f1';
-import { memoryPage } from './notes.js?v=07c85ddd8b87';
-import { detailsView } from './detailsView.js?v=3bbd5fde5352';
-import { settingsPage } from './settings.js?v=b6e808dc1043';
-import { pagesPage } from './pages.js?v=21381ae54c36';
-import { tasksPage } from './tasks.js?v=603ff4f89c97';
-import { remindersPage, routinesPage } from './routines.js?v=bf5450b37948';
-import { newsPage, skillsPage } from './skills.js?v=d2c327a7f6ae';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=2a5771e1f36a';
-import { briefBlocks, isBrief } from './brief.js?v=8dc80fedcf31';
-import { feedbackForm } from './feedbackForm.js?v=0292e5164546';
-import { feedbackCases } from './feedbackCases.js?v=2370450ef79c';
-import { questionCards } from './questionCard.js?v=5e51f1eb4542';
-import { questionsPage } from './questions.js?v=7f57a252a232';
-import { peoplePage } from './people.js?v=352fbfbe2c8e';
-import { chatCalls, conversationStore } from './conversations.js?v=c86ab23e629a';
-import { threadViews } from './thread.js?v=89e7e55ff071';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=bed8de9d731c';
+import { attachMenu, trayDrawing } from './attach.js?v=b20d3984fc07';
+import { pictureViewer } from './viewer.js?v=f4c4eb5aae3a';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=991e1c59592e';
+import { memoryPage } from './notes.js?v=41891e3e64d6';
+import { detailsView } from './detailsView.js?v=9cc786b7aca8';
+import { settingsPage } from './settings.js?v=9035fe794ea4';
+import { pagesPage } from './pages.js?v=fc6d1db181f4';
+import { tasksPage } from './tasks.js?v=d1579ffe1aca';
+import { remindersPage, routinesPage } from './routines.js?v=37eb183f1759';
+import { newsPage, skillsPage } from './skills.js?v=dc97fb01d883';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=31fe34d0557c';
+import { briefBlocks, isBrief } from './brief.js?v=8e32ab987c8c';
+import { feedbackForm } from './feedbackForm.js?v=2e89715c2805';
+import { feedbackCases } from './feedbackCases.js?v=f1e40d286dfa';
+import { questionCards } from './questionCard.js?v=96e44a9b0003';
+import { questionsPage } from './questions.js?v=cda4c6d28271';
+import { peoplePage } from './people.js?v=ac41a285010d';
+import { chatCalls, conversationStore } from './conversations.js?v=8ea0f6bc2e33';
+import { threadViews } from './thread.js?v=95e663738364';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=782383d9f428';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=96c9b932dd8a';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c0f52b3beb01';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=4a66dd4788a6';
+import { DELETE_FAILED, navigation } from './menu.js?v=9b9222579948';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c7870b4df82b';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=d87bf6fd4ff8';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=e05ab407a23d';
-import { passOn as sendInvite } from './inviteSheet.js?v=744d6b25c5fa';
-import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=538d4ae5ca03';
-import { leavingSheet } from './leavingSheet.js?v=43bc872527ec';
+import { cardsView } from './cards.js?v=67663edaede2';
+import { passOn as sendInvite } from './inviteSheet.js?v=f10e66549fc3';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=ce22c6c5a963';
+import { leavingSheet } from './leavingSheet.js?v=a1839dab3382';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { faceView } from './face.js?v=ed029d984c52';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a68277214796';
-import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=10765e55da0e';
+import { keepRead, markOf, nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=fe18a26bd7cd';
+import { joinWaiting, keepWaiting, keptWaiting, unsentStore, waitingRow } from './waiting.js?v=1f8e0de7a7f4';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=837359d504e4';
-export { icon } from './common.js?v=7b3fe16f990a';
-export { quoteOf } from './quote.js?v=b117f8774c01';
+export { icon } from './common.js?v=d2b1d9a14eb6';
+export { quoteOf } from './quote.js?v=1f1044da0681';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=670f9e33f46a';
 /** Where the details form stands on its own, and the start parameter that asks for it at the launch. */
@@ -397,6 +397,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const waitsOn = barNow(next.waiting?.bar);
     if (waitsOn !== next.waiting?.bar) next.waiting = { ...next.waiting, bar: waitsOn };
     const run = nextRun(before, next, told, now().getTime());
+    next.rows = keepRead(next.rows, state.rows, before, run);
     const asked = changeOf(pending);
     if (asked !== undefined && next.pending === null && !changing(next).has(asked)) unread.add(asked);
     // A check that ran beside the answer may have been asked before it.
@@ -2022,7 +2023,28 @@ function dayKey(date, timeZone) {
   return Number.isNaN(date.getTime()) ? '' : dayFormat(timeZone).format(date);
 }
 
-/** "Today 9:12 AM", "Yesterday 5:47 PM", or the date; empty for an invalid time. */
+/** What a screen reader hears at the end of a bubble. */
+const receiptName = (time, mark) => (mark === '' ? time : `${time}, ${mark}`);
+
+/**
+ * What a question's bubble holds, with its time and mark: the words end in room for them, and a bubble that ends in no
+ * words has them on a line of their own. The time is drawn by the styles, so a copy or a selection never takes it along.
+ */
+function timed(children, words, row, mark, ctx) {
+  const time = clockOf(row.at, ctx);
+  if (time === '') return children;
+  const last = words.at(-1)?.tag === 'p' ? words.at(-1) : null;
+  const receipt = el(
+    'span',
+    { class: ['rcpt', ...(last === null ? ['below'] : []), ...(mark === '' ? [] : [mark])].join(' '), role: 'img', 'aria-label': receiptName(time, mark), 'data-time': time },
+    el('svg', { width: '19', height: '11', viewBox: '0 0 19 11', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, el('use', { href: '#i-tick' }), el('use', { href: '#i-tick-two' })),
+  );
+  if (last === null) return [...children, receipt];
+  const room = el('i', { class: 'rroom', 'aria-hidden': 'true', 'data-time': time });
+  return [...children.map((child) => (child === last ? { ...last, children: [...last.children, room] } : child)), receipt];
+}
+
+/** "Today 09:12", "Yesterday 17:47", or the date; empty for an invalid time. */
 export function formatStamp(iso, ctx) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
@@ -2034,13 +2056,13 @@ export function formatStamp(iso, ctx) {
       return new Intl.DateTimeFormat(undefined, options).format(date);
     }
   };
-  const time = clock({ hour: 'numeric', minute: '2-digit' });
+  const time = clockOf(iso, ctx);
   const day = dayKey(date, ctx.timeZone);
   const today = new Date(ctx.now);
   if (day === dayKey(today, ctx.timeZone)) return `Today ${time}`;
   if (day === dayKey(new Date(today.getTime() - 24 * 60 * 60 * 1000), ctx.timeZone)) return `Yesterday ${time}`;
   const sameYear = day.slice(0, 4) === dayKey(today, ctx.timeZone).slice(0, 4);
-  return clock(sameYear ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return `${clock({ ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric' })}, ${time}`;
 }
 
 /** A stored message of the person or of Rais, which can be deleted and, as an answer, start a thread. */
@@ -2255,7 +2277,7 @@ const wordsUnder = (row) => {
   return [...droppedLine(row), { ...line, attrs: { ...line.attrs, 'data-id': String(row.id) } }];
 };
 
-function userBubble(row, state, skills) {
+function userBubble(row, next, state, ctx) {
   const quote = row.reply?.quote;
   const classes = ['me', ...voiceClasses(row)];
   if (quote !== undefined && quote !== '') classes.push('reply');
@@ -2266,8 +2288,9 @@ function userBubble(row, state, skills) {
     classes.push('media');
     children.push(...bubbleFiles(row.files));
   }
-  children.push(...pickRow(row), ...ownWords(row, skills));
-  return el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...children);
+  const words = ownWords(row, ctx.skills);
+  children.push(...pickRow(row), ...words);
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...timed(children, words, row, markOf(row, next, state.run), ctx));
 }
 
 /** What the line under an answer lists: its stored sources, then the web sources taken from its text that are not among them, each address once. */
@@ -2331,14 +2354,17 @@ const errorCard = (attrs) =>
 
 const removeButton = (row) => el('button', { class: 'ib', type: 'button', 'aria-label': 'Remove unsent message', 'data-action': 'unsent-remove', 'data-id': String(row.id) }, icon('close'));
 
-function failedBlock(row, state, skills) {
+function failedBlock(row, state, ctx) {
   const failure = failureOf(state, row);
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state, row.mentions)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
-  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...pickRow(row), ...ownWords(row, skills));
+  const words = ownWords(row, ctx.skills);
+  const parts = [...quoted, ...files, ...pickRow(row), ...words];
   // The server broke on the way: the question arrived, and the card says so.
+  const inside = failure.broke === true ? timed(parts, words, row, markOf(row, undefined, state.run), ctx) : parts;
+  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...inside);
   if (failure.broke === true) return el('div', { class: 'broke mw' }, bubble, ...wordsUnder(row), el('div', { class: 'again' }, removeButton(row)), errorCard({ 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }));
   return el(
     'div',
@@ -2390,7 +2416,7 @@ function messageNodes(state, ctx, options) {
   const positions = options.positions ?? [];
   const positionsAt = (id) => positions.filter(({ after }) => after === id).map(({ key }) => positionSlot(key));
   let due = positionsAt(null);
-  for (const row of state.rows) {
+  for (const [at, row] of state.rows.entries()) {
     nodes.push(...due);
     due = positionsAt(row.id);
     if (row.local === true && tail.length > 0) {
@@ -2409,14 +2435,14 @@ function messageNodes(state, ctx, options) {
     }
     previous = row;
     if (failureOf(state, row) !== undefined) {
-      nodes.push(failedBlock(row, state, ctx.skills));
+      nodes.push(failedBlock(row, state, ctx));
       place(spots.after.get(row.id));
       continue;
     }
     const reaction = reactionIn(state, row);
     if (row.role === 'user') {
       asked = row;
-      const bubble = marked(userBubble(row, state, ctx.skills), row, reaction);
+      const bubble = marked(userBubble(row, state.rows[at + 1], state, ctx), row, reaction);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...wordsUnder(row), ...memoryLines(row), ownBar(row, state));
       place(spots.after.get(row.id));
       // Questions that were not sent may stand below the one Rais is answering.
@@ -2988,7 +3014,8 @@ function boot() {
   const heldBubble = ({ followUp }) => {
     const answer = followUp.reply === undefined ? undefined : threads.words();
     const reply = answer === undefined ? {} : { reply: { quote: quoteAt(answer, followUp.reply.at) } };
-    return build([userBubble({ id: 'held', markdown: followUp.text, ...reply }, chat.state)]);
+    const here = ctx();
+    return build([userBubble({ id: 'held', local: true, at: here.now, markdown: followUp.text, ...reply }, undefined, chat.state, here)]);
   };
   const redraw = () => {
     drawn = null;
@@ -3445,10 +3472,22 @@ function boot() {
       actionsOf().paint(msgs, state.decks ?? []);
       paintLeavings(msgs, state.leavings ?? []);
     });
+  /** The mark of the question Rais is at, changed where it stands: news of the run alone draws no list. */
+  const paintReceipt = ({ rows, run }) => {
+    const at = run === null ? -1 : rows.findIndex((row) => row.id === run.question);
+    const node = at < 0 ? null : msgs.querySelector(`.me[data-id="${run.question}"] .rcpt`);
+    if (node === null) return;
+    const mark = markOf(rows[at], rows[at + 1], run);
+    if (mark === '') return;
+    node.classList.toggle('sent', mark === 'sent');
+    node.classList.toggle('read', mark === 'read');
+    node.setAttribute('aria-label', receiptName(node.getAttribute('data-time'), mark));
+  };
   /** Draws the run and the folded plans into the list, and takes the run away once it has been silent too long. */
   const paintWork = (state) => {
     const at = Date.now();
     cardsOf().paint(msgs, state, at);
+    paintReceipt(state);
     const showing = showsRun(state.run, at);
     root.classList.toggle('thinking', showing);
     faces.draw({ key: entry.key, kind: threads.isThread(entry) ? 'thread' : entry.main ? 'main' : 'own', tool: showing && state.run.tool === true, ready: state.phase === 'ready' });

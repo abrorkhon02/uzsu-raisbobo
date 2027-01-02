@@ -2,7 +2,7 @@
 // into a plain node tree and mounted with createElement, createElementNS, setAttribute and createTextNode only:
 // answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { linkAttributes, taskKeyOf, webAddress } from './links.js?v=639101a03f4e';
+import { linkAttributes, taskKeyOf, webAddress } from './links.js?v=de05b181a43f';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_LIST_DEPTH = 6;
@@ -19,7 +19,7 @@ const ATTRS = new Set([
   'class', 'href', 'rel', 'src', 'alt', 'width', 'height', 'scope', 'data-l', 'datetime', 'tabindex', 'type',
   'role', 'aria-hidden', 'aria-label', 'title', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'cx', 'cy', 'r', 'points', 'data-action', 'data-id', 'aria-checked', 'aria-pressed',
-  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url', 'data-deck', 'data-run', 'data-n', 'aria-haspopup',
+  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url', 'data-deck', 'data-run', 'data-n', 'data-time', 'aria-haspopup',
 ]);
 /** An answer page of this site, opened inside the Mini App. */
 const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;

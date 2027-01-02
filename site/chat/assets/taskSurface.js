@@ -2,14 +2,14 @@
 // choice beside it; else a sheet holds the menu, and a choice takes its place with a way back. The same choices open
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
-import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf } from './feedbackShared.js?v=84eb0643f0ab';
-import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
-import { mount } from './markdown.js?v=aec4a23e30e5';
+import { reloadButton, reloading } from './common.js?v=d2b1d9a14eb6';
+import { dayOf } from './feedbackShared.js?v=7d29c4f79653';
+import { glyph, make, sheetFrame } from './formSheet.js?v=7e57fb6cb4a6';
+import { mount } from './markdown.js?v=f8b54a388319';
 import { appear, spendTap, takeOff } from './motion.js?v=3b9f05f6c709';
-import { plain } from './taskFilter.js?v=65149704f100';
+import { plain } from './taskFilter.js?v=b0308bb4e799';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
-import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, stateName, statusMark, today, weekday } from './taskParts.js?v=321a80cb7f9b';
+import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, stateName, statusMark, today, weekday } from './taskParts.js?v=5cd4b6c25f2c';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 const LETTER_OF = { state: 'S', priority: 'P', assignee: 'A', due: 'D', labels: 'L' };

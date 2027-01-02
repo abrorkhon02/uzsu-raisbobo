@@ -2,9 +2,9 @@
 // after it. The server words it, its buttons included, and checks the right at every press; what is here lays its rows
 // out. A card stays as long as the server lists it. Names and group titles reach the page as text only.
 
-import { el } from './common.js?v=7b3fe16f990a';
-import { make } from './formSheet.js?v=8c4e6ea50aeb';
-import { initials } from './taskParts.js?v=321a80cb7f9b';
+import { el } from './common.js?v=d2b1d9a14eb6';
+import { make } from './formSheet.js?v=7e57fb6cb4a6';
+import { initials } from './taskParts.js?v=5cd4b6c25f2c';
 
 const PRESSES = new Set(['remove', 'cancel', 'back', 'again', 'again_back', 'hand']);
 const LINES = { failed: 'Try again', limited: 'Too many for now. Try later', refused: 'You can’t do this' };
