@@ -8,17 +8,20 @@ import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { LEADERSHIP, LEADERSHIP_TITLES, OTHER } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { invitePage } from './invitePage.js?v=d51eee06f403';
-import { inviteSheet } from './inviteSheet.js?v=9fb23f2c7941';
+import { invitePage } from './invitePage.js?v=536a5dcb986f';
+import { inviteSheet } from './inviteSheet.js?v=7a2af62696c7';
 import { mount } from './markdown.js?v=c06235b31d11';
-import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=2ba31e138cab';
-import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=454b384db775';
-import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=24864e893fd8';
+import { COUNTRY_NAMES, countryCount, folded, mayInviteAnywhere, slotName, totalCount } from './peopleData.js?v=4d8fd014dec0';
+import { landmark, mapView, WIDE_MAP } from './peopleMap.js?v=06dca3375dd1';
+import { countryNodes, personNodes, startNodes, startSkeleton, teamNodes, titleRow } from './peopleTiles.js?v=4415c12ca1a0';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
-import { initials } from './taskParts.js?v=e35178db8616';
+import { initials } from './taskParts.js?v=3d5562c40e38';
 
 /** How many thumbnails one call reads. */
 const FACE_BATCH = 50;
+/** The tiles and the map change places: the one fades out, the other in. */
+const OUT_MS = 100;
+const IN_MS = 200;
 const AVATAR_KEY = /^[a-z0-9-]{1,32}$/;
 const USERNAME = /^[A-Za-z0-9_]{4,32}$/;
 const KINDS = ['start', 'country', 'team', 'person'];
@@ -235,6 +238,12 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     sheet.map = null;
   };
 
+  /** The sign of the other view, beside the title of a country. */
+  const drawSwap = (sheet) => {
+    sheet.swap.replaceChildren(glyph(asMap ? 'tiles' : 'map', 22));
+    sheet.swap.setAttribute('aria-label', asMap ? 'Show as tiles' : 'Show as map');
+  };
+
   const drawStart = (sheet, stale) => {
     const count = data === null || gone ? null : totalCount(data);
     total.textContent = count === null ? '' : String(count);
@@ -293,10 +302,7 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     sheet.label.textContent = depth === 0 ? 'Chat' : nameOf(stack[depth - 1]);
     sheet.invite.hidden = view.kind === 'person' || data === null || gone || !mayInviteAnywhere(data);
     sheet.swap.hidden = view.kind !== 'country' || data === null || gone;
-    if (!sheet.swap.hidden) {
-      sheet.swap.replaceChildren(glyph(asMap ? 'tiles' : 'map', 22));
-      sheet.swap.setAttribute('aria-label', asMap ? 'Show as tiles' : 'Show as map');
-    }
+    if (!sheet.swap.hidden) drawSwap(sheet);
     sheet.node.classList.toggle('ppm-on', view.kind === 'country' && asMap);
     const shape = JSON.stringify([view.kind, view.country, view.slot, view.key, view.ends, data, failed, gone, view.kind === 'start' ? typed() : null, view.kind === 'country' ? [asMap, wideNow()] : null]);
     if (shape === sheet.shape) return;
@@ -396,6 +402,37 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
     draw();
   };
 
+  /** The fade of a view that is going, and null where none is. */
+  let going = null;
+  /**
+   * The tiles and the map change places where the page stands: the sign changes at once, the old view fades out and the
+   * new one in, a map growing as it comes. A press of the keyboard and a webview without animations swap at once.
+   */
+  const swapView = (moving) => {
+    const depth = stack.length - 1;
+    const view = stack[depth];
+    const sheet = topSheet();
+    asMap = !asMap;
+    keepMap(asMap);
+    drawSwap(sheet);
+    // One that is on its way out goes on from where it is.
+    const from = going === null ? 1 : Number(globalThis.getComputedStyle?.(sheet.body).opacity ?? 1);
+    going?.cancel();
+    going = null;
+    if (!moving || typeof sheet.body.animate !== 'function') return render(view, depth);
+    const out = sheet.body.animate([{ opacity: from }, { opacity: 0 }], { duration: OUT_MS, easing: 'linear', fill: 'forwards' });
+    going = out;
+    out.onfinish = () => {
+      going = null;
+      if (stack[depth] === view) {
+        render(view, depth);
+        sheet.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: IN_MS, easing: 'linear' });
+        sheet.map?.enter();
+      }
+      out.cancel();
+    };
+  };
+
   const pressed = (event) => {
     event.stopPropagation();
     const target = event.target.closest('[data-action]');
@@ -408,14 +445,9 @@ export function peoplePage({ root, behind, initData, api, viewer, reduced, webAp
       if (stack.length === 1) close();
       else pop();
     } else if (action === 'pp-country') push({ kind: 'country', country: id, open: new Set(), left: null }, target);
-    else if (action === 'pp-view') {
-      asMap = !asMap;
-      keepMap(asMap);
-      render(view, stack.length - 1);
-      topSheet().body.scrollTop = 0;
-    } else if (action === 'pp-open') topSheet().map?.toggle(target, event.detail !== 0);
+    else if (action === 'pp-view') swapView(event.detail !== 0);
+    else if (action === 'pp-open') topSheet().map?.toggle(target, event.detail !== 0);
     else if (action === 'pp-peek') topSheet().map?.reveal(id);
-    else if (action === 'pp-up') pop();
     else if (action === 'pp-team') openTeam(id.slice(0, id.indexOf('_')), id.slice(id.indexOf('_') + 1), target);
     else if (action === 'pp-person') push({ kind: 'person', key: id }, target);
     else if (action === 'pp-invite') openSheet(target);

@@ -7,9 +7,9 @@ import { dayOf } from './feedbackShared.js?v=4815e7d2ef56';
 import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { appear, spendTap, takeOff } from './motion.js?v=dc7539ad5c6e';
-import { plain } from './taskFilter.js?v=21855941283a';
+import { plain } from './taskFilter.js?v=9cabdf51ef62';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
-import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=e35178db8616';
+import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=3d5562c40e38';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 const LETTER_OF = { state: 'S', priority: 'P', assignee: 'A', due: 'D', labels: 'L' };

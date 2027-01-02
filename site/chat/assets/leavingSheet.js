@@ -5,10 +5,10 @@
 import { el, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { dayOf } from './feedbackShared.js?v=4815e7d2ef56';
 import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=4e99066f4b79';
+import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=245352919327';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { pickList } from './pickList.js?v=59eac284ea4d';
-import { LIMIT_LINE, statusMark } from './taskParts.js?v=e35178db8616';
+import { LIMIT_LINE, statusMark } from './taskParts.js?v=3d5562c40e38';
 
 /** How often a card that is at work is read again. */
 export const CARD_POLL_MS = 2000;

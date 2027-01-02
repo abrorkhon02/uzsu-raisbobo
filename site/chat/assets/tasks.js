@@ -8,15 +8,15 @@
 import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { mount } from './markdown.js?v=c06235b31d11';
-import { boardPage, linkStep } from './board.js?v=1c7baa6687f0';
-import { boardCopy } from './boardData.js?v=881683d7be5e';
-import { boardMenu } from './boardMenu.js?v=fbac9cae3cc8';
-import { taskPage } from './task.js?v=978c2499420e';
-import { taskActions } from './taskActions.js?v=d1258a18f34e';
-import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=21855941283a';
-import { taskForms } from './taskForms.js?v=1aaff9d63213';
-import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=e35178db8616';
-import { taskSurface } from './taskSurface.js?v=d530840244bb';
+import { boardPage, linkStep } from './board.js?v=230c59360675';
+import { boardCopy } from './boardData.js?v=efc7b18e15d1';
+import { boardMenu } from './boardMenu.js?v=b0dcbb643e4a';
+import { taskPage } from './task.js?v=ac1a559d25b8';
+import { taskActions } from './taskActions.js?v=00cf4359e256';
+import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=9cabdf51ef62';
+import { taskForms } from './taskForms.js?v=8fd2c5321ea1';
+import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=3d5562c40e38';
+import { taskSurface } from './taskSurface.js?v=cb8932e11ff6';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

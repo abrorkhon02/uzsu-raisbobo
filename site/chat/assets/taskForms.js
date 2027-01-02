@@ -5,8 +5,8 @@ import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
-import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=e35178db8616';
-import { chipNode } from './taskSurface.js?v=d530840244bb';
+import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=3d5562c40e38';
+import { chipNode } from './taskSurface.js?v=cb8932e11ff6';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;

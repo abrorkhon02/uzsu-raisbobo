@@ -13,8 +13,8 @@ import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
 import { linkOf, openLink } from './links.js?v=b84a66fccd49';
 import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=c06235b31d11';
 import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
-import { finePointer, initials, isFinished } from './taskParts.js?v=e35178db8616';
-import { chipNode, presentOf } from './taskSurface.js?v=d530840244bb';
+import { finePointer, initials, isFinished } from './taskParts.js?v=3d5562c40e38';
+import { chipNode, presentOf } from './taskSurface.js?v=cb8932e11ff6';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

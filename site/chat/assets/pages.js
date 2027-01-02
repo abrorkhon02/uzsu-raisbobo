@@ -6,7 +6,7 @@ import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
 import { linkOf, openLink } from './links.js?v=b84a66fccd49';
 import { mount } from './markdown.js?v=c06235b31d11';
 import { pageAsk } from './pageAsk.js?v=ed0ce895f4d5';
-import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=66cc47a8d2f3';
+import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=1efe0e41792a';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;

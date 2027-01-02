@@ -23,7 +23,7 @@ const LENA = { key: 'lw', name: 'Lena Weber', places: [{ country: 'DE', team: 'f
 const invite = (id: string, firstName: string) => ({ id, firstName, words: 'Finance officer · Germany', place: { country: 'DE', team: 'finance-coop', position: 'officer', title: null }, sent: '2026-12-28T10:00:00.000Z', ends: '2027-01-04T10:00:00.000Z' });
 const BEKZOD = invite('i1', 'Bekzod');
 /** Lena's own row, first in the tree of her team. */
-const LEADS = 'Lena Weber / Finance executive';
+const LEADS = 'Lena Weber / Executive';
 const made = (one: object): Reply => ok({ state: 'made', invite: one, link: 'https://t.me/RaisBot?start=code', text: 'Join UzSU Germany', share: 'https://t.me/share/url?url=code' });
 
 interface World {
@@ -116,7 +116,13 @@ describe('inviting: who may, and where', () => {
   });
 
   it.each([
-    ['on its tile', toGermany],
+    [
+      'in its panel on the map',
+      async (page: Page) => {
+        await toGermany(page);
+        for (const selector of ['[data-action="pp-view"]', '[data-action="pp-open"][data-id="DE_it"]']) await page.click(page.find(selector, top(page)));
+      },
+    ],
     ['on the page of a team nobody is in', (page: Page) => toTeam(page, 'it')],
   ])('opens the sheet filled in from a vacant place, %s', async (_where, go) => {
     const { page } = await app();
@@ -162,7 +168,7 @@ describe('inviting: the sheet', () => {
       sent: [{ initData: 'query_id=TEST', firstName: 'Bekzod', email: '', country: 'DE', team: 'finance-coop', position: 'officer' }],
       telegram: ['https://t.me/share/url?url=code'],
       open: false,
-      rows: [LEADS, 'Bekzod / Finance officer / Invited'],
+      rows: [LEADS, 'Bekzod / Officer / Invited'],
     });
   });
 
@@ -240,7 +246,7 @@ describe('inviting: an open invite', () => {
 
     await page.type(page.find('input', top(page)), 'bek');
 
-    expect([inTeam, rows(page)]).toEqual([['1 person', [LEADS, 'Bekzod / Finance officer / Invited']], ['Bekzod / Finance officer · Germany / Invited']]);
+    expect([inTeam, rows(page)]).toEqual([['1 person', [LEADS, 'Bekzod / Officer / Invited']], ['Bekzod / Finance officer\u00a0· Germany / Invited']]);
   });
 
   it('withdraws after one question, which Keep answers with nothing', async () => {
