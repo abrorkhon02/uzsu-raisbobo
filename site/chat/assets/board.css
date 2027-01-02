@@ -20,6 +20,8 @@ html[data-scheme="dark"] .ui{--well:#0e0e0f;--tile:#1c1c1e;--tile-up:#242426;--s
 html[data-scheme="dark"] .ui .bd-views button[aria-pressed="true"]{background:#3a3a3c;box-shadow:none}
 .bd-head{flex:none;padding:0 16px}
 .bd-title{min-width:0}
+/* As tall as the title with the choice of teams, which takes its place once the teams are known. */
+.bd-title>.tktitle:not(.vh){display:flex;align-items:center;min-height:44px}
 .ui .bd-titlebtn{display:flex;align-items:center;gap:6px;max-width:100%;min-height:44px;padding:0;border:0;border-radius:12px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .ui .bd-titlebtn h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 30px/36px var(--sans);letter-spacing:-.02em}
 .bd-titlebtn svg{color:var(--muted)}
