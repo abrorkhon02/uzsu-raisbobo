@@ -275,15 +275,15 @@ export const namedRows = (stored: readonly StructureRole[]): StructureRole[] =>
 /**
  * The teams and vacancies of a page that shows these places. A place stays vacant only when neither a position, which the
  * directory counted, nor a place shown holds it. A team is led by its executive, and Strategy by a Head of Strategy too,
- * who is of the branch leadership; a deputy does not fill it. The leadership of a country whose leader is shown in
- * Strategy is vacant unless another is shown in it.
+ * who is of the branch leadership. A deputy fills neither a team's place nor a country's leadership. The leadership of a
+ * country whose leader is shown in Strategy is vacant unless another is shown in it.
  */
 function teamsAndVacancies(directory: PeopleDirectory, places: readonly OtherPlace[]): Pick<PeopleDirectory, 'teams' | 'vacancies'> {
   const teams = POSITION_COUNTRIES.flatMap((country) =>
     POSITION_TEAMS.filter((team) => [...directory.teams, ...places].some((at) => at.country === country && at.team === team)).map((team) => ({ country, team })),
   );
   const fills = ({ level, title }: OtherPlace, team: Vacancy['team']): boolean =>
-    level === (team === null ? 'chairperson' : 'executive') || (level === 'branch-leadership' && (team === null || leaderWord(title) !== 1));
+    level === (team === null ? 'chairperson' : 'executive') || (level === 'branch-leadership' && leaderWord(title) !== 1);
   const taken = ({ country, team }: Vacancy): boolean => places.some((place) => place.country === country && place.team === team && fills(place, team));
   const moved = POSITION_COUNTRIES.filter(
     (country) =>

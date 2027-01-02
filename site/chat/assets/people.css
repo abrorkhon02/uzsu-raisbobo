@@ -425,6 +425,9 @@ html:not([data-scheme="dark"]) .ppchart.ppg-lead{--w:color-mix(in oklab,var(--g)
 /* A branch as a map: UzSU Global, under it the leadership, under that the departments. A department is a round picture
    that opens into its panel, which is one shape with it. The lines lie under everything and are decoration. */
 .pptitle>.ppmland,.pptop>.ppmland{flex:none;align-self:center;width:40px;height:40px;object-fit:contain;pointer-events:none}
+/* In the header of a computer the title stands on a baseline: the landmark takes no more than the title's line, so both
+   are centred on the row of Back and Invite. */
+.pptop>.ppmland{margin-block:-5px}
 /* As on a phone at 200 % zoom, the landmark gives way to the word. */
 @media (max-width:299.98px){.pptitle>.ppmland{display:none}}
 .ui .ppage .ppview{display:grid;flex:none;place-items:center;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:50%;background:none;color:var(--ink);cursor:pointer}
@@ -545,7 +548,10 @@ html[data-scheme="dark"] .ppmap .ppm-dim>.ppmmed{opacity:.42}
 .ui .ppage .ppmpanel :is(.ppinv,.ppfill)::after{content:"";position:absolute;inset:-6px -4px}
 .ui .ppage .ppmpanel .ppmboss{margin-bottom:2px}
 .ui .ppage .ppmpanel .ppg-lead .tkpill.ppyou{color:var(--g)}
-.ppmpeople.ppmrest{margin-top:6px}
+/* On a phone whoever leads and the Head of Office stand taller than the rest, and the regions start under them. */
+.ui .ppage .ppmap:not(.ppm-wide) .ppmhead .pprow{min-height:52px}
+.ui .ppage .ppmap:not(.ppm-wide) .ppmhead .ppmboss{margin-bottom:0}
+.ppage .ppmap:not(.ppm-wide) ul.ppmrest{margin-top:6px}
 .ppmpeople.ppmtwo{columns:2;column-gap:8px}
 .ppmpeople.ppmrest>li{break-inside:avoid}
 .ppmtwo .ppmregion{padding-bottom:10px}

@@ -127,7 +127,7 @@ function panelOf(data, view, wide) {
   const title = control('ppmtitle', 'pp-team', `${view.country}_${view.slot}`, span('', slotName(view.slot)), ' ', make('i', {}, String(view.count)), glyph('chevron', 16));
   title.setAttribute('aria-label', `${slotName(view.slot)}, ${view.count} ${peopleWord(view.count)}, open its page`);
   // The leadership is one list, side by side where there is room.
-  const lists = lead ? [list('ppmpeople ppmleaders', ...head, ...rest)] : [...(head.length > 0 ? [list('ppmpeople', ...head)] : []), ...(rest.length > 0 ? [list(`ppmpeople ppmrest${paired ? ' ppmtwo' : ''}`, ...rest)] : [])];
+  const lists = lead ? [list('ppmpeople ppmleaders', ...head, ...rest)] : [...(head.length > 0 ? [list('ppmpeople ppmhead', ...head)] : []), ...(rest.length > 0 ? [list(`ppmpeople ppmrest${paired ? ' ppmtwo' : ''}`, ...rest)] : [])];
   return make(
     'div',
     { class: `ppmpanel ppg-${ground}${paired ? ' ppmbroad' : ''}` },

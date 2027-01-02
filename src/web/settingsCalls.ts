@@ -62,8 +62,7 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
           kind: 'ok',
           body: {
             ...(brief === undefined ? {} : { brief: { on: brief.on, days: brief.days, time: clockTime(brief.minuteOfDay) } }),
-            // The morning brief is the first row of the Routines page, so the tile counts it.
-            ...(routines === undefined ? {} : { routines: routines.filter((routine) => routine.enabled).length + (brief?.on === true ? 1 : 0) }),
+            ...(routines === undefined ? {} : { routines: routines.filter((routine) => routine.enabled).length }),
             reminders: active.length,
             ...(next === undefined ? {} : { nextReminder: next.dueAt.toISOString() }),
             notes: { enabled, count: notes.length },

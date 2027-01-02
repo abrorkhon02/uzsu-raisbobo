@@ -71,7 +71,7 @@ describe('the Settings page', () => {
     expect({ menuRow, before, after: shown(page) }).toEqual({
       menuRow: 'LLenaMy profile',
       before: ['My details', 'waiting', 'Reminders', 'Memory', 'Skills', 'waiting', 'Feedback', 'What’s new'],
-      after: ['My details', 'Routines: 2 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'Stickers from Rais', 'Feedback', 'What’s new'],
+      after: ['My details', 'Routines: 3 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'Stickers from Rais', 'Feedback', 'What’s new'],
     });
   });
 
@@ -88,6 +88,12 @@ describe('the Settings page', () => {
     const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, ...answered }) }));
 
     expect(shown(page)[2]).toBe(said);
+  });
+
+  it('leaves the morning brief out of the count on the tile Routines while it is off', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, brief: { ...EXEC.brief, on: false } }) }));
+
+    expect(shown(page)[1]).toBe('Routines: 2 on');
   });
 
   it('is reached from the own row at the bottom of the menu, under People, My tasks, Notion pages, Questions and Main chat', async () => {
@@ -221,7 +227,7 @@ describe('the Settings page', () => {
     routines = 3;
     await page.back();
 
-    expect(shown(page)[1]).toBe('Routines: 3 on');
+    expect(shown(page)[1]).toBe('Routines: 4 on');
   });
 
   it.each(['its button', 'Telegram’s Back', 'Escape'])('opens My details over My profile and goes back to it by %s, without a load', async (way) => {

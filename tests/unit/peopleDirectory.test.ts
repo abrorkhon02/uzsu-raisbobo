@@ -539,6 +539,13 @@ describe('the page with the Structure pages', () => {
     expect(inStrategy(await page())).toEqual(['Lola Karimova: DE operations']);
   });
 
+  it('counts a leadership vacant above a deputy, who does not fill it', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    await roles(role({ name: 'Bek Umarov', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Deputy Secretary General' }));
+
+    expect((await page()).vacancies).toContainEqual({ country: 'DE', team: null, rank: 'leadership' });
+  });
+
   it('brings the row back once the leaving is taken back', async () => {
     await form(KAMILA, 'Kamila Example');
     const id = await position(KAMILA, ['DE', 'executive', 'it'], removed);

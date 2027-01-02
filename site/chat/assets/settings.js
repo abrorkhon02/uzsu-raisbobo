@@ -46,7 +46,8 @@ function nextOf(iso, active) {
  * without an entry says nothing.
  */
 const VALUES = {
-  routines: ({ routines }) => ['', String(routines), 'on'],
+  // The morning brief is the first row of the Routines page and is not among the stored routines the server counts.
+  routines: ({ routines, brief }) => ['', String(routines + (brief?.on === true ? 1 : 0)), 'on'],
   reminders: ({ nextReminder, reminders }) => nextOf(nextReminder, reminders),
   skills: ({ skills }) => ['', String(skills)],
   memory: ({ notes }) => (notes.enabled ? ['', String(notes.count), notes.count === 1 ? 'note' : 'notes'] : ['', 'Off']),

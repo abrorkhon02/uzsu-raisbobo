@@ -28,11 +28,11 @@ describe('the tiles and rows of the Settings page', () => {
     const server = await start({ ...withBrief, linearClient });
     await fill(server, AMINA);
 
-    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 2, reminders: 1, nextReminder: '2026-11-10T17:00:00.000Z', notes: { enabled: true, count: 0 }, skills: 2, people: true }]);
+    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 1, reminders: 1, nextReminder: '2026-11-10T17:00:00.000Z', notes: { enabled: true, count: 0 }, skills: 2, people: true }]);
     expect([...de.reads, ...uk.reads]).toEqual([]);
 
     await server.h.rawStore.routines.setBriefOn(AMINA, false);
-    // The morning brief is the first of the routines, and the tile counts it while it is on.
+    // The count is of the routines that are on, without the brief: the page adds that one.
     expect(await settings(server)).toMatchObject([200, { brief: { on: false }, routines: 1 }]);
   });
 
