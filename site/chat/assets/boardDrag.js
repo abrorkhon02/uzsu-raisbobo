@@ -4,8 +4,8 @@
 // the pointer that began it moves or ends any of this.
 
 import { keepsVertical } from './common.js?v=7b3fe16f990a';
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { face, free, groupMark } from './boardView.js?v=29597d2b0858';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
+import { face, free, groupMark } from './boardView.js?v=d73c1efa7f88';
 
 /** A finger held this long lifts a card. */
 const HOLD_MS = 380;

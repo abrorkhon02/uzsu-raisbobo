@@ -2,13 +2,12 @@
 // the finger, and from the right on a wide window, as wide as it was last pulled. It moves and sizes the page and gives
 // its head the controls of a drawer; what the page shows stays the page's.
 
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
 import { keepsVertical } from './common.js?v=7b3fe16f990a';
+import { comeIn, LEAVE, travel, wayOut } from './motion.js?v=3b9f05f6c709';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
-const IN_MS = 260;
 const MOVE_MS = 240;
-const OUT_MS = 180;
 /** A drag that ends faster than this, in px per ms, is a flick. */
 const FLICK = 0.4;
 /** A finger moves this far before it is a drag and not a press. */
@@ -67,6 +66,9 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
     const mid = midOff();
     open.dim.style.opacity = y <= mid ? '1' : String(Math.max(0, 1 - (y - mid) / ((open.page.offsetHeight || 1) - mid)));
   };
+
+  /** How the drawer leaves after a finger has flicked it; null when it is closed in another way. */
+  let flicked = null;
 
   /** To full height or to two thirds, from wherever it stands. */
   const settle = (up) => {
@@ -152,7 +154,11 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
       return undefined;
     }
     if (speed < -FLICK) return settle(lowered <= mid);
-    if (speed > FLICK) return lowered < mid ? settle(false) : close();
+    if (speed > FLICK) {
+      if (lowered < mid) return settle(false);
+      flicked = wayOut(open.page.offsetHeight - lowered, speed);
+      return close();
+    }
     if (lowered > mid + (open.page.offsetHeight - mid) / 3) return close();
     return settle(lowered < mid / 2);
   };
@@ -302,6 +308,7 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
       ];
       open = { page, desk, dim, listeners, ...parts(page, desk) };
       for (const [type, listener, options] of listeners) page.addEventListener(type, listener, options);
+      flicked = null;
       if (desk) page.style.width = `${width()}px`;
       else {
         keepsVertical(webApp, true, 'task');
@@ -311,11 +318,11 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
         for (const node of [page, dim]) run(node, [{ opacity: 0 }, { opacity: 1 }], { duration: 120 });
         return;
       }
-      const timing = { duration: desk ? MOVE_MS : IN_MS, easing: CURVE };
-      if (desk) run(page, [{ transform: 'translateX(100%)' }, { transform: 'none' }], timing);
+      if (typeof page.animate !== 'function') return;
+      if (desk) comeIn(page, [{ transform: 'translateX(100%)' }, { transform: 'none' }]);
       else {
-        run(page, [{ transform: `translateY(${page.offsetHeight}px)` }, { transform: `translateY(${lowered}px)` }], timing);
-        run(dim, [{ opacity: 0 }, { opacity: 1 }], timing);
+        comeIn(page, [{ transform: `translateY(${page.offsetHeight}px)` }, { transform: `translateY(${lowered}px)` }]);
+        comeIn(dim, [{ opacity: 0 }, { opacity: 1 }]);
       }
     },
     /** Ends the closing of a drawer on its way out at once, before its page or another is shown anew. */
@@ -331,11 +338,15 @@ export function taskDrawer({ root, reduced, webApp, place, close, step, resized 
       if (!was.desk) keepsVertical(webApp, false, 'task');
       was.page.inert = true;
       was.page.classList.add('leaving');
-      going = { was, timer: window.setTimeout(gone, still ? 0 : OUT_MS) };
+      const exit = flicked ?? LEAVE;
+      flicked = null;
+      const ms = reduced() ? 100 : Math.round(exit.duration);
+      going = { was, timer: window.setTimeout(gone, still ? 0 : ms) };
       if (still) return gone();
-      const timing = { duration: reduced() ? 100 : OUT_MS, easing: CURVE, fill: 'forwards' };
+      const timing = { duration: ms, easing: exit.easing, fill: 'forwards' };
       const way = reduced() ? [{ opacity: 1 }, { opacity: 0 }] : was.desk ? [{ transform: 'none' }, { transform: 'translateX(105%)' }] : [{ transform: `translateY(${y}px)` }, { transform: `translateY(${was.page.offsetHeight}px)` }];
-      const moving = [run(was.page, way, timing), run(was.dim, [{ opacity: 1 }, { opacity: 0 }], timing)];
+      const leaves = (node, frames) => (node === null || typeof node.animate !== 'function' ? undefined : travel(false, node, frames, timing));
+      const moving = [leaves(was.page, way), leaves(was.dim, [{ opacity: 1 }, { opacity: 0 }])];
       moving[0]?.finished.then(() => {
         for (const one of moving) one?.cancel();
         gone();

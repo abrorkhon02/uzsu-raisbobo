@@ -85,7 +85,7 @@ describe('the Memory page', () => {
     answer(ok({ state: 'cleared' }));
     await vi.advanceTimersByTimeAsync(0);
     expect(sent(page, '/api/chat/notesclear')).toEqual([{ initData: expect.any(String) as string }]);
-    expect([texts(page), page.find('.mempty').textContent]).toEqual([[], 'Nothing remembered']);
+    expect([texts(page), page.find('.rempty p').textContent]).toEqual([[], 'Nothing remembered yet']);
   });
 
   it('offers a deleted note again when bringing it back did not work', async () => {

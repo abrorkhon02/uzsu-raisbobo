@@ -3,20 +3,17 @@
 // writing: they reach the page as text only.
 
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, branchesOf, countryCount, EMBLEMS, everybody, firstFaces, firstNameOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf } from './peopleData.js?v=2ba31e138cab';
-import { initials } from './taskParts.js?v=e35178db8616';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
+import { COUNTRIES, COUNTRY_GROUNDS, COUNTRY_NAMES, branchesOf, countryCount, countryFaces, EMBLEMS, everybody, firstNameOf, inviteFor, invitedPlace, invitesIn, mayInviteTo, moreFaces, notOnRais, roleLine, search, SLOT_OBJECTS, slotGround, slotName, slotOf, slotView, teamsOf, withoutOwnName } from './peopleData.js?v=29630077e7cd';
+import { initials } from './taskParts.js?v=321a80cb7f9b';
 
 /** From this size a face shows the large photo, not the thumbnail. */
 const LARGE_PX = 96;
+/** Every face of a row of faces on a tile; from a computer's width the stylesheet makes them 36. */
+const TILE_PX = 32;
 
 const control = (cls, action, id, ...children) => make('button', { class: cls, type: 'button', 'data-action': action, ...(id === null ? {} : { 'data-id': id }) }, ...children);
 const span = (cls, ...children) => make('span', cls === '' ? {} : { class: cls }, ...children);
-/** A name over two lines: the first name, then the rest. */
-const twoLines = (name) => {
-  const at = name.indexOf(' ');
-  return at < 0 ? [name] : [`${name.slice(0, at)} `, make('br', {}), name.slice(at + 1)];
-};
 const sinceOf = (day) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', year: 'numeric' }).format(new Date(`${day}T00:00:00Z`));
 /** The role of an invite's place; its words end on the country. */
 export const roleOfInvite = ({ words }) => words.slice(0, words.lastIndexOf(' · '));
@@ -33,12 +30,19 @@ export function face({ key, name, other }, size, ground, me) {
   return node;
 }
 
-/** The picture of a vacant place: a question mark. */
-export const emptyFace = (size) => {
-  const node = span('ppf ppempty', '?');
+/** The circle of a free place: dashed, with a plus for who may invite to it. */
+export const emptyFace = (size, plus) => {
+  const node = span('ppf ppempty', ...(plus ? [glyph('plus', Math.round(size / 2))] : []));
   node.setAttribute('aria-hidden', 'true');
   node.setAttribute('style', `--s:${size}px`);
   return node;
+};
+
+/** The dashed circle of somebody to invite, with a small plus at its lower right. */
+const toInvite = (circle) => {
+  const badge = span('ppbadge', glyph('plus', 10));
+  badge.setAttribute('aria-hidden', 'true');
+  return span('ppbadged', circle, badge);
 };
 
 /** The pointed arch a painted picture stands in: decoration only. */
@@ -58,36 +62,18 @@ const objectOf = (slot) => {
   });
   return [arch(), image];
 };
-const stack = (entries, ground, me, size) => span('ppstack', ...entries.map((entry, at) => face(entry, typeof size === 'function' ? size(at) : size, ground, me)));
-
 const tileHead = (name, count) => span('pph', span('', name), make('i', {}, String(count)));
 
 export const titleRow = (name, count) =>
   make('div', { class: 'pptitle' }, make('h1', { tabindex: '-1' }, name), ...(count === null ? [] : [span('ppcount', String(count))]));
 
-/** The Invite of a vacant place. Its id names what the sheet fills in. */
-export const fillButton = ({ country, slot }) => {
-  const what = slot === LEADERSHIP ? 'leadership' : `${slotName(slot)} executive`;
-  const button = control(`ppfill ppg-${slotGround(slot)}`, 'pp-invite', `${country}_${slot}_${slot === LEADERSHIP ? 0 : 'executive'}`, 'Invite');
-  button.setAttribute('aria-label', `Invite ${what}, ${COUNTRY_NAMES[country]}`);
-  return button;
-};
+/** What the invite sheet is asked for at the free place at the head of a team or of the leadership. */
+const freePlace = ({ country, slot }) => `${country}_${slot}_${slot === LEADERSHIP ? 0 : 'executive'}`;
 
-/** What names the Invite beside somebody: the place, its leadership title by its number; `at` tells two of one role apart. */
+/** What names the invite of somebody named: the place, its leadership title by its number; `at` tells two of one role apart. */
 const placeId = (country, { team, position }, at) => `${country}_${team}_${team === LEADERSHIP ? LEADERSHIP_TITLES.indexOf(position) : position}_${at}`;
 
-/** The Invite beside somebody who is named on a Structure page and is not on Rais. */
-function inviteButton(data, entry, country, slot, at) {
-  if (!notOnRais(entry) || !mayInviteTo(data, country, slot, entry.place)) return [];
-  const asked = invitedPlace(slot, entry.place);
-  const button = control('ppinv', 'pp-invite', placeId(country, asked, at), 'Invite');
-  button.setAttribute('aria-label', `Invite ${entry.name}`);
-  button.setAttribute('data-first', firstNameOf(entry.name));
-  if (asked.title !== undefined) button.setAttribute('data-title', asked.title);
-  return [button];
-}
-
-const words = (name, line, ...more) => span('pptext', span('ppnm', ...[name].flat()), ...(line === '' ? [] : [span('pprole', line)]), ...more);
+const words = (name, line, ...more) => span('pptext', span('ppnm', ...[name].flat()), ...(line === '' ? [] : [span('pprole', ...[line].flat())]), ...more);
 const youPill = (entry, me) => (entry.key !== null && entry.key === me ? [span('tkpill ppyou', 'You')] : []);
 const quietLine = (entry) => (notOnRais(entry) ? [span('ppquiet', 'Not on Rais yet')] : []);
 
@@ -99,21 +85,36 @@ const goOn = () => {
 };
 
 /**
- * One person of a team: a way to their page for somebody listed, words alone for somebody only named. `shown` is what
- * stands for the name where not all of it does.
+ * One person of a team: a way to their page for somebody listed. Somebody only named who can be invited is the button that
+ * does it, and anybody else is words alone. `shown` is what stands for the name where not all of it does, and `said`
+ * whether "Not on Rais yet" is written out or only spoken.
  */
-export function personRow(data, entry, view, size, line, shown = entry.name) {
-  const parts = [face(entry, size, slotGround(view.slot), data.me), words(shown, line, ...quietLine(entry))];
-  if (entry.person !== undefined) return make('div', { class: 'pprow' }, control('ppopen', 'pp-person', entry.key, ...parts, ...youPill(entry, data.me), goOn()));
+export function personRow(data, entry, view, size, line, { shown = entry.name, said = true } = {}) {
+  const ground = slotGround(view.slot);
+  const circle = face(entry, size, ground, data.me);
+  if (entry.person !== undefined) return make('div', { class: 'pprow' }, control('ppopen', 'pp-person', entry.key, circle, words(shown, line), ...youPill(entry, data.me), goOn()));
   const at = view.all.indexOf(entry);
   // With an open invite the whole row leads to it.
   const open = inviteFor(data, view.country, view.slot, entry);
   if (open !== undefined) {
-    const row = control('ppopen', 'pp-invited', open.id, ...parts, span('ppsent', 'Invited'));
+    const row = control('ppopen', 'pp-invited', open.id, circle, words(shown, line, ...quietLine(entry)), span('ppsent', 'Invited'));
     row.setAttribute('data-at', placeId(view.country, invitedPlace(view.slot, entry.place), at));
     return make('div', { class: 'pprow ppinvited' }, row);
   }
-  return make('div', { class: notOnRais(entry) ? 'pprow ppgone' : 'pprow' }, make('div', { class: 'ppopen' }, ...parts), ...inviteButton(data, entry, view.country, view.slot, at));
+  if (!notOnRais(entry)) return make('div', { class: 'pprow' }, make('div', { class: 'ppopen' }, circle, words(shown, line)));
+  if (!mayInviteTo(data, view.country, view.slot, entry.place)) {
+    const absent = said ? quietLine(entry) : [span('ppsr', 'Not on Rais yet')];
+    return make('div', { class: 'pprow ppgone' }, make('div', { class: 'ppopen' }, circle, words(shown, line, ...absent)));
+  }
+  const asked = invitedPlace(view.slot, entry.place);
+  const row = control('ppopen', 'pp-invite', placeId(view.country, asked, at), toInvite(circle), words(shown, line));
+  row.setAttribute('aria-label', `Invite ${entry.name}, not on Rais yet`);
+  // The name of the button leaves the role out.
+  const role = [line].flat().map((part) => part.textContent ?? part).join('');
+  if (role !== '') row.setAttribute('aria-description', role);
+  row.setAttribute('data-first', firstNameOf(entry.name));
+  if (asked.title !== undefined) row.setAttribute('data-title', asked.title);
+  return make('div', { class: 'pprow ppgone' }, row);
 }
 
 export const invitedRow = (invite, line, size = 56) =>
@@ -123,9 +124,16 @@ export const invitedRow = (invite, line, size = 56) =>
     control('ppopen', 'pp-invited', invite.id, face({ key: null, name: invite.firstName, other: {} }, size, '', null), words(invite.firstName, line), span('ppsent', 'Invited')),
   );
 
+/** A row of faces on a tile, all of one size, the first on top. */
+const facesRow = (entries, ground, me, free = null, more = 0) => {
+  const faces = [...(free === null ? [] : [free]), ...entries.map((entry) => face(entry, TILE_PX, ground, me)), ...(more === 0 ? [] : [moreBubble(more)])];
+  return span('ppfaces', ...faces);
+};
+
 const branchTile = (data, [country, name], at) => {
   const ground = COUNTRY_GROUNDS[country];
   const emblem = make('img', { class: 'ppart', src: EMBLEMS[country], alt: '', width: '576', height: '576', loading: 'lazy', decoding: 'async' });
+  const { shown, more } = countryFaces(data, country);
   return control(
     `pptile ppbranch ppg-${ground}${at === 0 ? ' ppfirst' : ''}`,
     'pp-country',
@@ -133,16 +141,19 @@ const branchTile = (data, [country, name], at) => {
     make('b', {}, name),
     make('small', {}, String(countryCount(data, country))),
     span('ppscene', arch(), emblem),
-    stack(firstFaces(data, country), ground, data.me, (index) => (index > 0 ? 44 : at === 0 ? 72 : 64)),
+    facesRow(shown, ground, data.me, null, more),
   );
 };
+
+/** The dot before a country holds on to the word before it, so that no line starts with it. */
+const BEFORE_COUNTRY = '\u00a0· ';
 
 /** What the search found: people with an account open their page, the others the team they are named in. */
 function foundRows(data, { people, invites }) {
   const rows = people.map((entry, at) => {
     const place = entry.places[0];
     const slot = slotOf(place);
-    const parts = [face(entry, 56, slotGround(slot), data.me), words(entry.name, `${roleLine(place, { short: false })} · ${COUNTRY_NAMES[place.country]}`, ...quietLine(entry))];
+    const parts = [face(entry, 56, slotGround(slot), data.me), words(entry.name, `${roleLine(place, { short: false })}${BEFORE_COUNTRY}${COUNTRY_NAMES[place.country]}`, ...quietLine(entry))];
     const open =
       entry.person !== undefined
         ? control('ppopen', 'pp-person', entry.key, ...parts, ...youPill(entry, data.me))
@@ -151,7 +162,7 @@ function foundRows(data, { people, invites }) {
     if (entry.person === undefined) open.setAttribute('data-n', String(at));
     return make('div', { class: notOnRais(entry) ? 'pprow ppgone' : 'pprow' }, open);
   });
-  return [...rows, ...invites.map((invite) => invitedRow(invite, invite.words))];
+  return [...rows, ...invites.map((invite) => invitedRow(invite, invite.words.replaceAll(' · ', BEFORE_COUNTRY)))];
 }
 
 /** Under the search field: the branches, or what the words found in all of them. */
@@ -166,44 +177,48 @@ export function startNodes(data, typed) {
 export const startSkeleton = () =>
   make('div', { class: 'ppbranches mloading', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...COUNTRIES.map((_, at) => span(at === 0 ? 'msk ppbone ppfirst' : 'msk ppbone')));
 
-/** A tile in its cell, with the Invite of a vacant place over its lower edge. */
-const cell = (view, tile, cls = '') => make('div', { class: `ppcell${cls}${view.invite ? ' ppfilling' : ''}` }, tile, ...(view.invite ? [fillButton(view)] : []));
+const cell = (tile, cls = '') => make('div', { class: `ppcell${cls}` }, tile);
 
+/** The leadership as a row for each of its leaders, a free place first as the dashed circle alone. */
 function leadershipTile(data, view) {
   const ground = slotGround(LEADERSHIP);
-  const one = (picture, ...said) => span('ppone', span('ppstage', picture), span('ppsaid', ...said));
-  const leader = (entry) => {
-    const first = entry === view.top;
-    const picture = face(entry, first ? 72 : 56, ground, data.me);
-    if (first) picture.classList.add('ppboss');
-    return one(picture, span('ppnm', ...twoLines(entry.name)), span('pprole', roleLine(entry.place)), ...quietLine(entry));
-  };
-  // A vacant place comes first, before whoever is a deputy there.
-  const ones = [...(view.vacant && view.count > 0 ? [one(emptyFace(72), span('ppnm', 'Vacant'))] : []), ...view.all.map(leader)];
-  const inside = ones.length > 0 ? [span('pptwo', ...ones)] : view.vacant ? [emptyFace(72), span('ppnm', 'Vacant')] : [];
-  const cls = `pptile ppleads ppg-${ground}${ones.length > 2 ? ' ppmany' : ''}`;
-  return cell(view, control(cls, 'pp-team', `${view.country}_${LEADERSHIP}`, tileHead('Leadership', view.count), ...inside, ...objectOf(LEADERSHIP)), ' pplead');
+  const leader = (entry) =>
+    span(
+      'ppone',
+      face(entry, 40, ground, data.me),
+      span('ppsaid', span('ppnm', entry.name), span('pprole', roleLine(entry.place)), ...(notOnRais(entry) ? [span('ppsr', 'Not on Rais yet')] : [])),
+    );
+  const free = view.vacant ? [span('ppone', emptyFace(40, view.invite), span('ppsr', 'Vacant'))] : [];
+  const ones = [...free, ...view.all.map(leader)];
+  const object = objectOf(LEADERSHIP);
+  const tile = control(
+    `pptile ppleads ppg-${ground}`,
+    'pp-team',
+    `${view.country}_${LEADERSHIP}`,
+    tileHead('Leadership', view.count),
+    ...(ones.length === 0 ? [] : [span('pptwo', ...ones)]),
+    ...(object.length === 0 ? [] : [span('ppwheel', ...object)]),
+  );
+  return cell(tile, ' pplead');
 }
 
 /** The number of people who have no face on a tile. */
 const moreBubble = (count) => {
   const node = span('ppf ppmore', `+${count}`);
   node.setAttribute('aria-hidden', 'true');
-  node.setAttribute('style', '--s:28px');
+  node.setAttribute('style', `--s:${TILE_PX}px`);
   return node;
 };
 
 /** A team's tile shows faces and no name, so the words of whoever leads it are in the spoken name of the control. */
 function teamTile(data, view, wide) {
   const ground = slotGround(view.slot);
-  const { top, invite } = view;
+  const { top } = view;
   const open = top === null && view.vacant;
-  const boss = top !== null ? face(top, 44, ground, data.me) : open ? emptyFace(44) : null;
-  boss?.classList.add('ppboss');
-  // The Invite of a vacant place takes the line of the others.
-  const { shown, more } = invite ? { shown: [], more: 0 } : moreFaces(view);
-  const faces = [...(boss === null ? [] : [boss]), ...shown.map((entry) => face(entry, 28, ground, data.me)), ...(more === 0 ? [] : [moreBubble(more)])];
-  const crew = faces.length === 0 ? [] : [span(shown.length === 0 ? 'ppcrew ppalone' : 'ppcrew', span('ppfaces', ...faces))];
+  const first = top !== null ? face(top, TILE_PX, ground, data.me) : open ? emptyFace(TILE_PX, view.invite) : null;
+  const { shown, more } = moreFaces(view);
+  const empty = first === null && shown.length === 0 && more === 0;
+  const crew = empty ? [] : [span(shown.length === 0 ? 'ppcrew ppalone' : 'ppcrew', facesRow(shown, ground, data.me, first, more))];
   const object = objectOf(view.slot);
   const tile = control(
     `pptile ppteam ppg-${ground}`,
@@ -215,7 +230,7 @@ function teamTile(data, view, wide) {
   );
   const leader = top !== null ? [top.name, roleLine(top.place, { short: false }), ...(notOnRais(top) ? ['Not on Rais yet'] : [])] : open ? ['Vacant'] : [];
   tile.setAttribute('aria-label', [slotName(view.slot), `${view.count} ${view.count === 1 ? 'person' : 'people'}`, ...leader].join(', '));
-  return cell(view, tile, wide ? ' ppwide' : '');
+  return cell(tile, wide ? ' ppwide' : '');
 }
 
 export function countryNodes(data, country) {
@@ -240,10 +255,18 @@ const band = ({ slot, count }) =>
     ...objectOf(slot),
   );
 
-/** The place of whoever should lead the team, without anybody in it. */
+/**
+ * The place of whoever should lead, without anybody in it: one row under the role, and one button for who may invite.
+ * `filled` says that the page has that button elsewhere.
+ */
 export function vacantRow(view, filled, size = 56) {
-  const line = view.slot === LEADERSHIP ? '' : `${slotName(view.slot)} Executive`;
-  return make('div', { class: 'pprow ppvacant' }, make('div', { class: 'ppopen' }, emptyFace(size), words('Vacant', line)), ...(view.invite && !filled ? [fillButton(view)] : []));
+  const role = view.slot === LEADERSHIP ? LEADERSHIP_TITLES[0] : `${slotName(view.slot)} Executive`;
+  const asks = view.invite && !filled;
+  const inside = [emptyFace(size, asks), words(role, asks ? 'Invite' : 'Vacant')];
+  if (!asks) return make('div', { class: 'pprow ppvacant' }, make('div', { class: 'ppopen' }, ...inside));
+  const row = control('ppopen', 'pp-invite', freePlace(view), ...inside);
+  row.setAttribute('aria-label', `Invite ${view.slot === LEADERSHIP ? 'leadership' : `${slotName(view.slot)} executive`}, ${COUNTRY_NAMES[view.country]}`);
+  return make('div', { class: 'pprow ppvacant' }, row);
 }
 
 /** The open invites of a team that no name says already, on whichever page of the country. */
@@ -263,12 +286,12 @@ const branch = (cls, head, below) => make('li', { class: `${cls}${below.length >
  */
 function treeOf(data, view, inFoot) {
   const { office, officers, regions } = branchesOf(view);
-  const rowOf = (entry, size, line = roleLine(entry.place)) => personRow(data, entry, view, size, line);
+  const rowOf = (entry, size, line = roleLine(entry.place, { headed: true })) => personRow(data, entry, view, size, line);
   const branches = [
     ...officers.map((entry) => branch('ppofficer', rowOf(entry, 40), [])),
     ...regions.map(({ region, people }) =>
       branch('ppregion', make('h2', { class: 'pptag' }, span('', region), ' ', make('i', {}, String(people.length))), [
-        list('ppleaves', people.map((entry) => branch('', rowOf(entry, 32, roleLine(entry.place, { region: false })), [])), { 'aria-label': `${region}, ${people.length} ${peopleWord(people.length)}` }),
+        list('ppleaves', people.map((entry) => branch('', rowOf(entry, 32, roleLine(entry.place, { region: false, headed: true })), [])), { 'aria-label': `${region}, ${people.length} ${peopleWord(people.length)}` }),
       ]),
     ),
   ];
@@ -276,13 +299,16 @@ function treeOf(data, view, inFoot) {
   // The branches hang under the last Head of Office, and under the executive when there is none.
   if (office.length > 0) below = [list('ppoffices', office.map((entry, at) => branch('', rowOf(entry, 48), at === office.length - 1 ? below : [])))];
 
-  const chief = view.top !== null ? rowOf(view.top, 56, roleLine(view.top.place, { short: false })) : view.vacant ? vacantRow(view, inFoot) : null;
+  const chief = view.top !== null ? rowOf(view.top, 56, roleLine(view.top.place, { short: false, headed: true })) : view.vacant ? vacantRow(view, inFoot) : null;
   const fan = chief !== null && branches.length > 1 && branches.length <= (officers.length > 0 ? 4 : 6);
   // Without anybody at the top the first list is the tree itself, and nothing runs into it.
   const tree = chief !== null ? list('', [branch('ppchief', chief, below)]) : below[0];
   tree?.classList.add('pptree');
   return { tree: tree === undefined ? [] : [tree], fan, columns: branches.length };
 }
+
+/** The role of an invite's place as it stands under the heading of its department. */
+export const headedRole = (invite) => withoutOwnName(roleOfInvite(invite), invite.place.team);
 
 /** The page of a team or of the leadership; `foot` is the Invite of a team nobody is in. */
 export function teamNodes(data, country, slot) {
@@ -292,10 +318,11 @@ export function teamNodes(data, country, slot) {
   const { tree, fan, columns } = treeOf(data, view, inFoot);
   const chart = make('div', { class: `ppchart ppg-${slotGround(slot)}${fan ? ' ppfan' : ''}${fan && columns > 4 ? ' ppfold' : ''}${fan && columns > 5 ? ' ppsix' : ''}` }, band(view), ...tree);
   chart.setAttribute('style', `--cols:${columns}`);
-  if (invites.length > 0) chart.append(make('div', { class: 'pprows ppwaiting' }, ...invites.map((invite) => invitedRow(invite, roleOfInvite(invite), 40))));
-  if (view.count === 0 && invites.length === 0) chart.append(make('p', { class: 'ppnobody' }, 'Nobody here yet'));
+  if (invites.length > 0) chart.append(make('div', { class: 'pprows ppwaiting' }, ...invites.map((invite) => invitedRow(invite, headedRole(invite), 40))));
+  // A free place says by itself that nobody is there.
+  if (view.count === 0 && invites.length === 0 && !view.vacant) chart.append(make('p', { class: 'ppnobody' }, 'Nobody here yet'));
   const nodes = [make('h1', { class: 'ppsr', tabindex: '-1' }, `${slotName(slot)}, ${COUNTRY_NAMES[country]}`), chart];
-  const foot = inFoot ? [control('primary', 'pp-invite', fillButton(view).dataset.id, 'Invite')] : [];
+  const foot = inFoot ? [control('primary', 'pp-invite', freePlace(view), 'Invite')] : [];
   return { nodes, foot };
 }
 

@@ -168,13 +168,12 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 .hdr .rin{width:100%;max-width:448px;height:36px;margin-top:4px}
 
 /* His face at the top of the chat. It stands large or folds to an avatar by transform alone, so the messages never move:
-   their room is that of the large face at all times. */
+   their room is that of the large face and the pill under it at all times. */
 .ui{--face:96px;--folded:.4583}
 @media (min-width:1024px){.ui{--face:104px;--folded:.4231}}
-.chatstage{--hh:calc(var(--face) + 16px);--fade:68px}
-/* A chat with its own name keeps today's fade: its title stands where it did. */
-.chatstage.own{--hh:calc(var(--face) + 28px);--fade:84px}
-.rface{position:absolute;left:50%;top:6px;width:var(--face);height:var(--face);margin-left:calc(var(--face) / -2);border-radius:50%;box-shadow:0 0 0 6px var(--ground);transform-origin:50% 0;transform:scale(var(--folded));opacity:0;visibility:hidden;pointer-events:none}
+/* In em of the list's 17 px, so that larger text gets more room under the taller pill. */
+.chatstage{--hh:calc(var(--face) + 6px + 1.53em)}
+.rface{position:absolute;left:50%;top:6px;width:var(--face);height:var(--face);margin-left:calc(var(--face) / -2);border-radius:50%;transform-origin:50% 0;transform:scale(var(--folded));opacity:0;visibility:hidden;pointer-events:none}
 .rface .av{position:absolute;inset:0;width:100%;height:100%}
 /* A picture that does not show is hidden too, so that its loop is not drawn. */
 .rface .lookpic,.rface.look .restpic{opacity:0;visibility:hidden}
@@ -183,24 +182,34 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 /* A thread has its own header, with the way back where the face would stand. */
 .chathdr.thdr .rface{visibility:hidden}
 .chathdr.big .rface{transform:none}
-/* Under the large face, messages that run that far give way to the ground. */
-.chathdr::before{content:"";position:absolute;left:0;right:0;top:0;z-index:-1;height:calc(var(--face) + 28px);background:linear-gradient(to bottom,var(--ground) calc(100% - 26px),transparent);opacity:0;pointer-events:none}
-.chathdr.own::before{height:calc(var(--face) + 40px)}
-.chathdr.own.faced:not(.big)::before{height:86px;background:linear-gradient(to bottom,var(--ground) 68px,transparent)}
-.chathdr.veil::before{opacity:1}
-/* A chat's own name stands below the face. */
-.chathdr.faced :is(.who.chattl,.rin){translate:0 28px}
-.chathdr.big :is(.who.chattl,.rin){translate:0 calc(var(--face) - 16px)}
+
+/* The top of the chat floats over the messages, with no bar and no line. On a phone its buttons, and the pill on the lower
+   edge of his picture, stand on a solid ground of their own, so that no word behind them shines through. */
+.ui{--float:color-mix(in srgb,var(--text) 12%,var(--bg));--float-down:color-mix(in srgb,var(--text) 18%,var(--bg));--float-edge:inset 0 0 0 1px color-mix(in srgb,var(--text) 14%,transparent)}
+.ui #chathdr:not(.thdr){grid-template-columns:48px 1fr 48px;padding-top:8px}
+.ui #chathdr:not(.thdr)>.ib{width:48px;height:48px;color:var(--text);background:var(--float);box-shadow:var(--float-edge)}
+.ui #chathdr:not(.thdr)>.ib .nd{right:10px;top:11px;box-shadow:0 0 0 2px var(--float)}
+/* Its top stays where it is, so a taller pill grows downwards and not over the picture. */
+.ui #chathdr .who{height:auto;min-height:44px;padding-top:9px;align-content:start}
+.ui:not([data-side]) #chathdr .who.chattl{max-width:calc(100% - 16px)}
+.ui #chathdr .who .nm{min-height:26px;height:auto;margin:0;padding:4px 12px;border-radius:13px;background:var(--float);box-shadow:var(--float-edge);color:var(--text);font:600 14px/18px var(--sans)}
+.ui #chathdr .who.chattl:not(.plain) .nm{padding-right:8px}
+.ui #chathdr .who.chattl[data-press]{background-color:transparent}
+.ui #chathdr .who.chattl[data-press="down"] .nm,.ui #chathdr:not(.thdr)>.ib[data-press="down"]{background-color:var(--float-down)}
+/* The pill, and in its place the field a name is typed in, lie 8 px over the foot of the picture. Without one they stand
+   in line with the buttons. */
+.chathdr:not(.thdr) :is(#who,.who.chattl,.rin){translate:0 2px}
+.chathdr.faced :is(#who,.who.chattl,.rin){translate:0 25px}
+.chathdr.big :is(#who,.who.chattl,.rin){translate:0 calc(var(--face) - 19px)}
 .chathdr.easing .rface{transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s ease-out,visibility .22s}
-.chathdr.easing::before{transition:opacity .22s ease-out}
-.chathdr.easing :is(.who.chattl,.rin){--pt:translate .22s cubic-bezier(.2,.8,.2,1);transition:var(--pt)}
+.chathdr.easing :is(#who,.who.chattl,.rin){--pt:translate .22s cubic-bezier(.2,.8,.2,1);transition:var(--pt)}
 /* The picture that comes lies over the one that goes, which leaves once it is covered, so the circle never thins. */
 .chathdr.easing .restpic{transition:opacity 0s}
 .chathdr.easing .rface.look .restpic{transition:opacity 0s .22s,visibility 0s .22s}
 .chathdr.easing .lookpic{transition:opacity .22s linear,visibility .22s}
 @media (prefers-reduced-motion:reduce){
   .chathdr.easing .rface{transition:opacity .12s linear,visibility .12s}
-  .chathdr.easing :is(.who.chattl,.rin){--pt:visibility 0s}
+  .chathdr.easing :is(#who,.who.chattl,.rin){--pt:visibility 0s}
   .chathdr.easing .lookpic{transition:opacity .12s linear,visibility .12s}
   .chathdr.easing .rface.look .restpic{transition:opacity 0s .12s,visibility 0s .12s}
 }
@@ -221,10 +230,12 @@ html[data-scheme="dark"] .ui{--plhair:rgba(255,255,255,.12)}
 /* Only the code moves focus to a card or an answer, so nothing was chosen there to mark */
 .ui :is(div,section)[tabindex="-1"]:focus-visible{outline:0}
 
-/* Messages: one scroller, bottom anchored; older ones slide under the header */
+/* Messages: one scroller, bottom anchored; older ones run up to the edge of the window and fade there */
+/* At 84 px, where a message or a row that was asked for is brought to, the words still read well. */
+.ui{--top-fade:rgba(0,0,0,.12) 0,rgba(0,0,0,.3) 50px,rgba(0,0,0,.7) 84px,#000 150px}
 .stage{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.msgs{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;padding:var(--hh) var(--pad) var(--s4);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)))}
-.msgs.up{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)),#000 calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)),#000 calc(100% - 20px),transparent 100%)}
+.msgs{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;padding:var(--hh) var(--pad) var(--s4);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,var(--top-fade));mask-image:linear-gradient(to bottom,var(--top-fade))}
+.msgs.up{-webkit-mask-image:linear-gradient(to bottom,var(--top-fade),#000 calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,var(--top-fade),#000 calc(100% - 20px),transparent 100%)}
 .msgs>:first-child{margin-top:auto}
 .msgs.lim{padding-bottom:52px}
 .msgs>*{flex:none}
@@ -458,7 +469,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 ::highlight(quoted){background-color:var(--quoted)}
 @media (prefers-reduced-motion:reduce){.words{animation:none;--quoted:color-mix(in srgb,var(--accent) 42%,transparent)}}
 /* The same words boxed where the browser cannot highlight them; they fade under the header as the list does. */
-.quotemarks{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;animation:quotemarks 1.8s ease-out both;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 var(--fade,calc(var(--hh) + 12px)))}
+.quotemarks{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;animation:quotemarks 1.8s ease-out both;-webkit-mask-image:linear-gradient(to bottom,var(--top-fade));mask-image:linear-gradient(to bottom,var(--top-fade))}
 .quotemarks>i{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--accent) 32%,transparent)}
 @keyframes quotemarks{0%,55%{opacity:1}100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.quotemarks{animation:none}}
@@ -912,11 +923,13 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .pv.leaving{pointer-events:none;animation:pvOut .12s ease-in both}
 @keyframes pvOut{to{opacity:0}}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
-.scrim.entering{animation:scrimIn .24s ease-out both}
-.scrim.leaving:not(.navscrim){animation:scrimOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
+.scrim.entering{animation:scrimIn var(--enter-ms) var(--enter-ease) both}
+.scrim.leaving:not(.navscrim){animation:scrimOut var(--sheet-ms,var(--leave-ms)) var(--sheet-ease,var(--leave-ease)) both}
 .sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:var(--s2) var(--pad) calc(var(--s4) + var(--safe));border-radius:24px 24px 0 0;background:var(--bg);box-shadow:0 -1px 0 var(--line);font-family:var(--sans);max-height:90%;display:flex;flex-direction:column;overflow:hidden}
-.sheet.entering{animation:sheetIn .28s cubic-bezier(.2,.8,.2,1) both}
-.sheet.leaving{animation:sheetOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
+.sheet.entering{animation:sheetIn var(--enter-ms) var(--enter-ease) both}
+/* What was just put on the page stands at its start until it has been drawn. */
+.scrim.entering.held,.sheet.entering.held{animation-play-state:paused}
+.sheet.leaving{animation:sheetOut var(--sheet-ms,var(--leave-ms)) var(--sheet-ease,var(--leave-ease)) both}
 @keyframes scrimIn{from{opacity:var(--scrim-from,0)}to{opacity:1}}
 @keyframes scrimOut{from{opacity:var(--scrim-from,1)}to{opacity:0}}
 @keyframes sheetIn{from{transform:var(--sheet-from,translateY(100%))}to{transform:translateY(0)}}
@@ -1041,7 +1054,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ui[data-side]>.pane:has(>#layer>*){z-index:6;overflow:visible}
 .ui[data-side="open"]>.pane>#layer>.scrim{left:-312px}
 .ui[data-side]>.drawer{width:312px;padding-top:calc(60px + var(--s3));border-right:1px solid var(--line);box-shadow:none}
-.ui[data-side]>.ib{position:absolute;top:6px;left:8px;z-index:6}
+.ui[data-side]>.ib{position:absolute;top:6px;left:8px;z-index:6;color:var(--text)}
 .ui[data-side]>#newchat{left:56px}
 .ui[data-side="open"]>#newchat{left:260px}
 .ui[data-side]>.ib[hidden]{display:none}
@@ -1408,7 +1421,8 @@ button.cmdtag:active{transform:scale(.97)}
 .mb.busy{cursor:default}
 .mb.busy .lb{visibility:hidden}
 .mb .spin{position:absolute;left:50%;top:50%;margin:-9px 0 0 -9px}
-.mempage .mempty{margin:var(--s6) 0 0;text-align:center;color:var(--muted);font:400 15px/22px var(--sans)}
+.mempage .mbody:has(>.rempty){display:flex;flex-direction:column}
+.mempage .mbody>.rempty{flex:1 0 auto;min-height:0;text-align:center}
 .mcenter{display:grid;justify-items:center;gap:var(--s4);padding-top:64px;color:var(--text);font:500 17px/24px var(--sans);text-align:center}
 .mcenter p{margin:0}
 .mcenter .mb{padding:0 20px}
@@ -1514,6 +1528,10 @@ html[data-scheme="dark"] .stpage{--hair:rgba(255,255,255,.12)}
 :is(.stt-routines,.stt-reminders) strong{font-size:44px;line-height:48px}
 /* A date or words, unlike a time, are set smaller, so that they stand in half a phone's width. */
 .sttile strong.stwords{font-size:30px}
+/* Where there is nothing to count, a way in stands in the number's place and takes its height. */
+.sttile .stinvite{display:flex;align-items:center;gap:4px;min-height:40px;font:600 17px/22px var(--sans)}
+.stinvite svg{flex:none}
+:is(.stt-routines,.stt-reminders) .stinvite{min-height:48px}
 .sttile:not(:only-child) .stpre{display:block;margin-bottom:-2px}
 /* A tile alone on its line: its object, the label, then its state. */
 .ui .sttile:only-child{flex-direction:row;flex-wrap:wrap;align-content:center;align-items:center;gap:4px 14px;min-height:80px;padding:8px 20px}
@@ -1665,10 +1683,11 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkbar .is-rest{background:var(--line)}
 .ui .tkcount{margin:4px 0 12px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
 /* The one task to do first, as a tile of the place. */
-.ui .tkfirst{display:flex;align-items:center;gap:12px;width:100%;min-height:128px;padding:14px 14px 14px 18px;border:0;border-radius:24px;text-align:left;cursor:pointer}
+.ui .tkfirst{display:flex;align-items:center;gap:12px;width:100%;min-height:140px;padding:14px 14px 14px 18px;border:0;border-radius:24px;text-align:left;cursor:pointer}
 .tkfirsttext{position:relative;z-index:1;display:flex;flex:1;flex-direction:column;align-items:flex-start;min-width:0}
-.tkfirst>.plarch{right:6px;width:112px;height:calc(100% - 10px)}
-.tkfirst>.art{position:relative;margin-right:8px;--s:96px}
+/* The clipboard stands low, clear of the dots above it, and the words end 12 px before its arch. */
+.tkfirst>.plarch{right:6px;width:85px;height:calc(100% - 10px)}
+.tkfirst>.art{position:relative;align-self:flex-end;margin:0 8px -4px 0;--s:88px}
 .tkpill{flex:none;margin-bottom:10px;padding:0 11px;border-radius:13px;background:#fff;color:var(--g,var(--text));font:650 13px/26px var(--sans);font-variant-numeric:tabular-nums}
 .tkpill.warn{color:#a1241a}
 .tkbig{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-bottom:6px;overflow-wrap:anywhere;font:700 22px/28px var(--sans);letter-spacing:-.01em}
@@ -1681,34 +1700,45 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkhead span{color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
 .tkfirst+.tkdots+.tkhead,.tkit+.tkhead{margin-top:14px}
 .tkgroup{padding:0 14px;border-radius:18px;background:var(--card)}
-.ui .tkrow{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:48px;padding:8px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
-.ui .tkit+.tkit>.tkrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+/* The line between two tasks lies on their box, so that a pressed row may shrink under it. */
+.tkit+.tkit::before{content:"";position:absolute;top:0;right:0;left:0;height:1px;background:color-mix(in srgb,var(--text) 9%,transparent)}
+.tkit:has(>[data-press="down"],>.held)::before,.tkit:has(>[data-press="down"],>.held)+.tkit::before{background:none}
+/* Mark, title on up to two lines, the day and marks under it, and room at the end for the dots. */
+.ui .tkrow{display:grid;grid-template-columns:20px minmax(0,1fr);align-content:center;align-items:start;column-gap:12px;width:calc(100% + 16px);min-width:0;min-height:56px;margin:0 -8px;padding:8px 44px 8px 8px;border:0;border-radius:12px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .tktext{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0}
 .tkname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 16px/21px var(--sans)}
 .tkline{display:flex;gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .tkteam{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
 .tkparts{flex:none}
-/* The day keeps its slot, also an empty one, where the dots come to lie. */
-.tkdue{flex:none;min-width:44px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tkrow .tkname{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;white-space:normal}
+.tksub{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.tksub.bare,.tksub>.tkdue:empty{display:none}
+.tkdue{flex:none;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tkdue.warn{color:var(--danger);font-weight:600}
+/* A wide window has one line for a row. The day keeps a slot there, also an empty one, where a mouse finds the dots. */
+@media (min-width:1024px){
+  .ui .tkrow{display:flex;align-items:center;gap:12px;min-height:48px}
+  .tkrow .tktext{grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+  .tkrow .tksub,.tkrow .tksub.bare{display:contents}
+  .tkrow .tkname{display:block;grid-column:1;grid-row:1;white-space:nowrap}
+  .tkrow .tkparts{grid-column:1;grid-row:2;margin-top:2px}
+  .tkrow .tkprio{grid-column:2;grid-row:1;margin-left:12px}
+  .tksub>.tkdue,.tksub>.tkdue:empty{display:block;grid-column:3;grid-row:1;min-width:44px;margin-left:12px}
+  .tkrow .tksub:has(>.tkparts)>:is(.tkprio,.tkdue){grid-row:1/span 2}
+}
 @container vp (max-width:340px){
-  .ui .tkfirst{gap:8px;padding:12px 10px 12px 14px}
-  .tkfirst>.art{--s:52px;margin-right:0;align-self:flex-start}
-  .tkfirst>.plarch{right:0;width:68px}
+  .ui .tkfirst{min-height:128px;padding:12px 10px 12px 14px}
+  .tkfirst>.art{--s:52px;margin:0}
+  .tkfirst>.plarch{right:0;width:51px}
   .tkbig{-webkit-line-clamp:3;font-size:18px;line-height:23px}
   .tkgroup{padding:0 10px}
-  .ui .tkrow{gap:8px}
-  .tkname{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;white-space:normal}
+  .ui .tkrow{column-gap:8px}
 }
-/* Too narrow for a picture or a day beside the words. */
+/* Too narrow for a picture beside the words; it stands above them, clear of the dots. */
 @container vp (max-width:240px){
   .ui .tkfirst{flex-direction:column-reverse;align-items:stretch}
-  .tkfirst>.art{align-self:flex-end;--s:44px}
-  .tkfirst>.plarch{top:0;bottom:auto;width:60px;height:60px}
-  .ui .tkrow{flex-wrap:wrap;row-gap:2px}
-  .tktext{flex-basis:calc(100% - 28px)}
-  .tkrow>.vh+*{margin-left:28px}
-  .tkdue{min-width:0;text-align:left}
+  .tkfirst>.art{align-self:flex-start;--s:44px}
+  .tkfirst>.plarch{top:0;right:auto;bottom:auto;left:0;width:60px;height:60px}
 }
 /* Search, filter and the plus stand as icons in the header. The field takes the way back's place while it is used. */
 .tktools{display:flex;gap:4px;margin-left:auto;min-width:0}
@@ -1742,6 +1772,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkopts{display:flex;flex-wrap:wrap;gap:8px}
 .ui .tkclear{position:relative;flex:none;min-width:44px;height:36px;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);text-align:right;cursor:pointer}
 .tkclear::after{content:"";position:absolute;inset:-4px -8px}
+.tkclear:disabled{visibility:hidden}
 .tkfoot{flex:none;padding:4px var(--s4) calc(var(--s4) + var(--safe))}
 .ui .tkshow{width:100%;height:50px;padding:0 var(--s4);border:0;border-radius:25px;background:var(--accent);color:var(--on-accent);font:650 16px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
 /* On a wide window the choices stand in a panel at their button; a press beside it closes it. */
@@ -1807,23 +1838,25 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui .tkaddbtn[hidden]{display:none}
 .tknew{display:flex;justify-content:center;margin-top:16px}
 .tkprio{display:inline-flex;flex:none;align-self:center;color:var(--muted)}
-/* The dots are there for a keyboard and a screen reader at all times, and for a mouse on the task under it. They lie in
-   the slot of the day, and on the top corner of the first task. A finger holds the row instead. */
+/* Every task shows the dots that open its menu, at the end of its row and on the top corner of the first one. A mouse
+   sees them on the task under it; for a keyboard and a screen reader they are there at all times. */
 .tkit{position:relative}
-.ui .tkdots{position:absolute;top:50%;right:-10px;display:grid;place-items:center;width:44px;height:44px;margin-top:-22px;padding:0;border:0;border-radius:12px;background:none;color:color-mix(in srgb,var(--text) 68%,var(--card));opacity:0;pointer-events:none;cursor:pointer}
-.ui .tkfirst+.tkdots{top:6px;right:6px;margin:0;border-radius:50%;background:rgba(0,0,0,.45);color:#fff}
+.ui .tkdots{position:absolute;top:50%;right:-10px;display:grid;place-items:center;width:44px;height:44px;margin-top:-22px;padding:0;border:0;border-radius:50%;background:none;color:color-mix(in srgb,var(--text) 68%,var(--card));cursor:pointer}
+.ui .tkfirst+.tkdots{top:0;right:0;margin:0;background:radial-gradient(circle,rgba(0,0,0,.28) 16px,transparent 16.5px);color:#fff}
 .ui .tkdots:focus-visible{outline-offset:-2px}
-.ui .tkit:has(:focus-visible)>.tkdots,.ui .tkit>.held+.tkdots{opacity:1;pointer-events:auto}
-.ui .tkit:has(:focus-visible)>.tkrow>.tkdue,.ui .tkit>.tkrow.held>.tkdue{visibility:hidden}
 @media (hover:hover) and (pointer:fine){
-  .ui .tkit:hover>.tkdots{opacity:1;pointer-events:auto}
-  .ui .tkit:hover>.tkrow>.tkdue{visibility:hidden}
+  .ui .tkdots{opacity:0;pointer-events:none}
+  .ui .tkit:is(:hover,:has(:focus-visible))>.tkdots,.ui .tkit>.held+.tkdots{opacity:1;pointer-events:auto}
+}
+/* With a mouse on a wide window the dots lie in the slot of the day instead. */
+@media (hover:hover) and (pointer:fine) and (min-width:1024px){
+  .ui .tkrow{padding-right:8px}
+  .ui .tkit:is(:hover,:has(:focus-visible))>.tkrow .tkdue,.ui .tkit>.tkrow.held .tkdue{visibility:hidden}
 }
 /* A long press opens a row's menu, so it selects no words. */
 .ui :is(.tkrow,.tkfirst,.tkdots){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 /* The row whose menu is open. */
-.ui .tkit>.tkrow.held{width:calc(100% + 16px);margin:0 -8px;padding-inline:8px;border-radius:12px;background:color-mix(in srgb,var(--text) 9%,var(--card));border-top-color:transparent}
-.ui .tkit:has(>.held)+.tkit>.tkrow{border-top-color:transparent}
+.ui .tkit>.tkrow.held{background-color:color-mix(in srgb,var(--text) 9%,var(--card))}
 .ui .tkfirst.held{filter:brightness(1.12)}
 
 /* The menu of a task and its choices (taskSurface.js). One entry: mark, name, present value, chevron. */
@@ -1905,7 +1938,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui .ta-way{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;margin-left:-8px;margin-right:-6px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer}
 .ui .ta-way::after{content:"";position:absolute;inset:-4px}
 .ui .ta-way[hidden]{display:none}
-.ta-list{display:flex;flex:0 1 auto;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px calc(16px + var(--safe))}
+.ta-list{display:flex;flex:0 1 auto;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px calc(16px + var(--safe))}
 .ui .ta-list .ta-item{gap:14px;height:44px;padding:0 12px;border-radius:12px;font:500 16px/22px var(--sans)}
 .ui .ta-list .ta-item:active,.ui .ta-list .ta-item.on{background:color-mix(in srgb,var(--text) 9%,var(--bg))}
 .ta-list .ta-ico{width:22px;height:22px}
@@ -2029,7 +2062,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .fbrow{display:grid;grid-template-columns:60px minmax(0,1fr) 16px;align-items:center;column-gap:10px;width:100%;min-height:50px;padding:10px 10px 10px var(--s3);border:0;background:none;text-align:left;cursor:pointer;font:400 15px/20px var(--sans)}
 .fbrow+.fbrow{border-top:1px solid var(--kline)}
 .ui .fbrow>.fbl,.fbrow>svg{color:var(--muted)}
-.fbv{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px var(--s2);font-weight:500;overflow-wrap:anywhere;text-wrap:balance}
+.fbv{position:relative;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px var(--s2);font-weight:500;overflow-wrap:anywhere;text-wrap:balance}
 .fbv>svg{flex:none;color:var(--muted)}
 .fbv>.tx{min-width:0}
 .ui .fbv>.tx.warn{color:var(--danger)}
@@ -2040,6 +2073,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .fbfaces i:nth-child(3){background:#2c7355;color:#fff}
 .fbfaces i:nth-child(4){background:#8a5527;color:#fff}
 .fbwait{display:block;width:60%;height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 14%,var(--kard));animation:skPulse 1.4s ease-in-out infinite alternate}
+/* The names before go at once; the bar comes only where the new ones are long in coming. */
+.fbgone{display:flex;align-items:center;flex-wrap:wrap;gap:inherit;min-width:0;animation:fadeIn .16s ease-out reverse both}
+.fbgone+.fbwait{position:absolute;top:calc(50% - 5px);left:0;animation:fadeIn .16s linear .24s both}
 .fbrow.anon{grid-template-columns:minmax(0,1fr) 51px;font-weight:500}
 .ui .fbrow.anon>.fbl{color:var(--text)}
 .fbfoot{flex:none;display:grid;gap:var(--s1);padding:var(--s2) max(16px,calc((100% - 560px) / 2)) calc(var(--s2) + var(--safe))}
@@ -2092,7 +2128,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui[data-side="open"] .fbpick{--fbx:312px}
 .ui[data-side] .fbpick .grab{visibility:hidden;height:0}
 @media (prefers-reduced-motion:reduce){
-  .fbwait{animation:none}
+  .fbwait,.fbgone+.fbwait{animation:none}
+  .fbgone{opacity:0;animation:none}
 }
 
 /* "My cases": the list, one case and the key entry, on the same page as the form. */
@@ -2343,13 +2380,12 @@ html[data-scheme="dark"] .ui .pgswitch button[aria-pressed="true"]{background:co
 .pgcount{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgrows{margin-top:16px}
 .pgslot>.pgrows:first-child{margin-top:0}
-.ui .pgrow{display:flex;align-items:flex-start;gap:14px;width:100%;min-width:0;padding:16px 0;border:0;border-top:1px solid var(--line);background:none;color:var(--text);text-align:left;cursor:pointer}
+.ui .pgrow{display:flex;align-items:flex-start;gap:14px;min-width:0;padding-block:16px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
 .pgrow .pgname{font:650 17px/23px var(--sans)}
 .ui .pgslot>.tkhead{margin:14px 2px 6px}
 .ui .pgslot>.tkhead+.pgrows{margin-top:0}
 .pgcards{padding:0 14px;border-radius:18px;background:var(--card)}
-.ui .pgcards>.pgrow{align-items:center;gap:12px;padding:8px 0;border-top:0}
-.ui .pgcards>.pgrow+.pgrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.ui .pgcards>.pgrow{align-items:center;gap:12px;padding-block:8px}
 .pgcards .pgicon{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;background:none;color:var(--muted);font-size:18px}
 .pgcards .pgname{font:600 16px/21px var(--sans)}
 .pgcards .pgline{margin-top:0;font:400 13px/18px var(--sans)}
@@ -2503,7 +2539,17 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 #root:has(>.pgdoc.noted:not([hidden]))>.toastw{bottom:calc(82px + var(--safe))!important}
 /* The line over the composer stands above every page; here it would lie on the field or the note. */
 #root:has(>.pgpage:is(.asking,.noted):not([hidden])) .composer .note{visibility:hidden}
-@media (hover:hover) and (pointer:fine){.ui .pgtile:hover{background:color-mix(in srgb,var(--text) 8%,var(--card))}.ui .pgrow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}
+@media (hover:hover) and (pointer:fine){.ui .pgtile:hover{background:color-mix(in srgb,var(--text) 8%,var(--card))}}
+
+/* A row of pages or questions reaches past its words on both sides, as a task does, so that its colour under the pointer
+   or the finger has room and round corners; the line over it keeps to the words and goes while either row is coloured. */
+.ui :is(.pgrow,.qmine){position:relative;width:calc(100% + 16px);margin:0 -8px;padding-inline:8px;border-radius:12px}
+:is(.pgrows:not(.pgcards)>.pgrow,.pgcards>.pgrow+.pgrow,.qmine+.qmine)::before{content:"";position:absolute;top:0;right:8px;left:8px;height:1px;background:color-mix(in srgb,var(--text) 9%,transparent)}
+.ui :is(.pgrow,.qmine)[data-press="down"]::before,.ui :is(.pgrow,.qmine)[data-press="down"]+:is(.pgrow,.qmine)::before{background:none}
+@media (hover:hover) and (pointer:fine){
+  .ui :is(.pgrow,.qmine):hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
+  .ui :is(.pgrow,.qmine):hover::before,.ui :is(.pgrow,.qmine):hover+:is(.pgrow,.qmine)::before{background:none}
+}
 
 /* Questions: the list, one question and what a question card can still be changed in. */
 .ui .tktitle.qlisttitle{margin-bottom:12px}
@@ -2533,10 +2579,9 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 }
 .ui .qfrom{display:block;color:var(--muted);font:400 13px/18px var(--sans);overflow-wrap:anywhere}
 .ui .qrowtext{display:block;overflow-wrap:anywhere}
-.ui .qmine{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.ui .qmine{display:flex;align-items:center;gap:12px;min-height:52px;padding-block:8px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
 .ui .qmine>svg{flex:none;color:var(--muted)}
 .qtext,.qbody{flex:1;min-width:0}
-.qmine+.qmine{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
 .ui .qmine .qrowtext{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:600 16px/21px var(--sans)}
 .qkind{display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;font:400 14px/20px var(--sans);overflow-wrap:anywhere}
 .qkind svg{flex:none}

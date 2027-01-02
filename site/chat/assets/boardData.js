@@ -2,8 +2,11 @@
 // read, the columns they stand in, the words of a deadline and of the line under the team's name, and what the device
 // keeps. The one thing kept of a board is its last answer, for one person and one team.
 
-import { plain } from './taskFilter.js?v=21855941283a';
-import { addDays, lateDays } from './taskParts.js?v=e35178db8616';
+import { plain } from './taskFilter.js?v=65149704f100';
+import { addDays, lateDays, stateName } from './taskParts.js?v=321a80cb7f9b';
+
+/** A board as it is shown: each column says its status as the other pages do. */
+export const named = (board) => ({ ...board, columns: board.columns.map((column) => ({ ...column, name: stateName(column.name) })) });
 
 /** How many days without a change make a task in work a stuck one. */
 const STUCK_DAYS = 7;

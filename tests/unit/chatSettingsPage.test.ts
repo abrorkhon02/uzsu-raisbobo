@@ -82,7 +82,7 @@ describe('the Settings page', () => {
     ['the day of one six days on', { nextReminder: '2027-01-07T08:00:00.000Z' }, 'Reminders: Next Thu'],
     ['the date of one a week on, whose weekday is today’s', { nextReminder: '2027-01-08T08:00:00.000Z' }, 'Reminders: Next 8 Jan'],
     ['Due now where the active ones are all past due', { reminders: 1 }, 'Reminders: Due now'],
-    ['None without an active one', { reminders: 0 }, 'Reminders: None'],
+    ['an invitation without an active one', { reminders: 0 }, 'Reminders: Add one'],
   ])('says on the tile Reminders %s', async (_, answered, said) => {
     onFriday();
     const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, ...answered }) }));
@@ -94,6 +94,57 @@ describe('the Settings page', () => {
     const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, brief: { ...EXEC.brief, on: false } }) }));
 
     expect(shown(page)[1]).toBe('Routines: 2 on');
+  });
+
+  it('invites on a tile with nothing to count, and names the tile by the invitation', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, brief: undefined, routines: 0, reminders: 0, notes: { enabled: true, count: 0 }, skills: 0 }) }));
+
+    const tiles = ['routines', 'reminders', 'memory', 'skills'].map((name) => row(page, name));
+    expect({ shown: shown(page).slice(1, 5), named: tiles.map((tile) => tile.getAttribute('aria-label')) }).toEqual({
+      shown: ['Routines: Set one up', 'Reminders: Add one', 'Memory: Tell Rais something', 'Skills: Add one'],
+      named: ['Routines, set one up', 'Reminders, add one', 'Memory, tell Rais something', 'Skills, add one'],
+    });
+  });
+
+  it.each([
+    ['the morning brief is switched off and there is no other', { brief: { ...EXEC.brief, on: false }, routines: 0 }, []],
+    ['a routine of one’s own is switched off, without a morning brief', { brief: undefined, routines: 0 }, [{ id: 'r1' }]],
+  ])('says All off on the tile Routines where %s', async (_, answered, stored) => {
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, ...answered }), '/api/chat/routines': () => ok({ routines: stored, mayPlan: true }) }));
+
+    expect([shown(page)[1], row(page, 'routines').getAttribute('aria-label')]).toEqual(['Routines: All off', null]);
+  });
+
+  it.each([
+    ['Chairperson of UzSU Global, Global', 'Chairperson of UzSU Global'],
+    ['Head of IT, Germany', 'Head of IT, Germany'],
+  ])('says the position "%s" under the name as "%s"', async (role, said) => {
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, me: { key: 'p1', role, face: null } }) }));
+
+    expect(page.find('.metop p', settings(page)).textContent).toBe(said);
+  });
+
+  it.each([
+    ['with memory on, a button that writes the start of a sentence in the main chat', true, ['Nothing remembered yet', 'Tell Rais something']],
+    ['with memory off, no button', false, ['Nothing remembered yet']],
+  ])('says on the empty Memory page, %s', async (_, enabled, said) => {
+    const page = await fromMenu(await chat({ '/api/chat/notes': () => ok({ enabled, notes: [] }) }));
+    await page.click(row(page, 'memory'));
+    const words = page.find('.mempage .rempty').children.map((node) => node.textContent);
+
+    const button = page.find('.mempage').querySelector('[data-action="mem-tell"]');
+    if (button !== null) await page.click(button);
+
+    const field = page.byId('text');
+    expect({ words, field: field.value, caret: button === null ? null : [page.doc.activeElement === field, field.selectionStart], memory: isOpen(page, '.mempage'), profile: isOpen(page, '.stpage'), sent: page.requests.filter(({ path }) => path === '/api/chat/send') }).toEqual({
+      words: said,
+      field: enabled ? 'Remember that ' : '',
+      caret: enabled ? [true, 'Remember that '.length] : null,
+      memory: !enabled,
+      // Left for the chat, or out of reach under the Memory page.
+      profile: false,
+      sent: [],
+    });
   });
 
   it('is reached from the own row at the bottom of the menu, under People, My tasks, Notion pages, Questions and Main chat', async () => {

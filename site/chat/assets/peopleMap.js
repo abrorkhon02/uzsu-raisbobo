@@ -4,21 +4,28 @@
 // name and a title reach the page as text only.
 
 import { LEADERSHIP } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
-import { branchesOf, COUNTRY_NAMES, EMBLEMS, firstNameOf, notOnRais, roleLine, SLOT_OBJECTS, slotGround, slotName, slotView, teamsOf } from './peopleData.js?v=2ba31e138cab';
-import { emptyFace, face, fillButton, invitedRow, personRow, roleOfInvite, vacantRow, waitingInvites } from './peopleTiles.js?v=24864e893fd8';
+import { glyph, make } from './formSheet.js?v=8c4e6ea50aeb';
+import { CALM_MS, CURVE } from './motion.js?v=3b9f05f6c709';
+import { branchesOf, COUNTRY_NAMES, EMBLEMS, firstNameOf, levelOf, notOnRais, roleLine, SLOT_OBJECTS, slotGround, slotName, slotView, teamsOf } from './peopleData.js?v=29630077e7cd';
+import { emptyFace, face, headedRole, invitedRow, personRow, vacantRow, waitingInvites } from './peopleTiles.js?v=455700325029';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const OPEN_MS = 250;
+const SHUT_MS = 200;
+/** The tiles' place taken by the map: each circle grows, one after another, and then the lines show. */
+const GROW = { duration: 200, step: 20 };
+const LINES = { duration: 120, delay: 200 };
 /** From this width on, as for the rest of the page, the departments stand in one row and several may be open. */
 export const WIDE_MAP = '(min-width: 1024px)';
 /** Narrower than this the map is one column, its lines down the left side. */
 const RAIL_PX = 272;
-/** A first name longer than this takes the whole width of a panel. */
-const LONG_NAME = 12;
-
-/** Soft at both ends, and never past them. */
-const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+/** About what a letter takes of a name, of a role and of a region's heading, and the width of a phone's map. */
+const NAME_PX = 8;
+const ROLE_PX = 6.5;
+const REGION_PX = 7.5;
+const PHONE_MAP = 358;
+/** Half the width of the neck a panel comes out of. */
+const NECK_PX = 24;
 const span = (cls, ...children) => make('span', cls === '' ? {} : { class: cls }, ...children);
 const hidden = (node) => {
   node.setAttribute('aria-hidden', 'true');
@@ -36,8 +43,8 @@ const picture = (cls, src) => {
   return image;
 };
 
-/** The landmark that stands before a country's title; Global has the globe on top of the map instead. */
-export const landmark = (country) => (country === 'Global' ? [] : [picture('ppmland', EMBLEMS[country])]);
+/** The landmark that stands before a country's title, the globe before Global's. */
+export const landmark = (country) => [picture('ppmland', EMBLEMS[country])];
 
 const circleOf = (data, view) => {
   const ground = slotGround(view.slot);
@@ -59,7 +66,7 @@ function headOf(data, view) {
   const ground = slotGround(view.slot);
   const mine = view.all.some((entry) => entry.key !== null && entry.key === data.me);
   const lead = view.slot === LEADERSHIP;
-  const edge = !lead && view.top !== null ? face(view.top, 26, ground, data.me) : view.vacant ? emptyFace(26) : null;
+  const edge = !lead && view.top !== null ? face(view.top, 26, ground, data.me) : view.vacant ? emptyFace(26, view.invite) : null;
   const button = control(
     'ppmnode',
     'pp-open',
@@ -81,27 +88,67 @@ const onlyOne = (entries) => {
   return new Set(firsts.filter((first) => firsts.indexOf(first) === firsts.lastIndexOf(first)));
 };
 
+/** A role as the map shows it: its first part, and what is left of it. An officer's or member's rank alone says nothing. */
+function mapRole(place, line) {
+  if (['officer', 'member'].includes(levelOf(place)) && /^(officer|member)$/i.test(line)) return ['', ''];
+  const first = line.split(/ \/ |, also /)[0];
+  return [first, line.slice(first.length)];
+}
+/** Its rest is said to a screen reader and not shown. */
+const roleOn = ([first, rest]) => (rest === '' ? first : [span('', first), span('ppsr', rest)]);
+
+/**
+ * Whether the rows of people and the headings of regions fit two columns of a map `width` wide, a name and a role each on
+ * one line. Judged by the words, so that it holds before anything is laid out.
+ */
+function fitTwo(width, rows, regions) {
+  const column = (width - 32) / 2;
+  // Beside the face of 36 and the spaces round it.
+  const text = column - 52;
+  return (
+    rows.every(({ name, role }) => name.length * NAME_PX <= text && role.length * ROLE_PX <= text) &&
+    regions.every((region) => region.split(/(?<=[\s-])/).every((word) => word.trim().length * REGION_PX <= column - 8))
+  );
+}
+
 /**
  * The people of one team, in the order of its page: whoever leads it, the Head of Office, whoever has no region and
- * each region, then the open invites. On a phone a team's lower part stands in two columns under first names.
+ * each region, then the open invites. On a phone a team's lower part stands in two columns under first names where all
+ * of them are short; `width` is the map's.
  */
-function panelOf(data, view, wide) {
+function panelOf(data, view, wide, width) {
   const ground = slotGround(view.slot);
   const lead = view.slot === LEADERSHIP;
   const { office, officers, regions } = branchesOf(view);
   const invites = waitingInvites(data, view.country, view.slot);
-  const blocks = officers.length + regions.length;
   const below = [...officers, ...regions.flatMap(({ people }) => people)];
-  const paired = !lead && blocks > 1 && (wide ? regions.length > 1 || below.length > 12 : below.every((entry) => firstNameOf(entry.name).length <= LONG_NAME));
+  const roleOf = (entry) => mapRole(entry.place, roleLine(entry.place, { headed: true }));
+  // Under its region's heading, a coordinator's role says nothing more.
+  const roleThere = (entry) => {
+    const line = roleLine(entry.place, { region: false, headed: true });
+    return line === 'Regional Coordinator' ? ['', ''] : mapRole(entry.place, line);
+  };
   const single = onlyOne(view.all);
+  const shortened = (entry) => (single.has(firstNameOf(entry.name)) ? firstNameOf(entry.name) : entry.name);
+  const words = (entry, [role]) => ({ name: `${shortened(entry)}${entry.key !== null && entry.key === data.me ? ' You' : ''}`, role });
+  const paired =
+    !lead &&
+    officers.length + regions.length > 1 &&
+    (wide
+      ? regions.length > 1 || below.length > 12
+      : fitTwo(
+          width,
+          [...officers.map((entry) => words(entry, roleOf(entry))), ...regions.flatMap(({ people }) => people.map((entry) => words(entry, roleThere(entry))))],
+          regions.map(({ region }) => region),
+        ));
   const nameOf = (entry) => {
-    const first = firstNameOf(entry.name);
-    if (wide || !paired || !single.has(first) || first === entry.name) return entry.name;
+    const first = shortened(entry);
+    if (wide || !paired || first === entry.name) return entry.name;
     // The rest of the name is said to a screen reader and not shown.
     return [first, span('ppsr', entry.name.slice(entry.name.indexOf(first) + first.length))];
   };
-  const row = (entry, size, line, shown = entry.name) => {
-    const node = personRow(data, entry, view, size, line, shown);
+  const row = (entry, size, role, shown = entry.name) => {
+    const node = personRow(data, entry, view, size, roleOn(role), { shown, said: false });
     // One person may stand in two teams of a country: the press is told apart, so that it gets the focus back.
     node.querySelector('[data-action="pp-person"]')?.setAttribute('data-n', view.slot);
     // "You" goes in the line of the name, and under it where the two do not fit, so that no name is broken for it.
@@ -109,33 +156,34 @@ function panelOf(data, view, wide) {
     if (you !== null) node.querySelector('.ppnm').append(' ', you);
     return node;
   };
-  const small = wide ? 28 : 36;
+  // Every face of a panel has one size.
+  const size = wide ? 28 : 36;
   const head = [
-    ...(view.top !== null ? [item('ppmboss', row(view.top, wide ? 32 : 44, roleLine(view.top.place, { short: false })))] : view.vacant ? [item('ppmboss', vacantRow(view, false, wide ? 32 : 44))] : []),
-    ...office.map((entry) => item('', row(entry, small, roleLine(entry.place)))),
+    ...(view.top !== null ? [item('ppmboss', row(view.top, size, mapRole(view.top.place, roleLine(view.top.place, { short: false, headed: true }))))] : view.vacant ? [item('ppmboss', vacantRow(view, false, size))] : []),
+    ...office.map((entry) => item('', row(entry, size, roleOf(entry)))),
   ];
-  const officer = (entry) => item('', row(entry, small, roleLine(entry.place), nameOf(entry)));
-  // Under its region's heading, a coordinator's role says nothing more.
-  const roleThere = (place) => {
-    const line = roleLine(place, { region: false });
-    return line === 'Regional Coordinator' ? '' : line;
-  };
   const rest = [
-    ...officers.map(officer),
-    ...regions.map(({ region, people }) => item('ppmregion', make('h3', {}, region), list('', ...people.map((entry) => item('', row(entry, small, roleThere(entry.place), nameOf(entry))))))),
+    ...officers.map((entry) => item('', row(entry, size, roleOf(entry), nameOf(entry)))),
+    ...regions.map(({ region, people }) => item('ppmregion', make('h3', {}, region), list('', ...people.map((entry) => item('', row(entry, size, roleThere(entry), nameOf(entry))))))),
   ];
+  const invited = (invite) => {
+    const { team, position } = invite.place;
+    const line = headedRole(invite);
+    return item('', invitedRow(invite, team !== LEADERSHIP && ['officer', 'member'].includes(position) && /^(officer|member)$/i.test(line) ? '' : line, size));
+  };
   const title = control('ppmtitle', 'pp-team', `${view.country}_${view.slot}`, span('', slotName(view.slot)), ' ', make('i', {}, String(view.count)), glyph('chevron', 16));
   title.setAttribute('aria-label', `${slotName(view.slot)}, ${view.count} ${peopleWord(view.count)}, open its page`);
   // The leadership is one list, side by side where there is room.
-  const lists = lead ? [list('ppmpeople ppmleaders', ...head, ...rest)] : [...(head.length > 0 ? [list('ppmpeople ppmhead', ...head)] : []), ...(rest.length > 0 ? [list(`ppmpeople ppmrest${paired ? ' ppmtwo' : ''}`, ...rest)] : [])];
+  const lists = lead ? [list('ppmpeople ppmleaders ppmhead', ...head, ...rest)] : [...(head.length > 0 ? [list('ppmpeople ppmhead', ...head)] : []), ...(rest.length > 0 ? [list(`ppmpeople ppmrest${paired ? ' ppmtwo' : ''}`, ...rest)] : [])];
   return make(
     'div',
     { class: `ppmpanel ppg-${ground}${paired ? ' ppmbroad' : ''}` },
     // The heading is the department's name, not what its button does.
     make('h2', { 'aria-label': slotName(view.slot) }, title),
     ...lists,
-    ...(invites.length > 0 ? [list('ppmpeople', ...invites.map((invite) => item('', invitedRow(invite, roleOfInvite(invite), small))))] : []),
-    ...(view.count === 0 && invites.length === 0 ? [make('p', { class: 'ppmnobody' }, 'Nobody here yet')] : []),
+    ...(invites.length > 0 ? [list('ppmpeople', ...invites.map(invited))] : []),
+    // A free place says by itself that nobody is there.
+    ...(view.count === 0 && invites.length === 0 && !view.vacant ? [make('p', { class: 'ppmnobody' }, 'Nobody here yet')] : []),
   );
 }
 
@@ -170,25 +218,25 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
   // A phone has one open at a time.
   if (!wide) for (const slot of [...open].slice(1)) open.delete(slot);
 
-  /** By slot: its view, its parts and how far it is open. */
+  /** By slot: its view and its parts. */
   const parts = new Map(
     views.map((view) => {
       const button = headOf(data, view);
       const lead = view.slot === LEADERSHIP;
-      const fill = view.invite ? fillButton(view) : null;
       const node = make('li', { class: `${lead ? 'ppmlead' : 'ppmdept'}`, 'data-slot': view.slot }, button);
-      return [view.slot, { view, button, lead, fill, node, box: null, panel: null, at: 0, closed: 0, opened: 0 }];
+      return [view.slot, { view, button, lead, node, box: null, panel: null, closed: 0, opened: 0 }];
     }),
   );
   const teams = views.slice(1);
-  const globe = control('ppmglobe', 'pp-up', 'Global', picture('ppmemblem', EMBLEMS.Global), span('ppmname', 'UzSU Global', glyph('chevron', 16)));
-  globe.setAttribute('aria-label', 'UzSU Global, up to UzSU');
+  // Over a country stands Global, the way to its page; Global's own map starts at its leadership.
+  const globe = country === 'Global' ? null : control('ppmglobe', 'pp-country', 'Global', picture('ppmemblem', EMBLEMS.Global), span('ppmname', 'UzSU Global', glyph('chevron', 16)));
+  globe?.setAttribute('aria-label', 'UzSU Global');
   const departments = list('ppmteams', ...teams.map((view) => parts.get(view.slot).node));
   const leadership = parts.get(LEADERSHIP);
   leadership.node.append(departments);
   const svg = hidden(document.createElementNS(SVG_NS, 'svg'));
   svg.setAttribute('class', 'ppmlines');
-  const world = make('div', { class: 'ppmworld' }, svg, list('ppmtree', item('ppmglobal', globe, list('', leadership.node))));
+  const world = make('div', { class: 'ppmworld' }, svg, list('ppmtree', globe === null ? leadership.node : item('ppmglobal', globe, list('', leadership.node))));
   const scroll = make('div', { class: 'ppmscroll' }, world);
   const peeks = wide
     ? teams.map((view) => {
@@ -206,8 +254,10 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
    */
   const moved = { x: 0, y: 0 };
   const room = { x: 0, y: 0 };
-  let frame = null;
+  /** Ends the movement under way at once; null where nothing moves. */
   let finish = null;
+  /** Whether the room changed while something moved. */
+  let late = false;
   let observer = null;
 
   const shift = () => {
@@ -220,16 +270,15 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
   /* ---- where everything stands ---- */
 
   const mount = (part) => {
-    part.panel = panelOf(data, part.view, wide);
+    part.panel = panelOf(data, part.view, wide, wrap.offsetWidth || PHONE_MAP);
     part.box = make('div', { class: 'ppmbox' }, part.panel);
-    part.box.style.height = '0px';
     part.node.insertBefore(part.box, part.lead ? departments : null);
     filled(part.box);
   };
   const unmount = (part) => {
     part.box?.remove();
     part.box = part.panel = null;
-    part.under = part.seen = null;
+    part.under = null;
     Object.assign(part.node.style, { marginBottom: '', flex: '' });
     Object.assign(part.button.style, { width: '', marginLeft: '' });
   };
@@ -240,10 +289,6 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
       part.node.classList.toggle('ppm-open', isOpen);
       part.button.classList.toggle('ppm-dim', !wide && open.size > 0 && !isOpen);
       part.button.setAttribute('aria-expanded', String(isOpen));
-      // An open panel has the Invite of the vacant place itself.
-      if (part.fill === null) continue;
-      if (isOpen) part.fill.remove();
-      else part.node.insertBefore(part.fill, part.button.nextElementSibling);
     }
   };
 
@@ -261,20 +306,19 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
    * A column on a wide window widens with its panel. `under` is how far from the column's left the circle stands once
    * it is open: in the middle, except where that would put part of the panel outside the window.
    */
-  const widen = (part, at) => {
-    const width = part.closed + (part.opened - part.closed) * at;
-    const under = part.closed / 2 + ((part.under ?? part.opened / 2) - part.closed / 2) * at;
-    const button = Math.min(part.closed, 2 * under, 2 * (width - under));
-    part.node.style.flex = `0 0 ${n(width)}px`;
+  const widen = (part) => {
+    const under = part.under ?? part.opened / 2;
+    const button = Math.min(part.closed, 2 * under, 2 * (part.opened - under));
+    part.node.style.flex = `0 0 ${n(part.opened)}px`;
     Object.assign(part.button.style, { width: `${n(button)}px`, marginLeft: `${n(under - button / 2)}px` });
-    part.panel.style.marginLeft = `${n(under - (part.under ?? part.opened / 2))}px`;
   };
 
-  const place = (part, at) => {
-    part.at = at;
+  /** Lays an open panel where it stays. */
+  const place = (part) => {
     if (part.box === null) return;
     const drop = dropOf(part);
     part.box.style.paddingTop = `${drop}px`;
+    if (wide && !part.lead) widen(part);
     // On a phone a team's panel lies over the map, the width of both columns; any other one stands under its circle.
     const over = !wide && !part.lead && !world.classList.contains('ppm-rail');
     if (over) {
@@ -285,15 +329,8 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
       // From the circle's lower edge, over the room of the name it no longer shows.
       Object.assign(part.box.style, { marginTop: `${circleHeight(part) - part.button.offsetHeight}px`, top: '', left: '', width: '' });
     }
-    if (wide && !part.lead) widen(part, at);
-    const full = drop + part.panel.offsetHeight;
-    // Only what is on the screen moves, so that the whole of the time is seen: the rest of a long panel is just there.
-    if (at >= 1) part.seen = null;
-    else part.seen ??= Math.max(0, scroller.getBoundingClientRect().bottom - part.box.getBoundingClientRect().top);
-    const height = Math.min(full, part.seen ?? full);
-    part.box.style.height = at >= 1 ? 'auto' : `${n(at * height)}px`;
     // The row makes room for a panel that lies over it.
-    part.node.style.marginBottom = over ? `${n(at * Math.max(0, circleHeight(part) + height + 12 - part.node.offsetHeight))}px` : '';
+    part.node.style.marginBottom = over ? `${n(Math.max(0, circleHeight(part) + drop + part.panel.offsetHeight + 12 - part.node.offsetHeight))}px` : '';
   };
 
   /* ---- the lines ---- */
@@ -307,25 +344,22 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
     };
     const rail = world.classList.contains('ppm-rail');
     const medal = (part) => circle(part.button.firstElementChild);
-    const emblem = circle(globe.firstElementChild ?? globe);
     const top = medal(leadership);
     const under = leadership.box === null ? null : circle(leadership.box);
-    const lines = [path('ppmspine ppg-lead', `M${n(top.cx)} ${n(emblem.bottom - 2)}V${n(top.top + 0.5)}`)];
+    const lines = [];
+    if (globe !== null) lines.push(path('ppmspine ppg-lead', `M${n(top.cx)} ${n(circle(globe.firstElementChild ?? globe).bottom - 2)}V${n(top.top + 0.5)}`));
     const necks = [];
     for (const part of parts.values()) {
       if (part.panel === null) continue;
       const at = medal(part);
-      const node = path(`ppmshape ppg-${slotGround(part.view.slot)}`, neck(at, part.panel.getBoundingClientRect().top - base.top, wide));
-      node.style.opacity = String(part.at);
-      necks.push(node);
+      necks.push(path(`ppmshape ppg-${slotGround(part.view.slot)}`, neck(at, part.panel.getBoundingClientRect().top - base.top, wide)));
     }
 
     const strand = (view, d) => {
       const node = path(`ppmstrand ppg-${slotGround(view.slot)}`, d);
       // The strands of the others step back behind an open department.
-      const others = Math.max(0, ...teams.filter((other) => other !== view).map((other) => parts.get(other.slot).at));
-      const away = wide ? 0 : others * (1 - parts.get(view.slot).at);
-      node.style.opacity = `calc(1 - var(--ppm-fade) * ${n(away)})`;
+      const away = !wide && parts.get(view.slot).box === null && teams.some((other) => parts.get(other.slot).box !== null);
+      node.style.opacity = `calc(1 - var(--ppm-fade) * ${away ? 1 : 0})`;
       return node;
     };
     if (rail) {
@@ -406,17 +440,21 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
     part.opened = Math.max(part.closed, part.panel.offsetWidth);
   };
 
-  /** Brings the map in line with the room it has. */
+  /** Brings the map in line with the room it has. While something moves, that waits for its end. */
   function settle() {
+    if (finish !== null) {
+      late = true;
+      return;
+    }
     const width = wrap.offsetWidth;
-    world.classList.toggle('ppm-rail', !wide && width > 0 && width < RAIL_PX);
-    // A finished panel takes its size from its words.
-    if (finish === null) {
-      for (const part of parts.values()) {
-        if (part.box === null) continue;
-        measure(part);
-        place(part, 1);
-      }
+    // Large text needs the one column as a narrow window does: the map's own size of 16px says how large it is.
+    const large = Number.parseFloat(globalThis.getComputedStyle?.(wrap).fontSize) / 16 || 1;
+    world.classList.toggle('ppm-rail', !wide && width > 0 && width < RAIL_PX * large);
+    // A panel takes its size from its words.
+    for (const part of parts.values()) {
+      if (part.box === null) continue;
+      measure(part);
+      place(part);
     }
     if (wide && width > 0 && across === null) across = (scroll.scrollWidth - scroll.clientWidth) / 2;
     if (wide && across !== null) scroll.scrollLeft = across;
@@ -481,17 +519,118 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
     }
   };
 
+  /* ---- the movement ---- */
+
+  /** The circle an element travels with. */
+  const anchors = () => [
+    ...(globe === null ? [] : [[globe, globe]]),
+    [leadership.button, circleOfPart(leadership)],
+    ...teams.map((view) => [parts.get(view.slot).node, circleOfPart(parts.get(view.slot))]),
+  ];
+  const clipOf = (panel) => {
+    const clip = globalThis.getComputedStyle?.(panel).clipPath;
+    return clip === undefined || clip === '' || clip === 'none' ? null : clip;
+  };
+  /** A panel cut down to its neck under the circle at `x`, and its whole but for what is below the window. */
+  const necked = (box, x) => `inset(0px ${n(Math.max(0, box.width - x - NECK_PX))}px ${n(box.height)}px ${n(Math.max(0, x - NECK_PX))}px round 24px)`;
+  const uncovered = (box) => `inset(0px 0px ${n(Math.max(0, box.bottom - scroller.getBoundingClientRect().bottom))}px 0px round 24px)`;
+
+  /** A panel that closes stays where it was, out of reach, while it goes back into its neck. */
+  const leave = (panel, box, base) => {
+    for (const node of [panel, ...panel.querySelectorAll('[data-action]')]) node.removeAttribute('data-action');
+    panel.classList.add('ppmghost');
+    panel.inert = true;
+    panel.setAttribute('aria-hidden', 'true');
+    Object.assign(panel.style, { left: `${n(box.left - base.left)}px`, top: `${n(box.top - base.top)}px`, width: `${n(box.width)}px`, minWidth: `${n(box.width)}px`, maxWidth: `${n(box.width)}px`, marginLeft: '0' });
+    world.append(panel);
+  };
+
+  /**
+   * Moves the map from how it stood, `was`, to how it stands now: circles travel, a panel that opens is uncovered from
+   * its neck, one that closes goes back into it and the lines fade over. Only transform, opacity and clip-path move.
+   */
+  function travel(was, opening, shutting) {
+    const calm = reduced();
+    const duration = opening === null ? SHUT_MS : OPEN_MS;
+    const runs = [];
+    const run = (node, frames, ms = duration, more = {}) => runs.push(node.animate(frames, { duration: calm ? CALM_MS : ms, easing: calm ? 'linear' : CURVE, ...more }));
+    const middle = (rect) => rect.left + rect.width / 2;
+    const shift = (x, y) => `translate(${n(x)}px,${n(y)}px)`;
+    // Everything is read before anything moves.
+    const base = world.getBoundingClientRect();
+    const now = new Map(anchors().map(([node, circle]) => [node, circle.getBoundingClientRect()]));
+    const box = opening === null ? null : opening.panel.getBoundingClientRect();
+    const under = opening === null ? null : circleOfPart(opening).getBoundingClientRect();
+    const targets = shutting.map(({ part }) => circleOfPart(part).getBoundingClientRect());
+    if (!calm) {
+      for (const [node, from] of was.circles) {
+        const to = now.get(node);
+        const [x, y] = [middle(from) - middle(to), from.top - to.top];
+        if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5) continue;
+        const frames = [{ transform: shift(x, y) }, { transform: shift(0, 0) }];
+        run(node, frames);
+        if (node === leadership.button && leadership.box !== null && leadership !== opening) run(leadership.box, frames);
+      }
+    }
+    // The old drawing of the lines goes as the new one comes.
+    const lines = was.lines;
+    lines.classList.add('ppmghost');
+    Object.assign(lines.style, { left: `${n(was.base.left - base.left)}px`, top: `${n(was.base.top - base.top)}px`, width: `${n(was.base.width)}px`, height: `${n(was.base.height)}px` });
+    world.insertBefore(lines, svg);
+    run(lines, [{ opacity: 1 }, { opacity: 0 }], duration, { fill: 'forwards' });
+    run(svg, [{ opacity: 0 }, { opacity: 1 }]);
+    if (opening !== null) run(opening.panel, calm ? [{ opacity: 0 }, { opacity: 1 }] : [{ clipPath: necked(box, middle(under) - box.left) }, { clipPath: uncovered(box) }]);
+    shutting.forEach(({ panel, box: from, circle, clip }, at) => {
+      leave(panel, from, base);
+      // It follows its circle while it goes.
+      const frames = calm
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [
+            { transform: shift(0, 0), clipPath: clip ?? uncovered(from) },
+            { transform: shift(middle(targets[at]) - middle(circle), targets[at].top - circle.top), clipPath: necked(from, middle(circle) - from.left) },
+          ];
+      run(panel, frames, SHUT_MS, { fill: 'forwards' });
+    });
+    const ghosts = [lines, ...shutting.map(({ panel }) => panel)];
+    wrap.classList.add('ppm-moving');
+    const end = () => {
+      if (finish !== end) return;
+      finish = null;
+      for (const animation of runs) animation.cancel();
+      for (const node of ghosts) node.remove();
+      wrap.classList.remove('ppm-moving');
+      trim();
+      edges();
+      if (late) settle();
+      late = false;
+    };
+    finish = end;
+    // A run that is cancelled is over without this.
+    void Promise.all(runs.map((animation) => animation.finished)).then(end, () => {});
+  }
+
   function toggle(button, animate) {
-    finish?.();
     const part = [...parts.values()].find((each) => each.button === button);
     if (part === undefined) return;
-    const circle = circleOfPart(part);
-    const was = circle.getBoundingClientRect();
+    const moving = animate && typeof wrap.animate === 'function';
     const opening = !open.has(part.view.slot);
     const closing = opening ? (wide ? [] : [...open].map((slot) => parts.get(slot))) : [part];
+    // How it stands on the screen now, a movement under way and all: the next one sets out from there.
+    const was = moving
+      ? {
+          circles: new Map(anchors().map(([node, circle]) => [node, circle.getBoundingClientRect()])),
+          lines: svg.cloneNode(true),
+          base: world.getBoundingClientRect(),
+          shutting: closing.filter((each) => each.panel !== null).map((each) => ({ part: each, panel: each.panel, box: each.panel.getBoundingClientRect(), circle: circleOfPart(each).getBoundingClientRect(), clip: clipOf(each.panel) })),
+        }
+      : null;
+    const circle = circleOfPart(part);
+    const held = circle.getBoundingClientRect();
+    finish?.();
     for (const each of closing) {
       if (each.box?.contains(document.activeElement)) button.focus({ preventScroll: true });
       open.delete(each.view.slot);
+      unmount(each);
     }
     if (opening) {
       open.add(part.view.slot);
@@ -501,41 +640,36 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
     mark();
     if (opening) {
       measure(part);
-      if (wide && !part.lead) part.under = underFor(part, was.left + was.width / 2);
+      if (wide && !part.lead) part.under = underFor(part, held.left + held.width / 2);
     }
-    const moves = [...closing.map((each) => [each, 0]), ...(opening ? [[part, 1]] : [])].map(([each, to]) => [each, each.at, to]);
-    const step = (t) => {
-      for (const [each, from, to] of moves) place(each, from + (to - from) * ease(t));
-      hold(circle, was);
-      draw();
-    };
-    finish = () => {
-      finish = null;
-      if (frame !== null) globalThis.cancelAnimationFrame(frame);
-      frame = null;
-      for (const each of closing) unmount(each);
-      step(1);
+    for (const each of parts.values()) place(each);
+    hold(circle, held);
+    if (wide) across = scroll.scrollLeft;
+    draw();
+    if (moving) travel(was, opening ? part : null, was.shutting);
+    else {
       trim();
       edges();
-    };
-    const height = (opening ? part : closing[0]).panel.offsetHeight;
-    if (!animate || reduced() || height === 0 || typeof globalThis.requestAnimationFrame !== 'function') return void finish();
-    let start = null;
-    const run = (now) => {
-      start ??= now;
-      const t = (now - start) / OPEN_MS;
-      if (t >= 1) return void finish();
-      step(t);
-      frame = globalThis.requestAnimationFrame(run);
-    };
-    step(0);
-    frame = globalThis.requestAnimationFrame(run);
+    }
+  }
+
+  /** The map comes in where the tiles were: its circles grow one after another and the lines come last. */
+  function enter() {
+    if (typeof wrap.animate !== 'function') return;
+    const circles = [...(globe === null ? [] : [globe.firstElementChild]), circleOfPart(leadership), ...teams.map((view) => circleOfPart(parts.get(view.slot)))];
+    if (!reduced()) {
+      circles.forEach((node, at) =>
+        node.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1)' }], { duration: GROW.duration, delay: at * GROW.step, easing: CURVE, fill: 'backwards' }),
+      );
+      svg.animate([{ opacity: 0 }, { opacity: 1 }], { ...LINES, easing: 'linear', fill: 'backwards' });
+    }
   }
 
   return {
     nodes: [wrap],
     toggle,
     settle,
+    enter,
     /** Once it is on the page: what was open stands open, and it is drawn. */
     shown() {
       for (const slot of open) {
@@ -573,8 +707,8 @@ export function mapView({ data, country, open, wide, scroller, reduced, filled, 
       part.button.focus({ preventScroll: true });
     },
     dispose() {
-      if (frame !== null) globalThis.cancelAnimationFrame(frame);
-      frame = finish = null;
+      // Nothing of it is on the page any more, so nothing is left to bring in line.
+      finish = null;
       observer?.disconnect();
     },
   };

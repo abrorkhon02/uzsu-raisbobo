@@ -26,8 +26,8 @@ export interface TaskPostsOptions {
   inChat: (telegramId: number, chatId: number) => Promise<AccessStatus>;
   /** Whether the post of a task for several people, by its main task, still stands in a chat that may show it. */
   postStands: (mainId: string) => Promise<boolean>;
-  /** Where "Open Rais" leads, once the bot knows its own name. */
-  raisUrl: () => string | undefined;
+  /** Where "Open in Rais App" under a group post leads: the app at the task, else the app; once the bot knows its own name. */
+  raisUrl: (taskUrl: string) => string | undefined;
   /** The address that opens the app at a task from a private message; undefined while the app is not set up. */
   inApp: (taskUrl: string) => string | undefined;
 }
@@ -71,6 +71,12 @@ export class TaskPosts {
       await honks.record({ chatId: place.chatId, messageId: result.messageId, personId: person.id, issueId: issue.id, kind, identifier, title, url, postedAt: clock() });
     }
     return result;
+  }
+
+  /** The way into the app for the one task a private message shows; none while the app has no address. */
+  appLink(issue: LinearIssue): AppLink[] {
+    const url = this.options.inApp(issue.url);
+    return url === undefined ? [] : [{ identifier: issue.identifier, url }];
   }
 
   /**

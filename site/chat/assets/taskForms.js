@@ -2,11 +2,11 @@
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { mount } from './markdown.js?v=c06235b31d11';
+import { make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { mount } from './markdown.js?v=aec4a23e30e5';
 import { outcomeOf } from './taskChanges.js?v=81e4f63a4a30';
-import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=e35178db8616';
-import { chipNode } from './taskSurface.js?v=d530840244bb';
+import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=321a80cb7f9b';
+import { chipNode } from './taskSurface.js?v=d3df32adf31a';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;

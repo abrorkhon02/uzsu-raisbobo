@@ -2,11 +2,11 @@
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
 import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { linkOf, openLink } from './links.js?v=b84a66fccd49';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { pageAsk } from './pageAsk.js?v=ed0ce895f4d5';
-import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=66cc47a8d2f3';
+import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { linkOf, openLink } from './links.js?v=639101a03f4e';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { pageAsk } from './pageAsk.js?v=fa31c3d71724';
+import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=79aaccdbdba8';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -94,8 +94,8 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     const layer = { node, head, body, top, out, asks, back: back.querySelector('span'), slide: movement({ behind: under, reduced }).slide, known: new Map(), shape: '' };
     node.addEventListener('click', press);
     node.addEventListener('keydown', (event) => {
-      // Enter on a link inside the app; a web link is followed by the chat's handler of the whole page.
-      if (event.key === 'Enter' && event.target.closest('span[data-action="pg-link"]') !== null) press(event);
+      // Enter on a link inside the app is a press like any other; a web link is followed by the chat's handler.
+      if (event.key === 'Enter') event.target.closest('span[data-action="pg-link"]')?.click();
     });
     body.addEventListener('scroll', () => scrolled(layer));
     return layer;
@@ -459,10 +459,10 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     openAt,
     close,
     isOpen: () => open,
-    /** For Telegram's Back and Escape: the field and the bar at selected words, what lies on top, then the front. */
+    /** For Telegram's Back and Escape: the field and the bar at selected words, what lies on top, then the front. `arrival` marks what a link opens. */
     layers: [
       ...asks.layers,
-      { open: () => stack.length > 0, close: () => back() },
+      { arrival: true, open: () => stack.length > 0, close: () => back() },
       {
         open: () => open,
         close: (byKey) => {

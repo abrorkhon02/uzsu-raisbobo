@@ -34,7 +34,7 @@ export interface ActionOptions {
   /** The groups where reminders are posted. */
   departments: DepartmentsConfig;
   /** The links to the posts about the tasks of a private message. */
-  posts: Pick<TaskPosts, 'links' | 'appLinks'>;
+  posts: Pick<TaskPosts, 'links' | 'appLink' | 'appLinks'>;
   /** The Linear users, which tie an assignee to a person of the register. */
   users: Pick<LinearUsers, 'read'>;
   /** The tasks for several people, whose post is edited when a part is done. */

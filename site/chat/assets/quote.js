@@ -2,8 +2,8 @@
 // the plain text of a full answer, in which a quote is a place (start and end) wherever its words may not be stored.
 
 import { el, icon } from './common.js?v=7b3fe16f990a';
-import { cards } from './markdown.js?v=c06235b31d11';
-import { MAX_QUOTE_CHARS } from './handoff.js?v=a2e088128397';
+import { cards } from './markdown.js?v=aec4a23e30e5';
+import { MAX_QUOTE_CHARS } from './handoff.js?v=837359d504e4';
 
 const EDGE = 8;
 /** What a phone draws around a selection: its handles hang this far below the words, its own menu stands this far above them. */

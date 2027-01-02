@@ -1,10 +1,10 @@
-import { GrammyError, HttpError, type Api, type InlineKeyboard } from 'grammy';
+import { GrammyError, HttpError, InlineKeyboard, type Api } from 'grammy';
 import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import { button, privateIntro } from './copy';
 import { HTML_OPTIONS } from './html';
-import { reminderKeyboard } from './keyboards';
+import { aboveLinear, reminderKeyboard } from './keyboards';
 import type { IssueSnapshot } from './types';
 
 /** Kept for good once the line that explains the messages has reached the person. */
@@ -59,7 +59,7 @@ export async function sendPrivately(deps: PrivateSendDeps, to: { telegramId: num
 
 /** Sends one post about one task to its place, silent for the group; the mention still lands in the assignee's mentions. */
 export async function sendInGroup(
-  deps: Pick<PrivateSendDeps, 'api' | 'logger'> & { raisUrl: () => string | undefined },
+  deps: Pick<PrivateSendDeps, 'api' | 'logger'> & { raisUrl: (taskUrl: string) => string | undefined },
   to: { chatId: number; topicId?: number | undefined },
   text: string,
   { issueId, url }: Pick<IssueSnapshot, 'issueId' | 'url'>,
@@ -69,7 +69,7 @@ export async function sendInGroup(
       ...HTML_OPTIONS,
       ...(to.topicId === undefined ? {} : { message_thread_id: to.topicId }),
       disable_notification: true,
-      reply_markup: groupKeyboard(issueId, url, deps.raisUrl()),
+      reply_markup: groupKeyboard(issueId, url, deps.raisUrl(url)),
     });
     return { outcome: 'sent', messageId: sent.message_id };
   } catch (error) {
@@ -78,8 +78,8 @@ export async function sendInGroup(
   }
 }
 
-/** The buttons of a group post: the usual ones and the way to Rais. */
+/** The buttons of a group post: the usual ones and the way to the task in Rais. */
 export function groupKeyboard(issueId: string, url: string, raisUrl: string | undefined): InlineKeyboard {
   const keyboard = reminderKeyboard(issueId, url);
-  return raisUrl === undefined ? keyboard : keyboard.row().url(button.openRais, raisUrl);
+  return raisUrl === undefined ? keyboard : aboveLinear(keyboard, [[InlineKeyboard.url(button.openInRais, raisUrl)]]);
 }

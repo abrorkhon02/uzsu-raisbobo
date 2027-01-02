@@ -4,13 +4,13 @@
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 // With the code of an invite behind the "#" it is that invite's form; the code is held in memory and nowhere else.
 
-import './press.js?v=28a8f0ff262c';
+import './press.js?v=9c4bf0f99266';
 import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
 import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
-import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
+import { DRAFT_KEY, sessionStore } from './handoff.js?v=837359d504e4';
 import { announcer, backSteps } from './layers.js?v=18e5f0c1c4dc';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, SLOT_OBJECTS, slotGround } from './peopleData.js?v=2ba31e138cab';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { COUNTRIES, COUNTRY_GROUNDS, EMBLEMS, SLOT_OBJECTS, slotGround } from './peopleData.js?v=29630077e7cd';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen among radios. */
 const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];

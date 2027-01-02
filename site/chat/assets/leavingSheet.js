@@ -3,12 +3,12 @@
 // right itself; a name and a title reach the page as text only, and nothing is stored here.
 
 import { el, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf } from './feedbackShared.js?v=4815e7d2ef56';
-import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=4e99066f4b79';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { pickList } from './pickList.js?v=59eac284ea4d';
-import { LIMIT_LINE, statusMark } from './taskParts.js?v=e35178db8616';
+import { dayOf } from './feedbackShared.js?v=84eb0643f0ab';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=538d4ae5ca03';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { pickList } from './pickList.js?v=62ab6b9505cd';
+import { LIMIT_LINE, statusMark } from './taskParts.js?v=321a80cb7f9b';
 
 /** How often a card that is at work is read again. */
 export const CARD_POLL_MS = 2000;

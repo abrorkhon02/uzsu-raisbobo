@@ -6,7 +6,8 @@
 import { el, icon, keepsOpen, keepsVertical } from './common.js?v=7b3fe16f990a';
 import {
   arrival, button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=4815e7d2ef56';
+} from './feedbackShared.js?v=84eb0643f0ab';
+import { CALM_MS, CURVE, GLIDE_MS } from './motion.js?v=3b9f05f6c709';
 
 const FIND_AFTER_MS = 300;
 /** The fewest letters the register is searched with. */
@@ -123,7 +124,9 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, li
     const turn = ++readersTurn;
     state.other = null;
     state.errors.rows = null;
-    state.readers = { status: 'loading', names: [], shown: '' };
+    // The names on the page are kept until the new ones are here, to be seen going.
+    const { status, before } = state.readers;
+    state.readers = { status: 'loading', names: [], shown: '', before: status === 'ok' ? state.readers : before };
     paint();
     if (state.setup === null) return;
     const reply = await call('readers', draft());
@@ -163,12 +166,15 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, li
       ...(spoken === null ? {} : { 'aria-label': `${label}: ${spoken}` }),
     });
 
+  const whoReads = (readers) => [faces(readers.names), el('span', { class: 'tx' }, inLine(readers))];
+
   const seenRow = () => {
-    const { status, names } = state.readers;
-    if (status === 'ok') return row('fb-seen', 'Seen by', [faces(names), el('span', { class: 'tx' }, inLine(state.readers))], names.join(', '));
+    const { status, names, before } = state.readers;
+    if (status === 'ok') return row('fb-seen', 'Seen by', whoReads(state.readers), names.join(', '));
     if (state.setupFailed || status === 'failed') return row('fb-reload', 'Seen by', [el('span', { class: 'tx warn' }, NO_NAMES)], NO_NAMES);
     if (status === 'none') return row('fb-seen', 'Seen by', [el('span', { class: 'tx warn' }, NO_READER)], NO_READER);
-    return row('fb-seen', 'Seen by', [el('span', { class: 'fbwait', 'aria-busy': 'true', 'aria-label': 'Loading' })], null);
+    const gone = before === undefined ? [] : [el('span', { class: 'fbgone', 'aria-hidden': 'true' }, ...whoReads(before))];
+    return row('fb-seen', 'Seen by', [...gone, el('span', { class: 'fbwait', 'aria-busy': 'true', 'aria-label': 'Loading' })], null);
   };
 
   const rowTrees = () => {
@@ -186,6 +192,24 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, li
     ];
   };
 
+  /** The rows as they were drawn last: one that says the same again is left alone. */
+  let drawn = [];
+
+  /** Puts a row in the place of another: what it says fades in, and its height goes on from where the other stood. */
+  const swapRow = (old, tree) => {
+    const fresh = make(tree);
+    const from = typeof fresh.animate === 'function' ? old.getBoundingClientRect().height : 0;
+    rows.insertBefore(fresh, old);
+    old.remove();
+    if (typeof fresh.animate !== 'function') return;
+    const calm = reduced();
+    if (fresh.querySelector('.fbwait') === null) fresh.querySelector('.fbv').animate([{ opacity: 0 }, { opacity: 1 }], { duration: calm ? CALM_MS : GLIDE_MS, easing: 'ease-out' });
+    const to = fresh.getBoundingClientRect().height;
+    if (!calm && from > 0 && Math.abs(to - from) >= 1) {
+      fresh.animate([{ height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' }], { duration: GLIDE_MS, easing: CURVE });
+    }
+  };
+
   const paint = () => {
     const keyUp = state.key !== null;
     const name = keyUp ? 'Sent' : 'New feedback';
@@ -201,13 +225,18 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, li
     // The Anonymous row is kept and only turned, so that its switch moves to its new place.
     const trees = rowTrees();
     const standing = rows.querySelector('[data-action="fb-anon"]');
+    const before = drawn;
+    drawn = trees.slice(0, -1).map((tree) => JSON.stringify(tree));
     if (standing === null) rows.replaceChildren(...trees.map(make));
     else {
       standing.setAttribute('aria-checked', String(state.form.anonymous));
-      for (const node of [...rows.children]) if (node !== standing) node.remove();
-      for (const tree of trees.slice(0, -1)) rows.insertBefore(make(tree), standing);
+      [...rows.children].slice(0, -1).forEach((node, i) => {
+        if (drawn[i] !== before[i]) swapRow(node, trees[i]);
+      });
     }
-    if (held !== null) (rows.querySelector(`[data-action="${held}"]`) ?? rows.querySelector('.fbrow'))?.focus({ preventScroll: true });
+    // Who reads is asked again from its own row, which then has another action.
+    const at = held === 'fb-reload' && rows.querySelector('[data-action="fb-reload"]') === null ? 'fb-seen' : held;
+    if (at !== null) (rows.querySelector(`[data-action="${at}"]`) ?? rows.querySelector('.fbrow'))?.focus({ preventScroll: true });
 
     line(textError, state.errors.text);
     area.setAttribute('aria-invalid', String(state.errors.text !== null));

@@ -742,6 +742,18 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'People, My profile, What\'s new, Questions, Notion pages, Skills and Feedback carry the same colours and pictures.',
     ],
   },
+  {
+    id: '2027-01-02-1',
+    version: '0.62',
+    date: '2027-01-02',
+    title: 'Easier on the phone',
+    items: [
+      'Every task shows three dots again, the list stays where it is when you open them, and everything you press answers under your finger.',
+      'People shows calm faces, short roles and one plus to fill a free place.',
+      'The buttons at the top of the chat are easier to see, and drawers close softly.',
+      'Open in Rais App comes first under a task in Telegram, and task links in an answer open in Rais too.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

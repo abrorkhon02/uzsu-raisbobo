@@ -1,10 +1,10 @@
 // What the list and the page of a task share about changing one: what it shows and may be changed to (the call
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
-import { dayOf } from './feedbackShared.js?v=4815e7d2ef56';
-import { openLink } from './links.js?v=b84a66fccd49';
+import { dayOf } from './feedbackShared.js?v=84eb0643f0ab';
+import { openLink } from './links.js?v=639101a03f4e';
 import { taskChanges } from './taskChanges.js?v=81e4f63a4a30';
-import { GONE_LINE, isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=e35178db8616';
+import { GONE_LINE, isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, stateName, today } from './taskParts.js?v=321a80cb7f9b';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
@@ -68,7 +68,7 @@ export function taskActions({ api, uuid, webApp, toast, say, ask, me, gone = () 
 
   /** The words of the note with Undo: what was changed, as it is now. */
   const doneWords = (kind, value, before) => {
-    if (kind === 'state') return value.key === 'canceled' ? 'Task canceled' : `Moved to ${value.name}`;
+    if (kind === 'state') return value.key === 'canceled' ? 'Task canceled' : `Moved to ${stateName(value.name)}`;
     if (kind === 'assignee') return value === null ? 'Nobody has it' : value.id === value.mine ? 'Assigned to you' : `Given to ${value.name}`;
     if (kind === 'priority') return PRIORITY_DONE[value];
     if (kind === 'due') return value === null ? 'No deadline' : `Due ${dayOf(value)}`;

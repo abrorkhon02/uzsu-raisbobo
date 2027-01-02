@@ -198,6 +198,14 @@ const cleaned = (text: string): string =>
     .replace(/\s+/g, ' ')
     .replace(/^[\s,;:\u2013\u2014-]+|[\s,;:\u2013\u2014-]+$/g, '');
 
+/** A part of a role that says its post is vacant, which says nothing of whoever holds the row. */
+const VACANT = /\bvacant\b|\bvacancy\b\)?\s*(?:\(.*\))?\s*$/i;
+const withoutVacant = (role: string): string =>
+  role
+    .split('/')
+    .filter((part) => !VACANT.test(part))
+    .join('/');
+
 /** Whether the row of somebody below the leadership says no team. */
 const namesNoTeam = ({ level, team }: StructureRole): boolean => RANK_OF_LEVEL[level] !== 'leadership' && (team === 'leadership' || team === 'other');
 
@@ -212,7 +220,7 @@ function teamOfRow({ level, team, role }: StructureRole): ShownTeam {
 
 function placeOfRow(row: StructureRole, team: ShownTeam): OtherPlace {
   const rank = RANK_OF_LEVEL[row.level];
-  const role = cleaned(row.role) || (team === null || team === 'other' ? 'Leadership' : `${TEAM_NAMES[team]} ${rank}`);
+  const role = cleaned(withoutVacant(row.role)) || (team === null || team === 'other' ? 'Leadership' : `${TEAM_NAMES[team]} ${rank}`);
   const regional = REGIONAL.exec(role);
   const region = regional ? (regional[1] ?? regional[2] ?? regional[3])!.trim() : null;
   return { country: row.branch, team, level: row.level, title: regional ? 'Regional Coordinator' : role, region };

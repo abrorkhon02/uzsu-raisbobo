@@ -6,17 +6,18 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { boardPage, linkStep } from './board.js?v=1c7baa6687f0';
-import { boardCopy } from './boardData.js?v=881683d7be5e';
-import { boardMenu } from './boardMenu.js?v=fbac9cae3cc8';
-import { taskPage } from './task.js?v=978c2499420e';
-import { taskActions } from './taskActions.js?v=d1258a18f34e';
-import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=21855941283a';
-import { taskForms } from './taskForms.js?v=1aaff9d63213';
-import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=e35178db8616';
-import { taskSurface } from './taskSurface.js?v=d530840244bb';
+import { dayOf, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { pressTaken } from './press.js?v=9c4bf0f99266';
+import { boardPage, linkStep } from './board.js?v=d1c92c5bcca1';
+import { boardCopy } from './boardData.js?v=eb7f2df42d38';
+import { boardMenu } from './boardMenu.js?v=1679913a2fc7';
+import { taskPage } from './task.js?v=387c6c6b770a';
+import { taskActions } from './taskActions.js?v=b45bebe9a0fe';
+import { byDue, chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, mostUrgent, narrowed, newChoice, press } from './taskFilter.js?v=65149704f100';
+import { taskForms } from './taskForms.js?v=18dee5883a41';
+import { addDays, isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today, weekday } from './taskParts.js?v=321a80cb7f9b';
+import { taskSurface } from './taskSurface.js?v=d3df32adf31a';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -31,8 +32,15 @@ const HOLD_SLACK_PX = 8;
 const SHOWN_FIRST = 5;
 const SHOWN_MORE = 20;
 
+/** A day as its date, without the year where it is this one or the day lies in the last twelve months. */
+const dated = (day, now) => {
+  const words = dayOf(day);
+  const recent = day < now && day >= `${Number(now.slice(0, 4)) - 1}${now.slice(4)}`;
+  return recent || day.startsWith(now.slice(0, 4)) ? words.replace(/ \d{4}$/, '') : words;
+};
+
 /** A day as a row says it: the coming ones by name, as far as a weekday still says which one it is. */
-const dayWords = (due, now) => (due === now ? 'Today' : due === addDays(now, 1) ? 'Tomorrow' : due > now && due < addDays(now, 7) ? weekday(due) : dayOf(due));
+const dayWords = (due, now) => (due === now ? 'Today' : due === addDays(now, 1) ? 'Tomorrow' : due > now && due < addDays(now, 7) ? weekday(due) : dated(due, now));
 
 /** When the first task presses: how long it is late, that it is due today or urgent, else the day it is due. */
 const pillTrees = ({ late, due, urgent }) => {
@@ -79,18 +87,27 @@ const firstTree = (task) => {
   );
 };
 
-/** A row: the title on one line, what several people share under it, and the day in its own slot at the end. */
-const rowTree = (task) =>
-  opens(
+/**
+ * A row: the title, and under it the day, the priority mark and what several people share, where there are any. A wide
+ * window has them on the title's line, the day in a slot at the end, which stays also when it is empty.
+ */
+const rowTree = (task) => {
+  const due = task.due === null ? '' : dayWords(task.due, today());
+  const more = [...priorityTrees(task), ...sharedTrees(task)];
+  return opens(
     'tkrow',
     task,
     statusMark(task.status, 20),
-    el('span', { class: 'tktext' }, el('span', { class: 'tkname' }, task.title), ...(task.shared === undefined ? [] : [el('span', { class: 'tkline' }, ...sharedTrees(task))])),
+    el(
+      'span',
+      { class: 'tktext' },
+      el('span', { class: 'tkname' }, task.title),
+      el('span', { class: due === '' && more.length === 0 ? 'tksub bare' : 'tksub' }, el('span', { class: task.late > 0 ? 'tkdue warn' : 'tkdue' }, due), ...more),
+    ),
     // The mark says the status to the eye, this to a screen reader.
     el('span', { class: 'vh' }, STATUS_NAMES[task.status]),
-    ...priorityTrees(task),
-    el('span', { class: task.late > 0 ? 'tkdue warn' : 'tkdue' }, task.due === null ? '' : dayWords(task.due, today())),
   );
+};
 
 /** The parts of the progress line: finished, in review, in progress and the rest, as far as they hold a task. */
 const partsOf = ({ groups, done, total }) => {
@@ -725,9 +742,6 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     surface.open({ subject, point, under: page, keyboard, back: () => (nodeOf(from, token) ?? title).focus({ preventScroll: true }) });
     held = token;
     paintHeld();
-    // The held row stays in sight above the sheet.
-    const hidden = rowOf(token).getBoundingClientRect().bottom + 8 - (root.getBoundingClientRect().bottom - surface.covers());
-    if (surface.covers() > 0 && hidden > 0) body.scrollTop += hidden;
   };
 
   /** The focus after a form over a task: the open task, its card or its row. */
@@ -935,6 +949,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       timer: window.setTimeout(() => {
         hold = null;
         swallow = true;
+        pressTaken();
         openMenu(row.dataset.id, { point, from: row.dataset.action });
       }, HOLD_MS),
     };
@@ -963,6 +978,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     if (hold !== null) {
       release();
       swallow = true;
+      pressTaken();
     }
     if (!surface.isOpen()) openMenu(row.dataset.id, { point: { x: event.clientX, y: event.clientY }, from: row.dataset.action });
   });
@@ -1024,7 +1040,10 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     answer: () => adjusted(),
     /** The controls of the sheet that is open over the list or a task, for the page to hold Tab inside. */
     stops: () => surface.stops() ?? forms.stops() ?? filters.stops() ?? menus.stops() ?? link.stops() ?? board.stops(),
-    /** For Telegram's Back and Escape: a choice, the menu or a form, the filters, the note with Undo, then the task, then the list. */
+    /**
+     * For Telegram's Back and Escape: a choice, the menu or a form, the filters, the note with Undo, then the task, then the
+     * list. `arrival` marks what a link opens.
+     */
     layers: [
       { open: surface.isOpen, close: () => surface.back() },
       { open: forms.isOpen, close: () => forms.close() },
@@ -1033,7 +1052,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       { open: link.isOpen, close: () => link.close() },
       ...board.layers,
       { open: (byKey) => (open || detail.isOpen()) && toast.layer.open(byKey), close: toast.layer.close },
-      { open: detail.isOpen, close: closeTask },
+      { arrival: true, open: detail.isOpen, close: closeTask },
       { open: () => open && alone === null && !board.isOpen() && searchShown(), close: closeSearch },
       { open: () => open, close: () => close() },
     ],

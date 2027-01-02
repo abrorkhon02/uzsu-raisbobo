@@ -710,7 +710,7 @@ export function createApp(options: AppOptions): App {
         groupChatId: options.groupChatId,
         briefRecipients: register.brief,
         stickers,
-        raisUrl: () => raisUrl(botUsername(), options.pages?.shortName),
+        raisUrl: (taskUrl: string) => appButton(taskUrl, false)?.url ?? raisUrl(botUsername(), options.pages?.shortName),
         inApp: (taskUrl: string) => appButton(taskUrl, true)?.url,
         // Without config/access.json only the people of people.json are written to.
         mayUse: (userId: number) =>

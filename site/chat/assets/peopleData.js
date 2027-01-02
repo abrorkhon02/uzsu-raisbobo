@@ -15,9 +15,9 @@ const SLOTS = Object.keys(NAMES).slice(1);
 
 /** The painted emblem of each branch. */
 export const EMBLEMS = {
-  Global: '/app/assets/emblem-global.webp?v=5b54bef7608b',
-  DE: '/app/assets/emblem-germany.webp?v=caac328f789d',
-  UK: '/app/assets/emblem-uk.webp?v=b26b873ae0e5',
+  Global: '/app/assets/emblem-global.webp?v=44a71716865d',
+  DE: '/app/assets/emblem-germany.webp?v=afac17f47aca',
+  UK: '/app/assets/emblem-uk.webp?v=cdc324c278fc',
 };
 
 /** The grounds of the painted pictures: a branch and a team each have their own. */
@@ -38,7 +38,7 @@ export const SLOT_OBJECTS = {
 /** The highest first. */
 const LEVELS = ['chairperson', 'branch-leadership', 'executive', 'head-of-office', 'officer', 'member'];
 const rankOf = ({ rank, level }) => rank ?? { chairperson: 'leadership', 'branch-leadership': 'leadership', executive: 'executive', 'head-of-office': 'officer', officer: 'officer', member: 'member' }[level];
-const levelOf = ({ rank, level }) => level ?? (rank === 'leadership' ? 'branch-leadership' : rank);
+export const levelOf = ({ rank, level }) => level ?? (rank === 'leadership' ? 'branch-leadership' : rank);
 
 /** The team of a place. Only the leadership itself stands in Leadership: a role of no team below it is `other`. */
 export const slotOf = (place) => (place.team !== null ? place.team : rankOf(place) === 'leadership' ? LEADERSHIP : 'other');
@@ -144,12 +144,11 @@ export const teamsOf = (data, country) =>
 export const countryCount = (data, country) => everybody(data).filter((entry) => entry.places.some((place) => place.country === country)).length;
 export const totalCount = (data) => everybody(data).length;
 
-/** Whom a branch shows on its tile: its leaders, else the first of its people, those with an account. */
-export function firstFaces(data, country) {
-  const listed = (entries) => entries.filter((entry) => entry.person !== undefined);
-  const leaders = listed(members(data, country, LEADERSHIP));
-  if (leaders.length > 0) return leaders.slice(0, 3);
-  return listed(SLOTS.flatMap((slot) => members(data, country, slot))).slice(0, 2);
+/** The faces of a branch on its tile, up to three with an account and its leaders first, and the number of everybody else. */
+export function countryFaces(data, country) {
+  const listed = [LEADERSHIP, ...SLOTS].flatMap((slot) => members(data, country, slot)).filter((entry) => entry.person !== undefined);
+  const shown = listed.filter((entry, at) => listed.findIndex((other) => other.key === entry.key) === at).slice(0, 3);
+  return { shown, more: countryCount(data, country) - shown.length };
 }
 
 /**
@@ -167,11 +166,38 @@ export function moreFaces({ rest }) {
   return { shown, more: rest.length - shown.length };
 }
 
-/** A role as it stands under its team's name, which says the team already; `region: false` under a region's heading. */
-export function roleLine(place, { short = true, region = true } = {}) {
+/** What a department is called in the roles of its own people. */
+const OWN_NAMES = {
+  operations: ['Operations'],
+  infocom: ['InfoCom'],
+  'finance-coop': ['Finance & Cooperation', 'Finance and Cooperation', 'Finance'],
+  it: ['IT Department', 'IT'],
+  strategy: ['Strategy'],
+};
+
+/** A role without the name of the department whose heading it stands under: "IT Department Officer" is "Officer" there. */
+export function withoutOwnName(title, slot) {
+  const lower = title.toLowerCase();
+  for (const name of OWN_NAMES[slot] ?? []) {
+    const own = name.toLowerCase();
+    let rest = '';
+    if (lower.startsWith(`${own} `)) rest = title.slice(own.length + 1);
+    else if (lower.endsWith(`, ${own}`)) rest = title.slice(0, -(own.length + 2));
+    // In "Strategy & Development Officer" the word belongs to a longer name.
+    if (/^(?!and\b)\p{L}/iu.test(rest)) return `${rest[0].toUpperCase()}${rest.slice(1)}`;
+  }
+  return title;
+}
+
+/**
+ * A role as it stands under its team's name, which says the team already; `region: false` under a region's heading and
+ * `headed` under a department's heading, which says the department's name.
+ */
+export function roleLine(place, { short = true, region = true, headed = false } = {}) {
   const slot = slotOf(place);
   const rank = rankOf(place);
-  const title = short && place.title === `${NAMES[slot]} ${rank}` ? `${rank[0].toUpperCase()}${rank.slice(1)}` : place.title;
+  const own = headed ? withoutOwnName(place.title, slot) : place.title;
+  const title = short && place.title === `${NAMES[slot]} ${rank}` ? `${rank[0].toUpperCase()}${rank.slice(1)}` : own;
   return !region || place.region === null || place.region === undefined ? title : `${title}, ${place.region}`;
 }
 

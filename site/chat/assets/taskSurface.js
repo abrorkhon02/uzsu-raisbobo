@@ -3,13 +3,13 @@
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
 import { reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { dayOf } from './feedbackShared.js?v=4815e7d2ef56';
-import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { appear, spendTap, takeOff } from './motion.js?v=dc7539ad5c6e';
-import { plain } from './taskFilter.js?v=21855941283a';
+import { dayOf } from './feedbackShared.js?v=84eb0643f0ab';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { appear, spendTap, takeOff } from './motion.js?v=3b9f05f6c709';
+import { plain } from './taskFilter.js?v=65149704f100';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
-import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=e35178db8616';
+import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, stateName, statusMark, today, weekday } from './taskParts.js?v=321a80cb7f9b';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 const LETTER_OF = { state: 'S', priority: 'P', assignee: 'A', due: 'D', labels: 'L' };
@@ -40,7 +40,7 @@ const face = (name) => make('span', { class: 'ta-av', 'aria-hidden': 'true' }, i
 export function presentOf(kind, subject) {
   const value = subject.value(kind);
   if (value === MIXED) return { words: 'Mixed', mark: () => glyph({ state: 'tasks', priority: 'flag', due: 'cal', assignee: 'person' }[kind] ?? 'tag', 17) };
-  if (kind === 'state') return { words: value?.name ?? '', mark: () => tree(statusMark(value?.key ?? 'todo', 17)) };
+  if (kind === 'state') return { words: stateName(value?.name ?? ''), mark: () => tree(statusMark(value?.key ?? 'todo', 17)) };
   if (kind === 'remind') return { words: value === true ? 'Set' : '', mark: () => glyph('clock', 17) };
   if (kind === 'priority') return { words: PRIORITY_NAMES[value], unset: value === 0, mark: () => tree(priorityMark(value)) };
   if (kind === 'due') return { words: value === null ? 'None' : dayOf(value), unset: value === null, late: subject.late?.(value) === true, mark: () => glyph('cal', 17) };
@@ -198,7 +198,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     }
     if (kind === 'state') {
       const now = subject.value('state');
-      return choices.states.map((state) => option(state.id, { mark: tree(statusMark(state.key, 17)), name: state.name, on: state.id === now?.id }));
+      return choices.states.map((state) => option(state.id, { mark: tree(statusMark(state.key, 17)), name: stateName(state.name), on: state.id === now?.id }));
     }
     if (kind === 'assignee') {
       const now = subject.value('assignee');
@@ -685,8 +685,6 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     isOpen: () => open !== null,
     /** What the open menu or choice is about. */
     subject: () => open?.subject ?? null,
-    /** How high the sheet covers the page from below; 0 for the menu at the pointer and while nothing is open. */
-    covers: () => (open?.mode === 'sheet' ? open.frame.sheet.offsetHeight : 0),
     /** The controls of the sheet, for the page to hold Tab inside; the menu at the pointer sees to Tab itself. */
     stops: () => (open?.mode === 'sheet' ? open.frame.stops() : null),
   };

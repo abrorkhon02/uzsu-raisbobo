@@ -13,7 +13,7 @@ import { reminderDirectory, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
 import { newPostKey } from './honks';
 import { hasSameAssignee, isOpen, listAssigned, snapshotOf } from './issues';
-import { partKeyboard, postKeyboard, reminderKeyboard } from './keyboards';
+import { partKeyboard, postKeyboard, reminderKeyboard, withApp } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import type { TaskPosts } from './posts';
 import type { SharedTasks } from './sharedTasks';
@@ -243,7 +243,7 @@ export class NewTaskService {
       const [app] = await posts.appLinks([one.issue]);
       await tell([one], ([{ issue, others }]) => {
         const snapshot = snapshotOf(issue);
-        const keyboard = app === undefined ? reminderKeyboard(issue.id, snapshot.url) : partKeyboard(issue.id).webApp(button.openInRais, app.url);
+        const keyboard = app === undefined ? withApp(reminderKeyboard(issue.id, snapshot.url), posts.appLink(issue)) : partKeyboard(issue.id).webApp(button.openInRais, app.url);
         return { text: privateNewTaskText(snapshot, issue.dueDate, others), keyboard };
       });
     }

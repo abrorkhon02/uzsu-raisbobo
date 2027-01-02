@@ -38,7 +38,7 @@ export interface SharedTasksOptions {
   posts: Pick<TaskPosts, 'inGroup'>;
   /** Removes the post a reminder replaced. */
   honks: Pick<HonkService, 'remove'>;
-  raisUrl: () => string | undefined;
+  raisUrl: (taskUrl: string) => string | undefined;
   /** The only person written to, in owner mode. */
   only?: number;
   /** With the access register: whether a person may use the bot right now. */
@@ -851,7 +851,7 @@ export class SharedTasks {
     if (this.shown.get(row.issueId) === key) return true;
     this.refused.delete(row.issueId);
     try {
-      await api.editMessageText(row.chatId!, row.messageId!, text, { ...HTML_OPTIONS, ...(buttons ? { reply_markup: groupKeyboard(row.issueId, url, raisUrl()) } : {}) });
+      await api.editMessageText(row.chatId!, row.messageId!, text, { ...HTML_OPTIONS, ...(buttons ? { reply_markup: groupKeyboard(row.issueId, url, raisUrl(url)) } : {}) });
     } catch (error) {
       const said = error instanceof GrammyError && error.error_code < 500 && error.error_code !== 429;
       if (!(said && /message is not modified/i.test(error.description))) {

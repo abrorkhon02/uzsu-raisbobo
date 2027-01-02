@@ -63,7 +63,9 @@ html[data-scheme="dark"] .lq-scrim{background:rgba(0,0,0,.6)}
 .lq.lq-pop .lq-two .lq-btn{min-height:40px;border-radius:20px;font-size:15px}
 
 .lq-scrim{animation:lq-fade .24s var(--lq-ease) both}
-.lq-sheet>.lq-ask{animation:lq-rise .24s var(--lq-ease) both}
+.lq-sheet>.lq-scrim{animation:lq-fade var(--enter-ms) var(--enter-ease) both}
+.lq-sheet>.lq-ask{animation:lq-rise var(--enter-ms) var(--enter-ease) both}
+.lq.lq-sheet.held>*{animation-play-state:paused}
 .lq-box>.lq-ask,.lq-pop>.lq-ask{animation:lq-pop .16s var(--lq-ease) both}
 .lq.lq-taken>.lq-ask,.lq.lq-taken>.lq-scrim{animation:none}
 .lq.lq-leaving{pointer-events:none}

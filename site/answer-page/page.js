@@ -3,16 +3,16 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { feedbackWords, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import './press.js?v=28a8f0ff262c';
-import { linkOf, linkQuestion, openLink } from './links.js?v=b84a66fccd49';
-import { farewell } from './motion.js?v=dc7539ad5c6e';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=c06235b31d11';
-import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
+import './press.js?v=9c4bf0f99266';
+import { linkOf, linkQuestion, opensInApp, openLink } from './links.js?v=639101a03f4e';
+import { farewell } from './motion.js?v=3b9f05f6c709';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=aec4a23e30e5';
+import { CAME_KEY, FOLLOWUP_KEY, followUpEntry, keyShaped, STARTED_KEY, takeCame, takeFromChat } from './handoff.js?v=837359d504e4';
 import { pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { sourceLayers, sourceRow } from './sources.js?v=478fc1a605e8';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=d3728a941a32';
+import { sourceLayers, sourceRow } from './sources.js?v=604f81a02516';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=b117f8774c01';
 
-export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=837359d504e4';
 
 const AVATAR_SRC = '/a/assets/rais.png?v=670f9e33f46a';
 
@@ -93,6 +93,44 @@ export function answerTree(answer, locale, timeZone) {
 export function backToChat({ fromChat, hash, back, replace }) {
   if (fromChat) back();
   else replace(`/app${hash}`);
+}
+
+/**
+ * The value that starts the app at a link it may show, by the rule of `startValue` in src/format/appLinks.ts; null when
+ * the address has none.
+ */
+export function startOf(address) {
+  if (!opensInApp(address)) return null;
+  const url = new URL(address);
+  if (url.hostname === 'linear.app') {
+    const [, workspace, , identifier] = url.pathname.split('/');
+    const value = `t_${workspace.toLowerCase()}_${identifier.toUpperCase()}`;
+    return value.length <= 64 && /^t_[a-z0-9-]+_[A-Z0-9]+-\d+$/.test(value) ? value : null;
+  }
+  // `p` opens a second page over the one in the path.
+  return url.searchParams.has('p') ? null : `n_${url.pathname.replace(/\/$/, '').replaceAll('-', '').slice(-32).toLowerCase()}`;
+}
+
+/**
+ * Goes to the app at what a link leads to, with the launch hash; false where it cannot: outside Telegram, for an address
+ * without a start value, or while storage refuses, which the app needs to open it. `from` is this page, which the app
+ * leads back to.
+ */
+function openInApp(webApp, storage, address, from) {
+  const value = startOf(address);
+  if (value === null || !webApp?.initData || storage === undefined) return false;
+  const { start_param: param, auth_date: at } = webApp.initDataUnsafe ?? {};
+  try {
+    // The app keeps one note of what a launch has started. It names the launch's own value again, so that the app is not
+    // sent back to where that led and opens the same link a second time.
+    if (param === value) storage.removeItem(STARTED_KEY);
+    else storage.setItem(STARTED_KEY, `${param}@${at}`);
+    storage.setItem(CAME_KEY, JSON.stringify({ ...from, target: value }));
+  } catch {
+    return false;
+  }
+  location.replace(`/app?target=${value}${location.hash}`);
+  return true;
 }
 
 /** Stores the follow-up, with `quote` as the place of the quoted words, and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
@@ -215,8 +253,15 @@ function boot() {
     storage = undefined;
   }
   const fromChat = takeFromChat(storage, id);
+  // Back from a task or a page that a link of this answer opened, where the reader stood.
+  const came = takeCame(storage);
+  let standing = came !== null && came.target === null && came.page === location.pathname ? came.y : 0;
   let holdPage = () => {};
-  const sources = sourceLayers({ host: document.body, webApp, changed: () => holdPage() });
+  /** A link of the answer or of its sources: to the app where that can show it, else as every link. */
+  const openAt = (address, leave) => {
+    if (!openInApp(webApp, storage, address, { page: location.pathname, y: window.scrollY, chat: fromChat })) void openLink(webApp, address, leave);
+  };
+  const sources = sourceLayers({ host: document.body, webApp, changed: () => holdPage(), go: (row, address, leave) => openAt(address, leave) });
   // Telegram's Back closes the question about a link first, then the sources, then leaves the page.
   startTelegram(webApp, () => {
     if (linkQuestion.isOpen()) return linkQuestion.close();
@@ -355,6 +400,8 @@ function boot() {
       words = answerText(result.answer.markdown);
       show('rb', answerTree(result.answer, navigator.language, undefined));
       showComposer();
+      if (standing > 0) window.scrollTo(0, standing);
+      standing = 0;
     } else if (result.state === 'not_available') {
       show('rb center', NOT_AVAILABLE());
     } else if (result.state === 'removed') {
@@ -370,7 +417,7 @@ function boot() {
     const address = linkOf(event);
     if (address === null) return;
     event.preventDefault();
-    void openLink(webApp, address);
+    openAt(address);
   };
   document.addEventListener('click', (event) => {
     const control = event.target instanceof Element ? event.target.closest('[data-action]') : null;

@@ -66,6 +66,8 @@ const app = async (serve: Serve = {}, people: () => Reply = () => ok(directory()
 
 /** The page on top: the one that takes presses. */
 const top = (page: Page): FakeElement => page.doc.body.querySelectorAll('.ppage').filter((node) => !node.hidden && !node.inert).at(-1)!;
+/** The button that invites somebody named; its name has a comma, which the fake page's selectors do not take. */
+const inviteOf = (page: Page, name: string): FakeElement => top(page).querySelectorAll('[data-action="pp-invite"]').find((button) => button.getAttribute('aria-label') === `Invite ${name}, not on Rais yet`)!;
 const press = (page: Page, action: string, id?: string) => page.click(page.find(id === undefined ? `[data-action="${action}"]` : `[data-action="${action}"][data-id="${id}"]`, top(page)));
 const toTeam = async (page: Page, country: string, team: string): Promise<void> => {
   await press(page, 'pp-country', country);
@@ -84,14 +86,21 @@ const texts = (within: FakeElement, selector: string): string[] => within.queryS
 const words = (node: FakeElement, ...selectors: string[]): string => selectors.flatMap((selector) => texts(node, selector)).join(' / ');
 /** The branch tiles of the start. */
 const branches = (page: Page): string[] => top(page).querySelectorAll('.ppbranch').map((tile) => words(tile, 'b', 'small'));
-/** The tiles of a country, the leadership first: what it shows, and a team by its spoken name, since it shows no name. */
+/** The free circles of a page: `+` where the reader may invite to it. */
+const free = (within: FakeElement): string[] => within.querySelectorAll('.ppf.ppempty').map((circle) => (circle.querySelector('use') === null ? '' : '+'));
+/**
+ * The tiles of a country, the leadership first: what it shows or says, and a team by its spoken name, since it shows no
+ * name, with `+` at a free place the reader may invite to.
+ */
 const tiles = (page: Page): string[] => [
-  ...top(page).querySelectorAll('.ppleads').map((tile) => words(tile, '.pph span', '.pph i', '.ppnm', '.pprole')),
-  ...top(page).querySelectorAll('.ppteams .ppcell').map((cell) => [page.find('.ppteam', cell).getAttribute('aria-label'), ...texts(cell, '.ppfill')].join(' / ')),
+  ...top(page).querySelectorAll('.ppleads').map((tile) => words(tile, '.pph span', '.pph i', '.ppnm', '.pprole', '.ppsr')),
+  ...top(page).querySelectorAll('.ppteams .ppcell').map((cell) => [page.find('.ppteam', cell).getAttribute('aria-label'), ...free(cell).filter((mark) => mark !== '')].join(' / ')),
 ];
 /** The band of a team's page, then whoever stands first in its tree. */
 const heroOf = (page: Page): string => [words(page.find('.ppband', top(page)), '.ppbandname', '.ppbandsum'), words(page.find('.pprow', top(page)), '.ppnm', '.pprole', '.ppquiet')].join(' / ');
-const said = (row: FakeElement): string => words(row, '.ppnm', '.pprole', '.ppquiet', '.ppyou', '.ppinv');
+/** What a row says, and where the row is the button that invites, its name as a button. */
+const withInvite = (row: FakeElement, shown: string): string => [shown, ...row.querySelectorAll('[data-action="pp-invite"]').map((button) => button.getAttribute('aria-label'))].join(' / ');
+const said = (row: FakeElement): string => withInvite(row, words(row, '.ppnm', '.pprole', '.ppquiet', '.ppyou'));
 /** A team's tree from top to bottom, with its region labels. */
 const rows = (page: Page): string[] =>
   page
@@ -119,7 +128,7 @@ const toMap = async (page: Page, country = 'DE'): Promise<void> => {
   await press(page, 'pp-view');
 };
 /** Whoever a panel or a department page lists, by full name, in its order. */
-const listed = (within: FakeElement): string[] => within.querySelectorAll('.pprow').map((row) => words(row, '.ppnm', '.pprole', '.ppquiet', '.ppinv').replace(/ You(?= \/|$)/, ''));
+const listed = (within: FakeElement): string[] => within.querySelectorAll('.pprow').map((row) => withInvite(row, words(row, '.ppnm', '.pprole', '.ppquiet').replace(/ You(?= \/|$)/, '')));
 
 const search = async (page: Page, typed: string): Promise<string[]> => {
   await page.type(page.find('input', top(page)), typed);
@@ -169,11 +178,13 @@ describe('the People page', () => {
     ]);
   });
 
-  it('shows faces and no name on a team: up to three beside its executive, from four on two and the number of the rest, with and without a picture in turn', async () => {
+  it('shows faces and no name on a tile: three of a country and the number of the rest, up to three beside a team’s executive and from four on two, with and without a picture in turn', async () => {
     const officer = (key: string, name: string, team: string, face: object | null = null) => person(key, name, [place('DE', team, 'officer', 'Officer')], face);
     // By name the two without a picture come first.
     const four = (team: string) => ['Aziz Nur', 'Bek Olim', 'Dil Rano', 'Eli Sobir'].map((name, at) => officer(`${team}${at}`, name, team, at < 2 ? null : { photo: 1 }));
     const people = [
+      // A leader comes first on the country's tile; a bracket is no initial.
+      person('lk', 'Lola (Karimova)', [place('DE', null, 'branch-leadership', 'Deputy')]),
       KAMOLA,
       // Three beside the executive, one of them not on Rais.
       DILNOZA,
@@ -185,16 +196,17 @@ describe('the People page', () => {
     ];
     const others = [named('Umid Toshev', false, place('DE', 'operations', 'officer', 'Officer'))];
     const page = await app({}, () => ok(directory({ people, others, may: { invite: [{ country: 'DE', team: 'it', rank: 'executive' }] } })));
+    const branchFaces = texts(top(page), '.ppbranch .ppfaces');
 
     await press(page, 'pp-country', 'DE');
 
+    expect(branchFaces).toEqual(['', 'LKKYDA+15', '']);
     expect(texts(top(page), '.ppteams .ppteam')).toEqual([
       'Operations4KYMKDAUT',
       // A vacant place is nobody: four others are four.
-      'InfoCom4?DRAN+2',
+      'InfoCom4DRAN+2',
       'Finance5LWDRAN+2',
-      // With an Invite at the vacant place, its button takes the line of the others.
-      'IT4?',
+      'IT4DRAN+2',
     ]);
   });
 
@@ -244,9 +256,9 @@ describe('the People page', () => {
     await toTeam(page, 'DE', 'operations');
 
     expect([heroOf(page), rows(page)]).toEqual([
-      'Operations / 6 people / Kamola Yusupova / Operations executive',
+      'Operations / 6 people / Kamola Yusupova / Executive',
       [
-        'Kamola Yusupova / Operations executive',
+        'Kamola Yusupova / Executive',
         'Bekzod Rahmatov / Head of Office / Not on Rais yet',
         'Umid Toshev / Officer / Not on Rais yet',
         '# Bavaria',
@@ -267,7 +279,7 @@ describe('the People page', () => {
     expect([outline(tree), tree.querySelectorAll('.ppleaves').map((list) => list.getAttribute('aria-label'))]).toEqual([
       [
         [
-          'Kamola Yusupova / Operations executive',
+          'Kamola Yusupova / Executive',
           [
             [
               'Bekzod Rahmatov / Head of Office / Not on Rais yet',
@@ -295,7 +307,7 @@ describe('the People page', () => {
     }
 
     expect(trees).toEqual([
-      [['Lena Weber / Finance executive', ['Malika Karimova / Officer / You']]],
+      [['Lena Weber / Executive', ['Malika Karimova / Officer / You']]],
       [['Timur Rakhimov / President', ['Bek Umarov / Deputy Secretary General / Not on Rais yet']]],
       ['Rustam Aliev / Member'],
     ]);
@@ -307,7 +319,7 @@ describe('the People page', () => {
     const results = await search(page, 'dilnoza');
     await press(page, 'pp-person', 'da');
 
-    expect([results, words(top(page), '.ppplace .pprole')]).toEqual([['Dilnoza Aliyeva / Regional Coordinator, Hessen · Germany'], 'Regional Coordinator, Hessen']);
+    expect([results, words(top(page), '.ppplace .pprole')]).toEqual([['Dilnoza Aliyeva / Regional Coordinator, Hessen\u00a0· Germany'], 'Regional Coordinator, Hessen']);
   });
 
   it('opens no page and offers no Message for somebody a Structure page alone names', async () => {
@@ -321,7 +333,7 @@ describe('the People page', () => {
     expect([pressable, top(page).querySelectorAll('[data-action="pp-message"]').length]).toEqual([['Kamola Yusupova', 'Dilnoza Aliyeva'], 0]);
   });
 
-  it('offers Invite beside a name and at a vacant place for the places the server named, and nowhere for none', async () => {
+  it('makes a free place and a name the button that invites for the places the server named, and nothing of it for none', async () => {
     const seen: unknown[] = [];
     const may = [
       { country: 'DE', team: 'operations', rank: 'officer' },
@@ -331,22 +343,36 @@ describe('the People page', () => {
       const page = await app({}, () => ok(directory({ may: { invite } })));
       await press(page, 'pp-country', 'DE');
       const atHead = !page.find('.ppinvite-head', top(page)).hidden;
-      const onTiles = tiles(page).filter((tile) => tile.endsWith('Invite'));
+      const onTiles = tiles(page).filter((tile) => tile.endsWith('+'));
       await press(page, 'pp-team', 'DE_operations');
-      seen.push([atHead, onTiles, rows(page).filter((row) => row.endsWith('Invite'))]);
+      const absent = rows(page).filter((row) => /not on rais/i.test(row));
+      await page.back();
+      await press(page, 'pp-team', 'DE_infocom');
+      seen.push([atHead, onTiles, absent, rows(page), texts(top(page), '.ppfoot .primary'), top(page).querySelectorAll('.ppnobody').length]);
     }
 
     expect(seen).toEqual([
       [
         true,
-        ['InfoCom, 0 people, Vacant / Invite'],
+        ['InfoCom, 0 people, Vacant / +'],
         [
-          'Bekzod Rahmatov / Head of Office / Not on Rais yet / Invite',
-          'Umid Toshev / Officer / Not on Rais yet / Invite',
-          'Sherzod Mukhamedov / Regional Coordinator / Not on Rais yet / Invite',
+          'Bekzod Rahmatov / Head of Office / Invite Bekzod Rahmatov, not on Rais yet',
+          'Umid Toshev / Officer / Invite Umid Toshev, not on Rais yet',
+          'Sherzod Mukhamedov / Regional Coordinator / Invite Sherzod Mukhamedov, not on Rais yet',
         ],
+        // The page of an empty team has the one button at its foot.
+        ['InfoCom Executive / Vacant'],
+        ['Invite'],
+        0,
       ],
-      [false, [], []],
+      [
+        false,
+        [],
+        ['Bekzod Rahmatov / Head of Office / Not on Rais yet', 'Umid Toshev / Officer / Not on Rais yet', 'Sherzod Mukhamedov / Regional Coordinator / Not on Rais yet'],
+        ['InfoCom Executive / Vacant'],
+        [],
+        0,
+      ],
     ]);
   });
 
@@ -363,7 +389,7 @@ describe('the People page', () => {
     }
 
     expect([listed, places]).toEqual([
-      [['Vacant / IT Executive', 'Rustam Aliev / Officer'], ['Rustam Aliev / Member']],
+      [['IT Executive / Vacant', 'Rustam Aliev / Officer'], ['Rustam Aliev / Member']],
       Array(2).fill(['IT / Germany / Officer', 'IT / Global / Member']),
     ]);
   });
@@ -446,7 +472,7 @@ describe('the People page', () => {
     const typed: string[][] = [];
     for (const [team, name] of [['strategy', 'Aziz Rashidov'], ['leadership', 'Bek Umarov'], ['leadership', 'Dil Karimov'], ['leadership', 'Eli Nazarov'], ['leadership', 'Fay Saidov']] as const) {
       await press(page, 'pp-team', `DE_${team}`);
-      await page.click(page.find(`[aria-label="Invite ${name}"]`, top(page)));
+      await page.click(inviteOf(page, name));
       // A sheet on its way out may still stand before the open one.
       const sheet = page.doc.body.querySelectorAll('.invite').at(-1)!;
       filled.push(['iv-team-l', 'iv-position-l'].map((label) => sheet.querySelectorAll(`[aria-labelledby="${label}"]`).find((node) => !node.hidden)!.textContent));
@@ -489,7 +515,7 @@ describe('the People page', () => {
     Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openTelegramLink: () => {} });
     await toTeam(page, 'DE', 'operations');
 
-    await page.click(page.find('[aria-label="Invite Umid Toshev"]', top(page)));
+    await page.click(inviteOf(page, 'Umid Toshev'));
     const sheet = page.doc.body.querySelectorAll('.invite').at(-1)!;
     const filled = sheet.querySelector('#iv-name')!.value;
     await page.type(sheet.querySelector('#iv-name')!, 'Umidjon');
@@ -499,9 +525,9 @@ describe('the People page', () => {
     const ends = top(page)
       .querySelectorAll('.pptree .pprow')
       .slice(1, 3)
-      .map((node) => words(node, '.ppnm', '.ppsent', '.ppinv'));
+      .map((node) => withInvite(node, words(node, '.ppnm', '.ppsent')));
 
-    expect([filled, sent, ends, [focused.dataset.action, focused.dataset.id]]).toEqual(['Umid', ['Umidjon'], ['Bekzod Rahmatov / Invite', 'Umid Toshev / Invited'], ['pp-invited', 'i9']]);
+    expect([filled, sent, ends, [focused.dataset.action, focused.dataset.id]]).toEqual(['Umid', ['Umidjon'], ['Bekzod Rahmatov / Invite Bekzod Rahmatov, not on Rais yet', 'Umid Toshev / Invited'], ['pp-invited', 'i9']]);
   });
 
   it('finds people of every country by name, whatever its case or apostrophe, those not on Rais too', async () => {
@@ -510,8 +536,8 @@ describe('the People page', () => {
     const results = [await search(page, 'ANVAR xo’ja'), await search(page, 'alie'), await search(page, 'nobody at all')];
 
     expect(results).toEqual([
-      ['Anvar Xoʻjayev / IT executive · UK / Not on Rais yet'],
-      ['Rustam Aliev / IT officer · Germany'],
+      ['Anvar Xoʻjayev / IT executive\u00a0· UK / Not on Rais yet'],
+      ['Rustam Aliev / IT officer\u00a0· Germany'],
       [],
     ]);
   });
@@ -524,7 +550,7 @@ describe('the People page', () => {
     const there = heroOf(page);
     await page.back();
 
-    expect([there, found(page), page.find('input', top(page)).value]).toEqual(['IT / 1 person / Anvar Xoʻjayev / IT executive / Not on Rais yet', ['Anvar Xoʻjayev / IT executive · UK / Not on Rais yet'], 'anvar']);
+    expect([there, found(page), page.find('input', top(page)).value]).toEqual(['IT / 1 person / Anvar Xoʻjayev / Executive / Not on Rais yet', ['Anvar Xoʻjayev / IT executive\u00a0· UK / Not on Rais yet'], 'anvar']);
   });
 
   it('puts markup in a name or a title on the page as text', async () => {
@@ -668,7 +694,7 @@ describe('the People page', () => {
 });
 
 describe('a country as a map', () => {
-  it('lists under each circle who the department’s page lists, with Invite only for the places the server named', async () => {
+  it('lists under each circle who the department’s page lists, without a rank that says nothing, and invites from the same rows', async () => {
     const may = [
       { country: 'DE', team: 'operations', rank: 'officer' },
       { country: 'DE', team: 'infocom', rank: 'executive' },
@@ -678,47 +704,157 @@ describe('a country as a map', () => {
     for (const invite of [may, []]) {
       const page = await app({}, () => ok(directory({ may: { invite } })));
       await toMap(page);
-      // The Invite under a closed circle.
-      const atCircles = top(page).querySelectorAll('.ppmtree .ppfill').map((button) => button.getAttribute('aria-label'));
+      const plusAtCircles = top(page)
+        .querySelectorAll('.ppmnode')
+        .filter((node) => node.querySelector('.ppmedge use') !== null)
+        .map((node) => node.dataset.id);
       const onMap: string[][] = [];
       for (const slot of departments) {
         await press(page, 'pp-open', `DE_${slot}`);
-        onMap.push([...listed(page.find('.ppmpanel', top(page))), ...texts(page.find('.ppmpanel', top(page)), '.ppfill')]);
+        onMap.push(listed(page.find('.ppmpanel', top(page))));
       }
       await press(page, 'pp-view');
       const onPages: string[][] = [];
       for (const slot of departments) {
         await press(page, 'pp-team', `DE_${slot}`);
         // A page with nobody on it has its Invite in the foot.
-        onPages.push([...listed(page.find('.ppchart', top(page))), ...texts(top(page), '.ppchart .ppfill'), ...texts(top(page), '.ppfoot .primary')]);
+        onPages.push([...listed(page.find('.ppchart', top(page))), ...texts(top(page), '.ppfoot .primary')]);
         await page.back();
       }
-      seen.push([atCircles, onMap, onPages.map((rows) => rows.map((row) => row.replace(/ \/ Regional Coordinator(?= \/|$)/, '')))]);
+      seen.push([plusAtCircles, onMap, onPages]);
     }
 
-    // Under a region's heading the map does not say "Regional Coordinator" again.
-    const rows = (invite: boolean) => {
-      const asked = invite ? ' / Invite' : '';
+    // The map says no "Not on Rais yet", no rank alone and, under a region's heading, no "Regional Coordinator".
+    const asked = (name: string, invite: boolean) => (invite ? ` / Invite ${name}, not on Rais yet` : '');
+    const onMap = (invite: boolean) => [
+      ['Timur Rakhimov / President'],
+      [
+        'Kamola Yusupova / Executive',
+        `Bekzod Rahmatov / Head of Office${asked('Bekzod Rahmatov', invite)}`,
+        `Umid Toshev${asked('Umid Toshev', invite)}`,
+        'Aziza Nur',
+        'Dilnoza Aliyeva',
+        `Sherzod Mukhamedov${asked('Sherzod Mukhamedov', invite)}`,
+      ],
+      [invite ? 'InfoCom Executive / Invite / Invite InfoCom executive, Germany' : 'InfoCom Executive / Vacant'],
+      ['Lena Weber / Executive', 'Malika Karimova'],
+      ['IT Executive / Vacant', 'Rustam Aliev'],
+      ['Nodira Sobirova / Adviser'],
+    ];
+    const onPages = (invite: boolean) => {
+      const absent = (name: string) => (invite ? asked(name, true) : ' / Not on Rais yet');
       return [
         ['Timur Rakhimov / President'],
         [
-          'Kamola Yusupova / Operations executive',
-          `Bekzod Rahmatov / Head of Office / Not on Rais yet${asked}`,
-          `Umid Toshev / Officer / Not on Rais yet${asked}`,
-          'Aziza Nur',
-          'Dilnoza Aliyeva',
-          `Sherzod Mukhamedov / Not on Rais yet${asked}`,
+          'Kamola Yusupova / Executive',
+          `Bekzod Rahmatov / Head of Office${absent('Bekzod Rahmatov')}`,
+          `Umid Toshev / Officer${absent('Umid Toshev')}`,
+          'Aziza Nur / Regional Coordinator',
+          'Dilnoza Aliyeva / Regional Coordinator',
+          `Sherzod Mukhamedov / Regional Coordinator${absent('Sherzod Mukhamedov')}`,
         ],
-        ['Vacant / InfoCom Executive', ...(invite ? ['Invite'] : [])],
-        ['Lena Weber / Finance executive', 'Malika Karimova / Officer'],
-        ['Vacant / IT Executive', 'Rustam Aliev / Officer'],
+        ['InfoCom Executive / Vacant', ...(invite ? ['Invite'] : [])],
+        ['Lena Weber / Executive', 'Malika Karimova / Officer'],
+        ['IT Executive / Vacant', 'Rustam Aliev / Officer'],
         ['Nodira Sobirova / Adviser / Not on Rais yet'],
       ];
     };
     expect(seen).toEqual([
-      [['Invite InfoCom executive, Germany'], rows(true), rows(true)],
-      [[], rows(false), rows(false)],
+      [['DE_infocom'], onMap(true), onPages(true)],
+      [[], onMap(false), onPages(false)],
     ]);
+  });
+
+  it('leaves the department’s own name out of a role under its heading, and shows a role’s first part on the map', async () => {
+    const officer = (key: string, name: string, team: string, title: string) => person(key, name, [place('DE', team, 'officer', title)]);
+    const people = [
+      officer('f1', 'Aziz Nur', 'finance-coop', 'Finance & Cooperation Officer'),
+      person('f2', 'Bek Olim', [place('DE', 'finance-coop', 'head-of-office', 'Head of Office, Finance & Cooperation')]),
+      officer('f3', 'Dil Rano', 'finance-coop', 'Law and Cooperation Officer'),
+      officer('f4', 'Eli Sobir', 'finance-coop', 'Strategic Development and Cooperation Officer'),
+      officer('i1', 'Farruh Ali', 'it', 'IT Department Officer'),
+      person('i2', 'Guli Nor', [place('DE', 'it', 'head-of-office', 'Head of Office, IT')]),
+      officer('c1', 'Hasan Umar', 'infocom', 'Creative Lead / Senior Content Creator'),
+      officer('c2', 'Iroda Said', 'infocom', 'Correspondent and content maker, also Regional Coordinator'),
+    ];
+    const answer = () => ok(directory({ people, others: [], vacancies: [] }));
+    const page = await app({}, answer);
+    await toMap(page);
+    const seen: string[][] = [];
+    const heard: string[][] = [];
+    for (const slot of ['finance-coop', 'it', 'infocom']) {
+      await press(page, 'pp-open', `DE_${slot}`);
+      const panel = page.find('.ppmpanel', top(page));
+      // What is seen of a role: all of it but what is only spoken.
+      seen.push(
+        panel.querySelectorAll('.pprow').map((row) => {
+          const role = row.querySelector('.pprole');
+          return role === null ? '' : role.textContent.slice(0, role.textContent.length - (role.querySelector('.ppsr')?.textContent.length ?? 0));
+        }),
+      );
+      heard.push(texts(panel, '.pprole'));
+    }
+    await press(page, 'pp-team', 'DE_infocom');
+    const onPage = texts(top(page), '.pptree .pprole');
+
+    expect(seen).toEqual([
+      ['Head of Office', '', 'Law and Cooperation Officer', 'Strategic Development and Cooperation Officer'],
+      ['Head of Office', ''],
+      ['Creative Lead', 'Correspondent and content maker'],
+    ]);
+    expect([heard[2], onPage]).toEqual(Array(2).fill(['Creative Lead / Senior Content Creator', 'Correspondent and content maker, also Regional Coordinator']));
+    // The search and the person's page keep the whole of it.
+    const found = await app({}, answer);
+    const results = await search(found, 'farruh');
+    await press(found, 'pp-person', 'i1');
+    expect([results, words(top(found), '.ppplace .pprole')]).toEqual([['Farruh Ali / IT Department Officer\u00a0· Germany'], 'IT Department Officer']);
+  });
+
+  it('stands a team in two columns under first names only where every name and role fits one', async () => {
+    const officer = (key: string, name: string, team: string, title: string) => person(key, name, [place('DE', team, 'officer', title)]);
+    const people = [
+      officer('i1', 'Farruh Aliyev', 'it', 'IT officer'),
+      officer('i2', 'Gulnora Nazarova', 'it', 'IT officer'),
+      officer('c1', 'Hasan Umarov', 'infocom', 'Video Content Creator'),
+      officer('c2', 'Iroda Saidova', 'infocom', 'Content & Copywriting'),
+    ];
+    const page = await app({}, () => ok(directory({ people, others: [], vacancies: [] })));
+    await toMap(page);
+    const seen: unknown[] = [];
+    for (const slot of ['it', 'infocom']) {
+      await press(page, 'pp-open', `DE_${slot}`);
+      const panel = page.find('.ppmpanel', top(page));
+      // The names as they are seen: a first name with the rest only spoken, or the whole of it.
+      const names = panel.querySelectorAll('.ppnm').map((name) => name.textContent.slice(0, name.textContent.length - (name.querySelector('.ppsr')?.textContent.length ?? 0)));
+      seen.push([panel.querySelector('.ppmtwo') !== null, names]);
+    }
+
+    expect(seen).toEqual([
+      [true, ['Farruh', 'Gulnora']],
+      [false, ['Hasan Umarov', 'Iroda Saidova']],
+    ]);
+  });
+
+  it('never doubles a department pressed while another is still moving', async () => {
+    const moving = slides();
+    const page = await app();
+    await moving.arrive();
+    await press(page, 'pp-country', 'DE');
+    await moving.arrive();
+    await press(page, 'pp-view');
+    // The tiles fade out, then the map comes.
+    await moving.arrive();
+    await moving.arrive();
+
+    await press(page, 'pp-open', 'DE_operations');
+    await press(page, 'pp-open', 'DE_it');
+    // The one that goes is still seen, and takes no press.
+    const during = [opened(page), top(page).querySelectorAll('.ppmghost [data-action]').length];
+    await press(page, 'pp-open', 'DE_finance-coop');
+    const interrupted = opened(page);
+    await moving.arrive();
+
+    expect([during, interrupted, opened(page)]).toEqual([[['IT', 'Operations'], 0], ['Finance', 'IT'], ['Finance']]);
   });
 
   it('starts closed, has one department open at a time on a phone and several from a computer’s width', async () => {
@@ -769,13 +905,17 @@ describe('a country as a map', () => {
     ]);
   });
 
-  it('goes up to UzSU by UzSU Global, onto the country it came from, and offers no map there', async () => {
+  it('opens Global by the globe over a country and comes back to it, Global’s own map having no globe over it', async () => {
     const page = await app();
     await toMap(page);
+    const where = () => [words(top(page), '.pptitle h1'), top(page).querySelectorAll('.ppmglobe').length, top(page).querySelectorAll('.pptitle .ppmland').length];
+    const germany = where();
 
-    await press(page, 'pp-up', 'Global');
+    await press(page, 'pp-country', 'Global');
+    const global = [...where(), page.find('.mback', top(page)).textContent];
+    await page.back();
 
-    expect([words(top(page), '.pptitle h1'), page.doc.activeElement.dataset.id, page.find('[data-action="pp-view"]', top(page)).hidden]).toEqual(['UzSU', 'DE', true]);
+    expect([germany, global, where()[0], page.doc.activeElement.dataset.id]).toEqual([['Germany', 1, 1], ['Global', 0, 1, 'Germany'], 'Germany', 'Global']);
   });
 
   it('is what a country shows next time once chosen, until the tiles are chosen again', async () => {
@@ -819,7 +959,7 @@ describe('somebody named who has an open invite', () => {
   const ends = (page: Page): string[] =>
     top(page)
       .querySelectorAll('.pprow')
-      .map((node) => words(node, '.ppnm', '.ppsent', '.ppinv'));
+      .map((node) => withInvite(node, words(node, '.ppnm', '.ppsent')));
 
   it('says Invited on the row of that place and first name and opens that invite, other invites standing as before', async () => {
     const invites = [
@@ -838,10 +978,10 @@ describe('somebody named who has an open invite', () => {
       [
         'Kamola Yusupova',
         'Bekzod Rahmatov / Invited',
-        'Umid Toshev / Invite',
+        'Umid Toshev / Invite Umid Toshev, not on Rais yet',
         'Aziza Nur',
         'Dilnoza Aliyeva',
-        'Sherzod Mukhamedov / Invite',
+        'Sherzod Mukhamedov / Invite Sherzod Mukhamedov, not on Rais yet',
         'Umid / Invited',
         'Jasur / Invited',
       ],
@@ -871,7 +1011,7 @@ describe('somebody named who has an open invite', () => {
     const seen: unknown[] = [];
     for (const [country, team] of [['UK', 'it'], ['DE', 'leadership'], ['DE', 'strategy']] as const) {
       await toTeam(page, country, team);
-      seen.push(top(page).querySelectorAll('.pprow').map((row) => [words(row, '.ppnm', '.ppsent', '.ppinv'), row.querySelector('button')?.dataset.id]));
+      seen.push(top(page).querySelectorAll('.pprow').map((row) => [withInvite(row, words(row, '.ppnm', '.ppsent')), row.querySelector('button')?.dataset.id]));
       await reopen(page);
     }
 
@@ -882,15 +1022,15 @@ describe('somebody named who has an open invite', () => {
         ['Bek Umarov / Invited', 'i5'],
         ['Aziz Karimov / Invited', 'i7'],
         ['Aziz Saidov / Invited', 'i6'],
-        ['Aziz Umarov / Invite', 'DE_leadership_-1_4'],
+        ['Aziz Umarov / Invite Aziz Umarov, not on Rais yet', 'DE_leadership_-1_4'],
       ],
       [['Sana Aliyeva / Invited', 'i8']],
     ]);
   });
 });
 
-describe('the picture of a vacant place', () => {
-  it('is a question mark on a tile and a page, whether or not the viewer may invite there, with a deputy below it and not in it', async () => {
+describe('a free place', () => {
+  it('is a dashed circle on a tile and a page, with a plus only for who may invite there, and a deputy below it and not in it', async () => {
     const deputies = [
       named('Bek Umarov', false, place('UK', null, 'branch-leadership', 'Deputy Secretary General')),
       named('Dil Karimov', false, place('UK', 'strategy', 'branch-leadership', 'Deputy Head of Strategy')),
@@ -903,7 +1043,7 @@ describe('the picture of a vacant place', () => {
       ],
     };
     const page = await app({}, () => ok(directory({ others: [...OTHERS, ...deputies], vacancies, may })));
-    const marks = () => texts(top(page), '.ppf.ppempty');
+    const marks = () => free(top(page));
     const below: unknown[] = [];
 
     await press(page, 'pp-country', 'DE');
@@ -922,23 +1062,24 @@ describe('the picture of a vacant place', () => {
       below.push([words(page.find('.ppband', top(page)), '.ppbandsum'), outline(page.find('.pptree', top(page)))]);
       if (team === 'leadership') await page.back();
     }
-    const offered = top(page).querySelector('.ppvacant .ppfill')?.getAttribute('aria-label');
+    const offered = top(page).querySelector('.ppvacant button')?.getAttribute('aria-label');
 
-    expect([germany, asking, head]).toEqual([['?', '?'], ['?'], ['?']]);
+    // InfoCom's own page has its button in the foot.
+    expect([germany, asking, head]).toEqual([['+', ''], [''], ['']]);
     expect(britain).toEqual([
-      ['?', '?'],
+      ['', '+'],
       [
-        'Leadership / 1 / Vacant / Bek Umarov / Deputy Secretary General',
+        'Leadership / 1 / Bek Umarov / Deputy Secretary General / Vacant / Not on Rais yet',
         'IT, 1 person, Anvar Xoʻjayev, IT executive, Not on Rais yet',
-        'Strategy, 1 person, Vacant / Invite',
+        'Strategy, 1 person, Vacant / +',
       ],
-      ['?', 'BU'],
-      ['?'],
+      ['', 'BU'],
+      ['', 'DK'],
     ]);
     expect([below, offered]).toEqual([
       [
-        ['1 person', [['Vacant', ['Bek Umarov / Deputy Secretary General / Not on Rais yet']]]],
-        ['1 person', [['Vacant / Strategy Executive', ['Dil Karimov / Deputy Head of Strategy / Not on Rais yet']]]],
+        ['1 person', [['Secretary General / Vacant', ['Bek Umarov / Deputy Secretary General / Not on Rais yet']]]],
+        ['1 person', [['Strategy Executive / Invite / Invite Strategy executive, UK', ['Dil Karimov / Deputy Head of Strategy / Not on Rais yet']]]],
       ],
       'Invite Strategy executive, UK',
     ]);
@@ -1088,11 +1229,11 @@ describe('somebody who leaves, from their page', () => {
 
     expect([without, offered, before]).toEqual([null, 'Left UzSU', [0, ['Remove Lena', 'Cancel']]]);
     expect(sent(page, '/api/chat/leaving_press')).toEqual([{ initData: 'query_id=TEST', person: 'lw', country: 'DE', does: 'remove' }]);
-    expect([heroOf(page), rows(page), sheet(page)!.querySelectorAll('.pbtns button').map((button) => button.textContent)]).toEqual(['Finance / 1 person / Vacant / Finance Executive', ['Vacant / Finance Executive', 'Malika Karimova / Officer / You'], ['Take back']]);
+    expect([heroOf(page), rows(page), sheet(page)!.querySelectorAll('.pbtns button').map((button) => button.textContent)]).toEqual(['Finance / 1 person / Finance Executive / Vacant', ['Finance Executive / Vacant', 'Malika Karimova / Officer / You'], ['Take back']]);
     await inSheet(page, 'leave-back');
     await inSheet(page, 'leave-again_back');
     expect(sent(page, '/api/chat/leaving_act')).toEqual(['back', 'again_back'].map((choice) => ({ initData: 'query_id=TEST', id: CARD, choice })));
-    expect([heroOf(page), sheet(page)!.querySelector('.lpill')!.textContent]).toEqual(['Finance / 2 people / Lena Weber / Finance executive', 'Back']);
+    expect([heroOf(page), sheet(page)!.querySelector('.lpill')!.textContent]).toEqual(['Finance / 2 people / Lena Weber / Executive', 'Back']);
     // Their page was closed with them, so closing the sheet lands on their row, back in the list.
     await page.back();
     expect([page.doc.activeElement?.dataset.action, page.doc.activeElement?.dataset.id]).toEqual(['pp-person', 'lw']);

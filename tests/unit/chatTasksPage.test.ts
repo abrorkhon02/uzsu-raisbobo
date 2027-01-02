@@ -231,7 +231,7 @@ describe('the My tasks page', () => {
 
     expect({ meanwhile, after: chip(), said: page.byId('toastw').textContent, sent: writes(page, '/api/chat/task_change') }).toEqual({
       meanwhile: 'Done',
-      after: 'In Progress',
+      after: 'In progress',
       said: 'Couldn’t move the task',
       sent: [expect.objectContaining({ id: 'DE:1', stateId: 'DE:s2' })],
     });
@@ -338,6 +338,8 @@ describe('the My tasks page', () => {
     state: 'ok',
     states: [
       { id: 'DE:s1', name: 'In Progress', key: 'progress' },
+      { id: 'DE:s4', name: 'Todo', key: 'todo' },
+      { id: 'DE:s5', name: 'Blocked', key: 'progress' },
       { id: 'DE:s2', name: 'Done', key: 'done' },
     ],
     labels: [],
@@ -358,7 +360,7 @@ describe('the My tasks page', () => {
 
   /** The menu of a row in a wide window, at the pointer; `onto` brings the mouse to one of its entries and rests it there. */
   const menuAtPointer = async () => {
-    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES) }));
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok({ ...CHOICES, states: [...CHOICES.states, { id: 'DE:s9', name: 'Cancelled', key: 'canceled' }] }) }));
     page.byId('root').setAttribute('data-side', 'open');
     fire(rowNamed(page, 'Call the venue'), 'contextmenu', { clientX: 10, clientY: 10 });
     await flush();
@@ -387,7 +389,8 @@ describe('the My tasks page', () => {
       sameEntries: [entry('state') === first.entries[0], entry('priority') === first.entries[1]],
       expanded: [entry('state').getAttribute('aria-expanded'), entry('priority').getAttribute('aria-expanded')],
     }).toEqual({
-      first: ['In Progress', 'Done'],
+      // The app's words where Linear's differ only in spelling, and a team's own name as it is.
+      first: ['In progress', 'To do', 'Blocked', 'Done', 'Canceled'],
       then: ['No priority', 'Urgent', 'High', 'Medium', 'Low'],
       sameWindow: true,
       sameEntries: [true, true],
@@ -1175,6 +1178,51 @@ describe('the My tasks page', () => {
     });
   });
 
+  it('leaves the list where it is when a task’s menu opens and closes, on the first task, a middle one and the last', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES) }, true, { finePointer: false }));
+    // A sheet that is high enough to lie over every row.
+    page.doc.layout = (node) => (node.classList.contains('sheet') ? 400 : undefined);
+    const list = page.find('.tkpage .mbody');
+    Object.assign(list, { scrollHeight: 2000, clientHeight: 600 });
+    list.scrollTop = 120;
+    const opener = (name: string) => page.find('.tkpage').querySelectorAll('[data-action="tk-open"]').find((node) => node.textContent.includes(name))!;
+    const ways: Record<string, (name: string) => Promise<unknown>> = {
+      hold: async (name) => {
+        fire(opener(name), 'pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 100 });
+        await vi.advanceTimersByTimeAsync(450);
+        fire(opener(name), 'pointerup', { pointerType: 'touch' });
+        // The click that ends a long press, which does nothing.
+        await page.click(opener(name));
+      },
+      dots: (name) => page.click(page.find(`[aria-label="More for ${name}"]`)),
+      keyboard: async (name) => (fire(opener(name), 'keydown', { key: 'ContextMenu' }), flush()),
+    };
+    const moved: unknown[] = [];
+
+    for (const name of ['Book the room', 'Call the venue', 'Print the flyers']) {
+      for (const [way, press] of Object.entries(ways)) {
+        await press(name);
+        const opened = [page.find('.ta-sheet h2').textContent, list.scrollTop];
+        await page.back();
+        // A closed sheet takes the presses that fall right after it.
+        await vi.advanceTimersByTimeAsync(1000);
+        moved.push([way, ...opened, list.scrollTop]);
+      }
+    }
+
+    expect(moved).toEqual(['Book the room', 'Call the venue', 'Print the flyers'].flatMap((name) => ['hold', 'dots', 'keyboard'].map((way) => [way, name, 120, 120])));
+  });
+
+  it('writes a day without its year when it is of this year or of the last twelve months', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-02T10:00:00Z') });
+    const days = ['2020-05-05', '2026-01-01', '2026-01-02', '2026-10-30', '2027-12-31', '2028-01-01'];
+    const tasks = days.map((due, at) => task(`DE:${at + 1}`, `Task ${at + 1}`, 'Superheroes', due, due < '2027-01-02' ? 1 : 0, 'todo'));
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok({ state: 'ok', open: 6, late: 4, first: 'DE:1', groups: [{ key: 'todo', tasks }], done: 0, total: 6 }) }));
+
+    expect(listed(page).filter((line) => line.startsWith('Task '))).toEqual(['Task 2 | 1 Jan 2026 !', 'Task 3 | 2 Jan !', 'Task 4 | 30 Oct !', 'Task 5 | 31 Dec', 'Task 6 | 1 Jan 2028']);
+  });
+
   const EVENTS = { state: 'ok', teams: [{ id: 'DE:team', name: 'Events', workspace: 'Germany' }] };
   const taskRow = async (page: Page): Promise<FakeElement> => {
     await page.click(page.byId('add'));
@@ -1595,13 +1643,20 @@ describe('the My tasks page', () => {
     };
     const reset = async () => {
       await page.click(page.find('.tkfilterbtn'));
+      const somethingSet = page.find('.tkclear').disabled;
+      page.find('.tkclear').focus();
       await page.click(page.find('.tkclear'));
+      seen.clear = [nothingSet, somethingSet, page.find('.tkclear').disabled, page.doc.activeElement.classList.contains('tkfilter')];
       await page.click(page.find('.tkshow'));
     };
     const search = async (words: string) => page.type(page.find('.tksearch').querySelectorAll('input')[0]!, words);
     const seen: Record<string, unknown> = {};
 
     seen.unfiltered = all();
+    // Clear is there only while something is set.
+    await page.click(page.find('.tkfilterbtn'));
+    const nothingSet = page.find('.tkclear').disabled;
+    await page.click(page.find('.tkshow'));
     await search('OTKIR cafe');
     seen.accentsAndApostrophes = all();
     await search('badges website');
@@ -1639,6 +1694,7 @@ describe('the My tasks page', () => {
     const whole = ['First: Book the room', '# Next 7 days 3', 'Oʻtkir’s café budget', 'Call the venue', 'Order badges', '# Later 1', 'Collect photos', '# Done 1', 'Print the flyers'];
     expect(seen).toEqual({
       unfiltered: whole,
+      clear: [true, false, true, true],
       accentsAndApostrophes: ['First: Oʻtkir’s café budget'],
       wordsInTitleAndTeam: ['First: Order badges'],
       identifier: ['First: Call the venue'],
@@ -1824,7 +1880,7 @@ describe('a team’s board in Tasks', () => {
     await page.back();
     seen.push(await open('DE:s1'));
 
-    expect(seen).toEqual(['Done', 'In Progress', 'Done']);
+    expect(seen).toEqual(['Done', 'In progress', 'Done']);
   });
 
   it('sends a status chosen twice once, and takes a refused one back with a word', async () => {
@@ -1843,15 +1899,15 @@ describe('a team’s board in Tasks', () => {
     answers[0]!(ok({ state: 'ok' }));
     await flush();
     const once = sent();
-    await choose('In Progress');
+    await choose('In progress');
     const moved = column();
     answers.at(-1)!(ok({ state: 'down' }));
     await flush();
 
-    expect({ once, moved, back: column(), said: page.find('#toastw').textContent }).toEqual({ once: [['DE:7', 'DE:s2']], moved: 'In Progress', back: 'Done', said: 'Couldn’t move the task' });
+    expect({ once, moved, back: column(), said: page.find('#toastw').textContent }).toEqual({ once: [['DE:7', 'DE:s2']], moved: 'In progress', back: 'Done', said: 'Couldn’t move the task' });
 
     // Undo while a newer change of the status is on its way asks nothing, and the newer one stays.
-    await choose('In Progress');
+    await choose('In progress');
     answers.at(-1)!(ok({ state: 'ok', undo: 'u1' }));
     await flush();
     await choose('Done');
@@ -2071,8 +2127,8 @@ describe('a team’s board in Tasks', () => {
 
     expect({ elsewhere, back, sentAgain, left: local(), names: cards(page).sort(), sameId: ids[0] === ids[2], other: ids[1] === ids[0] }).toEqual({
       elsewhere: [],
-      back: [['In Progress', 'Ask about chairs', 'Not sent'], ['In Progress', 'Ask about tables', 'Not sent']],
-      sentAgain: [['In Progress', 'Ask about tables', 'Not sent']],
+      back: [['In progress', 'Ask about chairs', 'Not sent'], ['In progress', 'Ask about tables', 'Not sent']],
+      sentAgain: [['In progress', 'Ask about tables', 'Not sent']],
       left: [],
       names: ['Ask about chairs', 'Scan the hall keys'],
       sameId: true,
@@ -2174,7 +2230,7 @@ describe('a team’s board in Tasks', () => {
     await page.back();
     await page.click(nodeOf(page, 'DE:7'));
 
-    expect({ menu, chip: page.find('.tdstate').textContent, offered: page.doc.body.querySelectorAll('[data-do="add"]').map((node) => node.getAttribute('aria-label')) }).toEqual({ menu: 'Triage', chip: 'Triage', offered: ['New task in In Progress'] });
+    expect({ menu, chip: page.find('.tdstate').textContent, offered: page.doc.body.querySelectorAll('[data-do="add"]').map((node) => node.getAttribute('aria-label')) }).toEqual({ menu: 'Triage', chip: 'Triage', offered: ['New task in In progress'] });
   });
 
   it('assigns a free task from the open task in one press, and from its card out of a list with the reader first', async () => {

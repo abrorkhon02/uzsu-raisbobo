@@ -2,13 +2,12 @@
 // and stands in the middle of a wide window, the way it leaves, and the microphone that writes into a field.
 
 import { icon, keepsVertical } from './common.js?v=7b3fe16f990a';
-import { CALM_MS, spendTap, wayOut } from './motion.js?v=dc7539ad5c6e';
-import { sheetPull } from './sheet.js?v=f4392ef90776';
-import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=749fb3bee446';
+import { CALM_MS, enterSheet, spendTap, wayOut } from './motion.js?v=3b9f05f6c709';
+import { sheetPull } from './sheet.js?v=35121cd8a32a';
+import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=4a66dd4788a6';
 
 /** What a sentence of a skill or a routine holds at most, in characters. */
 export const TEXT_MAX = 1000;
-const OUT_MS = 210;
 /** A tap on the dimmed page this soon after the sheet opened is the second half of a double tap on what opened it. */
 const DOUBLE_TAP_MS = 400;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -143,6 +142,7 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
     if (!gone && (event.target === scrim || (corner === null && event.target.closest('button') === x))) close();
   });
   root.append(layer);
+  enterSheet(scrim, sheet);
 
   const port = globalThis.visualViewport;
   const fit = () => layer.style.setProperty?.('--kb', `${Math.max(0, Math.round(globalThis.innerHeight - port.height - port.offsetTop))}px`);
@@ -155,7 +155,7 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
     head: '.sh-h, .grab',
     open: () => (gone ? null : { sheet, scrim }),
     reduced,
-    taken: () => sheet.classList.remove('entering'),
+    taken: () => sheet.classList.remove('entering', 'held'),
     close: (exit) => close(exit),
   });
   keepsVertical(webApp, true, 'skill');
@@ -166,7 +166,7 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
     grip.drop();
     for (const type of ['resize', 'scroll']) port?.removeEventListener?.(type, fit);
     keepsVertical(webApp, false, 'skill');
-    const way = exit ?? wayOut(0, 0, OUT_MS);
+    const way = exit ?? wayOut();
     const ms = reduced() ? CALM_MS : way.duration;
     // It leaves from where it stands: under a finger, or halfway in.
     for (const node of [sheet, scrim]) {
@@ -176,7 +176,7 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
       node.style.setProperty?.('--sheet-ms', `${Math.round(ms)}ms`);
       node.style.setProperty?.('--sheet-ease', way.easing);
       node.style.transform = node.style.opacity = '';
-      node.classList.remove('entering');
+      node.classList.remove('entering', 'held');
       node.classList.add('leaving');
     }
     layer.inert = true;

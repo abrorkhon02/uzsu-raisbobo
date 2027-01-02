@@ -225,7 +225,10 @@ describe('the running summary of a private conversation', () => {
     await begun;
     for (const id of [901, 902, 903, 904, 905]) await h.rawStore.deleteChatMessage(TG.amina.id, null, id);
     vi.mocked(noteMeetLinks).mockClear();
+    const lookedUp = vi.spyOn(h.app.answerDeps.memory, 'stillStored');
     await vi.advanceTimersByTimeAsync(4500);
+    // The clock stands still until the database has said what is left.
+    while (lookedUp.mock.settledResults.every(({ type }) => type === 'incomplete')) await new Promise((resolve) => setImmediate(resolve));
     await vi.advanceTimersByTimeAsync(3500);
     await asked;
 

@@ -4,11 +4,11 @@
 // nowhere. The menu shows that picture from here.
 
 import { art, el, icon } from './common.js?v=7b3fe16f990a';
-import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { make as element } from './formSheet.js?v=b57ccf4131f3';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
-import { berlin } from './routines.js?v=bbedcfbe1ba3';
+import { arrival, movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { make as element } from './formSheet.js?v=8c4e6ea50aeb';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=f04c7b3fb63f';
+import { berlin } from './routines.js?v=bf5450b37948';
 
 /** The large tiles as [name, label], line by line; a tile left alone on its line takes all of it. */
 const TILES = [
@@ -28,13 +28,16 @@ const BERLIN_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin'
 /** The number of the day an instant falls on in Berlin. */
 const dayOf = (instant) => Date.parse(BERLIN_DATE.format(instant)) / 86_400_000;
 
+/** What a tile says where there is nothing to count: a way in, in the words of a button. */
+const invite = (words) => ({ words });
+
 /**
  * The time of the next reminder where it comes today, its weekday within the week, else its date. With none to come,
  * an active one is past due and waits for its delivery.
  */
 function nextOf(iso, active) {
   const due = berlin(iso);
-  if (due === null) return ['', active > 0 ? 'Due now' : 'None'];
+  if (due === null) return active > 0 ? ['', 'Due now'] : invite('Add one');
   const away = dayOf(new Date(iso)) - dayOf(Date.now());
   // A phone whose clock runs ahead is already in the next day.
   if (away <= 0) return ['Next', due.time];
@@ -42,15 +45,33 @@ function nextOf(iso, active) {
 }
 
 /**
- * What a tile says of itself, from the answer of the call `settings`, as [words before, the large part, words after]; one
- * without an entry says nothing.
+ * The tile Routines. The server counts the routines that are on, without the morning brief, which comes on by itself: one
+ * that is off was switched off. `stored` says whether there are routines where nothing else tells.
+ */
+function routinesOf({ routines, brief, stored }) {
+  const on = routines + (brief?.on === true ? 1 : 0);
+  if (on > 0) return ['', String(on), 'on'];
+  return brief !== undefined || stored === true ? ['', 'All off'] : invite('Set one up');
+}
+
+/**
+ * What a tile says of itself, from the answer of the call `settings`, as [words before, the large part, words after] or an
+ * invitation; one without an entry says nothing.
  */
 const VALUES = {
-  // The morning brief is the first row of the Routines page and is not among the stored routines the server counts.
-  routines: ({ routines, brief }) => ['', String(routines + (brief?.on === true ? 1 : 0)), 'on'],
+  routines: routinesOf,
   reminders: ({ nextReminder, reminders }) => nextOf(nextReminder, reminders),
-  skills: ({ skills }) => ['', String(skills)],
-  memory: ({ notes }) => (notes.enabled ? ['', String(notes.count), notes.count === 1 ? 'note' : 'notes'] : ['', 'Off']),
+  skills: ({ skills }) => (skills > 0 ? ['', String(skills)] : invite('Add one')),
+  memory: ({ notes }) => {
+    if (!notes.enabled) return ['', 'Off'];
+    return notes.count > 0 ? ['', String(notes.count), notes.count === 1 ? 'note' : 'notes'] : invite('Tell Rais something');
+  },
+};
+
+/** The line under the name. The server puts the country after the position, whose words may name it already. */
+const placeLine = (role) => {
+  const [, words, country] = /^(.*), ([^,]+)$/.exec(role) ?? [];
+  return words?.split(/[^\p{L}]+/u).includes(country) ? words : role;
 };
 
 /** The lines a tile's value takes, with nothing in them while it is not read. */
@@ -214,7 +235,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       change.remove();
     }
     // The line keeps its room also where there is no position: nothing below moves when the answer comes.
-    const line = me?.role ?? '';
+    const line = placeLine(me?.role ?? '');
     if (role.textContent !== line) role.textContent = line;
     fill(face, 'large');
   };
@@ -282,8 +303,9 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     return el('div', { class: waits ? 'stgrid mloading' : 'stgrid', ...(waits ? { 'aria-busy': 'true' } : {}) }, ...trees);
   };
 
-  /** A value as it stands in a tile. */
+  /** A value or an invitation as it stands in a tile. */
   const said = (value) => {
+    if (!Array.isArray(value)) return [make(el('span', { class: 'stinvite' }, icon('plus', 14, '2.6'), el('span', null, value.words)))];
     const [before, large, after] = value;
     return [
       ...(before ? [make(el('span', { class: 'stpre' }, before)), ' '] : []),
@@ -305,15 +327,20 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       body.scrollTop = scrolled;
       if (held !== null) (rowOf(held) ?? title).focus({ preventScroll: true });
     }
-    for (const node of body.querySelectorAll('[data-action="st-open"]')) node.querySelector('.stval')?.replaceChildren(...valueOf(node.dataset.id));
+    for (const node of body.querySelectorAll('[data-action="st-open"]')) {
+      const id = node.dataset.id;
+      const value = kept === null || VALUES[id] === undefined ? undefined : VALUES[id](kept);
+      node.querySelector('.stval')?.replaceChildren(...(value === undefined ? waitingValue(id) : said(value)));
+      // An invitation is named as one: "Reminders, add one".
+      if (value === undefined || Array.isArray(value)) node.removeAttribute('aria-label');
+      else node.setAttribute('aria-label', `${node.querySelector('.stname').textContent}, ${value.words[0].toLowerCase()}${value.words.slice(1)}`);
+    }
     body.querySelector('[data-action="st-switch"]')?.setAttribute('aria-checked', String(kept?.stickers === true));
     drawTop();
   };
 
-  const valueOf = (name) => {
-    if (VALUES[name] === undefined) return [];
-    return kept === null ? room(name).map(make) : said(VALUES[name](kept));
-  };
+  /** The room of a value that is not read. */
+  const waitingValue = (name) => (VALUES[name] === undefined ? [] : room(name).map(make));
 
   /** Shown as pressed at once; put back, and said, when the server did not take it. */
   const flip = async () => {
@@ -335,11 +362,14 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     if (join && pending !== null) return pending;
     reads += 1;
     const turn = reads;
-    pending = api.routine('settings', {}).then((reply) => {
+    pending = api.routine('settings', {}).then(async (reply) => {
+      const good = reply.status === 200 && typeof reply.body?.reminders === 'number';
+      // With none on and no brief to tell, only the list of routines says whether some are switched off.
+      const list = good && reply.body.routines === 0 && reply.body.brief === undefined && turn === reads ? await api.routine('routines', {}) : null;
       if (turn !== reads) return;
       pending = null;
-      if (reply.status === 200 && typeof reply.body?.reminders === 'number') {
-        kept = reply.body;
+      if (good) {
+        kept = list === null ? reply.body : { ...reply.body, stored: list.body?.routines?.length > 0 };
         // Read ahead, so that the menu has it when it opens.
         if (Number.isInteger(kept.me?.face?.photo)) void readPhoto('thumb', kept.me);
       } else state.failed = true;

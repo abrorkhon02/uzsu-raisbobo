@@ -4,17 +4,18 @@
 // (taskDrawer.js) with the app's own task page. The last board seen is kept on the device for one person (boardData.js).
 
 import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
-import { mount } from './markdown.js?v=c06235b31d11';
-import { boardDrag } from './boardDrag.js?v=fded04da0c80';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=881683d7be5e';
-import { boardNew } from './boardNew.js?v=c66c475c52ff';
-import { boardKeys } from './boardKeys.js?v=2587e1d17f12';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=29597d2b0858';
-import { taskDrawer } from './taskDrawer.js?v=a56805e53828';
-import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=e35178db8616';
-import { MIXED } from './taskSurface.js?v=d530840244bb';
+import { movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
+import { mount } from './markdown.js?v=aec4a23e30e5';
+import { pressTaken } from './press.js?v=9c4bf0f99266';
+import { boardDrag } from './boardDrag.js?v=b8db4d56d6db';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, named, narrowedBy, statusParts } from './boardData.js?v=eb7f2df42d38';
+import { boardNew } from './boardNew.js?v=8010ca9d748f';
+import { boardKeys } from './boardKeys.js?v=a41a4b7e10ec';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=d73c1efa7f88';
+import { taskDrawer } from './taskDrawer.js?v=16d8690b1770';
+import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=321a80cb7f9b';
+import { MIXED } from './taskSurface.js?v=d3df32adf31a';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;
@@ -843,7 +844,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       if (reply.status === 200 && reply.body?.state === 'ok') {
         // The same copy once more knows nothing of what was changed since it was first read.
         if (data === null || reply.body.at !== data.at) dataMark = since;
-        data = reply.body;
+        data = named(reply.body);
         seenAt = Date.parse(data.at);
         old = Date.now() - seenAt > OLD_MS;
         failed = false;
@@ -962,8 +963,15 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
     groups: () => shownGroups(),
     picked: (id) => (selected.has(id) ? [...selected] : [id]),
     drop: (ids, group) => moveTo(ids, group),
-    menu: (ids, point, id) => openMenu(ids, point, false, id),
-    lifted: () => keys.shut(),
+    // A row held long enough has its menu under the finger; a card has tapped already, as it lifted.
+    menu: (ids, point, id) => {
+      pressTaken();
+      openMenu(ids, point, false, id);
+    },
+    lifted: () => {
+      pressTaken(false);
+      keys.shut();
+    },
     redraw: () => render(),
     covered: () => drawer.width(),
     unfold: (id) => {
@@ -1108,7 +1116,7 @@ export function boardPage({ root, behind, api, reduced, webApp, person, me, acti
       if (open) clearOver();
       team = next;
       const held = copy.of(next.id);
-      data = held?.board ?? null;
+      data = held === null || held === undefined ? null : named(held.board);
       dataMark = 0;
       seenAt = held?.seen ?? null;
       failed = false;

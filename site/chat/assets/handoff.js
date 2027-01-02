@@ -17,6 +17,8 @@ export const FROM_CHAT_KEY = 'rais.fromChat';
 /** Where the chat marks the launch and start_param the redirect was taken for, so one launch is not redirected twice. */
 export const STARTED_KEY = 'rais.started';
 
+/** Where an answer page leaves its own address as it opens the app at a task or a page, and the app leaves it for the way back. */
+export const CAME_KEY = 'rais.came';
 /** Where a message the chat could not send before the details form waits for the chat, in sessionStorage only. */
 export const DRAFT_KEY = 'rais.draft';
 
@@ -80,6 +82,25 @@ export function markFromChat(storage, href) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Takes the note of an answer page, once: its path as `page`, the start value it opened the app at as `target` (null on
+ * the way back), how far it was scrolled and whether the chat had opened it. Null when there is none.
+ */
+export function takeCame(storage) {
+  let value;
+  try {
+    const raw = storage?.getItem(CAME_KEY);
+    if (typeof raw !== 'string') return null;
+    storage.removeItem(CAME_KEY);
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const { page, target, y, chat } = value ?? {};
+  if (typeof page !== 'string' || !page.startsWith('/a/') || !PAGE_ID.test(page.slice(3))) return null;
+  return { page, target: typeof target === 'string' ? target : null, y: Number.isFinite(y) && y > 0 ? y : 0, chat: chat === true };
 }
 
 /** Takes the chat's mark on arrival, so it describes only this visit: true when the chat opened this answer page. */

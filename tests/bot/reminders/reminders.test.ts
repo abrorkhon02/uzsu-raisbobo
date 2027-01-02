@@ -209,7 +209,7 @@ describe('which tasks are reminded', () => {
 });
 
 describe('where reminders are posted', () => {
-  it('puts a reminder in the topic of the assignee\'s department, with the mention, the task buttons, Open in Linear and Open Rais, silently', async () => {
+  it('puts a reminder in the topic of the assignee\'s department, with the mention, the task buttons, Open in Rais App and Open in Linear, silently', async () => {
     assign({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: DUE_TODAY, url: 'https://linear.app/example/issue/OPS-1' });
     h.linear.setIssue(makeIssue({ id: 'f1', identifier: 'FIN-1', title: 'Close the books', dueDate: DUE_TODAY, assigneeId: LINEAR_IDS.dilnoza }));
 
@@ -222,26 +222,36 @@ describe('where reminders are posted', () => {
     expect(String(finance[0]!.payload.text)).toContain('FIN-1 Close the books');
     // Silent for the group; the mention is in the text.
     expect(ops[0]!.payload.disable_notification).toBe(true);
-    expect(rows(ops[0]!.payload.reply_markup)).toEqual([['✅ Done', '👍 Got it'], ['💤 Tomorrow', '🔕 Stop for this task'], ['Open in Linear'], ['Open Rais']]);
+    expect(rows(ops[0]!.payload.reply_markup)).toEqual([['✅ Done', '👍 Got it'], ['💤 Tomorrow', '🔕 Stop for this task'], ['Open in Rais App'], ['Open in Linear']]);
     const shown = h.tg.message(GROUP.chatId, ops[0]!.messageId!);
     expect(shown.buttons).toEqual([
       { text: '✅ Done', data: `d:${qid('i1')}` },
       { text: '👍 Got it', data: `g:${qid('i1')}` },
       { text: '💤 Tomorrow', data: `z:${qid('i1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('i1')}` },
+      { text: 'Open in Rais App', url: 'https://t.me/raisbobo_test_bot' },
       { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-1' },
-      { text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' },
     ]);
   });
 
-  it('opens the app with Open Rais once the app has a short name', async () => {
+  it('opens the app at the task with Open in Rais App once the app has a short name', async () => {
     h = await createHarness({ pages: { origin: 'rais.example.org', shortName: 'rais_app' } });
     assign({ id: 'i1', identifier: 'OPS-1', dueDate: DUE_TODAY });
 
     await h.app.reminders.run();
 
     const [post] = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic);
-    expect(h.tg.message(GROUP.chatId, post!.messageId!).buttons.at(-1)).toEqual({ text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot/rais_app' });
+    expect(h.tg.message(GROUP.chatId, post!.messageId!).buttons.at(-2)).toEqual({ text: 'Open in Rais App', url: 'https://t.me/raisbobo_test_bot/rais_app?startapp=t_example_OPS-1' });
+  });
+
+  it('opens the app itself under a task whose address has no start value', async () => {
+    h = await createHarness({ pages: { origin: 'rais.example.org', shortName: 'rais_app' } });
+    assign({ id: 'i1', identifier: 'OPS-1', dueDate: DUE_TODAY, url: 'https://linear.app/example/project/banners' });
+
+    await h.app.reminders.run();
+
+    const [post] = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic);
+    expect(h.tg.message(GROUP.chatId, post!.messageId!).buttons.at(-2)).toEqual({ text: 'Open in Rais App', url: 'https://t.me/raisbobo_test_bot/rais_app' });
   });
 
   it('mentions every person by Telegram id with their first name, on a line of their own', async () => {

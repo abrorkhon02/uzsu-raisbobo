@@ -16,7 +16,7 @@ export interface WalkDeps {
   linear: LinearClient;
   logger: Logger;
   doneStateName: string;
-  posts: Pick<TaskPosts, 'links' | 'appLinks'>;
+  posts: Pick<TaskPosts, 'links' | 'appLink' | 'appLinks'>;
   /** Says who else has a part of a task for several people. */
   shared: Pick<SharedTasks, 'others'>;
 }
@@ -78,7 +78,7 @@ export class Walk {
       const links = await this.deps.posts.links(walker, [issue]);
       return {
         text: copy.walkText(place + 1, tasks.length, { issue, kind: kindNow(task, issue, today), ...(others === undefined ? {} : { others }) }, today, lines, links),
-        keyboard: withApp(walkKeyboard(place + 1 < tasks.length ? place + 1 : null, { issueId: issue.id, url: issue.url }), await this.deps.posts.appLinks([issue], links))!,
+        keyboard: withApp(walkKeyboard(place + 1 < tasks.length ? place + 1 : null, { issueId: issue.id, url: issue.url }), this.deps.posts.appLink(issue))!,
       };
     }
     return { text: copy.walkEndText(lines), keyboard: walkKeyboard(null) };
@@ -108,8 +108,11 @@ export class Walk {
     const [first] = open;
     const issues = open.map(({ issue }) => issue);
     const links = await this.deps.posts.links(walker, issues);
-    const keyboard = open.length === 1 ? reminderKeyboard(first!.issue.id, first!.issue.url) : listKeyboard();
-    return { text: copy.privateReminderText(open, today, [], links), keyboard: withApp(keyboard, await this.deps.posts.appLinks(issues, links))! };
+    const keyboard =
+      open.length === 1
+        ? withApp(reminderKeyboard(first!.issue.id, first!.issue.url), this.deps.posts.appLink(first!.issue))
+        : withApp(listKeyboard(), await this.deps.posts.appLinks(issues, links));
+    return { text: copy.privateReminderText(open, today, [], links), keyboard: keyboard! };
   }
 
   /** The person's own earlier presses: mutes by reason, and the tasks put off until after today. */

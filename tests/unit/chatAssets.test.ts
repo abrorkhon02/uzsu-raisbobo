@@ -43,6 +43,24 @@ async function start(): Promise<number> {
   return server.port;
 }
 
+/** Every rule of a stylesheet: its selector, its declarations and the at-rules it stands in. */
+function rulesOf(css: string): Array<{ around: string[]; selector: string; body: string }> {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules: Array<{ around: string[]; selector: string; body: string }> = [];
+  const open: string[] = [];
+  let from = 0;
+  for (const brace of text.matchAll(/[{}]/g)) {
+    const part = text.slice(from, brace.index).trim();
+    from = brace.index + 1;
+    if (brace[0] === '{') open.push(part);
+    else {
+      const selector = open.pop()!;
+      if (part !== '') rules.push({ around: [...open], selector, body: part });
+    }
+  }
+  return rules;
+}
+
 /** The /app/assets files a source file names, query strings dropped. */
 function assetsNamedBy(source: string): string[] {
   return [...source.matchAll(/\/app\/assets\/([A-Za-z0-9._-]+?)(?:\?v=[0-9a-f]{12})?["'`)\s]/g)].map((match) => match[1]!);
@@ -96,6 +114,18 @@ describe('chat shell assets', () => {
       expect([file, res.status, res.headers['content-type'], res.headers['content-security-policy']]).toEqual([file, 200, type, PAGE_CSP]);
       expect(res.body).toBe(readFileSync(path.join(CHAT_ASSETS, file), 'utf8'));
     }
+  });
+
+  it('hides the dots of a task from a mouse alone, so that every finger has them', async () => {
+    const res = await send(await start(), 'GET', '/app/assets/chat.css', null);
+
+    const hiding = rulesOf(res.body).filter(({ selector, body }) => /\.tkdots(?![\w-])/.test(selector) && /(^|;)\s*(opacity\s*:\s*0(?![.\d])|pointer-events\s*:\s*none|visibility\s*:\s*hidden|display\s*:\s*none)/.test(body));
+    const mouse = ({ around }: { around: string[] }): boolean => around.some((rule) => rule.includes('(hover:hover) and (pointer:fine)'));
+
+    expect({ fromAFinger: hiding.filter((rule) => !mouse(rule)).map(({ selector }) => selector), fromAMouse: hiding.filter(mouse).map(({ selector }) => selector) }).toEqual({
+      fromAFinger: [],
+      fromAMouse: ['.ui .tkdots'],
+    });
   });
 
   it('loads no remote font, image or style: the stylesheet names no external address', () => {

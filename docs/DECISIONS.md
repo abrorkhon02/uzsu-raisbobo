@@ -1772,4 +1772,37 @@ Decision: a picture generated or painted for the app is a reference. It is appro
 Decided by: owner on 2027-01-01 ("the generated icons are a good reference") and 2027-01-02 ("Yes. Looks good, worth it. I'd redo the animals too").
 Overrules: the painted pictures of D-236.
 Rules out: a generated picture as the final one.
-Status: built for the seventeen, goes live with the next release; animals not started. Status of the decision: active.
+Status: built for the seventeen and live. Superseded by D-243 for the landmarks and the animals; otherwise active.
+
+### D-239 2027-01-02 People: small faces, rows and one way to fill a place
+Decision: every tile of a country or a department shows its faces in one small size with the number of everybody else. The leadership is a list of rows. A free place, and somebody who is not on Rais yet, is a dashed circle, with a small plus that invites for whoever may invite there. A role under its department's heading leaves the department's name out, a part that says a post is vacant is not shown, and the map shows a role's first part. Global has nothing above its leadership. Tiles and map change places with a movement, and a department on the map opens by transform, opacity and clip-path alone.
+Decided by: owner on 2027-01-02, in remarks on the live version ("Vacant + invite needs to be redone, in a simplistic way"; "I don't like how leadership row looks").
+Overrules: D-237 in that UzSU Global stood above Global's own leadership.
+Rules out: faces of different sizes on a tile, a button with words beside a free place, and a frame of the movement that lays the page out again.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-240 2027-01-02 Three dots on every task, a list that stays, and presses that answer
+Decision: every task shows its three dots, for a finger too. Opening, using and closing a task's menu leave the list where it is. Everything pressable answers under the finger, and what opens a menu by holding shrinks until the menu comes. Where there is nothing to count, My profile invites ("Set one up", "Add one", "Tell Rais something") in place of 0 or None.
+Decided by: owner on 2027-01-02 ("We agreed to use three dot btn icons why is it gone again"; "Maybe we could use inviting lang like: add one?").
+Overrules: the dots for a mouse and a keyboard only, which came with the new look. The addition of 2026-12-27 to D-197 stands again.
+Rules out: a list that scrolls by itself when a menu opens.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-241 2027-01-02 A floating top of the chat and one timing for drawers
+Decision: the menu and the new chat are round buttons on a ground of their own, Rais stands between them with his name on a pill, and messages fade out behind them. Drawers and pages come in 300 ms once they are drawn and leave in 240 ms, setting out slowly; both are set once for the scripts and once for the styles, and nowhere else. A status reads the same on every page, and "Clear" shows only while a filter is set.
+Decided by: owner on 2027-01-02 ("Need to make hamburger menu more visible"; "I want chatgpt dot like top bar sticky view"; "My tasks filter hiding animation laggy").
+Rules out: a surface with a leaving time of its own.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-242 2027-01-02 Links lead into Rais first
+Decision: under a message about one task, in a group and in private, "Open in Rais App" stands above "Open in Linear" and opens that task. A link to a task or a Notion page on an answer page opens it in the app, and Back leads to the same place in the answer while nothing else was done first.
+Decided by: owner on 2027-01-02 ("Open rais => Open in Rais App. Also put it above linear"; "Links here lead to linear instead of rais app"; "yes" to the button in private reminders as drawn).
+Overrules: the label and order of D-119, and D-199 in that links on an answer page stayed as they were.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-243 2027-01-02 The landmarks are modelled too, the animals stay as they are
+Decision: the globe, the Brandenburg Gate and Big Ben are modelled 3D objects like the other pictures of the app, with a small pin on Uzbekistan on the globe. The animals people choose as their picture keep the generated pictures.
+Decided by: owner on 2027-01-02 ("we need to get rid of all older deep&rich ai slop icons even for landmarks"; the three pictures approved; "Animals, keep the generated ones").
+Overrules: D-238 in that the landmarks are modelled too and the animals keep the generated pictures.
+Rules out: 3D versions of the animals.
+Status: built, goes live with the next release. Status of the decision: active.

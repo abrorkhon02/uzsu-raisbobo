@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startValue } from '../../src/format/appLinks';
 import { KNOWN_SITES as SERVER_SITES, filterMarkdownLinks, knownSite as serverKnowsSite } from '../../src/format/links';
 import { KNOWN_SITES as PAGE_SITES, knownSite as pageKnowsSite } from '../../site/chat/assets/links.js';
 import { FakeDocument, FakeElement, fire } from '../helpers/fakeDom';
 import { answerButton, lines, question } from '../helpers/linkQuestion';
-import { flush, openPage, stubPageWindow, type OpenOptions, type Reply } from '../helpers/miniApp';
+import { flush, openPage, stubPageWindow, windowOf, type OpenOptions, type Reply } from '../helpers/miniApp';
 
 // Web links on the Mini App pages: which open at once, which ask first, and which are no links.
 
@@ -33,18 +34,23 @@ async function openChat(markdown: string, extra: Record<string, unknown> = {}, n
   return { ...page, webApp, telegram: telegram(webApp), asked, choose, links, anchor: (): FakeElement => page.find('a', page.find('.ai')) };
 }
 
-/** The answer page booted on one stored answer. */
-async function openAnswer(markdown: string, sources: Array<{ title: string; url: string }> = []) {
+/** The answer page booted on one stored answer. `stored` is what an earlier page of the same session left behind. */
+async function openAnswer(markdown: string, sources: Array<{ title: string; url: string }> = [], { id = 'Abcd1234Efgh5678', stored = new Map<string, string>(), scrolledTo = 0 } = {}) {
   const doc = new FakeDocument();
   const app = doc.make('main', { id: 'app' });
   doc.body.appendChild(app);
-  const webApp = { initData: 'query_id=TEST', ready() {}, expand() {} };
+  // Opened by a group's link to this answer.
+  const webApp = { initData: 'query_id=TEST', initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl90', auth_date: 7 }, ready() {}, expand() {} };
   const asTelegram = telegram(webApp);
   const answer = { question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: '2027-01-20T10:00:00Z', markdown, sources };
   vi.stubGlobal('document', doc);
   stubPageWindow();
-  vi.stubGlobal('scrollTo', () => {});
-  vi.stubGlobal('location', { pathname: '/a/Abcd1234Efgh5678', hash: '' });
+  const scrolls: number[] = [];
+  vi.stubGlobal('scrollTo', (_x: number, y: number) => scrolls.push(y));
+  vi.stubGlobal('scrollY', scrolledTo);
+  const navigations: string[] = [];
+  vi.stubGlobal('location', { pathname: `/a/${id}`, hash: '#tgWebAppData=TEST', replace: (url: string) => navigations.push(url) });
+  vi.stubGlobal('sessionStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) });
   vi.stubGlobal('Element', FakeElement);
   vi.stubGlobal('Telegram', { WebApp: webApp });
   vi.stubGlobal('navigator', { language: 'en-GB' });
@@ -55,7 +61,7 @@ async function openAnswer(markdown: string, sources: Array<{ title: string; url:
   const links = (): FakeElement[] => app.querySelectorAll('a');
   const asked = (): string[] | null => lines(question(doc.body));
   const choose = (words: 'Open' | 'Copy link' | 'Cancel') => tap(answerButton(doc.body, words));
-  return { telegram: asTelegram, asked, choose, links };
+  return { telegram: asTelegram, navigations, stored, scrolls, asked, choose, links };
 }
 
 const attributes = (link: FakeElement) => Object.fromEntries(link.attrs);
@@ -74,6 +80,38 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('a link on an answer page', () => {
+  const TASK = 'https://linear.app/Uzsu/issue/uz-69/website-texts';
+  const PAGE = 'https://www.notion.so/Onboarding-3f1c2b9a8d7e4f6a9b0c1d2e3f4a5b6c';
+
+  it('opens the app at a task or a Notion page, in the start value of the server, and every other link as before', async () => {
+    const page = await openAnswer(`[task](${TASK}) [page](${PAGE}) [other](${KNOWN})`);
+
+    for (const link of page.links()) await tap(link);
+
+    expect(page.navigations).toEqual(['/app?target=t_uzsu_UZ-69#tgWebAppData=TEST', '/app?target=n_3f1c2b9a8d7e4f6a9b0c1d2e3f4a5b6c#tgWebAppData=TEST']);
+    expect(page.telegram.opened).toEqual([KNOWN]);
+    // The app is not sent back to this answer by the launch that opened it.
+    expect(page.stored.get('rais.started')).toBe('Abcd1234Efgh5678Ijkl90@7');
+
+    // The page's rule and the server's give one value for one address.
+    const { startOf } = await import('../../site/answer-page/page.js');
+    const addresses = [
+      TASK,
+      PAGE,
+      `${PAGE}/`,
+      `${PAGE}?p=3f1c2b9a8d7e4f6a9b0c1d2e3f4a5b6c`,
+      'https://team.notion.site/3F1C2B9A-8D7E-4F6A-9B0C-1D2E3F4A5B6C?pvs=4',
+      `https://linear.app/${'w'.repeat(60)}/issue/UZ-1`,
+      'https://linear.app/uz_su/issue/UZ-1',
+      'https://linear.app/uzsu/project/website',
+      KNOWN,
+      'https://example.org/issue/UZ-1',
+    ];
+    expect(addresses.map(startOf)).toEqual(addresses.map(startValue));
+  });
 });
 
 describe('a link in a chat answer', () => {
@@ -163,7 +201,8 @@ describe('a link in a chat answer', () => {
 
     await tap(chat.anchor());
 
-    expect([question(chat.doc.body)!.className, question(chat.doc.body)!.querySelectorAll('button').map((button) => button.textContent)]).toEqual([form, buttons]);
+    // `held` stands on a sheet only until it has been drawn.
+    expect([question(chat.doc.body)!.className.replace(' held', ''), question(chat.doc.body)!.querySelectorAll('button').map((button) => button.textContent)]).toEqual([form, buttons]);
   });
 
   it('asks when Enter is pressed on a focused unknown link', async () => {
@@ -575,6 +614,87 @@ describe('a link to a task or a page in a chat answer', () => {
     expect(views(chat, title)).toEqual([]);
     expect(chat.find('.ai').closest('[inert]')).toBeNull();
     expect(chat.doc.activeElement).toBe(chat.byId('menubtn'));
+  });
+
+  /** The app as a link of an answer page starts it, after that page was scrolled down: the launch names the answer. */
+  const ANSWER = 'Abcd1234Efgh5678Ijkl90';
+  const fromAnswer = async (text: string | null = null, target: Reply = read(TASK)) => {
+    const stored = new Map([['rais.fromChat', ANSWER]]);
+    const answer = await openAnswer(`[task](${TASK_URL})`, [], { id: ANSWER, stored, scrolledTo: 340 });
+    await tap(answer.links()[0]!);
+    const launch = { startParam: ANSWER, authDate: '7', storage: stored };
+    vi.stubGlobal('history', { state: null, replaceState: () => {} });
+    const app = await startedAt({ ...launch, search: answer.navigations[0]!.slice('/app'.length).split('#')[0]! }, { '/api/chat/link_target': () => target, '/api/chat/task': () => read({ ...TASK_DETAIL, task: { ...TASK_DETAIL.task, text } }) });
+    return { stored, launch, app };
+  };
+
+  it.each<[string, (app: Chat) => Promise<void>, number]>([
+    ['Telegram’s Back', (app) => app.back(), 390],
+    ['the back button of the page', (app) => tap(app.find('.mback', app.find('.tdpage'))), 390],
+    ['Telegram’s Back beside the open menu of a wide window', (app) => app.back(), 1280],
+  ])('leads back to the answer it was opened from, where the reader stood, on %s', async (_how, goBack, width) => {
+    windowOf(width, 800);
+    const { stored, launch, app } = await fromAnswer();
+    expect(views(app, '.tdtitle')).toEqual([['Website texts in English', 'Answer']]);
+
+    await goBack(app);
+
+    expect(app.navigations).toEqual([`/a/${ANSWER}#tgWebAppData=TEST`]);
+    // The answer stands where it was left, still knows that the chat opened it, and its own way to the chat stays one.
+    expect(stored.get('rais.fromChat')).toBe(ANSWER);
+    const answer = await openAnswer(`[task](${TASK_URL})`, [], { id: ANSWER, stored });
+    expect(answer.scrolls.at(-1)).toBe(340);
+    const chat = await startedAt(launch, {});
+    expect(chat.navigations).toEqual([]);
+  });
+
+  it('leads back to the answer once the word that its task is not open here is closed', async () => {
+    const { app } = await fromAnswer(null, REFUSED);
+    expect([question(app.doc.body)?.querySelector('.lq-name')?.textContent, app.navigations]).toEqual(['This one isn’t open to you in Rais', []]);
+
+    await app.back();
+
+    expect([question(app.doc.body), app.navigations]).toEqual([null, [`/a/${ANSWER}#tgWebAppData=TEST`]]);
+  });
+
+  it('closes what lies over the task first, and leads back to the answer after that', async () => {
+    const { app } = await fromAnswer('See [the hall](https://unknown.example/hall).');
+    await press(app.find('a[data-url]', app.find('.tdpage')), 'Enter');
+    expect(question(app.doc.body)).not.toBeNull();
+
+    await app.back();
+    expect([question(app.doc.body), app.navigations]).toEqual([null, []]);
+
+    await app.back();
+    expect(app.navigations).toEqual([`/a/${ANSWER}#tgWebAppData=TEST`]);
+  });
+
+  it('steps back from a page inside a page, opened with Enter, to the page it stands in', async () => {
+    vi.stubGlobal('history', { state: null, replaceState: () => {} });
+    const inner = '11111111-89ab-cdef-0123-456789abcdef';
+    const blocks = [{ type: 'text', text: [{ t: 'House rules', a: { page: inner } }] }];
+    const app = await startedAt(
+      { startParam: ANSWER, authDate: '7', storage: new Map([['rais.came', JSON.stringify({ page: `/a/${ANSWER}`, target: `n_${HEX}`, y: 0, chat: false })], ['rais.started', `${ANSWER}@7`]]), search: `?target=n_${HEX}` },
+      { '/api/chat/link_target': () => read(PAGE), '/api/chat/notion_page': (body: unknown) => read((body as { id: string }).id === inner ? { ...PAGE_DETAIL, page: { ...PAGE_DETAIL.page, id: inner, title: 'House rules' } } : { ...PAGE_DETAIL, page: { ...PAGE_DETAIL.page, blocks } }) },
+    );
+    expect(views(app, '.pgh1')).toEqual([['Onboarding for new officers', 'Answer']]);
+
+    await press(app.find('.pgto'), 'Enter');
+    expect(views(app, '.pgh1').at(-1)![0]).toBe('House rules');
+    await app.back();
+
+    expect([views(app, '.pgh1').map(([title]) => title), app.navigations]).toEqual([['Onboarding for new officers'], []]);
+  });
+
+  it('forgets the answer once anything else is done first, and Back is the app’s own again', async () => {
+    const { app } = await fromAnswer();
+
+    await tap(app.find('.tdmore'));
+    await app.back();
+    expect(views(app, '.tdtitle')).toEqual([['Website texts in English', 'Chat']]);
+    await app.back();
+
+    expect([views(app, '.tdtitle'), app.navigations]).toEqual([[], []]);
   });
 
   it('says that a task of somebody else is not open here, and offers the browser with its bare address', async () => {

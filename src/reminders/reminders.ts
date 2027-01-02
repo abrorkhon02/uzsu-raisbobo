@@ -614,7 +614,7 @@ export class ReminderService {
       this.options,
       { telegramId: entry.telegramId, personId: person.id },
       privateReminderText(tasks, today, unread, links),
-      withApp(only === undefined ? listKeyboard() : reminderKeyboard(only.id, only.url), await posts.appLinks(issues, links)),
+      only === undefined ? withApp(listKeyboard(), await posts.appLinks(issues, links)) : withApp(reminderKeyboard(only.id, only.url), posts.appLink(only)),
     ).catch(async (error: unknown) => {
       await release();
       throw error;

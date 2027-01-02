@@ -50,7 +50,7 @@ export interface NudgeDeps {
   /** Whose tasks somebody reaches: nobody is reminded of any other by them. */
   teamAccess: TeamAccess;
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'sendChatAction' | 'getChat' | 'getChatMember'>;
-  posts: Pick<TaskPosts, 'links' | 'appLinks'>;
+  posts: Pick<TaskPosts, 'appLink'>;
   clock: Clock;
   logger: Logger;
   doneStateName: string;
@@ -387,10 +387,9 @@ export class Nudges {
    */
   private async send(row: Nudge, { entry }: Recipient, person: Awaited<ReturnType<Store['ensurePerson']>>, issue: LinearIssue): Promise<boolean> {
     const { store, posts, clock, logger } = this.deps;
-    const links = await posts.links({ person, entry }, [issue]);
     const asker = row.askerId === row.userId ? null : await this.askerName(row.askerId);
     const text = nudgeText(asker, snapshotOf(issue), issue.dueDate);
-    const keyboard = withApp(reminderKeyboard(issue.id, issue.url), await posts.appLinks([issue], links));
+    const keyboard = withApp(reminderKeyboard(issue.id, issue.url), posts.appLink(issue));
     if (!(await store.nudges.claim(row.id))) return false;
     const claim = await store
       .claimReminder({ id: randomUUID(), ...snapshotOf(issue), kind: 'SNOOZE', dueDate: row.day, personId: person.id, chatId: entry.telegramId })

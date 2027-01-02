@@ -9,6 +9,11 @@ export const LIMIT_LINE = 'Too many at once, try later';
 export const GONE_LINE = 'This task is not there any more.';
 
 export const STATUS_NAMES = { progress: 'In progress', review: 'In review', todo: 'To do', backlog: 'Backlog', done: 'Done', canceled: 'Canceled' };
+/** A status as every page says it: a team's own name, or the app's words where that name differs from them only in spelling. */
+export function stateName(name) {
+  const same = (words) => words.toLowerCase().replace(/[\s-]/g, '').replace('cancelled', 'canceled');
+  return Object.values(STATUS_NAMES).find((words) => same(words) === same(name)) ?? name;
+}
 export const PRIORITY_NAMES = { 0: 'No priority', 1: 'Urgent', 2: 'High', 3: 'Medium', 4: 'Low' };
 const PRIORITY_MARKS = { 0: 'none', 1: 'urgent', 2: 'high', 3: 'medium', 4: 'low' };
 
@@ -35,12 +40,12 @@ export function priorityMark(priority, size = 16) {
   return mark;
 }
 
+/** The first letter or digit of each of the first two words that have one. */
 export const initials = (name) =>
   String(name ?? '')
     .split(/\s+/)
-    .filter((word) => word !== '')
+    .flatMap((word) => word.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() ?? [])
     .slice(0, 2)
-    .map((word) => [...word][0].toUpperCase())
     .join('');
 
 /** Today as the server counts what is late. */

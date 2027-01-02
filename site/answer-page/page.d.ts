@@ -38,6 +38,9 @@ export function backToChat(input: {
   replace: (url: string) => void;
 }): void;
 
+/** The value that starts the app at a link it may show, as `startValue` of the server makes it; null when it has none. */
+export function startOf(address: string): string | null;
+
 /** Stores the follow-up and replaces the location with the chat and the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage is absent or refuses it. */
 export function submitFollowUp(
   storage: { setItem(key: string, value: string): void } | undefined,

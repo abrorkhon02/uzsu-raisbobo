@@ -790,7 +790,12 @@ the pages holds for answers too.
   each address once. A group after a colon or inside another parenthesis stays in the
   sentence, and a list item or table cell that holds nothing else keeps its links. The page
   works this out from the stored text. A link that is part of a sentence stays there, and
-  on the answer page every link stays in the text.
+  on the answer page every link stays in the text. There, a tap on a link to a Linear task or a Notion page, in
+  the text or in the sources, opens the app at it (`/app?target=...`) in the same window; outside Telegram, and for
+  an address without a start value, it opens in the browser like every other link. The answer page leaves its own
+  address in `sessionStorage` under `rais.came`. While nothing else is done first, Telegram's Back, Escape and the back
+  button of that task or page, which then reads "Answer", lead back to the answer page, scrolled as it was left. A press
+  on any control, typing or opening the menu drops the note, and Back is the app's own again.
 - A table in the chat or on an answer page is drawn with at most 20 columns and 2,000 cells, the head included, and the rest is shown as text.
 
 ### Live status while answering
@@ -833,10 +838,17 @@ question asked in Telegram, a reload) the card makes way for the answer. The lin
 the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
 without news.
 
-**His face.** The chat's header shows Rais large in the middle (96 px, 104 px from a 1024 px window on) with no
-name under it, the heading "Rais" kept for screen readers (`site/chat/assets/face.js`). He folds to 44 px when
-messages run under him or the keyboard is up, and is large again when the chat is empty, at its top or while he
-works, the keyboard winning. Folding moves only transform and opacity: the list keeps the room of the large size.
+**The top of the chat.** No bar and no line stands there. On a phone the menu and New chat are round buttons of
+48 px with a solid ground and a hairline edge, and so is the tick that saves a name; beside the open side menu they
+have no ground. On the lower edge of Rais's picture, 8 px over it, stands a small pill with the name "Rais". A chat with
+its own name shows that name in the pill, on one line, cut at the end, at most as wide as the room between the buttons
+less 16 px, and a press on it opens what the title opens. Messages run behind all of it up to the upper edge of the
+window and fade over about 150 px, from full to about 12 %. Beside the open side menu the main chat has no pill, since
+the menu's own row names Rais. A thread keeps its own header.
+
+**His face.** The chat's header shows Rais large in the middle (96 px, 104 px from a 1024 px window on)
+(`site/chat/assets/face.js`). He folds to 44 px when messages run under him or the keyboard is up, and is large again
+when the chat is empty, at its top or while he works, the keyboard winning. Folding moves only transform and opacity: the list keeps the room of the large size.
 While a tool runs he shows the picture with the glass, otherwise the one at rest, each for at least 1.2 s; a check
 that does not reach the server brings back the one at rest. A chat with its own name shows him above its title only
 while he works or while nothing was said in it, a thread not at all. With reduced motion both pictures are stills
@@ -854,7 +866,7 @@ Rais keeps short notes of lasting things a person says about themselves, how the
 
 **What the person sees.** The answer ends with "Remembered", "Updated memory" or "Forgot" and the note, with a curved arrow that takes the change back within ten minutes for a forgotten note, and otherwise as long as the note is as that change left it. What came from a chat that is deleted is neither shown nor offered there, except in the answer to a message that was sent again. More than three forgotten notes are one line with one arrow. In Telegram the lines stand at the end of the last message, or in a message of their own when they do not fit, and are not part of the stored answer. An arrow counts for the person in their private chat only.
 
-**The Memory page.** The person's row at the foot of the app's menu, a line under an answer and the link `startapp=memory` open it; on a wide window it stands beside the menu. It holds the "Use memory" switch and the notes, newest first. A note opens in place with its source chat, Save, Cancel and Delete. A deleted note can be brought back from a toast that stays until it is dismissed, the page is left or another message takes its place; when that fails, the arrow is offered again. "Delete all" asks once. Nothing of a note is kept in the browser.
+**The Memory page.** The person's row at the foot of the app's menu, a line under an answer and the link `startapp=memory` open it; on a wide window it stands beside the menu. It holds the "Use memory" switch and the notes, newest first. A note opens in place with its source chat, Save, Cancel and Delete. A deleted note can be brought back from a toast that stays until it is dismissed, the page is left or another message takes its place; when that fails, the arrow is offered again. "Delete all" asks once. Without a note the page says "Nothing remembered yet", with the button "Tell Rais something" while memory is on, which opens the main chat with "Remember that " in the message field and sends nothing. Nothing of a note is kept in the browser.
 
 **Chats and notes.** Deleting a chat hides the notes that came from it, and undoing the deletion shows them again. When the deleted chat is purged its notes go too. A chat purged for its age leaves its notes, without a source.
 
@@ -1372,6 +1384,11 @@ height of the list from `motion.height()`. The arrow beside the newest question 
 third of its height or on a flick, else it goes back; its list keeps its own scroll. A finger that starts within 24 px of
 the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
 the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
+
+**Drawers.** What slides over the page (a sheet, a drawer, the side menu, a whole page) comes in over 300 ms and leaves
+over 240 ms, the dark ground fading over the same time, and it starts once its content is drawn. After a flick it leaves
+at the finger's speed instead. The two curves are `ENTER` and `LEAVE` in `site/chat/assets/motion.js`, and the same
+values stand in `press.css` for stylesheets.
 
 **The menu beside the chat.** From 872 px of width and 600 px of height the menu stands open beside the chat as a
 column of 312 px, part of the page: no scrim, nothing inert, no swipe, no Escape or Telegram Back, and choosing a
@@ -2217,12 +2234,13 @@ before a tile is on the page.
   design"). Every department and country has its deep colour and the tone of its arch in the same block of `chat.css`,
   used by People, by the chips and the card of My details and by the tiles of My profile. The leadership is
   light sand with dark words, the one light tile (owner, 2027-01-01). The landmarks of the countries stay,
-  the globe, the gate and Big Ben, each painted in an arch.
+  the globe with a pin on Uzbekistan, the gate and Big Ben, each in an arch.
 - On People a country's landmark, a team's object, the leadership's wheel and the object in the band of a team's page
   stand in an arch. A team without an object, Other, shows large faces instead. The tiles of My profile carry a painted
   object instead of a glyph, My details in an arch; a loading tile of My profile is plain.
 - `node site/pictures.mjs <folder>` makes every size of the painted pictures from 1024 px PNG files named after what they
-  show, so exchanging an object is that one command. The objects of departments, places and My profile are modelled in 3D (D-238).
+  show, so exchanging an object is that one command. The objects of departments, places and My profile (D-238)
+  and the landmarks (D-243) are modelled in 3D.
 
 **The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
 menu, which shows the person's picture and "My profile". On top stand the picture, the name and, for a person who
@@ -2232,7 +2250,7 @@ holds a position, "<position>, <country>" and the camera button that opens the s
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, nextReminder?, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on (`routines` is without the morning brief, which the page adds to its tile while it is on), `skills` that of the own ones. `nextReminder` is when the soonest own private reminder that is on and still to come, by the server's clock, comes, absent without one; the page says its time in Berlin where that is today, else its weekday within a week, else its date. Without one it says "Due now" while `reminders` is above 0, since what is counted is then past due and waits for its delivery, else "None". `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, nextReminder?, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on (`routines` is without the morning brief, which the page adds to its tile while it is on), `skills` that of the own ones. `nextReminder` is when the soonest own private reminder that is on and still to come, by the server's clock, comes, absent without one; the page says its time in Berlin where that is today, else its weekday within a week, else its date. Without one it says "Due now" while `reminders` is above 0, since what is counted is then past due and waits for its delivery, else the invitation "Add one". A tile with nothing to count carries an invitation in the number's place: Routines "Set one up", Reminders and Skills "Add one", Memory "Tell Rais something". Routines says "All off" where routines exist and none is on: the morning brief is off, which it is only when switched off, or, without a brief and with `routines` at 0, the call `routines` lists some. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
 | `stickerswitch` | `on` | `{ on }`. See "Stickers". |
 | `news` | none | `{ notes: [{ version, date, day, title, items, place? }] }`, every patch note, newest first, for every tier. `date` is written as `/whatsnew` writes it, `day` is the same day as `YYYY-MM-DD`, `place` as above. |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
@@ -2274,9 +2292,15 @@ back's place while it is used. Under the title are the progress line and "N of M
 is due, whatever its status: "Late", "Next 7 days" (today and the seven days after it), "Later", with the tasks without a
 date last in "Later", then "Done". The days and `late` are those of `taskParts.js` and the answer, in Berlin time. The
 most urgent open task of what is shown stands apart on a tile: a late one first, then the next date, then the priority.
-It follows the search and the filters. A row is one line with its status mark, title and day. The dots that open a task's
-menu are there for a keyboard and a screen reader at all times and show for a mouse on hover and focus; a finger holds the
-row.
+It follows the search and the filters. "Clear" in the filter shows only while a filter is set, its room staying. A
+status reads the same on every page (`stateName` in `taskParts.js`): where a team's name differs from the app's word only
+in spelling, as Linear's "Todo" and "In Progress", the app writes "To do" and "In progress", and a team's own name stays
+as it is. On a phone a row is its status mark, the title on up to two lines and under it one
+small line with the day, the priority mark and the count of a shared task, where there are any; from 1024 px it is one line,
+the day at its end. A day of this year or of the last twelve months is written without its year. Every task, the first one
+too, shows three small dots that open its menu; with a mouse they show on the task under it and on focus. Opening, using and
+closing the menu leave the list where it is. A press answers under the finger, after 50 ms in a list so that a scroll shows
+none; what opens a menu by holding shrinks until the menu comes, then springs back with one light tap of the phone.
 
 **Changing from the page.** A right click, a long press or the context menu key on a row, and "More" on the open task,
 open one menu: status, priority, assignee, deadline, labels, edit, Ask Rais, copy the link, open in Linear (the list
@@ -4159,7 +4183,7 @@ where those fit and tell apart, and a coordinator under a region's heading has n
 role line. From 1024 px several may be open, the departments stand in one row
 that scrolls sideways, and a department that is wholly off a side shows its name
 there as a button. Opening takes 250 ms and the pressed circle stays where it
-was; with reduced motion, and from the keyboard, it opens at once. Where a panel
+was; from the keyboard it opens at once, and with reduced motion it fades in. Where a panel
 closes above the pressed circle and nothing is left to scroll back, the map is
 held down and the space above it is given back once it is scrolled past. Below
 about 270 px of map, as on a phone at 200 % zoom, it is one column with the
@@ -5227,8 +5251,9 @@ converter (see "Answer format").
   day while the task stays open). Days are Berlin calendar days.
 - Posts come first, then the private message. Each task with a place is posted
   there, one silent post per task, with a mention, the task link, the team, the
-  due date, the four buttons, `Open in Linear` and `Open Rais`, which opens the
-  Mini App (the private chat while the app has no short name). Somebody who never
+  due date, the four buttons, `Open in Rais App` directly above `Open in Linear`.
+  `Open in Rais App` opens the Mini App at the task (`startapp=t_...`); without a short name or a start value for
+  the task it opens the Mini App, or the private chat while the app has no short name. Somebody who never
   allowed Rais to write is asked by Telegram once per device when the chat of the
   app opens. A paused person and `owner` mode get no posts. With the access
   register a post goes out only for an exec and only in a group of kind `exec`.
@@ -5240,7 +5265,9 @@ converter (see "Answer format").
   message went out is not posted again.
 - One private message per person and day, with sound, for all their tasks of
   every board. One task: its line, link, team and date, with the four buttons and
-  `Open in Linear`. Several tasks: the sections `Today`, `In 3 days`, `Late` and
+  `Open in Linear`, and `Open in Rais App` directly above it, which opens the task in the Mini App; without an address of
+  the app the button is left out. The same holds for the message about one new task without a post to link;
+  a part of a task for several people has only `Done` and `Open in Rais App` there. Several tasks: the sections `Today`, `In 3 days`, `Late` and
   `Back from yesterday`, at most 15 tasks, then `and N more in Linear`, with the
   one button `Go through them`. The first message a person ever gets ends with one
   line that says why it comes and that `/pause` stops it.
@@ -5350,7 +5377,7 @@ message that lists several tasks the next task follows under that line.
 
 **Go through them.** A private message that lists several tasks has this one
 button. The same message then shows one task at a time, headed `1 of 3`, with the
-four buttons, `Open in Linear`, `Next` while there are more, and `Back to the
+four buttons, `Open in Linear` (`Open in Rais App` above it), `Next` while there are more, and `Back to the
 list` (callback data `w:<place>` and `l:`). The tasks are the reminders delivered in
 that message, read from the database, and the place is in the button, so a restart
 changes nothing. Each task is read from Linear when it comes up, and its wording
@@ -5408,8 +5435,8 @@ marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
 go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`.
 
 The post comes first. A task with a place in a group the person is in gets the
-silent post there, with the mention, the four buttons, `Open in Linear` and
-`Open Rais`. The person must pass the exec rule and be in that group at that
+silent post there, with the mention, the four buttons, `Open in Rais App` and
+`Open in Linear`. The person must pass the exec rule and be in that group at that
 moment. The task is read again before the post: closed or reassigned in the
 meantime means neither post nor private message, and without an answer the next
 poll tries again.
@@ -5418,8 +5445,8 @@ Then one private message with sound, `PSST. New task for you.` (or `PSST. 3 new 
 per posted task (identifier, title and due date) linked to its post, at most 15,
 then `and N more in Linear`. With a single line it has one button,
 `Open in group`; it has no other button. A task without a post to link gets the
-card in private instead, one per task, with the four buttons and
-`Open in Linear`: a board without a group, private reminders only, a person who
+card in private instead, one per task, with the four buttons, `Open in Rais App` and
+`Open in Linear` (a part of a task for several people: `Done` and `Open in Rais App`): a board without a group, private reminders only, a person who
 is not in the group or cannot be checked, and a post that failed or may not be
 out. No task is in both forms.
 

@@ -5,15 +5,15 @@
 // Nothing of it is stored; a draft is kept while the app is open.
 
 import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
-import { movement } from './feedbackShared.js?v=4815e7d2ef56';
-import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { movement } from './feedbackShared.js?v=84eb0643f0ab';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8c4e6ea50aeb';
 import { attachMenu, trayDrawing } from './attach.js?v=fed0443350c0';
 import { goesAlong, paintProgress } from './files.js?v=a281a60b0344';
-import { mount } from './markdown.js?v=c06235b31d11';
+import { mount } from './markdown.js?v=aec4a23e30e5';
 import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=60c0741a924a';
 import { watchChanges } from './sync.js?v=c0f52b3beb01';
-import { finePointer, initials } from './taskParts.js?v=e35178db8616';
-import { taskSurface } from './taskSurface.js?v=d530840244bb';
+import { finePointer, initials } from './taskParts.js?v=321a80cb7f9b';
+import { taskSurface } from './taskSurface.js?v=d3df32adf31a';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */
