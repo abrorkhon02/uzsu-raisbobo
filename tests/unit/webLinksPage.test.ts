@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startValue } from '../../src/format/appLinks';
 import { KNOWN_SITES as SERVER_SITES, filterMarkdownLinks, knownSite as serverKnowsSite } from '../../src/format/links';
 import { KNOWN_SITES as PAGE_SITES, knownSite as pageKnowsSite } from '../../site/chat/assets/links.js';
 import { FakeDocument, FakeElement, fire } from '../helpers/fakeDom';
@@ -38,13 +39,17 @@ async function openAnswer(markdown: string, sources: Array<{ title: string; url:
   const doc = new FakeDocument();
   const app = doc.make('main', { id: 'app' });
   doc.body.appendChild(app);
-  const webApp = { initData: 'query_id=TEST', ready() {}, expand() {} };
+  // Opened by a group's link to this answer.
+  const webApp = { initData: 'query_id=TEST', initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl90', auth_date: 7 }, ready() {}, expand() {} };
   const asTelegram = telegram(webApp);
   const answer = { question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: '2027-01-20T10:00:00Z', markdown, sources };
   vi.stubGlobal('document', doc);
   stubPageWindow();
   vi.stubGlobal('scrollTo', () => {});
-  vi.stubGlobal('location', { pathname: '/a/Abcd1234Efgh5678', hash: '' });
+  const navigations: string[] = [];
+  vi.stubGlobal('location', { pathname: '/a/Abcd1234Efgh5678', hash: '#tgWebAppData=TEST', replace: (url: string) => navigations.push(url) });
+  const stored = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) });
   vi.stubGlobal('Element', FakeElement);
   vi.stubGlobal('Telegram', { WebApp: webApp });
   vi.stubGlobal('navigator', { language: 'en-GB' });
@@ -55,7 +60,7 @@ async function openAnswer(markdown: string, sources: Array<{ title: string; url:
   const links = (): FakeElement[] => app.querySelectorAll('a');
   const asked = (): string[] | null => lines(question(doc.body));
   const choose = (words: 'Open' | 'Copy link' | 'Cancel') => tap(answerButton(doc.body, words));
-  return { telegram: asTelegram, asked, choose, links };
+  return { telegram: asTelegram, navigations, stored, asked, choose, links };
 }
 
 const attributes = (link: FakeElement) => Object.fromEntries(link.attrs);
@@ -74,6 +79,38 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('a link on an answer page', () => {
+  const TASK = 'https://linear.app/Uzsu/issue/uz-69/website-texts';
+  const PAGE = 'https://www.notion.so/Onboarding-3f1c2b9a8d7e4f6a9b0c1d2e3f4a5b6c';
+
+  it('opens the app at a task or a Notion page, in the start value of the server, and every other link as before', async () => {
+    const page = await openAnswer(`[task](${TASK}) [page](${PAGE}) [other](${KNOWN})`);
+
+    for (const link of page.links()) await tap(link);
+
+    expect(page.navigations).toEqual(['/app?target=t_uzsu_UZ-69#tgWebAppData=TEST', '/app?target=n_3f1c2b9a8d7e4f6a9b0c1d2e3f4a5b6c#tgWebAppData=TEST']);
+    expect(page.telegram.opened).toEqual([KNOWN]);
+    // The app is not sent back to this answer by the launch that opened it.
+    expect(page.stored.get('rais.started')).toBe('Abcd1234Efgh5678Ijkl90@7');
+
+    // The page's rule and the server's give one value for one address.
+    const { startOf } = await import('../../site/answer-page/page.js');
+    const addresses = [
+      TASK,
+      PAGE,
+      `${PAGE}/`,
+      `${PAGE}?p=3f1c2b9a8d7e4f6a9b0c1d2e3f4a5b6c`,
+      'https://team.notion.site/3F1C2B9A-8D7E-4F6A-9B0C-1D2E3F4A5B6C?pvs=4',
+      `https://linear.app/${'w'.repeat(60)}/issue/UZ-1`,
+      'https://linear.app/uz_su/issue/UZ-1',
+      'https://linear.app/uzsu/project/website',
+      KNOWN,
+      'https://example.org/issue/UZ-1',
+    ];
+    expect(addresses.map(startOf)).toEqual(addresses.map(startValue));
+  });
 });
 
 describe('a link in a chat answer', () => {

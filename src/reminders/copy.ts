@@ -48,10 +48,9 @@ export const button = {
   walk: 'Go through them',
   next: 'Next',
   backToList: 'Back to the list',
-  openRais: 'Open Rais',
   openInLinear: 'Open in Linear',
   openInGroup: 'Open in group',
-  openInRais: 'Open in Rais',
+  openInRais: 'Open in Rais App',
 };
 
 export const notForYou = 'This bot is for UzSU executives only.';

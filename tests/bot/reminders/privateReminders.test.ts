@@ -130,7 +130,7 @@ describe('someone who blocked the bot', () => {
 
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toEqual(['🕵️ Psst. Due today\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 28 Oct']);
     const [post] = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic);
-    expect(h.tg.message(GROUP.chatId, post!.messageId!).buttons.at(-1)).toEqual({ text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' });
+    expect(h.tg.message(GROUP.chatId, post!.messageId!).buttons.at(-2)).toEqual({ text: 'Open in Rais App', url: 'https://t.me/raisbobo_test_bot' });
   });
 
   it('gets nothing without a department and is counted as unreached', async () => {

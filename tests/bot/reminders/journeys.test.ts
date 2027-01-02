@@ -89,15 +89,15 @@ describe('/help', () => {
 });
 
 describe('the reminder message', () => {
-  it('carries the four task buttons, Open in Linear and, in the group, the way into the private chat', async () => {
+  it('carries the four task buttons, in the group, the way into the private chat above Open in Linear', async () => {
     const message = await remindedAmina({ url: 'https://linear.app/example/issue/OPS-1/pay-the-invoice' });
     expect(message.buttons).toEqual([
       { text: '✅ Done', data: `d:${qid('i1')}` },
       { text: '👍 Got it', data: `g:${qid('i1')}` },
       { text: '💤 Tomorrow', data: `z:${qid('i1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('i1')}` },
+      { text: 'Open in Rais App', url: 'https://t.me/raisbobo_test_bot' },
       { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-1/pay-the-invoice' },
-      { text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' },
     ]);
     expect(message.html).toContain('<a href="https://linear.app/example/issue/OPS-1/pay-the-invoice">OPS-1 Pay the invoice</a>');
   });

@@ -790,7 +790,10 @@ the pages holds for answers too.
   each address once. A group after a colon or inside another parenthesis stays in the
   sentence, and a list item or table cell that holds nothing else keeps its links. The page
   works this out from the stored text. A link that is part of a sentence stays there, and
-  on the answer page every link stays in the text.
+  on the answer page every link stays in the text. There, a tap on a link to a Linear task or a Notion page, in
+  the text or in the sources, opens the app at it (`/app?target=...`) in the same window; outside Telegram, and for
+  an address without a start value, it opens in the browser like every other link. Telegram's Back does not lead
+  from there back to the answer.
 - A table in the chat or on an answer page is drawn with at most 20 columns and 2,000 cells, the head included, and the rest is shown as text.
 
 ### Live status while answering
@@ -5227,8 +5230,9 @@ converter (see "Answer format").
   day while the task stays open). Days are Berlin calendar days.
 - Posts come first, then the private message. Each task with a place is posted
   there, one silent post per task, with a mention, the task link, the team, the
-  due date, the four buttons, `Open in Linear` and `Open Rais`, which opens the
-  Mini App (the private chat while the app has no short name). Somebody who never
+  due date, the four buttons, `Open in Rais App` directly above `Open in Linear`.
+  `Open in Rais App` opens the Mini App at the task (`startapp=t_...`); without a short name or a start value for
+  the task it opens the Mini App, or the private chat while the app has no short name. Somebody who never
   allowed Rais to write is asked by Telegram once per device when the chat of the
   app opens. A paused person and `owner` mode get no posts. With the access
   register a post goes out only for an exec and only in a group of kind `exec`.
@@ -5240,7 +5244,8 @@ converter (see "Answer format").
   message went out is not posted again.
 - One private message per person and day, with sound, for all their tasks of
   every board. One task: its line, link, team and date, with the four buttons and
-  `Open in Linear`. Several tasks: the sections `Today`, `In 3 days`, `Late` and
+  `Open in Linear`; a part of a task for several people without a post to link also has `Open in Rais App`,
+  directly above it. Several tasks: the sections `Today`, `In 3 days`, `Late` and
   `Back from yesterday`, at most 15 tasks, then `and N more in Linear`, with the
   one button `Go through them`. The first message a person ever gets ends with one
   line that says why it comes and that `/pause` stops it.
@@ -5350,7 +5355,7 @@ message that lists several tasks the next task follows under that line.
 
 **Go through them.** A private message that lists several tasks has this one
 button. The same message then shows one task at a time, headed `1 of 3`, with the
-four buttons, `Open in Linear`, `Next` while there are more, and `Back to the
+four buttons, `Open in Linear` (`Open in Rais App` above it where the message has that way), `Next` while there are more, and `Back to the
 list` (callback data `w:<place>` and `l:`). The tasks are the reminders delivered in
 that message, read from the database, and the place is in the button, so a restart
 changes nothing. Each task is read from Linear when it comes up, and its wording
@@ -5408,8 +5413,8 @@ marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
 go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`.
 
 The post comes first. A task with a place in a group the person is in gets the
-silent post there, with the mention, the four buttons, `Open in Linear` and
-`Open Rais`. The person must pass the exec rule and be in that group at that
+silent post there, with the mention, the four buttons, `Open in Rais App` and
+`Open in Linear`. The person must pass the exec rule and be in that group at that
 moment. The task is read again before the post: closed or reassigned in the
 meantime means neither post nor private message, and without an answer the next
 poll tries again.

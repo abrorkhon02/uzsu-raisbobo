@@ -65,8 +65,8 @@ export interface RemindersDeps extends RemindersOptions {
   mayUse: (telegramId: number) => Promise<AccessStatus>;
   /** Whether a person is in a chat right now, asked of Telegram past the cache. */
   inChat: (telegramId: number, chatId: number) => Promise<AccessStatus>;
-  /** Where "Open Rais" leads, once the bot knows its own name. */
-  raisUrl: () => string | undefined;
+  /** Where "Open in Rais App" under a group post leads: the app at the task, else the app; once the bot knows its own name. */
+  raisUrl: (taskUrl: string) => string | undefined;
   /** The address that opens the app at a task from a private message; undefined while the app is not set up. */
   inApp: (taskUrl: string) => string | undefined;
   people: People;
