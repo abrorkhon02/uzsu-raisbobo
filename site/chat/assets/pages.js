@@ -94,8 +94,8 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     const layer = { node, head, body, top, out, asks, back: back.querySelector('span'), slide: movement({ behind: under, reduced }).slide, known: new Map(), shape: '' };
     node.addEventListener('click', press);
     node.addEventListener('keydown', (event) => {
-      // Enter on a link inside the app; a web link is followed by the chat's handler of the whole page.
-      if (event.key === 'Enter' && event.target.closest('span[data-action="pg-link"]') !== null) press(event);
+      // Enter on a link inside the app is a press like any other; a web link is followed by the chat's handler.
+      if (event.key === 'Enter') event.target.closest('span[data-action="pg-link"]')?.click();
     });
     body.addEventListener('scroll', () => scrolled(layer));
     return layer;

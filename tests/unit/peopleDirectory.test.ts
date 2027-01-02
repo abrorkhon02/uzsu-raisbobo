@@ -460,7 +460,7 @@ describe('the page with the Structure pages', () => {
     await roles(
       role({ name: 'Dilshod Example', branch: 'DE', team: 'infocom', level: 'officer', role: 'InfoCom Head of Office: vacant (recruiting) / Video Creator / Editor' }),
       role({ name: 'Kamila Example', branch: 'DE', team: 'it', level: 'officer', role: 'Head of Office (vacant)' }),
-      role({ name: 'Malika Example', branch: 'DE', team: 'it', level: 'officer', role: 'Vacancy Coordinator' }),
+      role({ name: 'Malika Example', branch: 'DE', team: 'it', level: 'officer', role: 'Head of Office: vacancy (recruiting) / Vacancy Coordinator' }),
     );
 
     const answer = await page();

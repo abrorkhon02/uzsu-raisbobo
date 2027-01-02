@@ -658,6 +658,23 @@ describe('a link to a task or a page in a chat answer', () => {
     expect(app.navigations).toEqual([`/a/${ANSWER}#tgWebAppData=TEST`]);
   });
 
+  it('steps back from a page inside a page, opened with Enter, to the page it stands in', async () => {
+    vi.stubGlobal('history', { state: null, replaceState: () => {} });
+    const inner = '11111111-89ab-cdef-0123-456789abcdef';
+    const blocks = [{ type: 'text', text: [{ t: 'House rules', a: { page: inner } }] }];
+    const app = await startedAt(
+      { startParam: ANSWER, authDate: '7', storage: new Map([['rais.came', JSON.stringify({ page: `/a/${ANSWER}`, target: `n_${HEX}`, y: 0, chat: false })], ['rais.started', `${ANSWER}@7`]]), search: `?target=n_${HEX}` },
+      { '/api/chat/link_target': () => read(PAGE), '/api/chat/notion_page': (body: unknown) => read((body as { id: string }).id === inner ? { ...PAGE_DETAIL, page: { ...PAGE_DETAIL.page, id: inner, title: 'House rules' } } : { ...PAGE_DETAIL, page: { ...PAGE_DETAIL.page, blocks } }) },
+    );
+    expect(views(app, '.pgh1')).toEqual([['Onboarding for new officers', 'Answer']]);
+
+    await press(app.find('.pgto'), 'Enter');
+    expect(views(app, '.pgh1').at(-1)![0]).toBe('House rules');
+    await app.back();
+
+    expect([views(app, '.pgh1').map(([title]) => title), app.navigations]).toEqual([['Onboarding for new officers'], []]);
+  });
+
   it('forgets the answer once anything else is done first, and Back is the app’s own again', async () => {
     const { app } = await fromAnswer();
 
