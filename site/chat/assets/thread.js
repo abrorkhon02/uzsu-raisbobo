@@ -2,13 +2,13 @@
 // own list and composer. Here: which thread an answer has, the way in and back, the answer block, the line under an
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
-import { centered, el, icon, reloadButton } from './common.js?v=4c34d4c7f64a';
-import { cutTitle } from './conversations.js?v=a8f0a30c18d5';
-import { byAge } from './sync.js?v=d30f1c73a8e0';
-import { cards, keyLinks, withCopy } from './markdown.js?v=2406815bce6b';
-import { sourceRow } from './sources.js?v=4deca7f676c0';
-import { answerText } from './quote.js?v=9ded935aea18';
-import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=ffc0f527e727';
+import { centered, el, icon, reloadButton } from './common.js?v=7b3fe16f990a';
+import { cutTitle } from './conversations.js?v=be84ceb6d07c';
+import { byAge } from './sync.js?v=c0f52b3beb01';
+import { cards, keyLinks, withCopy } from './markdown.js?v=c06235b31d11';
+import { sourceRow } from './sources.js?v=478fc1a605e8';
+import { answerText } from './quote.js?v=d3728a941a32';
+import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=dc7539ad5c6e';
 
 const IN_MS = 320;
 const OUT_MS = 240;
@@ -414,7 +414,6 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       }
       const nodes = [...msgs.children];
       let at = nodes.indexOf(bubble) + 1;
-      if (nodes[at]?.classList.contains('rxs')) at += 1;
       if (nodes[at] !== line) msgs.insertBefore(line, nodes[at] ?? null);
       if (held && way.hidden) line.focus({ preventScroll: true });
       entry.lines.add(row.id);

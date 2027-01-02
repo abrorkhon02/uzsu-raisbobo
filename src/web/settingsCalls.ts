@@ -1,5 +1,6 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { logError } from '../logger';
+import { latestNotes, formatNoteDate, PATCH_NOTES } from '../patchNotes';
 import { briefState } from '../skills/briefRoutine';
 import { clockTime } from '../skills/due';
 import type { AnswerRank } from '../store/types';
@@ -13,11 +14,11 @@ export interface SettingsCallDeps {
   mayCall: (userId: number) => boolean;
 }
 
-export const SETTINGS_ACTIONS = ['settings', 'stickerswitch'] as const;
+export const SETTINGS_ACTIONS = ['settings', 'stickerswitch', 'news'] as const;
 export type SettingsAction = (typeof SETTINGS_ACTIONS)[number];
 export const isSettingsAction = (action: string): action is SettingsAction => (SETTINGS_ACTIONS as readonly string[]).includes(action);
 
-/** The calls of My profile, the Settings page. Each acts on the signed-in person only. */
+/** The calls of My profile, the Settings page, and of What's new under it. Each acts for the signed-in person only. */
 export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<SettingsAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, store, clock, logger, structure, stickers } = answer;
 
@@ -40,7 +41,7 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
   };
 
   return {
-    /** The state of every row. What a person does not have is left out. */
+    /** The state of every tile and row. What a person does not have is left out. */
     settings: (userId) =>
       admitted(access, userId, async (rank) => {
         if (!mayCall(userId)) return { kind: 'limited' };
@@ -54,18 +55,29 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
           ownPlace(userId, rank),
           stickers === true ? store.stickers.isOff(userId) : undefined,
         ]);
+        // Soonest first, as the store lists them. One past due that still waits for its delivery is counted, but is not next.
+        const active = reminders.filter(({ status }) => status === 'active');
+        const next = active.find(({ dueAt }) => dueAt > clock());
         return {
           kind: 'ok',
           body: {
             ...(brief === undefined ? {} : { brief: { on: brief.on, days: brief.days, time: clockTime(brief.minuteOfDay) } }),
             ...(routines === undefined ? {} : { routines: routines.filter((routine) => routine.enabled).length }),
-            reminders: reminders.filter(({ status }) => status === 'active').length,
+            reminders: active.length,
+            ...(next === undefined ? {} : { nextReminder: next.dueAt.toISOString() }),
             notes: { enabled, count: notes.length },
             skills: skills.length,
             ...own,
             ...(off === undefined ? {} : { stickers: !off }),
           },
         };
+      }),
+    /** The release notes, newest first: all of them, as `/whatsnew` gives them to anyone who asks. */
+    news: (userId) =>
+      admitted(access, userId, () => {
+        if (!mayCall(userId)) return Promise.resolve({ kind: 'limited' });
+        const notes = latestNotes(PATCH_NOTES.length).map(({ version, date, title, items, place }) => ({ version, date: formatNoteDate(date), day: date, title, items, ...(place === undefined ? {} : { place }) }));
+        return Promise.resolve({ kind: 'ok', count: notes.length, body: { notes } });
       }),
     /** The switch "Stickers from Rais". */
     async stickerswitch(userId, { on }) {

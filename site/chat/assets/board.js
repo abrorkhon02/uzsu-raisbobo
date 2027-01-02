@@ -3,18 +3,18 @@
 // those of one task. What is changed shows at once over the last answer (taskActions.js), and the task opens in a drawer
 // (taskDrawer.js) with the app's own task page. The last board seen is kept on the device for one person (boardData.js).
 
-import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=301175e102a2';
-import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { boardDrag } from './boardDrag.js?v=6e7cee4c3af2';
-import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=766f97c310f1';
-import { boardNew } from './boardNew.js?v=77c0f926b2b9';
-import { boardKeys } from './boardKeys.js?v=b9d1755c5ebb';
-import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=31936d53aaaa';
-import { taskDrawer } from './taskDrawer.js?v=06537cf411f7';
-import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=100ac097b8ad';
-import { MIXED } from './taskSurface.js?v=c13e4b167faf';
+import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { boardDrag } from './boardDrag.js?v=fded04da0c80';
+import { boardCopy, boardPlace, boardTasks, groupsOf, markOf, matching, narrowedBy, statusParts } from './boardData.js?v=881683d7be5e';
+import { boardNew } from './boardNew.js?v=c66c475c52ff';
+import { boardKeys } from './boardKeys.js?v=2587e1d17f12';
+import { card, empty, groupMark, loading, mark, more, press, primary, row } from './boardView.js?v=29597d2b0858';
+import { taskDrawer } from './taskDrawer.js?v=a56805e53828';
+import { GONE_LINE, LIMIT_LINE, today } from './taskParts.js?v=e35178db8616';
+import { MIXED } from './taskSurface.js?v=d530840244bb';
 
 /** A column shows this many cards and a group of the list this many rows, and as many more as this on each press. */
 const IN_COLUMN = 20;

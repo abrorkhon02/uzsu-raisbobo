@@ -1,22 +1,41 @@
-// "Your details" inside the app: the form of /app/details in a page that slides over the chat or Settings.
+// "My details" inside the app: the form of /app/details in a page that slides over the chat or My profile, with the
+// sheet of pictures for whoever may change theirs.
 
-import { caller, el, icon } from './common.js?v=4c34d4c7f64a';
-import { detailsForm } from './details.js?v=c219bce79d4e';
-import { movement } from './feedbackShared.js?v=301175e102a2';
-import { mount } from './markdown.js?v=2406815bce6b';
+import { caller, el, icon } from './common.js?v=7b3fe16f990a';
+import { detailsForm } from './details.js?v=46f2f4218102';
+import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { pictureSheet } from './pictureSheet.js?v=c5e7425d97b8';
 
 /**
  * `saved()` runs after a save that was kept, whether or not the page is still open, `left()` once the page is closed.
  * `openChat()` shows the chat; `refocus(opener)` gives the focus back, `opener` being what had it at the opening.
- * `draftWaiting`, `say` and `webApp` are the form's; `behind`, `home`, `initData`, `moved` and `opened` are as for the
- * other pages.
+ * `picture` is the person's own: `me()` their key and face, null where there is none to change, `read()` asks for it,
+ * `src()` its address or null, `preview(node)` draws it into a circle, `saved(key, face, files)` takes what the server
+ * stored, `api` posts the calls of the sheet and `tell(words)` says a line. `draftWaiting`, `say` and `webApp` are the
+ * form's; `behind`, `home`, `initData`, `moved` and `opened` are as for the other pages.
  */
-export function detailsView({ root, behind, home, initData, reduced, webApp, avatar, say, draftWaiting, saved, openChat, opened, moved, refocus: giveBack, left }) {
+export function detailsView({ root, behind, home, initData, reduced, webApp, say, draftWaiting, saved, openChat, opened, moved, refocus: giveBack, left, picture }) {
   const call = caller(initData);
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   /** What is open: its page, its form and where the focus was. */
   let current = null;
+
+  const pictures = pictureSheet({
+    root,
+    initData,
+    api: picture.api,
+    reduced,
+    webApp,
+    tell: picture.tell,
+    preview: picture.preview,
+    saved: picture.saved,
+    moved: () => {
+      if (current !== null) current.page.inert = pictures.isOpen();
+      moved();
+    },
+  });
 
   const open = () => {
     if (current !== null) return;
@@ -25,14 +44,10 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
     // One still sliding away would leave two of every id.
     for (const node of root.querySelectorAll('.dtpage')) node.remove();
     const back = make(el('button', { class: 'mback', type: 'button' }, icon('back'), el('span', null, home())));
-    const face = document.createElement('img');
-    // `mount` takes no address.
-    for (const [name, value] of Object.entries({ class: 'av', src: avatar, width: '44', height: '44', alt: '' })) face.setAttribute(name, value);
-    const head = make(el('header', { class: 'hdr' }, el('div', { class: 'who' }, el('span', { class: 'avw' }), el('span', { class: 'nm' }, 'Rais'))));
-    head.querySelector('.avw').append(face);
-    head.prepend(back);
-    const page = make(el('section', { class: 'rtpage vp dtpage', 'aria-label': 'Your details' }));
-    // Nor a tabindex of -1.
+    const head = make(el('header', { class: 'mhead' }));
+    head.append(back, make(el('h2', null, 'My details')));
+    const page = make(el('section', { class: 'rtpage vp dtpage', 'aria-label': 'My details' }));
+    // `mount` takes no tabindex of -1.
     page.setAttribute('tabindex', '-1');
     page.append(head);
     page.hidden = true;
@@ -42,6 +57,7 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
     back.addEventListener('click', () => close());
     say('Loading your details');
     let held = false;
+    let there = () => true;
     const form = detailsForm(page, {
       api: {
         get: () => call('/api/details/get', {}),
@@ -58,18 +74,26 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
       openChat,
       closeApp: openChat,
       webApp,
+      titled: true,
+      there: () => there(),
       draftWaiting: () => held,
-      changed: () => moved(),
+      picture: {
+        may: () => picture.me() !== null,
+        src: () => picture.src(),
+        open: () => pictures.open(picture.me(), () => page.querySelector('#picture')),
+      },
     });
     current = { page, form, opener };
-    slide(page, true);
+    picture.read();
+    const run = slide(page, true);
     moved();
-    page.focus({ preventScroll: true });
+    there = arrival(page, run, page);
   };
 
   const close = ({ refocus = true } = {}) => {
     if (current === null) return true;
     const { page, form, opener } = current;
+    pictures.close();
     current = null;
     form.stop();
     say('');
@@ -86,10 +110,11 @@ export function detailsView({ root, behind, home, initData, reduced, webApp, ava
     open,
     close,
     isOpen: () => current !== null,
-    /** For Telegram's Back and Escape: an open list first. */
-    layers: [
-      { open: () => current?.form.listOpen() === true, close: () => current.form.closeList() },
-      { open: () => current !== null, close: () => close() },
-    ],
+    /** Draws the card anew: what the app knows of the own picture changed. */
+    repaint: () => current?.form.repaint(),
+    /** The controls Tab goes round while the sheet of pictures is open. */
+    stops: pictures.stops,
+    /** For Telegram's Back and Escape: the sheet of pictures, then the page. */
+    layers: [...pictures.layers, { open: () => current !== null, close: () => close() }],
   };
 }

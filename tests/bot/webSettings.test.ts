@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PATCH_NOTES } from '../../src/patchNotes';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, TG } from '../helpers/harness';
@@ -9,7 +10,7 @@ import { amina, task, workspaces } from '../helpers/webTasks';
 /** Every person and task here is invented. The harness starts on Sunday 8 November 2026, 13:00 in Berlin. */
 const settings = async (server: Started, userId = AMINA): Promise<unknown> => outcome(await call(server, 'settings', {}, userId));
 
-describe('the rows of the Settings page', () => {
+describe('the tiles and rows of the Settings page', () => {
   /** Two routines, two reminders and two skills of this person, one routine and one reminder of them off. */
   async function fill({ h: { rawStore, now } }: Started, userId: number): Promise<void> {
     const at = now.value;
@@ -27,11 +28,49 @@ describe('the rows of the Settings page', () => {
     const server = await start({ ...withBrief, linearClient });
     await fill(server, AMINA);
 
-    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 1, reminders: 1, notes: { enabled: true, count: 0 }, skills: 2, people: true }]);
+    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 1, reminders: 1, nextReminder: '2026-11-10T17:00:00.000Z', notes: { enabled: true, count: 0 }, skills: 2, people: true }]);
     expect([...de.reads, ...uk.reads]).toEqual([]);
 
     await server.h.rawStore.routines.setBriefOn(AMINA, false);
-    expect(await settings(server)).toMatchObject([200, { brief: { on: false } }]);
+    // The count is of the routines that are on, without the brief: the page adds that one.
+    expect(await settings(server)).toMatchObject([200, { brief: { on: false }, routines: 1 }]);
+  });
+
+  it('give every release note, newest first, to whoever has a tier, and nothing to a stranger', async () => {
+    const server = await start();
+    const news = async (userId: number) => outcome(await call(server, 'news', {}, userId)) as [number, { notes?: { version: string; date: string; day: string; title: string; items: string[] }[] }];
+
+    const [status, { notes }] = await news(MEMBER);
+
+    expect([status, notes!.length, notes![0]!.version, notes!.at(-1)]).toEqual([
+      200,
+      PATCH_NOTES.length,
+      '0.61',
+      { version: '0.1', date: '9 Dec 2026', day: '2026-12-09', title: 'The member chat door', items: [expect.stringContaining('member chat door') as string] },
+    ]);
+    expect(await news(7999999)).toEqual([403, { state: 'not_available' }]);
+  });
+
+  it('say when the soonest of the own reminders that are on comes, and no time without one', async () => {
+    const server = await start();
+    const { rawStore, now } = server.h;
+    const add = async (userId: number, due: string): Promise<string> =>
+      (await rawStore.createChatReminder({ chatId: userId, threadId: null, createdBy: userId, createdByTier: 'exec', text: 'Stretch', dueAt: new Date(due), repeat: 'none', createdAt: now.value })).id;
+    const next = async (): Promise<string> => ((await settings(server)) as [number, { nextReminder?: string }])[1].nextReminder ?? 'no time';
+    await add(BEK, '2026-11-09T08:00:00.000Z');
+    await rawStore.switchPrivateReminder(AMINA, await add(AMINA, '2026-11-09T09:00:00.000Z'), null, 20);
+    const before = await next();
+
+    // Past due and still waiting for their delivery, to the very moment: active, and not next.
+    await add(AMINA, new Date(now.value.getTime() - 60_000).toISOString());
+    await add(AMINA, now.value.toISOString());
+    const due = await settings(server);
+
+    await add(AMINA, '2026-11-12T08:00:00.000Z');
+    await add(AMINA, '2026-11-10T17:00:00.000Z');
+
+    expect([before, due, await next()]).toMatchObject(['no time', [200, { reminders: 2 }], '2026-11-10T17:00:00.000Z']);
+    expect((due as [number, object])[1]).not.toHaveProperty('nextReminder');
   });
 
   it('are those a person has: no brief for an exec who gets none, and no brief, routines or People for a member', async () => {
@@ -39,7 +78,7 @@ describe('the rows of the Settings page', () => {
     await fill(server, MEMBER);
 
     expect(await settings(server, BEK)).toEqual([200, { routines: 0, reminders: 0, notes: { enabled: true, count: 0 }, skills: 0, people: true }]);
-    expect(await settings(server, MEMBER)).toEqual([200, { reminders: 1, notes: { enabled: true, count: 0 }, skills: 2 }]);
+    expect(await settings(server, MEMBER)).toEqual([200, { reminders: 1, nextReminder: '2026-11-10T17:00:00.000Z', notes: { enabled: true, count: 0 }, skills: 2 }]);
   });
 });
 

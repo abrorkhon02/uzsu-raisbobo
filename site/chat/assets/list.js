@@ -140,6 +140,16 @@ export function keyedList({ msgs, build }) {
     });
   };
 
+  /** The pairs that lead to `node`, from the row of the list down to it. */
+  const pathTo = (held, node) => {
+    if (held.node === node) return [held];
+    for (const kid of held.kids) {
+      const below = pathTo(kid, node);
+      if (below !== null) return [held, ...below];
+    }
+    return null;
+  };
+
   const drop = (node) => {
     const all = [...msgs.children];
     const at = all.indexOf(node);
@@ -174,19 +184,23 @@ export function keyedList({ msgs, build }) {
         next = held.node;
       }
     },
-    /** Puts `item`, or nothing for null, right after `node` in the place of the row called `key`. */
-    put(key, item, node) {
-      const at = entries.findIndex((entry) => entry.key === key);
-      if (at >= 0) {
-        entries[at].held.node.remove();
-        entries.splice(at, 1);
-      }
-      if (item === null) return null;
-      const held = make(item);
-      const siblings = [...msgs.children];
-      msgs.insertBefore(held.node, siblings[siblings.indexOf(node) + 1] ?? null);
-      entries.splice(entries.findIndex((entry) => entry.held.node === node) + 1, 0, { key, held });
-      return held.node;
+    /**
+     * Puts the reaction `item` on `node`, a bubble of the list or a card in one, in place of the one it holds, or takes
+     * that one away for null. Nothing else in it is touched, so a reveal under way goes on.
+     */
+    mark(node, item) {
+      let path = null;
+      for (const { held } of entries) if ((path = pathTo(held, node)) !== null) break;
+      if (path === null) return null;
+      const host = path.at(-1);
+      const old = host.kids.find((kid) => classesOf(kid.item)[0] === 'rmk');
+      if (old !== undefined) host.node.removeChild(old.node);
+      const made = item === null ? null : make(item);
+      if (made !== null) host.node.appendChild(made.node);
+      host.kids = [...host.kids.filter((kid) => kid !== old), ...(made === null ? [] : [made])];
+      // What the boxes around it are said to hold follows, so the next draw finds the page as described.
+      for (const held of path.reverse()) held.item = { ...held.item, children: held.kids.map((kid) => kid.item) };
+      return made?.node ?? null;
     },
     /** Empties the list for another chat. */
     clear() {

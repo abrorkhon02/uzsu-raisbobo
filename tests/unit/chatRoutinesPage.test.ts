@@ -541,15 +541,31 @@ describe('the Reminders page', () => {
 
     await page.click(page.find('[data-action="rt-new"]', remindersPage(page)));
 
-    expect([field(page).value, field(page).selectionStart, page.doc.activeElement === field(page)]).toEqual(['Remind me every ', 16, true]);
+    expect([field(page).value, field(page).selectionStart, page.doc.activeElement === field(page)]).toEqual(['Remind me ', 10, true]);
     expect(remindersPage(page).inert).toBe(true);
   });
 
-  it('"New reminder" leaves a draft that stands in the field as it is', async () => {
+  it.each([
+    ['an empty field', '', 'Remind me ', 10],
+    ['typed words, which stay behind it', 'call Madina on Friday', 'Remind me call Madina on Friday', 10],
+    ['words that already begin so', 'Remind me at nine', 'Remind me at nine', 10],
+    ['a command, which is left as it is since behind other words it would go to the chat', '/feedback the door', '/feedback the door', 18],
+  ])('Reminder in the plus writes "Remind me " into %s', async (_, typed, value, caret) => {
+    const page = await chat();
+    await page.type(field(page), typed);
+    field(page).setSelectionRange(typed.length, typed.length);
+
+    await page.click(page.byId('add'));
+    await page.click(page.find('[data-action="remind-me"]', page.byId('attach')));
+
+    expect([field(page).value, field(page).selectionStart, page.doc.activeElement === field(page)]).toEqual([value, caret, true]);
+  });
+
+  it('"New reminder" keeps a draft behind the words it writes', async () => {
     const page = await openReminders([], {}, 'Budget is due');
 
     await page.click(page.find('[data-action="rt-new"]', remindersPage(page)));
 
-    expect([field(page).value, page.doc.activeElement === field(page)]).toEqual(['Budget is due', true]);
+    expect([field(page).value, field(page).selectionStart, page.doc.activeElement === field(page)]).toEqual(['Remind me Budget is due', 10, true]);
   });
 });

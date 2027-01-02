@@ -71,13 +71,13 @@ afterEach(() => {
 });
 
 describe('the Questions page', () => {
-  it('lists what waits for the person with Answer, then what they asked with its count or Closed', async () => {
+  it('puts what waits for the person on the tile with Answer, then what they asked with its count or Closed', async () => {
     const page = await app({ '/api/chat/questions': () => ok(LIST) });
 
     await toQuestions(page);
 
     expect(texts(page.find('.qpage'), '.qfrom, .qrowtext, .answerbtn, .tkhead')).toEqual([
-      'Question from Anora',
+      'From Anora',
       'Which day suits you?',
       'Answer',
       'From you2',

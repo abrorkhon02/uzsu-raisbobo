@@ -1,12 +1,14 @@
-// The Skills page, the commands the person made, and What Rais can do, a sentence for each thing Rais does for them. Both
-// lie on top of My profile and read the call `skills`. Names and sentences reach them only as text nodes and labels, and
-// nothing of them is stored or logged.
+// The Skills page, the commands the person made and below them a sentence for each thing Rais does for them, and the page
+// What's new, the release notes: the newest on a tile, the older ones in a line by day. Each note wears the picture and
+// colour of the place it is about. Both lie on top of My profile. Names and sentences reach them only as text nodes and
+// labels, and nothing of them is stored or logged.
 
-import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=301175e102a2';
-import { mount } from './markdown.js?v=2406815bce6b';
+import { art, el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { addDays, today } from './taskParts.js?v=e35178db8616';
 
-/** Each heading of What Rais can do with its glyph and the server's groups that stand under it. */
+/** Each heading of what Rais can do with its glyph and the server's groups that stand under it. */
 const HEADINGS = [
   ['Tasks', 'tasks', ['linear', 'changes']],
   ['Chats', 'chat', ['memory', 'polls']],
@@ -31,12 +33,20 @@ const skillTree = (skill) =>
       [
         el('span', { class: 'rtile', 'aria-hidden': 'true' }, icon('bolt', 18, '2')),
         el('span', { class: 'rtext' }, el('span', { class: 'rname' }, `/${skill.name}`), el('span', { class: 'rline' }, el('span', null, skill.text))),
+        icon('chevron', 18, '2'),
       ],
       { 'data-id': skill.id },
     ),
   );
 
-const newTree = (cls) => button(cls, 'sk-new', [icon('plus', 20, '2'), el('span', null, 'New skill')]);
+/** How many skills are the person's own, and the way to a new one, on the place's tile. */
+const headTree = (count) =>
+  placeTile(
+    'skills',
+    'div',
+    { class: count === 0 ? 'plhead rempty' : 'plhead' },
+    el('div', { class: 'pltext' }, el('p', { class: 'plbig' }, count === 0 ? 'No skills yet' : `${count} of your own`), button('plbtn', 'sk-new', [icon('plus', 18, '2.4'), el('span', null, 'New skill')])),
+  );
 
 /** `items` in the order of the answer, whose place names each row's button. */
 const exampleTrees = (items) => {
@@ -55,28 +65,75 @@ const exampleTrees = (items) => {
   });
 };
 
+/** The head, the person's own skills, and what Rais can do under its headings. */
+const skillTrees = ({ own, examples }) => [
+  headTree(own.length),
+  ...(own.length === 0 ? [] : [el('h3', { class: 'tkhead' }, 'Yours'), el('div', { class: 'rlist' }, ...own.map(skillTree))]),
+  ...exampleTrees(examples),
+];
+
+/** The places a release note may name; one that names none, or one unknown here, wears the gift box. */
+const PLACES = new Set(['people', 'tasks', 'pages', 'questions', 'skills', 'feedback', 'rais', 'mosh']);
+const placeOf = ({ place }) => (PLACES.has(place) ? place : 'news');
+
+/** A day as What's new names it. */
+const dayName = (day) => {
+  const now = today();
+  if (day === now) return 'Today';
+  if (day === addDays(now, -1)) return 'Yesterday';
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${day}T00:00:00Z`));
+};
+
+const linesTree = (items, cls) => (items.length === 1 ? el('p', { class: cls }, items[0]) : el('ul', { class: cls }, ...items.map((item) => el('li', null, item))));
+
+/** The newest note on a tile with its lines below, the older ones with their picture in the margin, by day. */
+const noteTrees = ([first, ...older]) => {
+  if (first === undefined) return [];
+  let day = first.day;
+  return [
+    placeTile(placeOf(first), 'div', { class: 'nwcover' }, el('p', { class: 'nwwhen' }, `${dayName(first.day)} · ${first.version}`), el('h2', { class: 'nwbig' }, first.title)),
+    ...(first.items.length === 0 ? [] : [linesTree(first.items, 'nwlead')]),
+    ...older.flatMap((note) => {
+      const head = note.day === day ? [] : [el('h2', { class: 'nwday' }, dayName(note.day))];
+      day = note.day;
+      return [
+        ...head,
+        el(
+          'div',
+          { class: 'nwentry' },
+          el('div', { class: 'nwmargin' }, art(placeOf(note), true), el('span', null, note.version)),
+          el('div', { class: 'nwwords' }, el('h3', null, note.title), ...(note.items.length === 0 ? [] : [linesTree(note.items, 'nwlist')])),
+        ),
+      ];
+    }),
+  ];
+};
+
 /**
- * A page over one part of the answer of `skills`. `spec` says which: the items `itemsOf` finds in the reply, their
- * `trees`, what stands there with none, its words, and what a press does. `opened`, `moved` and `focusElse` are as for
- * the other pages.
+ * A page over the answer of one call. `spec` says which: the call it `read`s, what `itemsOf` finds in the reply, its
+ * `trees`, its words, and what a press does. `opened`, `moved` and `focusElse` are as for the other pages.
  */
 function answerPage(spec, { root, behind, home, api, reduced, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: `rtpage ${spec.cls}`, 'aria-labelledby': `${spec.cls}-title` }));
   page.hidden = true;
-  page.append(
-    make(el('header', { class: 'mhead' }, button('mback', 'sk-back', [icon('back'), el('span', null, 'My profile')]), el('h2', { id: `${spec.cls}-title` }, spec.title))),
-    make(el('div', { class: 'mbody' })),
-  );
+  // Holds the focus while it slides in.
+  page.setAttribute('tabindex', '-1');
+  page.append(make(el('header', { class: 'mhead' }, button('mback', 'sk-back', [icon('back'), el('span', null, 'My profile')]))), make(el('div', { class: 'mbody' })));
   root.append(page);
-  const title = page.querySelector('h2');
+  const title = make(el('h1', { class: 'tktitle pltitle', id: `${spec.cls}-title` }, spec.title));
   // Focused when the page comes in, and left out of Tab's round.
   title.setAttribute('tabindex', '-1');
   const body = page.querySelector('.mbody');
+  /** What is drawn anew stands under the title, which stays. */
+  const slot = make(el('div', { class: 'plslot' }));
+  body.append(title, slot);
   const back = page.querySelector('.mback span');
 
   let open = false;
+  /** Whether the page has arrived. */
+  let there = () => true;
   /** The items of the last answer, shown at once on the next opening while it is read anew. */
   let kept = null;
   /** The last read got no answer. */
@@ -90,13 +147,13 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
 
   const view = () => {
     if (kept === null) return failed ? 'failed' : 'loading';
-    return kept.length === 0 ? 'empty' : 'list';
+    return 'list';
   };
 
   const treesOf = (what) => {
-    if (what === 'loading') return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))];
-    if (what === 'failed') return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, spec.failed), reloadButton({ 'data-action': 'sk-retry' }))];
-    if (what === 'empty') return spec.none();
+    if (what === 'loading') return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, placeWait(spec.place), ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))];
+    if (what === 'failed')
+      return [placeTile(spec.place, 'div', { class: 'plhead mcenter', role: 'alert' }, el('div', { class: 'pltext' }, el('p', { class: 'plbig' }, spec.failed), reloadButton({ 'data-action': 'sk-retry' })))];
     return spec.trees(kept);
   };
 
@@ -113,7 +170,7 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
     shape = next;
     const active = body.contains(document.activeElement) ? document.activeElement : null;
     const top = body.scrollTop;
-    body.replaceChildren(...treesOf(what).map(make));
+    slot.replaceChildren(...treesOf(what).map(make));
     body.scrollTop = top;
     if (active !== null) (control(active.dataset.action, active.dataset.id) ?? title).focus({ preventScroll: true });
     edges();
@@ -122,7 +179,7 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
   const read = async () => {
     reads += 1;
     const turn = reads;
-    const reply = await api.skills();
+    const reply = await spec.read(api);
     if (turn !== reads) return;
     const items = reply.status === 200 ? spec.itemsOf(reply.body) : null;
     failed = items === null;
@@ -137,13 +194,11 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
     failed = false;
     shape = '';
     back.textContent = home();
-    page.hidden = false;
-    page.inert = false;
     draw();
+    const run = slide(page, true);
     body.scrollTop = 0;
-    slide(page, true);
     moved();
-    title.focus({ preventScroll: true });
+    there = arrival(page, run, title);
     void read();
   };
 
@@ -161,11 +216,12 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
     const target = event.target.closest('[data-action]');
     const name = target?.dataset.action;
     if (name === 'sk-back') close();
+    else if (!there()) return;
     else if (name === 'sk-retry') void reloading(target, read, () => title.focus({ preventScroll: true }));
     else if (target !== null) {
       const id = target.dataset.id;
       // The row, or what stands in its place by the time the focus comes back.
-      spec.press(kept, id, () => (control(name, id) ?? control('sk-new') ?? title).focus({ preventScroll: true }));
+      spec.press?.(kept, name, id, () => (control(name, id) ?? control('sk-new') ?? title).focus({ preventScroll: true }));
     }
   });
   body.addEventListener('scroll', edges);
@@ -187,19 +243,35 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
   };
 }
 
-/** `api.skills()` is the call and `sheet()` the sheet that makes and edits a skill. */
-export function skillsPage({ sheet, ...options }) {
+/**
+ * `api.skills()` is the call and `sheet()` the sheet that makes and edits a skill. `write(words)` closes the pages and puts
+ * the words into the field, where nothing stands yet; nothing is sent.
+ */
+export function skillsPage({ sheet, write, ...options }) {
   return answerPage(
     {
       cls: 'skpage',
+      place: 'skills',
       title: 'Skills',
       failed: 'Couldn’t load skills',
+      read: (api) => api.skills(),
       // A built-in skill has a title; the person's own have none.
-      itemsOf: (body) => (Array.isArray(body?.skills) ? body.skills.filter((skill) => skill?.title === undefined && typeof skill?.id === 'string' && typeof skill.name === 'string') : null),
-      trees: (skills) => [el('div', { class: 'rlist' }, ...skills.map(skillTree)), newTree('swrow rnew')],
-      none: () => [el('div', { class: 'rempty' }, el('p', null, 'No skills yet'), newTree('mb sec'))],
-      press: (skills, id, refocus) => {
-        const skill = skills?.find((own) => own.id === id);
+      itemsOf: (body) =>
+        Array.isArray(body?.skills)
+          ? {
+              own: body.skills.filter((skill) => skill?.title === undefined && typeof skill?.id === 'string' && typeof skill.name === 'string'),
+              examples: (Array.isArray(body.examples) ? body.examples : []).filter((item) => typeof item?.example === 'string'),
+            }
+          : null,
+      trees: skillTrees,
+      press: ({ own, examples }, name, id, refocus) => {
+        if (name === 'sk-use') {
+          const { example } = examples[id];
+          const words = example.replace(LINK, '');
+          // With the link left out, the caret waits a space behind the words for it.
+          return write(words === example ? words : `${words} `);
+        }
+        const skill = own.find((each) => each.id === id);
         sheet().open(skill === undefined ? {} : { id: skill.id, name: skill.name, text: skill.text }, { back: refocus });
       },
     },
@@ -207,22 +279,17 @@ export function skillsPage({ sheet, ...options }) {
   );
 }
 
-/** `write(words)` closes the pages and puts the words into the field, where nothing stands yet; nothing is sent. */
-export function examplesPage({ write, ...options }) {
+/** What's new: the release notes the server gives, newest first. */
+export function newsPage(options) {
   return answerPage(
     {
-      cls: 'cdpage',
-      title: 'What Rais can do',
-      failed: 'Couldn’t load examples',
-      itemsOf: (body) => (Array.isArray(body?.examples) ? body.examples.filter((item) => typeof item?.example === 'string') : null),
-      trees: exampleTrees,
-      none: () => [],
-      press: (items, id) => {
-        const { example } = items[id];
-        const words = example.replace(LINK, '');
-        // With the link left out, the caret waits a space behind the words for it.
-        write(words === example ? words : `${words} `);
-      },
+      cls: 'nwpage',
+      place: 'news',
+      title: 'What’s new',
+      failed: 'Couldn’t load what’s new',
+      read: (api) => api.routine('news', {}),
+      itemsOf: (body) => (Array.isArray(body?.notes) ? body.notes.filter((note) => typeof note?.version === 'string' && typeof note.day === 'string' && Array.isArray(note.items)) : null),
+      trees: noteTrees,
     },
     options,
   );

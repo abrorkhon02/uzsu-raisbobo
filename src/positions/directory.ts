@@ -9,6 +9,8 @@ import type { DepartmentsConfig } from '../reminders/departments';
 import type { RegisterPerson, Store, StructureRole } from '../store/types';
 import { teamOf } from './files';
 import type { LivePositions } from './live';
+import { wasRemoved } from './rules';
+import { leaderWord, leftEveryGroup, namedRows, placesByRows, withStructure, type ListedPerson, type PeoplePageAnswer } from './structurePlaces';
 import { POSITION_COUNTRIES, POSITION_TEAMS, type Place, type Position, type PositionCountry, type PositionRank, type PositionTeam } from './types';
 
 // Who the People page shows. The payload holds no Telegram id, address, number or username: a person is a key that
@@ -58,7 +60,7 @@ export interface PeopleDirectory {
 
 export interface DirectorySources {
   positions: Pick<LivePositions, 'confirmed'>;
-  store: Pick<Store, 'listMemberDetails' | 'findRegisterPeople' | 'listGroupMemberships' | 'listStructureRoles'>;
+  store: Pick<Store, 'listMemberDetails' | 'findRegisterPeople' | 'getRegisterPerson' | 'listGroupMemberships' | 'listStructureRoles' | 'positions'>;
   people: People;
   groups: readonly Pick<AccessGroup, 'kind' | 'branch' | 'team'>[];
   departments: DepartmentsConfig | null;
@@ -91,14 +93,8 @@ export function cachedNames(ask: DirectorySources['telegramName'], clock: Clock)
 const TEAM_NAMES: Readonly<Record<PositionTeam, string>> = { operations: 'Operations', infocom: 'InfoCom', 'finance-coop': 'Finance', it: 'IT', strategy: 'Strategy' };
 const LEVEL: Readonly<Record<PositionRank, number>> = { leadership: 0, executive: 1, officer: 2, member: 3 };
 
-/** Secretary General or chairperson, then the deputy, then the Head of Strategy, then any other leader; 4 for no leader. */
-function leaderOrder({ rank, title }: DirectoryPlace): number {
-  if (rank !== 'leadership') return 4;
-  const words = title.toLowerCase();
-  if (words.includes('deputy')) return 1;
-  if (/secretary|chair/.test(words)) return 0;
-  return words.includes('strategy') ? 2 : 3;
-}
+/** The leaders first, in the order of their titles; 4 for no leader. */
+const leaderOrder = ({ rank, title }: DirectoryPlace): number => (rank === 'leadership' ? leaderWord(title) : 4);
 
 const clean = (name: string | null | undefined): string | null => name?.replace(/\s+/g, ' ').trim() || null;
 
@@ -134,9 +130,7 @@ function placesOf(positions: readonly Position[], entry: RegisterPerson | undefi
  * the database does not answer, rather than list somebody who left.
  */
 export async function listedPositions({ store, positions }: { store: Pick<Store, 'listGroupMemberships'>; positions: DirectorySources['positions'] }): Promise<Map<number, Position[]>> {
-  const memberships = await store.listGroupMemberships();
-  const inSome = new Set(memberships.filter(({ status }) => status === 'member').map(({ telegramId }) => telegramId));
-  const gone = new Set(memberships.map(({ telegramId }) => telegramId).filter((userId) => !inSome.has(userId)));
+  const gone = leftEveryGroup(await store.listGroupMemberships());
   const held = new Map<number, Position[]>();
   for (const position of positions.confirmed()) {
     if (!gone.has(position.userId)) held.set(position.userId, [...(held.get(position.userId) ?? []), position]);
@@ -161,10 +155,61 @@ export async function namesOf({ store, people, telegramName }: NameSources, ids:
   return { proven, nameOf };
 }
 
-/** The place the People page names first for somebody with these positions. */
-export async function firstPlace(sources: NameSources & { store: Pick<Store, 'listStructureRoles'> }, userId: number, positions: readonly Position[]): Promise<DirectoryPlace | undefined> {
+/** The positions somebody was removed from in a country where no position of theirs is confirmed or listed now. */
+function removedFrom(own: readonly Position[], listed: readonly Pick<Position, 'country'>[]): Position[] {
+  const holds = new Set([...own.filter(({ state }) => state === 'confirmed'), ...listed].map(({ country }) => country));
+  return own.filter((position) => wasRemoved(position) && !holds.has(position.country));
+}
+
+/**
+ * Everybody who was removed from such a country, named by the form, the register or the files and never by Telegram.
+ * Without such a name only the register's tie makes a row theirs. It is for the matching of rows alone.
+ */
+async function removedPeople(sources: DirectorySources, directory: PeopleDirectory, keys: ReadonlyMap<string, number>): Promise<ListedPerson[]> {
+  const listed = new Map(directory.people.flatMap(({ key, places }) => (keys.has(key) ? [[keys.get(key)!, places] as const] : [])));
+  const own = new Map<number, Position[]>();
+  for (const position of await sources.store.positions.all()) own.set(position.userId, [...(own.get(position.userId) ?? []), position]);
+  const removed = [...own].flatMap(([userId, positions]) => {
+    const places = removedFrom(positions, listed.get(userId) ?? []);
+    return places.length === 0 ? [] : [{ userId, places }];
+  });
+  const { nameOf } = await namesOf(
+    { ...sources, telegramName: () => Promise.resolve(null) },
+    removed.map(({ userId }) => userId),
+  );
+  return Promise.all(
+    removed.map(async ({ userId, places }) => {
+      const name = await nameOf(userId);
+      return { userId, places, name: name === UNNAMED_PERSON ? '' : name };
+    }),
+  );
+}
+
+/** The page as it is read: the directory with the rows of the Structure pages over it. */
+export const structurePage = (sources: DirectorySources, directory: PeopleDirectory, keys: ReadonlyMap<string, number>): Promise<PeoplePageAnswer> =>
+  withStructure(sources.store, directory, keys, () => removedPeople(sources, directory, keys));
+
+/**
+ * The place the People page names first for somebody with these positions. Where the register ties a row to them, their
+ * rows answer. Otherwise, with rows of the Structure pages stored, the whole page is read: a row may be theirs by a name
+ * that fits nobody else.
+ */
+export async function firstPlace(sources: DirectorySources, userId: number, positions: readonly Position[]): Promise<Pick<DirectoryPlace, 'country' | 'title'> | undefined> {
   const [{ proven }, roles] = await Promise.all([namesOf(sources, [userId]), sources.store.listStructureRoles()]);
-  return placesOf(positions, proven.get(userId), roles)[0];
+  const entry = proven.get(userId);
+  const places = placesOf(positions, entry, roles);
+  const plain = places[0];
+  if (roles.length === 0) return plain;
+  const tied = entry === undefined ? [] : namedRows(roles).filter((role) => role.registerPersonId === entry.id);
+  if (tied.length > 0) {
+    const removed = removedFrom(await sources.store.positions.of(userId), positions);
+    const theirs = tied.filter(({ branch }) => !removed.some(({ country }) => country === branch));
+    return placesByRows(places, theirs)[0];
+  }
+  const [directory, held] = await Promise.all([peopleDirectory(sources, { viewer: userId }), listedPositions(sources)]);
+  const keys = new Map([...held.keys()].map((id) => [personKey(sources.botToken, id), id] as const));
+  const page = await structurePage(sources, directory, keys);
+  return page.people.find(({ key }) => key === directory.me)?.places[0] ?? plain;
 }
 
 /** The page of everybody who is listed. */

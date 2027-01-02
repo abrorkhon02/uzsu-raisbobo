@@ -23,6 +23,8 @@ export interface ShownWork {
   verb: string;
   startedAt: string;
   steps?: WorkStep[];
+  /** There while a tool runs. */
+  tool?: true;
 }
 
 interface Work {
@@ -37,6 +39,8 @@ interface Work {
   planned: number;
   /** How many rounds of calls were planned so far. */
   rounds: number;
+  /** The ids of the tool calls that run now. */
+  running: Set<string>;
 }
 
 const keyOf = (userId: number, conversationId: ConversationId): string => `${userId}:${conversationId ?? ''}`;
@@ -73,6 +77,7 @@ export class LiveWork {
       verb: work.verbs[(work.first + turns) % work.verbs.length]!,
       startedAt: new Date(work.startedAt).toISOString(),
       ...(steps === undefined ? {} : { steps }),
+      ...(work.running.size === 0 ? {} : { tool: true }),
     };
   }
 
@@ -94,7 +99,7 @@ export class LiveWork {
       steps: () => (work === undefined ? undefined : listed(work.steps)),
       begin: () => {
         if (work === undefined) {
-          work = { startedAt: this.clock().getTime(), verbs: statusVerbs, first: 0, since: 0, steps: new Map(), planned: 0, rounds: 0 };
+          work = { startedAt: this.clock().getTime(), verbs: statusVerbs, first: 0, since: 0, steps: new Map(), planned: 0, rounds: 0, running: new Set() };
           this.running.set(key, work);
         }
         say(statusVerbs);
@@ -106,10 +111,12 @@ export class LiveWork {
       },
       step: (tool, id) => {
         say(statusToolVerbs(tool));
+        work?.running.add(id);
         const step = work?.steps.get(id);
         if (step !== undefined) step.state = 'running';
       },
       end: (id, end) => {
+        work?.running.delete(id);
         const step = work?.steps.get(id);
         if (work === undefined || step === undefined) return;
         finish(step, end);

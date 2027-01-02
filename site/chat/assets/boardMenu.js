@@ -1,9 +1,9 @@
 // A short list to choose from on a board, in the look of the app's task menu: a window at its button with a mouse on a
 // window with room, else one of the page's sheets.
 
-import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
-import { spendTap, takeOff } from './motion.js?v=ffc0f527e727';
-import { finePointer } from './taskParts.js?v=100ac097b8ad';
+import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { spendTap, takeOff } from './motion.js?v=dc7539ad5c6e';
+import { finePointer } from './taskParts.js?v=e35178db8616';
 
 const EDGE = 8;
 

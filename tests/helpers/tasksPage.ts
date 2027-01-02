@@ -17,7 +17,7 @@ export const TASKS = {
   late: 2,
   first: 'DE:1',
   groups: [
-    { key: 'progress', tasks: [task('DE:1', 'Book the room', 'Superheroes', '2026-12-22', 3, 'progress'), task('DE:2', 'Send the budget', 'Superheroes', '2025-12-23', 367, 'progress')] },
+    { key: 'progress', tasks: [task('DE:1', 'Book the room', 'Superheroes', '2026-12-22', 3, 'progress'), task('DE:2', 'Send the budget', 'Superheroes', '2026-12-23', 2, 'progress')] },
     { key: 'review', tasks: [task('DE:3', 'Write the <b>invitation</b>', 'Superheroes', '2026-12-27', 0, 'review')] },
     { key: 'todo', tasks: [task('DE:4', 'Call the venue', 'Executive Circle', '2027-01-08', 0, 'todo')] },
     { key: 'backlog', tasks: [task('DE:5', 'Collect photos', 'Superheroes', null, 0, 'backlog')] },

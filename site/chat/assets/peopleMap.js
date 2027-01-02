@@ -1,614 +1,581 @@
-// The map of the People page: a branch or the whole of UzSU as a tree, over the same model as the list. Everything on it
-// lies on one layer, which a drag, a pinch, the wheel, two buttons and the keys move. Positions are counted from the
-// numbers of people, nothing is measured to lay it out. A name reaches the page as text only.
+// The People map of a country: UzSU Global, under it the leadership, under that the departments, each a round picture
+// that opens in place into the people of its page. It reads the same views of peopleData.js as the tiles and the pages
+// of the departments, and its rows are theirs. The lines are drawn from where the circles stand and are decoration. A
+// name and a title reach the page as text only.
 
-import { icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
-import { glyph, make } from './formSheet.js?v=c06c213cca98';
-import { mount } from './markdown.js?v=2406815bce6b';
+import { LEADERSHIP } from './formRules.js?v=e3201741fad0';
+import { glyph, make } from './formSheet.js?v=b57ccf4131f3';
+import { branchesOf, COUNTRY_NAMES, EMBLEMS, firstNameOf, notOnRais, roleLine, SLOT_OBJECTS, slotGround, slotName, slotView, teamsOf } from './peopleData.js?v=2ba31e138cab';
+import { emptyFace, face, fillButton, invitedRow, personRow, roleOfInvite, vacantRow, waitingInvites } from './peopleTiles.js?v=24864e893fd8';
 
-const MIN_ZOOM = 0.5;
-const MAX_ZOOM = 2;
-const ZOOM_STEP = 1.25;
-/** A finger that travels this far is moving the map, not pressing what is under it. */
-const SLOP_PX = 8;
-/** How close to the edge of the view a focused node may stand before the map moves to it. */
-const EDGE_PX = 8;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const OPEN_MS = 250;
+/** From this width on, as for the rest of the page, the departments stand in one row and several may be open. */
+export const WIDE_MAP = '(min-width: 1024px)';
+/** Narrower than this the map is one column, its lines down the left side. */
+const RAIL_PX = 272;
+/** A first name longer than this takes the whole width of a panel. */
+const LONG_NAME = 12;
 
-// The phone's branch map: a team takes 92 px of its column folded; an open one is as high as its rows.
-const FOLDED = 92;
-const HEAD_BOX = 64;
-const ROW = 60;
-const ROWS_FROM = 78;
-
-// The computer's tree. A team is a column: every picture in it has its middle at AXIS, where the line from above comes
-// down, and every name starts at EDGE, both counted from the left of the column's buttons.
-const COL = 148;
-/** How wide a button of a column is; the rest of COL keeps it from the next one. */
-const BOX = 144;
-const AXIS = 26;
-const EDGE = 54;
-/** A longer name is cut. */
-const NAME = BOX - EDGE - 6;
-const HEAD_HEIGHT = 56;
-const ROW_HEIGHT = 32;
-const STEP = 37;
-/** Below this the 13 px of a name are drawn under 11. */
-const READABLE = 11 / 13;
-const LEADER = 112;
-const FOLDED_BRANCH = 130;
-/** Where its highest face stands, and how far it keeps from every edge of the view when it is first shown. */
-const TREE_TOP = 28;
-const TREE_MARGIN = 24;
-
-const spot = (node, left, top, width, height) => {
-  node.style.left = `${left}px`;
-  node.style.top = `${top}px`;
-  if (width !== undefined) node.style.width = `${width}px`;
-  if (height !== undefined) node.style.height = `${height}px`;
+/** Soft at both ends, and never past them. */
+const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+const span = (cls, ...children) => make('span', cls === '' ? {} : { class: cls }, ...children);
+const hidden = (node) => {
+  node.setAttribute('aria-hidden', 'true');
   return node;
 };
+const control = (cls, action, id, ...children) => make('button', { class: cls, type: 'button', 'data-action': action, 'data-id': id }, ...children);
+const list = (cls, ...items) => make('ul', { class: cls, role: 'list' }, ...items);
+const item = (cls, ...children) => make('li', cls === '' ? {} : { class: cls }, ...children);
+const peopleWord = (count) => (count === 1 ? 'person' : 'people');
 
-const firstName = (name) => name.trim().split(/\s+/)[0];
-
-/**
- * What each of a group is called on the map, as parts: the first name, and the last initial where two share it. The
- * first is cut short when there is no room; the initial stays.
- */
-function shortNames(entries) {
-  const count = new Map();
-  for (const { person } of entries) count.set(firstName(person.name), (count.get(firstName(person.name)) ?? new Set()).add(person.key));
-  return new Map(
-    entries.map(({ person }) => {
-      const words = person.name.trim().split(/\s+/);
-      const shared = count.get(words[0]).size > 1 && words.length > 1;
-      return [person.key, shared ? [words[0], `${words.at(-1)[0]}.`] : [words[0]]];
-    }),
-  );
-}
-
-const label = ([first, initial]) => [make('span', {}, first), ...(initial === undefined ? [] : [make('i', {}, initial)])];
-const named = (className, parts) => make('span', { class: className === '' ? 'pmlabel' : `${className} pmlabel` }, ...label(parts));
-
-const face = (person, size) => make('span', { class: `ppface pm${size}`, 'data-id': person.key, 'aria-hidden': 'true' });
-const emptyFace = (size) => make('span', { class: `ppface ppempty pm${size}`, 'aria-hidden': 'true' }, glyph('plus', 16));
-const svg = (name, size) => mount(document, icon(name, size, '2'));
-
-/** The empty circle of a place the reader may fill, which opens the invite for it; `fill` is null where they may not. */
-const fillButton = ({ id, label }, className, ...children) => make('button', { class: className, type: 'button', 'data-action': 'pp-invite', 'data-id': id, 'aria-label': label }, ...children);
-const emptySeat = (fill, className, size) => (fill === null ? emptyFace(size) : fillButton(fill, className, emptyFace(size)));
-
-/** Puts a picture of `size` on the axis of a column, in the middle of a button `height` high. */
-const onAxis = (picture, size, height) => spot(picture, AXIS - size / 2, (height - size) / 2, size, size);
-
-/** How far a span has to move to stand inside another; one too long for it shows its start. */
-const short = (from, to, low, high) => (from < low + EDGE_PX ? low + EDGE_PX - from : to > high - EDGE_PX ? Math.max(low + EDGE_PX - from, high - EDGE_PX - to) : 0);
-
-/**
- * A first name cut short ends right before the initial. The ellipsis of CSS leaves the room of the letters it took out
- * between the two, so the name is shortened in its text.
- */
-function cutNames(layer) {
-  const range = document.createRange?.();
-  if (range === undefined) return;
-  // By parts of a pixel: CSS takes letters out for less than the whole pixels of `scrollWidth` can tell.
-  const over = (name) => {
-    range.selectNodeContents(name);
-    return range.getBoundingClientRect().width > name.getBoundingClientRect().width + 0.01;
-  };
-  const names = [...layer.querySelectorAll('.pmlabel i')].map((initial) => initial.previousElementSibling);
-  // All are written whole before any is measured, so that the page is laid out once for those that fit.
-  for (const name of names) {
-    name.dataset.full ??= name.textContent;
-    if (name.textContent !== name.dataset.full) name.textContent = name.dataset.full;
-  }
-  for (const name of names.filter(over)) {
-    const letters = [...name.dataset.full];
-    do {
-      letters.pop();
-      name.textContent = `${letters.join('')}…`;
-    } while (letters.length > 1 && over(name));
-  }
-}
-
-/** A person as a button, which opens their page as a row of the list does. */
-const personButton = (person, me, className, ...children) =>
-  make('button', { class: person.key === me ? `${className} pmmine` : className, type: 'button', 'data-action': 'pp-open', 'data-id': person.key, 'aria-label': person.name }, ...children);
-
-const headOf = ({ people }) => (people[0]?.rank === 'executive' ? people[0] : null);
-const rowsOf = (count) => Math.ceil(count / 3);
-/** How high an open team is with these two groups under its head. */
-const openHeight = (officers, members) => ROWS_FROM + rowsOf(officers) * ROW + rowsOf(members) * ROW + (officers > 0 && members > 0 ? 10 : 0) + (members > 0 ? 0 : 5);
-
-/** A team of the phone's map: its name, its head and, when open, the others three across. */
-function teamItem(team, { me, open, id }) {
-  const head = headOf(team);
-  const below = head === null ? team.people : team.people.slice(1);
-  const names = shortNames(team.people);
-  const opened = open && below.length > 0;
-  const mine = team.people.some(({ person }) => person.key === me) && (!opened || head?.person.key === me);
-  const second = head === null ? (team.vacant ? ['Vacant'] : []) : names.get(head.person.key);
-  const toggle = make(
-    'button',
-    {
-      class: 'pmteambtn',
-      type: 'button',
-      'data-action': 'pp-team',
-      'data-id': id,
-      'aria-expanded': String(opened),
-      'aria-label': [team.name, ...(head === null ? second : [head.person.name]), String(team.people.length), ...(mine ? ['You'] : [])].join(', '),
-    },
-    make('b', {}, make('span', {}, team.name), ...(mine ? [make('i', { class: 'pmyou' }, 'You')] : [])),
-    make(
-      'span',
-      { class: 'pmsub' },
-      ...(second.length === 0 ? [] : [named('', second)]),
-      ...(team.people.length === 0 ? [] : [make('i', { class: 'pmcnt' }, String(team.people.length), ...(below.length === 0 ? [] : [svg('chevron-down', 12)]))]),
-    ),
-  );
-  if (below.length === 0) toggle.disabled = true;
-  const item = make(
-    'li',
-    { class: opened ? 'pmteam pmopened' : 'pmteam' },
-    make('h3', {}, toggle),
-    head === null ? emptySeat(team.fill, 'pmhead', 44) : personButton(head.person, me, 'pmhead', face(head.person, 44)),
-  );
-  if (!opened) return { item, height: HEAD_BOX, step: FOLDED };
-  const officers = below.filter(({ rank }) => rank !== 'member');
-  const members = below.filter(({ rank }) => rank === 'member');
-  const cell = (size) => ({ person }) => make('li', {}, personButton(person, me, 'pmmem', face(person, size), named('pmname', names.get(person.key))));
-  item.append(
-    make('ul', { class: 'pmmembers' }, ...officers.map(cell(36)), ...(officers.length > 0 && members.length > 0 ? [make('li', { class: 'pmrule', 'aria-hidden': 'true' })] : []), ...members.map(cell(32))),
-  );
-  const height = openHeight(officers.length, members.length);
-  return { item, height, step: height + 8 };
-}
-
-/** The leadership of a branch: three across, the first in the middle. */
-function leadership(branch, me) {
-  const { leaders } = branch;
-  const names = shortNames(leaders);
-  // In the order of the list; only the place on the screen puts the first between the second and the third.
-  const order = leaders.length > 2 ? [2, 1, 3] : [];
-  const items = leaders.map(({ person, title }, at) => {
-    const item = make('li', {}, personButton(person, me, 'pmlead', face(person, 48), make('b', { class: 'pmlabel' }, ...label(names.get(person.key))), make('span', {}, title)));
-    const column = at < 3 ? (order[at] ?? at + 1) : (at % 3) + 1;
-    item.style.order = String(Math.floor(at / 3) * 3 + column);
-    // The line to the one at its left.
-    if (column > 1) item.classList.add('pmjoin');
-    return item;
-  });
-  if (leaders.length === 0) {
-    const words = [emptyFace(48), make('b', {}, branch.vacant ? 'Vacant' : 'Nobody yet')];
-    items.push(make('li', {}, branch.fill === null ? make('span', { class: 'pmlead pmvacant' }, ...words) : fillButton(branch.fill, 'pmlead pmvacant', ...words)));
-  }
-  return make('ul', { class: 'pmleads', 'aria-label': 'Leadership' }, ...items);
-}
-
-function branchTree(branch, { me, opened }) {
-  const tree = make('div', { class: 'pmbranch' }, leadership(branch, me));
-  // A branch with nobody in it is its one empty place: no team is drawn under it.
-  if (branch.count === 0 || branch.teams.length === 0) return tree;
-  const columns = [0, 0];
-  let trunk = 0;
-  const items = branch.teams.map((team, at) => {
-    const id = `${branch.country}_${team.team}`;
-    const { item, height, step } = teamItem(team, { me, open: opened.has(id), id });
-    const side = at % 2;
-    item.classList.add(side === 0 ? 'pml' : 'pmr');
-    item.style.top = `${columns[side]}px`;
-    item.style.height = `${height}px`;
-    trunk = Math.max(trunk, columns[side] + HEAD_BOX / 2);
-    columns[side] += step;
-    return item;
-  });
-  const teams = make('ul', { class: 'pmteams', 'aria-label': 'Teams' }, ...items);
-  teams.style.height = `${Math.max(...columns)}px`;
-  // With two leaders the trunk starts on the line between them, else under their names.
-  teams.style.setProperty('--pm-from', `${branch.leaders.length === 2 ? -78 : -4}px`);
-  teams.style.setProperty('--pm-to', `${trunk}px`);
-  tree.append(teams);
-  return tree;
-}
-
-const leaderLine = (branch) => {
-  if (branch.count === 0) return branch.vacant ? 'Vacant' : 'Nobody yet';
-  const first = branch.leaders[0];
-  return [first === undefined ? (branch.vacant ? 'Vacant' : null) : firstName(first.person.name), String(branch.count)].filter((part) => part !== null).join(' · ');
+/** A painted picture that leaves no box when it cannot be loaded. */
+const picture = (cls, src) => {
+  const image = make('img', { class: cls, src, alt: '', decoding: 'async' });
+  image.addEventListener('error', () => image.remove());
+  return image;
 };
 
-/** The whole of UzSU on the phone: Global on top, a card a branch with its teams and their counts. */
-function overview(branches, me) {
-  const card = (branch) => {
-    const global = branch.country === 'Global';
-    const first = branch.leaders[0];
-    const rows = branch.count === 0 ? [] : branch.teams;
-    return make(
-      'button',
-      { class: global ? 'pmcard pmglobal' : 'pmcard', type: 'button', 'data-action': 'pp-branch', 'data-id': branch.country },
-      ...(global ? [] : [make('span', { class: 'pmgo', 'aria-hidden': 'true' }, svg('chevron', 16))]),
-      first === undefined ? emptyFace(global ? 48 : 52) : face(first.person, global ? 48 : 52),
-      make('b', {}, branch.name),
-      make('span', { class: 'pmsub' }, leaderLine(branch)),
-      ...(rows.length === 0
-        ? []
-        : [
-            make(
-              'span',
-              { class: 'pmcounts' },
-              ...rows.map((team) =>
-                make('span', team.people.some(({ person }) => person.key === me) ? { class: 'pmmine' } : {}, make('span', {}, team.name), ' ', make('i', {}, String(team.people.length))),
-              ),
-            ),
-          ]),
-    );
+/** The landmark that stands before a country's title; Global has the globe on top of the map instead. */
+export const landmark = (country) => (country === 'Global' ? [] : [picture('ppmland', EMBLEMS[country])]);
+
+const circleOf = (data, view) => {
+  const ground = slotGround(view.slot);
+  const object = SLOT_OBJECTS[view.slot];
+  // Without an object its first people stand in the circle.
+  const art = object === undefined ? view.all.slice(0, 2).map((entry) => face(entry, 36, ground, data.me)) : [picture(`ppmobj ppmobj-${view.slot}`, object)];
+  return hidden(span(`ppmmed ppg-${ground}${object === undefined ? ' ppmfaces' : ''}`, ...art));
+};
+
+/** What a department says of itself where its circle alone stands, as its tile does. */
+const spoken = (view, mine) => {
+  const { top } = view;
+  const leader = top !== null ? [top.name, roleLine(top.place, { short: false }), ...(notOnRais(top) ? ['Not on Rais yet'] : [])] : view.vacant ? ['Vacant'] : [];
+  return [slotName(view.slot), `${view.count} ${peopleWord(view.count)}`, ...leader, ...(mine ? ['You'] : [])].join(', ');
+};
+
+/** The circle of the leadership or of a team with its name: what opens it. */
+function headOf(data, view) {
+  const ground = slotGround(view.slot);
+  const mine = view.all.some((entry) => entry.key !== null && entry.key === data.me);
+  const lead = view.slot === LEADERSHIP;
+  const edge = !lead && view.top !== null ? face(view.top, 26, ground, data.me) : view.vacant ? emptyFace(26) : null;
+  const button = control(
+    'ppmnode',
+    'pp-open',
+    `${view.country}_${view.slot}`,
+    circleOf(data, view),
+    ...(edge === null ? [] : [hidden(span(`ppmedge ppg-${ground}`, edge))]),
+    ...(mine ? [hidden(span('ppmyou', 'You'))] : []),
+    span('ppmname', span('', slotName(view.slot)), ' ', span('ppmnum', make('i', {}, String(view.count)), glyph('chevron-down', 14))),
+    hidden(span(`ppmneck ppg-${ground}`, glyph('chevron-down', 18))),
+  );
+  button.setAttribute('aria-expanded', 'false');
+  button.setAttribute('aria-label', spoken(view, mine));
+  return button;
+}
+
+/** The first word of each name that only one person of the team has. */
+const onlyOne = (entries) => {
+  const firsts = entries.map((entry) => firstNameOf(entry.name));
+  return new Set(firsts.filter((first) => firsts.indexOf(first) === firsts.lastIndexOf(first)));
+};
+
+/**
+ * The people of one team, in the order of its page: whoever leads it, the Head of Office, whoever has no region and
+ * each region, then the open invites. On a phone a team's lower part stands in two columns under first names.
+ */
+function panelOf(data, view, wide) {
+  const ground = slotGround(view.slot);
+  const lead = view.slot === LEADERSHIP;
+  const { office, officers, regions } = branchesOf(view);
+  const invites = waitingInvites(data, view.country, view.slot);
+  const blocks = officers.length + regions.length;
+  const below = [...officers, ...regions.flatMap(({ people }) => people)];
+  const paired = !lead && blocks > 1 && (wide ? regions.length > 1 || below.length > 12 : below.every((entry) => firstNameOf(entry.name).length <= LONG_NAME));
+  const single = onlyOne(view.all);
+  const nameOf = (entry) => {
+    const first = firstNameOf(entry.name);
+    if (wide || !paired || !single.has(first) || first === entry.name) return entry.name;
+    // The rest of the name is said to a screen reader and not shown.
+    return [first, span('ppsr', entry.name.slice(entry.name.indexOf(first) + first.length))];
   };
-  const [global, ...others] = branches;
-  return make('div', { class: 'pmall' }, card(global), make('div', { class: 'pmfork', 'aria-hidden': 'true' }), make('ul', { class: 'pmcards' }, ...others.map((branch) => make('li', {}, card(branch)))));
+  const row = (entry, size, line, shown = entry.name) => {
+    const node = personRow(data, entry, view, size, line, shown);
+    // One person may stand in two teams of a country: the press is told apart, so that it gets the focus back.
+    node.querySelector('[data-action="pp-person"]')?.setAttribute('data-n', view.slot);
+    // "You" goes in the line of the name, and under it where the two do not fit, so that no name is broken for it.
+    const you = node.querySelector('.ppyou');
+    if (you !== null) node.querySelector('.ppnm').append(' ', you);
+    return node;
+  };
+  const small = wide ? 28 : 36;
+  const head = [
+    ...(view.top !== null ? [item('ppmboss', row(view.top, wide ? 32 : 44, roleLine(view.top.place, { short: false })))] : view.vacant ? [item('ppmboss', vacantRow(view, false, wide ? 32 : 44))] : []),
+    ...office.map((entry) => item('', row(entry, small, roleLine(entry.place)))),
+  ];
+  const officer = (entry) => item('', row(entry, small, roleLine(entry.place), nameOf(entry)));
+  // Under its region's heading, a coordinator's role says nothing more.
+  const roleThere = (place) => {
+    const line = roleLine(place, { region: false });
+    return line === 'Regional Coordinator' ? '' : line;
+  };
+  const rest = [
+    ...officers.map(officer),
+    ...regions.map(({ region, people }) => item('ppmregion', make('h3', {}, region), list('', ...people.map((entry) => item('', row(entry, small, roleThere(entry.place), nameOf(entry))))))),
+  ];
+  const title = control('ppmtitle', 'pp-team', `${view.country}_${view.slot}`, span('', slotName(view.slot)), ' ', make('i', {}, String(view.count)), glyph('chevron', 16));
+  title.setAttribute('aria-label', `${slotName(view.slot)}, ${view.count} ${peopleWord(view.count)}, open its page`);
+  // The leadership is one list, side by side where there is room.
+  const lists = lead ? [list('ppmpeople ppmleaders', ...head, ...rest)] : [...(head.length > 0 ? [list('ppmpeople ppmhead', ...head)] : []), ...(rest.length > 0 ? [list(`ppmpeople ppmrest${paired ? ' ppmtwo' : ''}`, ...rest)] : [])];
+  return make(
+    'div',
+    { class: `ppmpanel ppg-${ground}${paired ? ' ppmbroad' : ''}` },
+    // The heading is the department's name, not what its button does.
+    make('h2', { 'aria-label': slotName(view.slot) }, title),
+    ...lists,
+    ...(invites.length > 0 ? [list('ppmpeople', ...invites.map((invite) => item('', invitedRow(invite, roleOfInvite(invite), small))))] : []),
+    ...(view.count === 0 && invites.length === 0 ? [make('p', { class: 'ppmnobody' }, 'Nobody here yet')] : []),
+  );
+}
+
+/* ---- the lines ---- */
+
+const path = (cls, d) => {
+  const node = document.createElementNS(SVG_NS, 'path');
+  node.setAttribute('class', cls);
+  node.setAttribute('d', d);
+  return node;
+};
+const n = (value) => Math.round(value * 100) / 100;
+/** Where a line at `x` leaves (`side` 1) or reaches (`side` -1) a circle. */
+const rim = (x, circle, side) => circle.cy + side * (Math.sqrt(Math.max(0, circle.r ** 2 - (x - circle.cx) ** 2)) - 0.5);
+/** What makes a circle and the panel that starts at `py` one shape. */
+function neck({ cx, cy, r }, py, wide) {
+  const [half, flare] = wide ? [20, 10] : [24, 14];
+  const a = half + 8;
+  const dy = Math.sqrt(Math.max(0, r ** 2 - a ** 2));
+  const [l, rt, top] = [cx - half, cx + half, cy + r];
+  return `M${n(cx - a)} ${n(cy + dy)}Q${n(l)} ${n(top)} ${n(l)} ${n(top + 7)}V${n(py - flare)}Q${n(l)} ${n(py)} ${n(l - flare)} ${n(py)}V${n(py + 2)}H${n(rt + flare)}V${n(py)}Q${n(rt)} ${n(py)} ${n(rt)} ${n(py - flare)}V${n(top + 7)}Q${n(rt)} ${n(top)} ${n(cx + a)} ${n(cy + dy)}Z`;
 }
 
 /**
- * The tree of the computer: a branch with its leaders beside it and every team a column of names. With `all`, Global
- * stands on top and the branch that is not `open` is one node. The order in the page is the order of the list.
+ * The map of `country`, not yet on the page. `open` is the set of slots that stand open and is kept by the caller;
+ * `scroller` is what scrolls it up and down, `filled` puts the pictures into what was drawn anew and `left` is where it
+ * was scrolled sideways, null the first time. `shown()` draws it once it is on the page.
  */
-function wideTree(branches, { me, view, open }) {
-  const all = view === 'all';
-  const shown = all ? branches.filter(({ country }) => country !== 'Global') : branches.filter(({ country }) => country === view);
-  const main = all ? (shown.find(({ country }) => country === open) ?? shown[0]) : shown[0];
-  const top = all ? 126 : TREE_TOP;
+export function mapView({ data, country, open, wide, scroller, reduced, filled, left, scrolledTo }) {
+  const views = [slotView(data, country, LEADERSHIP), ...teamsOf(data, country)];
+  for (const slot of [...open]) if (!views.some((view) => view.slot === slot)) open.delete(slot);
+  // A phone has one open at a time.
+  if (!wide) for (const slot of [...open].slice(1)) open.delete(slot);
 
-  // The centres, with the open branch at 0; everything is moved right to start at 0 afterwards.
-  const columns = main.count === 0 ? [] : main.teams;
-  // From the first axis to the last; the branch stands over the middle of that, and the names reach further right.
-  const across = Math.max(0, columns.length - 1) * COL;
-  const before = columns.length === 0 ? 0 : across / 2 + AXIS;
-  const after = columns.length === 0 ? 0 : across / 2 + BOX - AXIS;
-  const reach = (side) => side * LEADER + 46;
-  const others = Math.max(0, main.leaders.length - 1);
-  let left = Math.max(before, reach(Math.ceil(others / 2)), 75);
-  let right = Math.max(after, reach(Math.floor(others / 2)), 75);
-  const centres = new Map([[main.country, 0]]);
-  shown.forEach((branch, at) => {
-    if (branch === main) return;
-    const first = at < shown.indexOf(main);
-    const centre = first ? -Math.max(before + 35, reach(Math.ceil(others / 2)) + 45) : Math.max(after + 35, reach(Math.floor(others / 2)) + 45);
-    centres.set(branch.country, centre);
-    if (first) left = Math.max(left, -centre + FOLDED_BRANCH / 2);
-    else right = Math.max(right, centre + FOLDED_BRANCH / 2);
-  });
-  const above = all ? [...centres.values()].reduce((sum, centre) => sum + centre, 0) / centres.size : 0;
-  if (all) right = Math.max(right, above + 186);
+  /** By slot: its view, its parts and how far it is open. */
+  const parts = new Map(
+    views.map((view) => {
+      const button = headOf(data, view);
+      const lead = view.slot === LEADERSHIP;
+      const fill = view.invite ? fillButton(view) : null;
+      const node = make('li', { class: `${lead ? 'ppmlead' : 'ppmdept'}`, 'data-slot': view.slot }, button);
+      return [view.slot, { view, button, lead, fill, node, box: null, panel: null, at: 0, closed: 0, opened: 0 }];
+    }),
+  );
+  const teams = views.slice(1);
+  const globe = control('ppmglobe', 'pp-up', 'Global', picture('ppmemblem', EMBLEMS.Global), span('ppmname', 'UzSU Global', glyph('chevron', 16)));
+  globe.setAttribute('aria-label', 'UzSU Global, up to UzSU');
+  const departments = list('ppmteams', ...teams.map((view) => parts.get(view.slot).node));
+  const leadership = parts.get(LEADERSHIP);
+  leadership.node.append(departments);
+  const svg = hidden(document.createElementNS(SVG_NS, 'svg'));
+  svg.setAttribute('class', 'ppmlines');
+  const world = make('div', { class: 'ppmworld' }, svg, list('ppmtree', item('ppmglobal', globe, list('', leadership.node))));
+  const scroll = make('div', { class: 'ppmscroll' }, world);
+  const peeks = wide
+    ? teams.map((view) => {
+        const button = control(`ppmpeek ppg-${slotGround(view.slot)}`, 'pp-peek', `${country}_${view.slot}`, glyph('back', 16), span('', slotName(view.slot)), glyph('chevron', 16));
+        button.setAttribute('aria-label', `Show ${slotName(view.slot)}, ${view.count} ${peopleWord(view.count)}`);
+        button.hidden = true;
+        return [view.slot, button];
+      })
+    : [];
+  const wrap = make('div', { class: `ppmap${wide ? ' ppm-wide' : ''}${teams.length > 4 ? ' ppm-many' : ''}`, role: 'group', 'aria-label': `Map of ${COUNTRY_NAMES[country]}` }, scroll, ...peeks.map(([, button]) => button));
 
-  const x = (centre) => centre + left;
-  const lines = [];
-  const line = (fromX, fromY, toX, toY) => {
-    const node = make('span', { class: 'pmline', 'aria-hidden': 'true' });
-    lines.push(spot(node, fromX - (fromX === toX ? 0.75 : 0), fromY - (fromY === toY ? 0.75 : 0), Math.max(1.5, toX - fromX), Math.max(1.5, toY - fromY)));
+  /**
+   * So that what was pressed stays where it was: how far the map is moved right and down from where its layout puts it,
+   * and the room added after it to scroll into.
+   */
+  const moved = { x: 0, y: 0 };
+  const room = { x: 0, y: 0 };
+  let frame = null;
+  let finish = null;
+  let observer = null;
+
+  const shift = () => {
+    world.style.left = `${n(moved.x)}px`;
+    world.style.top = `${n(moved.y)}px`;
+    world.style.paddingRight = `${n(room.x)}px`;
+    wrap.style.paddingBottom = `${n(room.y)}px`;
   };
 
-  /** The node of a branch: the face of its first leader, and its name, which is a button where it leads somewhere. */
-  const nodeOf = (branch, centre, action, extra) => {
-    const first = branch.leaders[0];
-    const words = [make('b', {}, branch.name), make('span', {}, leaderLine(branch)), ...extra];
-    const attrs = action === null ? { class: 'pmbrname' } : { class: 'pmbrname', type: 'button', 'data-action': action, 'data-id': branch.country };
-    const name = spot(make(action === null ? 'span' : 'button', attrs, ...words), x(centre) - 60, top + 54, 120);
-    const picture =
-      first === undefined
-        ? spot(emptySeat(branch.fill, 'pmnode', 52), x(centre) - 26, top, 52, 52)
-        : spot(personButton(first.person, me, 'pmnode', face(first.person, 52)), x(centre) - 26, top, 52, 52);
-    return [name, picture];
+  /* ---- where everything stands ---- */
+
+  const mount = (part) => {
+    part.panel = panelOf(data, part.view, wide);
+    part.box = make('div', { class: 'ppmbox' }, part.panel);
+    part.box.style.height = '0px';
+    part.node.insertBefore(part.box, part.lead ? departments : null);
+    filled(part.box);
+  };
+  const unmount = (part) => {
+    part.box?.remove();
+    part.box = part.panel = null;
+    part.under = part.seen = null;
+    Object.assign(part.node.style, { marginBottom: '', flex: '' });
+    Object.assign(part.button.style, { width: '', marginLeft: '' });
   };
 
-  let deepest = 0;
-  const branchItem = (branch) => {
-    const centre = centres.get(branch.country);
-    if (branch !== main) {
-      const teams = branch.teams.length === 0 || branch.count === 0 ? [] : [make('i', { class: 'pmcnt' }, `${branch.teams.length} ${branch.teams.length === 1 ? 'team' : 'teams'}`, svg('chevron-down', 12))];
-      return make('li', {}, ...nodeOf(branch, centre, 'pp-unfold', teams));
+  const mark = () => {
+    for (const [slot, part] of parts) {
+      const isOpen = open.has(slot);
+      part.node.classList.toggle('ppm-open', isOpen);
+      part.button.classList.toggle('ppm-dim', !wide && open.size > 0 && !isOpen);
+      part.button.setAttribute('aria-expanded', String(isOpen));
+      // An open panel has the Invite of the vacant place itself.
+      if (part.fill === null) continue;
+      if (isOpen) part.fill.remove();
+      else part.node.insertBefore(part.fill, part.button.nextElementSibling);
     }
-    const item = make('li', {}, ...nodeOf(branch, centre, all ? 'pp-branch' : null, []));
-    const names = shortNames(branch.leaders);
-    const beside = branch.leaders.slice(1).map(({ person }, at) => {
-      const step = Math.floor(at / 2) + 1;
-      const side = at % 2 === 0 ? -1 : 1;
-      const own = x(centre) + side * step * LEADER;
-      const inner = step === 1 ? 26 : 18;
-      const next = x(centre) + side * (step - 1) * LEADER;
-      if (side < 0) line(own + 18, top + 26, next - inner, top + 26);
-      else line(next + inner, top + 26, own - 18, top + 26);
-      return make('li', {}, spot(personButton(person, me, 'pmside', face(person, 36), named('', names.get(person.key))), own - 45, top + 8, 90));
-    });
-    if (beside.length > 0) item.append(make('ul', { 'aria-label': 'Leadership' }, ...beside));
-    if (columns.length === 0) return item;
-    const centreOf = (at) => x(centre) - across / 2 + at * COL;
-    line(x(centre), top + 98, x(centre), top + 124);
-    line(centreOf(0), top + 124, centreOf(columns.length - 1), top + 124);
-    const items = columns.map((team, at) => {
-      const start = centreOf(at) - AXIS;
-      const head = headOf(team);
-      const below = head === null ? team.people : team.people.slice(1);
-      const short = shortNames(team.people);
-      deepest = Math.max(deepest, below.length);
-      line(centreOf(at), top + 124, centreOf(at), top + (head === null ? 144 : 136));
-      const second = head === null ? make('span', {}, team.vacant ? 'Vacant' : '') : named('', short.get(head.person.key));
-      // A team's name with nothing under it stands level with the middle of the picture.
-      const words = [spot(make('b', {}, team.name), EDGE, head === null && !team.vacant ? 17 : 8, NAME), spot(second, EDGE, 30, NAME)];
-      const picture = onAxis(head === null ? emptyFace(40) : face(head.person, 40), 40, HEAD_HEIGHT);
-      let headNode;
-      if (head !== null) headNode = personButton(head.person, me, 'pmcol', picture, ...words);
-      else if (team.fill !== null) headNode = fillButton(team.fill, 'pmcol', picture, ...words);
-      else {
-        headNode = make('button', { class: 'pmcol', type: 'button' }, picture, ...words);
-        headNode.disabled = true;
-      }
-      if (head !== null || team.fill === null) headNode.setAttribute('aria-label', `${team.name}, ${head === null ? 'Vacant' : head.person.name}`);
-      const rows = below.map(({ person }, row) => {
-        const button = personButton(person, me, 'pmrow', onAxis(face(person, 28), 28, ROW_HEIGHT), spot(named('', short.get(person.key)), EDGE, 8, NAME));
-        return make('li', {}, spot(button, start, top + 198 + row * STEP, BOX, ROW_HEIGHT));
-      });
-      return make('li', {}, make('h3', {}, spot(headNode, start, top + 136, BOX, HEAD_HEIGHT)), ...(rows.length === 0 ? [] : [make('ul', {}, ...rows)]));
-    });
-    item.append(make('ul', { 'aria-label': 'Teams' }, ...items));
-    return item;
   };
 
-  const items = [];
-  if (all) {
-    const global = branches.find(({ country }) => country === 'Global');
-    const first = global.leaders[0];
-    const at = x(above);
-    const picture = first === undefined ? emptySeat(global.fill, 'pmnode', 52) : personButton(first.person, me, 'pmnode', face(first.person, 52));
-    const name = make('button', { class: 'pmrootname', type: 'button', 'data-action': 'pp-branch', 'data-id': 'Global' }, make('b', {}, global.name), make('span', {}, leaderLine(global)));
-    items.push(make('li', {}, spot(name, at + 36, 34, 150), spot(picture, at - 26, TREE_TOP, 52, 52)));
-    const stops = [above, ...centres.values()].map(x);
-    line(at, 80, at, 104);
-    line(Math.min(...stops), 104, Math.max(...stops), 104);
-    for (const centre of centres.values()) line(x(centre), 104, x(centre), top);
-  }
-  items.push(...shown.map(branchItem));
-  const tree = make('div', { class: 'pmtree' }, ...lines, make('ul', { 'aria-label': 'Branches' }, ...items));
-  // Under the last row there is the margin too.
-  const height = columns.length === 0 ? top + 130 : top + 193 + deepest * STEP + TREE_MARGIN;
-  return { tree, width: left + right, height };
-}
-
-/** `busy` says whether something lies over the map, so that its keys do nothing. */
-export function peopleMap({ webApp, reduced, busy }) {
-  const layer = make('div', { class: 'pmlayer' });
-  const view = make('div', { class: 'pmview' }, layer);
-  const zoomButton = (way, label, name) => make('button', { type: 'button', 'data-action': 'pp-zoom', 'data-id': way, 'aria-label': label }, mount(document, icon(name, 20, '2')));
-  const zooms = make('div', { class: 'pmzoom' }, zoomButton('in', 'Zoom in', 'plus'), zoomButton('out', 'Zoom out', 'minus'));
-  const title = make('div', { class: 'pmtitle' });
-  const node = make('div', { class: 'ppmap', role: 'group', 'aria-label': 'Map' }, title, view, zooms);
-
-  /** The teams that are open, as `country_team`. */
-  const openTeams = new Set();
-  /** The branch the computer's tree of UzSU has open, once one was chosen. */
-  let chosen = null;
-  /** Where the user left each map, by its kind. */
-  const places = new Map();
-  let key = '';
-  /** The size of the tree of the computer; the phone's map is as wide as the view. */
-  let size = null;
-  let at = { x: 0, y: 0, scale: 1 };
-  let shown = false;
-  let version = 0;
-
-  /** Where a map stands before anybody moved it: the computer's tree fitted across, the phone's as it is. */
-  const fitted = () => {
-    const width = view.clientWidth || 0;
-    if (size === null || width === 0) return { x: 0, y: 0, scale: 1 };
-    // Beside a person the room can be too narrow for the whole tree: its names stay readable and the map is panned.
-    const least = layer.querySelector('.pmpicked') === null ? MIN_ZOOM : READABLE;
-    const scale = Math.min(1, Math.max(least, (width - 2 * TREE_MARGIN) / size.width));
-    return { x: (width - size.width * scale) / 2, y: Math.max(0, TREE_MARGIN - TREE_TOP * scale), scale };
+  const circleOfPart = (part) => part.button.firstElementChild;
+  const circleHeight = (part) => circleOfPart(part).offsetHeight;
+  /** The space between a circle and its panel: on a phone the panel also starts under what stands beside the circle. */
+  const dropOf = (part) => {
+    if (wide) return 22;
+    if (part.lead || world.classList.contains('ppm-rail')) return 30;
+    const beside = [...parts.values()].filter((other) => !other.lead && other !== part && other.node.offsetTop === part.node.offsetTop);
+    return Math.max(40, ...beside.map((other) => other.node.offsetHeight - circleHeight(part) + 10));
   };
 
   /**
-   * Writes where the layer stands; it never leaves the view, nor a gap a smaller map could not fill. Past the end of a
-   * larger tree of the computer there is its margin.
+   * A column on a wide window widens with its panel. `under` is how far from the column's left the circle stands once
+   * it is open: in the middle, except where that would put part of the panel outside the window.
    */
-  const place = ({ ease = false } = {}) => {
-    const width = view.clientWidth || 0;
-    if (width > 0) {
-      const margin = size === null ? 0 : TREE_MARGIN;
-      const inside = (value, content, space) => {
-        const spare = space - content;
-        return spare >= 0 ? Math.min(spare, Math.max(0, value)) : Math.min(margin, Math.max(spare - margin, value));
-      };
-      at.x = inside(at.x, (size?.width ?? width) * at.scale, width);
-      at.y = inside(at.y, (layer.offsetHeight || 0) * at.scale, view.clientHeight || 0);
-    }
-    layer.classList.toggle('ease', ease && !reduced());
-    layer.style.transform = `translate(${at.x}px, ${at.y}px) scale(${at.scale})`;
+  const widen = (part, at) => {
+    const width = part.closed + (part.opened - part.closed) * at;
+    const under = part.closed / 2 + ((part.under ?? part.opened / 2) - part.closed / 2) * at;
+    const button = Math.min(part.closed, 2 * under, 2 * (width - under));
+    part.node.style.flex = `0 0 ${n(width)}px`;
+    Object.assign(part.button.style, { width: `${n(button)}px`, marginLeft: `${n(under - button / 2)}px` });
+    part.panel.style.marginLeft = `${n(under - (part.under ?? part.opened / 2))}px`;
   };
 
-  const moveTo = (next, options) => {
-    at = next;
-    place(options);
-    places.set(key, { ...at });
-  };
-
-  /** Scales to `scale` with the part of the map under `from` moving to `to`, from where it stood at `was`. */
-  const scaled = (scale, from, to = from, was = at) => {
-    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
-    return { scale: next, x: to.x - ((from.x - was.x) / was.scale) * next, y: to.y - ((from.y - was.y) / was.scale) * next };
-  };
-
-  const middle = () => ({ x: (view.clientWidth || 0) / 2, y: (view.clientHeight || 0) / 2 });
-  const zoom = (by) => moveTo(scaled(at.scale * by, middle()), { ease: true });
-  const reset = () => {
-    places.delete(key);
-    at = fitted();
-    place({ ease: true });
-  };
-
-  // ---- fingers, the mouse and the wheel ----
-
-  const fingers = new Map();
-  let start = null;
-  let dragged = false;
-
-  const point = ({ clientX, clientY }) => {
-    const box = view.getBoundingClientRect();
-    return { x: clientX - box.left, y: clientY - box.top };
-  };
-  const centre = ([one, two]) => ({ x: (one.x + two.x) / 2, y: (one.y + two.y) / 2 });
-  const apart = ([one, two]) => Math.hypot(one.x - two.x, one.y - two.y) || 1;
-
-  /** Begins again from where the map stands, with the fingers that are down now. */
-  const begin = () => {
-    const points = [...fingers.values()];
-    start = points.length === 0 ? null : { points, at: { ...at } };
-  };
-  view.addEventListener('pointerdown', (event) => {
-    if (event.button > 0) return;
-    if (fingers.size === 0) dragged = false;
-    fingers.set(event.pointerId, point(event));
-    begin();
-  });
-  view.addEventListener('pointermove', (event) => {
-    if (!fingers.has(event.pointerId)) return;
-    // A mouse whose button came up out of reach drags no longer.
-    if (event.pointerType === 'mouse' && event.buttons === 0) return lift(event);
-    fingers.set(event.pointerId, point(event));
-    const points = [...fingers.values()];
-    if (points.length === 1) {
-      const across = points[0].x - start.points[0].x;
-      const down = points[0].y - start.points[0].y;
-      if (!dragged && Math.hypot(across, down) <= SLOP_PX) return;
-      if (!dragged) view.setPointerCapture?.(event.pointerId);
-      dragged = true;
-      moveTo({ ...start.at, x: start.at.x + across, y: start.at.y + down });
+  const place = (part, at) => {
+    part.at = at;
+    if (part.box === null) return;
+    const drop = dropOf(part);
+    part.box.style.paddingTop = `${drop}px`;
+    // On a phone a team's panel lies over the map, the width of both columns; any other one stands under its circle.
+    const over = !wide && !part.lead && !world.classList.contains('ppm-rail');
+    if (over) {
+      const across = departments.getBoundingClientRect();
+      const own = part.node.getBoundingClientRect();
+      Object.assign(part.box.style, { marginTop: '', top: `${circleHeight(part)}px`, left: `${n(across.left - own.left)}px`, width: `${n(across.width)}px` });
     } else {
-      dragged = true;
-      moveTo(scaled((start.at.scale * apart(points)) / apart(start.points), centre(start.points), centre(points), start.at));
+      // From the circle's lower edge, over the room of the name it no longer shows.
+      Object.assign(part.box.style, { marginTop: `${circleHeight(part) - part.button.offsetHeight}px`, top: '', left: '', width: '' });
     }
-  });
-  const lift = (event) => {
-    if (fingers.delete(event.pointerId)) begin();
+    if (wide && !part.lead) widen(part, at);
+    const full = drop + part.panel.offsetHeight;
+    // Only what is on the screen moves, so that the whole of the time is seen: the rest of a long panel is just there.
+    if (at >= 1) part.seen = null;
+    else part.seen ??= Math.max(0, scroller.getBoundingClientRect().bottom - part.box.getBoundingClientRect().top);
+    const height = Math.min(full, part.seen ?? full);
+    part.box.style.height = at >= 1 ? 'auto' : `${n(at * height)}px`;
+    // The row makes room for a panel that lies over it.
+    part.node.style.marginBottom = over ? `${n(at * Math.max(0, circleHeight(part) + height + 12 - part.node.offsetHeight))}px` : '';
   };
-  for (const type of ['pointerup', 'pointercancel']) view.addEventListener(type, lift);
-  // The click that ends a drag is no press.
-  view.addEventListener(
-    'click',
-    (event) => {
-      if (!dragged || event.detail === 0) return;
-      dragged = false;
-      event.stopPropagation();
-    },
-    true,
-  );
-  view.addEventListener(
-    'wheel',
-    (event) => {
-      event.preventDefault();
-      if (event.ctrlKey) moveTo(scaled(at.scale * Math.exp(-event.deltaY / 100), point(event)));
-      else moveTo({ ...at, x: at.x - (event.deltaX ?? 0), y: at.y - event.deltaY });
-    },
-    { passive: false },
-  );
-  // A node the keyboard reaches is brought into view.
-  view.addEventListener('focusin', (event) => {
-    if (!event.target.matches(':focus-visible')) return;
-    const box = view.getBoundingClientRect();
-    const own = event.target.getBoundingClientRect();
-    const x = short(own.left, own.right, box.left, box.right);
-    const y = short(own.top, own.bottom, box.top, box.bottom);
-    if (x !== 0 || y !== 0) moveTo({ ...at, x: at.x + x, y: at.y + y });
-  });
 
-  /** `next`, moved so that `node` of the layer stands in the view with the map there. */
-  const showing = (next, node) => {
-    const box = view.getBoundingClientRect();
-    const base = layer.getBoundingClientRect();
-    const own = node.getBoundingClientRect();
-    // The layer can still be on its way, so the node is measured against it, not against the view.
-    const now = base.width / size.width;
-    if (!(now > 0)) return next;
-    // How far to move for a side of the node, `from` and `to` of the layer as it is drawn now.
-    const along = (low, high, start, from, to) => short(low + start + (from / now) * next.scale, low + start + (to / now) * next.scale, low, high);
-    return {
-      ...next,
-      x: next.x + along(box.left, box.right, next.x, own.left - base.left, own.right - base.left),
-      y: next.y + along(box.top, box.bottom, next.y, own.top - base.top, own.bottom - base.top),
+  /* ---- the lines ---- */
+
+  function draw() {
+    const base = world.getBoundingClientRect();
+    if (base.width === 0) return;
+    const circle = (element) => {
+      const r = element.getBoundingClientRect();
+      return { cx: r.left - base.left + r.width / 2, cy: r.top - base.top + r.height / 2, r: r.width / 2, top: r.top - base.top, bottom: r.bottom - base.top, left: r.left - base.left, right: r.right - base.left, width: r.width };
     };
+    const rail = world.classList.contains('ppm-rail');
+    const medal = (part) => circle(part.button.firstElementChild);
+    const emblem = circle(globe.firstElementChild ?? globe);
+    const top = medal(leadership);
+    const under = leadership.box === null ? null : circle(leadership.box);
+    const lines = [path('ppmspine ppg-lead', `M${n(top.cx)} ${n(emblem.bottom - 2)}V${n(top.top + 0.5)}`)];
+    const necks = [];
+    for (const part of parts.values()) {
+      if (part.panel === null) continue;
+      const at = medal(part);
+      const node = path(`ppmshape ppg-${slotGround(part.view.slot)}`, neck(at, part.panel.getBoundingClientRect().top - base.top, wide));
+      node.style.opacity = String(part.at);
+      necks.push(node);
+    }
+
+    const strand = (view, d) => {
+      const node = path(`ppmstrand ppg-${slotGround(view.slot)}`, d);
+      // The strands of the others step back behind an open department.
+      const others = Math.max(0, ...teams.filter((other) => other !== view).map((other) => parts.get(other.slot).at));
+      const away = wide ? 0 : others * (1 - parts.get(view.slot).at);
+      node.style.opacity = `calc(1 - var(--ppm-fade) * ${n(away)})`;
+      return node;
+    };
+    if (rail) {
+      // Down the left side, and from there into each circle.
+      const x = 6;
+      const across = teams.map((view, i) => ({ view, at: medal(parts.get(view.slot)), x: x + (teams.length - 1 - i) * 3.8 }));
+      for (const [i, { view, at, x: lane }] of across.entries()) {
+        const y0 = top.cy + (i - (teams.length - 1) / 2) * 3.8;
+        const start = top.cx - Math.sqrt(Math.max(0, top.r ** 2 - (y0 - top.cy) ** 2)) + 0.5;
+        lines.push(strand(view, `M${n(start)} ${n(y0)}H${n(lane + 8)}Q${n(lane)} ${n(y0)} ${n(lane)} ${n(y0 + 8)}V${n(at.cy - 8)}Q${n(lane)} ${n(at.cy)} ${n(lane + 8)} ${n(at.cy)}H${n(at.left + 0.5)}`));
+      }
+    } else if (wide) {
+      // Out of the leadership side by side, then each to its column; the farther one turns higher, so that none cross.
+      const from = teams.map((_, i) => top.cx + (i - (teams.length - 1) / 2) * 7);
+      const ends = teams.map((view) => medal(parts.get(view.slot)));
+      teams.forEach((view, i) => {
+        const to = ends[i].cx;
+        const way = Math.sign(to - from[i]);
+        const inner = teams.filter((_, j) => Math.sign(ends[j].cx - from[j]) === way && (way > 0 ? from[j] < from[i] : from[j] > from[i]));
+        const bus = ends[i].top - 22 - inner.length * 7;
+        const y0 = under === null ? rim(from[i], top, 1) : Math.max(rim(from[i], top, 1), under.bottom - 0.5);
+        const turn = Math.min(8, Math.abs(to - from[i]) / 2);
+        const elbow = Math.abs(to - from[i]) < 1 ? '' : `V${n(bus - turn)}Q${n(from[i])} ${n(bus)} ${n(from[i] + way * turn)} ${n(bus)}H${n(to - way * turn)}Q${n(to)} ${n(bus)} ${n(to)} ${n(bus + turn)}`;
+        lines.push(strand(view, `M${n(from[i])} ${n(y0)}${elbow}V${n(ends[i].top + 0.5)}`));
+      });
+    } else {
+      // One bundle: those to the left circles on its left, to the right ones on its right, the outermost leaving first.
+      const alone = teams.length % 2 === 1 ? teams.length - 1 : -1;
+      const order = [...teams.filter((_, i) => i % 2 === 0 && i !== alone), ...(alone < 0 ? [] : [teams[alone]]), ...teams.filter((_, i) => i % 2 === 1).reverse()];
+      const pitch = teams.length > 4 ? 3 : 3.8;
+      for (const view of order) {
+        const i = teams.indexOf(view);
+        const at = medal(parts.get(view.slot));
+        const x = top.cx + (order.indexOf(view) - (order.length - 1) / 2) * pitch;
+        const y0 = under === null ? rim(x, top, 1) : Math.max(rim(x, top, 1), under.bottom - 0.5);
+        if (i === alone) {
+          lines.push(strand(view, `M${n(x)} ${n(y0)}V${n(rim(x, at, -1))}`));
+          continue;
+        }
+        const way = i % 2 === 1 ? 1 : -1;
+        const edge = at.cx - way * (at.r - 0.5);
+        const end = x + way * 26;
+        lines.push(strand(view, `M${n(x)} ${n(y0)}V${n(at.cy - 28)}C${n(x)} ${n(at.cy - 8)} ${n(x + way * 8)} ${n(at.cy)} ${n(end)} ${n(at.cy)}H${n(edge)}`));
+      }
+    }
+    svg.replaceChildren(...lines, ...necks);
+  }
+
+  /* ---- sideways, on a wide window ---- */
+
+  /** Shows what lies off each side: the edge fades there, and a department that is wholly gone stands at it by name. */
+  function edges() {
+    if (!wide) return;
+    const view = scroll.getBoundingClientRect();
+    const more = scroll.scrollWidth - scroll.clientWidth;
+    scroll.classList.toggle('ppm-more-l', scroll.scrollLeft > 1);
+    scroll.classList.toggle('ppm-more-r', more - scroll.scrollLeft > 1);
+    // One row a side, in the clear band over the departments, where only lines run.
+    const beside = { l: 0, r: 0 };
+    const y = teams.length === 0 ? 0 : circleOfPart(parts.get(teams[0].slot)).getBoundingClientRect().top - wrap.getBoundingClientRect().top - 48;
+    for (const [slot, button] of peeks) {
+      const part = parts.get(slot);
+      const shapes = [circleOfPart(part), ...(part.panel === null ? [] : [part.panel])].map((element) => element.getBoundingClientRect());
+      const sight = Math.max(...shapes.map((r) => Math.min(r.right, view.right) - Math.max(r.left, view.left)));
+      button.hidden = view.width === 0 || sight >= 40;
+      if (button.hidden) continue;
+      const side = shapes[0].left > view.left ? 'r' : 'l';
+      button.classList.toggle('ppm-l', side === 'l');
+      button.classList.toggle('ppm-r', side === 'r');
+      Object.assign(button.style, { top: `${n(y)}px`, left: '', right: '', [side === 'l' ? 'left' : 'right']: `${n(beside[side])}px` });
+      beside[side] += button.offsetWidth + 6;
+    }
+  }
+
+  /** Where the map starts sideways: where it was left, else with UzSU Global in the middle. */
+  let across = left;
+  const measure = (part) => {
+    part.opened = Math.max(part.closed, part.panel.offsetWidth);
   };
+
+  /** Brings the map in line with the room it has. */
+  function settle() {
+    const width = wrap.offsetWidth;
+    world.classList.toggle('ppm-rail', !wide && width > 0 && width < RAIL_PX);
+    // A finished panel takes its size from its words.
+    if (finish === null) {
+      for (const part of parts.values()) {
+        if (part.box === null) continue;
+        measure(part);
+        place(part, 1);
+      }
+    }
+    if (wide && width > 0 && across === null) across = (scroll.scrollWidth - scroll.clientWidth) / 2;
+    if (wide && across !== null) scroll.scrollLeft = across;
+    draw();
+    edges();
+  }
+
+  /* ---- opening and closing ---- */
+
+  /** Where the circle stands in its opened column, so that the panel is in the window: `x` is the circle's middle. */
+  const underFor = (part, x) => {
+    const view = scroll.getBoundingClientRect();
+    const middle = part.opened / 2;
+    if (view.width === 0) return middle;
+    // The neck takes 34px to each side of the circle's middle.
+    const least = Math.max(34, x - (view.right - 12 - part.opened));
+    const most = Math.min(part.opened - 34, x - view.left - 12);
+    return Math.max(Math.min(middle, most), Math.min(least, part.opened - 34));
+  };
+
+  /** What `hold` moves each way. */
+  const axes = [
+    { axis: 'x', side: 'left', box: scroll, at: 'scrollLeft', full: 'scrollWidth', own: 'clientWidth' },
+    { axis: 'y', side: 'top', box: scroller, at: 'scrollTop', full: 'scrollHeight', own: 'clientHeight' },
+  ];
 
   /**
-   * Puts the layer where it was left, or fitted, with the person who is open in the view; called once the map stands in
-   * the page and has its size. `ease` slides it there from where it stands.
+   * Keeps `circle` where it was on the screen. Down or to the right, it scrolls, into room added where there is none;
+   * up or to the left, it scrolls back and moves the map where there is no further back to go.
    */
-  const settle = ({ ease = false } = {}) => {
-    cutNames(layer);
-    const saved = places.get(key);
-    at = { ...(saved ?? fitted()) };
-    const picked = size !== null && (ease || saved === undefined) ? layer.querySelector('.pmpicked') : null;
-    if (picked !== null) at = showing(at, picked);
-    place({ ease });
-    // A map the user had moved stays where the open person could be seen.
-    if (picked !== null && saved !== undefined) places.set(key, { ...at });
+  const hold = (circle, was) => {
+    for (const { axis, side, box, at, own } of axes) {
+      // Measured after every move: moving the map or the room changes how far there is to scroll.
+      const off = () => circle.getBoundingClientRect()[side] - was[side];
+      let rest = off();
+      if (Math.abs(rest) < 0.5) continue;
+      if (rest > 0 && moved[axis] > 0) {
+        moved[axis] -= Math.min(rest, moved[axis]);
+        shift();
+        rest = off();
+      }
+      box[at] += rest;
+      rest = off();
+      if (rest >= 1) {
+        // A window more than is needed: what is shorter than its window has nothing to scroll until it outgrows it.
+        room[axis] += rest + box[own];
+        shift();
+        box[at] += rest;
+      } else if (rest <= -1) {
+        moved[axis] -= rest;
+        shift();
+      }
+    }
   };
 
-  const keyed = (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || busy() || event.target.closest?.('input, textarea') != null) return;
-    if (event.key === '+' || event.key === '=') zoom(ZOOM_STEP);
-    else if (event.key === '-') zoom(1 / ZOOM_STEP);
-    else if (event.key === '0') reset();
-    else return;
-    event.preventDefault();
+  /** Gives back the room that is no longer scrolled into. */
+  const trim = () => {
+    for (const { axis, box, at, full, own } of axes) {
+      if (room[axis] === 0) continue;
+      room[axis] = Math.max(0, Math.min(room[axis], box[at] + box[own] - (box[full] - room[axis])));
+      shift();
+    }
   };
+
+  function toggle(button, animate) {
+    finish?.();
+    const part = [...parts.values()].find((each) => each.button === button);
+    if (part === undefined) return;
+    const circle = circleOfPart(part);
+    const was = circle.getBoundingClientRect();
+    const opening = !open.has(part.view.slot);
+    const closing = opening ? (wide ? [] : [...open].map((slot) => parts.get(slot))) : [part];
+    for (const each of closing) {
+      if (each.box?.contains(document.activeElement)) button.focus({ preventScroll: true });
+      open.delete(each.view.slot);
+    }
+    if (opening) {
+      open.add(part.view.slot);
+      part.closed = part.node.offsetWidth;
+      mount(part);
+    }
+    mark();
+    if (opening) {
+      measure(part);
+      if (wide && !part.lead) part.under = underFor(part, was.left + was.width / 2);
+    }
+    const moves = [...closing.map((each) => [each, 0]), ...(opening ? [[part, 1]] : [])].map(([each, to]) => [each, each.at, to]);
+    const step = (t) => {
+      for (const [each, from, to] of moves) place(each, from + (to - from) * ease(t));
+      hold(circle, was);
+      draw();
+    };
+    finish = () => {
+      finish = null;
+      if (frame !== null) globalThis.cancelAnimationFrame(frame);
+      frame = null;
+      for (const each of closing) unmount(each);
+      step(1);
+      trim();
+      edges();
+    };
+    const height = (opening ? part : closing[0]).panel.offsetHeight;
+    if (!animate || reduced() || height === 0 || typeof globalThis.requestAnimationFrame !== 'function') return void finish();
+    let start = null;
+    const run = (now) => {
+      start ??= now;
+      const t = (now - start) / OPEN_MS;
+      if (t >= 1) return void finish();
+      step(t);
+      frame = globalThis.requestAnimationFrame(run);
+    };
+    step(0);
+    frame = globalThis.requestAnimationFrame(run);
+  }
 
   return {
-    node,
-    /** Changes with every change the map makes to what it shows. */
-    version: () => version,
-    /** The branches in the order of the page, `of` the chosen one or `all`, on a `wide` page or a phone. */
-    draw({ me, branches, of, wide }) {
-      const branch = branches.find(({ country }) => country === of);
-      const own = branches.find(({ country, leaders, teams }) => country !== 'Global' && [...leaders, ...teams.flatMap(({ people }) => people)].some(({ person }) => person.key === me));
-      const open = chosen ?? own?.country ?? branches.find(({ country, count }) => country !== 'Global' && count > 0)?.country ?? 'DE';
-      key = wide ? `wide:${of}:${of === 'all' ? open : ''}` : `phone:${of}`;
-      let tree;
-      size = null;
-      if (wide) {
-        const drawn = wideTree(branches, { me, view: of, open });
-        tree = drawn.tree;
-        size = drawn;
-      } else tree = of === 'all' ? overview(branches, me) : branchTree(branch, { me, opened: openTeams });
-      title.replaceChildren(...(wide || of === 'all' ? [] : [make('h1', {}, branch.name), ...(branch.count === 0 ? [] : [make('span', {}, String(branch.count))])]));
-      title.hidden = wide || of === 'all';
-      zooms.hidden = !wide && of === 'all';
-      layer.style.width = size === null ? '' : `${size.width}px`;
-      layer.style.height = size === null ? '' : `${size.height}px`;
-      layer.replaceChildren(tree);
-    },
+    nodes: [wrap],
+    toggle,
     settle,
-    /** The view became narrower or wider under a map on the screen: it glides to its place. */
-    resized() {
-      if (shown) settle({ ease: true });
+    /** Once it is on the page: what was open stands open, and it is drawn. */
+    shown() {
+      for (const slot of open) {
+        const part = parts.get(slot);
+        part.closed = part.node.offsetWidth;
+        mount(part);
+      }
+      mark();
+      settle();
+      scroll.addEventListener('scroll', () => {
+        across = scroll.scrollLeft;
+        scrolledTo(across);
+        edges();
+      });
+      if (typeof globalThis.ResizeObserver === 'function') {
+        observer = new globalThis.ResizeObserver(() => settle());
+        for (const element of [wrap, departments, world]) observer.observe(element);
+      }
     },
-    toggle(id) {
-      if (!openTeams.delete(id)) openTeams.add(id);
-      version += 1;
+    /** Scrolled up or down: room made above the map is given back once it is out of sight. */
+    scrolled() {
+      if (moved.y <= 0 || finish !== null || scroller.scrollTop - moved.y < wrap.offsetTop) return;
+      const to = scroller.scrollTop - moved.y;
+      moved.y = 0;
+      shift();
+      scroller.scrollTop = to;
     },
-    unfold(country) {
-      chosen = country;
-      version += 1;
+    /** Brings a department that is off one side to the middle. */
+    reveal(id) {
+      const part = parts.get(id.slice(id.indexOf('_') + 1));
+      if (part === undefined) return;
+      const view = scroll.getBoundingClientRect();
+      const own = part.node.getBoundingClientRect();
+      scroll.scrollTo({ left: scroll.scrollLeft + own.left + own.width / 2 - view.left - view.width / 2, behavior: reduced() ? 'auto' : 'smooth' });
+      part.button.focus({ preventScroll: true });
     },
-    zoom: (way) => zoom(way === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP),
-    /** While the map is on the screen its keys work and Telegram keeps its pull down to itself. */
-    show(on) {
-      if (on === shown) return;
-      shown = on;
-      fingers.clear();
-      document[on ? 'addEventListener' : 'removeEventListener']('keydown', keyed);
-      keepsVertical(webApp, on, 'people-map');
-    },
-    forget() {
-      openTeams.clear();
-      places.clear();
-      chosen = null;
-      version += 1;
+    dispose() {
+      if (frame !== null) globalThis.cancelAnimationFrame(frame);
+      frame = finish = null;
+      observer?.disconnect();
     },
   };
 }

@@ -1716,3 +1716,60 @@ Status: built, goes live with the next release. My profile gets larger tiles aft
 Decision: My details slides over the page it was opened from and goes back to it. The app is not loaded anew on the way in or out, and what was written in the chat stays. `/app/details` stays as an address of its own for links.
 Decided by: owner on 2027-01-01 (report of a flicker and a full reload when the page is opened).
 Status: built, goes live with the next release. Status of the decision: active.
+
+### D-231 2027-01-01 People as tiles, with the roles of the Structure pages
+Decision: the People page opens with Global, Germany and UK as tiles. A country shows the leadership as a department of its own, first, then a tile per team; each opens a page with a band and, drawn as a hierarchy, the executive, the Head of Office under them, then the officers and the regional coordinators by region (option 2 of the page drawings). Team, title and region come from the stored rows of the Structure pages in Notion. Each team has an object (clipboard, megaphone, coins, laptop, compass) that leads its tile, over faces without names, and stands in the band of its page; the leadership has a faint ship's wheel (drawing 1B; tiles as option 2 of the focus drawings). An empty place is a question mark in its circle, and a team's tile prints no "Vacant" (owner, 2027-01-01, "use (?) bubble profile img"). People named there without an account on Rais are listed by name and role. `list_positions` answers the same in the chat.
+Decided by: owner on 2027-01-01 ("people are not really assigned to their roles properly", "we could put it as the leadership ... department", option 1 of the numbered drawings).
+Rulings of the orchestrator: the rows are for display only, no right is read from them and no match by name is stored. Without a tie in the register a person and a row are the same only where each fits nobody else in that country. Nothing but name and role leaves the server for somebody without a position. A position in a team no row names stays beside the rows.
+Overrules: D-211 for the map with lines, zoom and the List/Map switch; the own country opened first.
+Rules out: the drawing with large portraits in rows.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-232 2027-01-01 My profile as tiles and My details with a card
+Decision: My profile shows its places as tiles of different sizes (drawing Mosaic), and the tile of the reminders shows the next one still to come. My details has a card of the person that follows what is typed and chosen. Country and team are chosen on tiles, each with the emblem of its branch or the object of its team.
+Decided by: owner on 2027-01-01.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-233 2027-01-01 His face at the top of the chat
+Decision: the chat's header shows Rais large in the middle without a name title. He folds to the size of an avatar while one reads or types and grows while he works, with a picture with the glass while a tool runs (drawing Big head, folds). The chat itself shows no face.
+Decided by: owner on 2027-01-01 ("the dynamic Rais img on top mid is good", "the one in the chat itself isnt necessary at all", "use Big head, folds, remove name title").
+Overrules: D-229 in the picture of the main chat's header, and the bob and halo while he works.
+Rules out: a face in the messages (drawing Steps down to answer).
+Status: built, goes live with the next release. The two pictures are short loops of the modelled figure, with a still each for reduced motion. Status of the decision: active.
+
+### D-234 2027-01-01 A reaction on the corner of its bubble
+Decision: a reaction in the web chat stands as a circle on the upper corner of its bubble, top left on the person's own message and top right on an answer, with the emoji alone and no count.
+Decided by: owner on 2027-01-01 ("new trend, let's put emojis on top left and rights"), with a drawing.
+Overrules: D-058 and D-061 in the place of the chip under the bubble, which is gone. The rest of both stands.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-235 2027-01-01 What lives where in the app
+Decision: the side menu keeps its four entries, and the own row reads "My profile". The plus holds Photo, Camera and File, then Person or page, Task and Reminder. My profile has the tiles My details, Routines, Reminders, Memory and Skills and the rows Stickers from Rais, Feedback and What's new. Feedback is one page with "Give feedback" above the person's own cases. The Skills page takes over What Rais can do, the Routines page the morning brief.
+Decided by: owner on 2027-01-01 ("places-all.png approved").
+Rulings of the orchestrator: no right widens; Task follows the rule of the button on My tasks. Old in-app addresses and the typed commands, with their old words, still work.
+Overrules: D-229 in the rows of My profile.
+Rules out: a Help row; anything shown for the later Events.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-236 2027-01-01 The places of the app as big tiles
+Decision: the side menu shows People, My tasks, Notion pages and Questions as large tiles in deep colours, each with its painted object in a pointed arch, with a number on My tasks and Questions only. My tasks is grouped by when a task is due, with the most urgent one on a tile. What's new is a front page and a timeline that wears the picture and colour of the place each note is about. Questions, Notion pages, Skills and Feedback carry a head of the same kind. These colours and objects are the default for the app's design.
+Decided by: owner on 2027-01-01 ("I like deep & rich. I'd say make it default for RB app icons now and overall design.").
+Rulings of the orchestrator: departments, countries and My profile carry the same colours and arch; the landmarks of the countries stay. No right changes; a number that is not known shows nothing.
+Overrules: the flat look of the menu rows (D-235 keeps their order and what lives where) and the grouping of My tasks by status.
+Rules out: two tiles side by side in the menu; covers in What's new.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-237 2027-01-02 A map of a country beside the tiles
+Decision: a country on People can be shown as a map: UzSU Global on top, the leadership under it, the departments under that, joined by lines in their colours. A department opens in place into the people of its page, one at a time on the phone and several on a computer, where the departments stand in one row. The tiles stay; a sign in the head switches between the two and the choice is remembered. The gate and Big Ben only stand before the title.
+Decided by: owner on 2027-01-01 ("I'd still add a map/graph version too, upgraded if possible"; "let the hierarchy lines for 4 departments go straight into leadership => leadership into UzSU Global"; computer version 2, one row, chosen).
+Rulings of the orchestrator: same answer, same access and same rows as the tiles and department pages, no new right or field. Leadership is light sand with dark words, as on the tiles. No map of all three countries on the UzSU page: none is drawn or approved.
+Overrules: D-231 in that a map stands beside the tiles again. D-211's map with grey circles, zoom and plus and minus buttons stays gone.
+Rules out: large portraits in rows.
+Status: built, goes live with the next release. Status of the decision: active.
+
+### D-238 2027-01-02 Pictures of the app are modelled in 3D
+Decision: a picture generated or painted for the app is a reference. It is approved first, then modelled as a real 3D object, matt and without smear, and only the modelled one goes live. The seventeen pictures of places, teams and My profile are made this way. The globe, the Brandenburg Gate and Big Ben stay as they are. The animals people can choose as their picture follow later.
+Decided by: owner on 2027-01-01 ("the generated icons are a good reference") and 2027-01-02 ("Yes. Looks good, worth it. I'd redo the animals too").
+Overrules: the painted pictures of D-236.
+Rules out: a generated picture as the final one.
+Status: built for the seventeen, goes live with the next release; animals not started. Status of the decision: active.

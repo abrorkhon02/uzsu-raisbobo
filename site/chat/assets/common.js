@@ -21,6 +21,18 @@ export function icon(name, size = 20, width = '1.75') {
   };
 }
 
+/** The painted object of a place, or the face of Rais or of Mosh (D-236). chat.css holds the pictures and their sizes. */
+export const art = (place, small = false) => el('span', { class: `art art-${place}${small ? ' art-sm' : ''}`, 'aria-hidden': 'true' });
+
+const arch = () => el('span', { class: 'plarch', 'aria-hidden': 'true' });
+
+/** A tile in the colour of its place, with the pointed arch its picture stands in. The words come before the picture. */
+export const placeTile = (place, tag, attrs, ...words) =>
+  el(tag, { ...attrs, class: `pltile pl-${place}${attrs.class === undefined ? '' : ` ${attrs.class}`}` }, arch(), ...words, art(place));
+
+/** Where the tile of a page will stand while it loads: its colour and its arch alone. */
+export const placeWait = (place) => el('span', { class: `plwait pltile pl-${place}`, 'aria-hidden': 'true' }, arch());
+
 /** The one button under a load that failed: a reload arrow named "Try again". press.css holds its look. */
 export const reloadButton = (attrs = {}) => el('button', { class: 'reload', type: 'button', 'aria-label': 'Try again', ...attrs }, icon('retry'));
 

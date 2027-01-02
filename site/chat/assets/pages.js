@@ -1,16 +1,16 @@
 // The Pages part: the Notion pages of the person's branches. The front with its search, and on top of it the groups,
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
-import { el, icon, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf, movement } from './feedbackShared.js?v=301175e102a2';
-import { linkOf, openLink } from './links.js?v=32f0c3e17614';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { pageAsk } from './pageAsk.js?v=8723a134aa29';
-import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=75c0a221a3f8';
+import { el, icon, placeTile, placeWait, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { dayOf, movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { linkOf, openLink } from './links.js?v=b84a66fccd49';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { pageAsk } from './pageAsk.js?v=ed0ce895f4d5';
+import { askPages, blanks, draftTree, failure, failureWords, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=66cc47a8d2f3';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
-/** Tiles take their colours in turn. */
+/** The pages of groups take their colours in turn. */
 const TONES = 6;
 
 const COUNT_WORDS = { pages: ['page', 'pages'], rows: ['entry', 'entries'] };
@@ -30,35 +30,40 @@ const rowTree = (card) =>
   opens('pgrow', card, iconTree(card), el('span', { class: 'pgtext' }, el('span', { class: 'pgname' }, card.title), ...lineTrees(card.line), ...metaTrees(card)));
 const rowsTree = (cards) => el('div', { class: 'pgrows' }, ...cards.map(rowTree));
 
+/** The home page, on the place's tile. */
 const heroTree = (card) =>
-  opens(
-    'pghero',
-    card,
-    el('span', { class: 'pgcover' }, iconTree(card, ' big')),
-    el('span', { class: 'pgtext' }, ...metaTrees(card), el('span', { class: 'pgname' }, card.title), ...lineTrees(card.line)),
+  placeTile(
+    'pages',
+    'button',
+    { class: 'plhead pghero', type: 'button', 'data-action': 'pg-open', 'data-id': tokenOf(card) },
+    el('span', { class: 'pltext pgtext' }, el('span', { class: 'pgname plbig' }, card.title), ...lineTrees(card.line), ...metaTrees(card)),
   );
 
-const tileTree = (group, place) =>
-  opens(
-    `pgtile ${toneOf(place)}`,
-    group,
-    iconTree(group),
-    el('span', { class: 'pgname' }, group.title),
-    el('span', { class: 'pgcount' }, el('span', null, countOf(group)), ...(group.draft ? [draftTree()] : [])),
-  );
+const tileTree = (group) => opens('pgtile', group, el('span', { class: 'pgname' }, group.title), el('span', { class: 'pgcount' }, el('span', null, countOf(group)), ...(group.draft ? [draftTree()] : [])));
 
-const frontTrees = ({ home, groups, pages }) => {
+/** A head that opens nothing: the branch's name where it has no home page, or that it holds nothing. */
+const nameTree = (words, cls = 'plhead') => placeTile('pages', 'div', { class: cls }, el('div', { class: 'pltext' }, el('p', { class: 'plbig' }, words)));
+
+/** The other pages of the front, each with the way into it. */
+const listTrees = (cards) => [
+  el('h2', { class: 'tkhead' }, 'Pages'),
+  el('div', { class: 'pgrows pgcards' }, ...cards.map((card) => opens('pgrow', card, card.icon ? iconTree(card) : el('span', { class: 'pgicon', 'aria-hidden': 'true' }, icon('page', 20)), el('span', { class: 'pgtext' }, el('span', { class: 'pgname' }, card.title), ...lineTrees(card.line), ...metaTrees(card)), icon('chevron', 18, '2')))),
+];
+
+const frontTrees = ({ name, home, groups, pages }) => {
   const others = pages.filter(({ id }) => id !== home?.id);
-  const trees = [
-    ...(home === null ? [] : [heroTree(home)]),
+  if (home === null && groups.length === 0 && others.length === 0) return [nameTree('Nothing found', 'plhead rempty')];
+  return [
+    home === null ? nameTree(name) : heroTree(home),
     ...(groups.length === 0 ? [] : [el('div', { class: 'pgtiles' }, ...groups.map(tileTree))]),
-    ...(others.length === 0 ? [] : [rowsTree(others)]),
+    ...(others.length === 0 ? [] : listTrees(others)),
   ];
-  return trees.length > 0 ? trees : [nothing()];
 };
 
-const frontWait = () => loading(el('span', { class: 'msk pgsk-hero' }), el('div', { class: 'pgtiles' }, ...blanks('msk pgsk-tile', 6)));
+const frontWait = () => loading(placeWait('pages'), el('div', { class: 'pgtiles' }, ...blanks('msk pgsk-tile', 6)));
 const rowsWait = () => loading(...blanks('msk pgsk-row', 4));
+const frontFailure = (words) =>
+  placeTile('pages', 'div', { class: 'plhead mcenter', role: 'alert' }, el('div', { class: 'pltext' }, el('p', { class: 'plbig' }, words), reloadButton({ 'data-action': 'pg-retry' })));
 
 /** `api.routine` posts the calls. `asking` sends what is asked on a page to the main chat; `avatar` is Rais's picture. The rest is as for the other pages. */
 export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse, asking, avatar }) {
@@ -200,15 +205,15 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     }
     const branch = branchNow();
     if (branch === undefined) {
-      if (missed === 'none') return draw(front, slot, 'none', () => [nothing()]);
-      return missed === null ? draw(front, slot, 'loading', () => [frontWait()]) : draw(front, slot, ['failed', missed], () => [failure(missed)]);
+      if (missed === 'none') return draw(front, slot, 'none', () => [nameTree('Nothing found', 'plhead rempty')]);
+      return missed === null ? draw(front, slot, 'loading', () => [frontWait()]) : draw(front, slot, ['failed', missed], () => [frontFailure(missed)]);
     }
-    if (branch.down) return draw(front, slot, ['down', branch.key], () => [failure(failureWords({ status: 200 }))]);
+    if (branch.down) return draw(front, slot, ['down', branch.key], () => [frontFailure(failureWords({ status: 200 }))]);
     for (const card of [...branch.pages, ...(branch.home === null ? [] : [branch.home])]) front.known.set(tokenOf(card), card);
     for (const group of branch.groups) front.known.set(tokenOf(group), { group: true, ...group });
     // The home page opens what its card says, also where it has pages of its own.
     if (branch.home?.group) front.known.set(tokenOf(branch.home), branch.home);
-    draw(front, slot, [branch.key, branch.home, branch.groups, branch.pages], () => frontTrees(branch));
+    draw(front, slot, [branch.key, branch.name, branch.home, branch.groups, branch.pages], () => frontTrees(branch));
   };
 
   const read = () => {

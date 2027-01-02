@@ -1,49 +1,621 @@
-/* The People page and one person, over the rows, chips, search and cards of the other pages. */
-.rtpage.ppage .mhead{height:64px}
-.ppage .tktitle{margin-bottom:12px}
-.ppage .tkchips{margin-bottom:12px}
-.ppage .search{margin-bottom:0}
-.ppage :is(.search,.sx)[hidden]{display:none}
-.ui .ppage .mloading{margin-top:var(--s4)}
-.ui .ppage .tkhead{margin-top:16px}
+/* The People page: a tile for each branch and team, a page over it for each, and one person. */
 
-.ui .ppage .tkrow{position:relative;padding:8px 28px 8px 0}
-.ui .ppage .tkrow:focus-visible{outline-offset:-2px}
-.ui .ppage .ppvacant{cursor:default}
-.ui .ppvacant .tkname{color:var(--muted)}
-.ui .ppmine .tkname{color:var(--ink)}
-.ppyou{flex:none}
-.ui .ppage .ppyou{background:var(--ground)}
-.ppgo{position:absolute;right:0;display:flex;color:var(--muted)}
-.ppfound{margin-top:16px}
-.ui .ppnobody{padding:14px;color:var(--muted);font:400 15px/22px var(--sans)}
+/* The grounds of the departments and countries, each with the ink that reads on it and the tone of its arch. The
+   colours themselves are in chat.css. */
+.ppg-lead{--g:var(--pl-leadership);--niche:var(--pl-leadership-arch);--on:var(--pl-leadership-ink);--shade:var(--pl-leadership-shade)}
+.ppg-green{--g:var(--pl-operations);--niche:var(--pl-operations-arch);--on:#fff}
+.ppg-brick{--g:var(--pl-infocom);--niche:var(--pl-infocom-arch);--on:#fff}
+.ppg-ochre{--g:var(--pl-finance);--niche:var(--pl-finance-arch);--on:#fff}
+.ppg-navy{--g:var(--pl-it);--niche:var(--pl-it-arch);--on:#fff}
+.ppg-sage{--g:var(--pl-strategy);--niche:var(--pl-strategy-arch);--on:#fff}
+.ppg-slate{--g:var(--pl-other);--niche:var(--pl-other-arch);--on:#fff}
+.ppg-blue{--g:var(--pl-global);--niche:var(--pl-global-arch);--on:#fff}
+.ppg-walnut{--g:var(--pl-germany);--niche:var(--pl-germany-arch);--on:#fff}
+.ppg-plum{--g:var(--pl-uk);--niche:var(--pl-uk-arch);--on:#fff}
+.ppage{--hair:rgba(0,0,0,.1)}
+html[data-scheme="dark"] .ppage{--hair:rgba(255,255,255,.14)}
+
+.ui .rtpage.ppage .mhead{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--s2);height:56px;padding:6px 8px}
+.ppage .mback span{overflow-wrap:anywhere;text-align:left;line-height:18px}
+.pptop{display:none}
+.ui .ppage .ppinvite-head{display:flex;flex:none;align-items:center;justify-content:flex-end;min-width:44px;height:44px;margin-left:auto;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .ppage .ppinvite-head[hidden]{display:none}
+.ui .ppage h1[tabindex="-1"]:focus-visible,.ui .rtpage.ppage:focus-visible{outline:0}
+.ppsr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pptitle{display:flex;align-items:baseline;gap:var(--s2);min-height:42px}
+.ui .pptitle h1{min-width:0;overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
+.ppcount{color:var(--muted);font:500 17px/22px var(--sans);font-variant-numeric:tabular-nums}
+.ppage .search{margin:6px 0 var(--s2)}
+.ppage :is(.search,.sx)[hidden]{display:none}
+.ui .ppage .mloading{margin-top:0}
+
+/* A tile: its ground, its ink and its faces. */
+.ui .ppage .pptile{position:relative;display:block;width:100%;min-width:0;margin:0;border:0;border-radius:24px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair);font-family:var(--sans);text-align:left}
+.ui .ppage button.pptile{cursor:pointer}
+.ppcell{position:relative;display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
+.pph{display:flex;align-items:baseline;justify-content:space-between;gap:6px;align-self:stretch;font:600 17px/22px var(--sans)}
+.pph span{min-width:0;overflow-wrap:break-word}
+.pph i{flex:none;font:500 15px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.ppstack{display:flex;gap:4px}
+
+.ppf{position:relative;display:grid;place-items:center;flex:none;width:var(--s);height:var(--s);overflow:hidden;border-radius:50%;background:var(--g);color:var(--on);font:600 calc(var(--s) * .32)/1 var(--sans);letter-spacing:.01em}
+.ppf img{width:100%;height:100%;object-fit:cover}
+.ppf::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--hair)}
+/* Initials on a tile of their own ground are lifted off it. */
+.pptile .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,var(--shade,#000) 24%,var(--g))}
+.ppf.ppabsent,.ppf.ppempty{border:1.5px dashed var(--edge);background:none;color:var(--muted);font-weight:500}
+.ppf.ppabsent::after,.ppf.ppempty::after{content:none}
+.ppf.ppempty{font-size:calc(var(--s) * .48);font-weight:600}
+.pptile .ppf.ppabsent,.pptile .ppf.ppempty{border-color:var(--on);color:var(--on)}
+.pprow .ppf.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent)}
+
+.ppbranches{display:flex;flex-direction:column;gap:var(--s2)}
+.ui .ppage .ppbranch{display:flex;flex-direction:column;height:204px;padding:20px}
+.ui .ppage .ppbranch.ppfirst{height:232px}
+.ppbranch b{font:600 24px/30px var(--sans);letter-spacing:-.01em}
+.ppbranch small{font:500 15px/20px var(--sans)}
+/* An arch and what stands in it lie on the ground of their tile, under every word and face. */
+.ui .ppage :is(.ppbranch,.ppteam,.ppleads),.ppband{position:relative;isolation:isolate;overflow:hidden}
+.ppage .plarch{z-index:-1}
+.ppunpictured>.plarch{display:none}
+/* The landmark of a country stands in an arch on the lower edge; its box keeps clear of the faces on a narrow phone. */
+.ppscene{position:absolute;top:0;right:6px;bottom:0;display:flex;align-items:center;width:min(172px,calc(100% - 170px));pointer-events:none}
+.ppfirst .ppscene{width:min(188px,calc(100% - 170px))}
+.ppscene>.plarch{top:14px;right:3%;width:94%}
+.ppfirst .ppscene>.plarch{top:18px}
+.ppart{width:100%;height:auto;aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 3px 6px rgba(0,0,0,.3))}
+.ppbranch .ppstack{position:absolute;bottom:20px;left:20px;align-items:flex-end}
+.ppbranches .ppbone{height:204px;border-radius:24px}
+.ppbranches .ppbone.ppfirst{height:232px}
+
+/* The leadership, first and largest. */
+.ui .ppage .ppleads{display:flex;flex-direction:column;padding:14px}
+.pplead{margin:6px 0 var(--s2)}
+/* Two to a row; a leader whose name has a word too long for half of it takes the row. */
+.pptwo{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:10px}
+.ppone,.ppsaid{display:flex;flex-direction:column;min-width:0}
+.ppone{flex:1 1 calc(50% - var(--s2));min-width:auto;max-width:100%}
+.ppstage{display:flex;align-items:flex-end;height:76px}
+/* The ring of the first starts where their name does. */
+.ppstage>.ppf.ppboss:not(.ppabsent){margin-left:4px;box-shadow:0 0 0 2px var(--g),0 0 0 4px var(--on)}
+/* The pixel more keeps a column squeezed to its longest word from cutting its last letter. */
+.ppone .ppnm{width:calc(100% + 1px);margin-top:var(--s2);overflow-wrap:break-word;font:600 15px/19px var(--sans)}
+.ppone .pprole{font:400 13px/18px var(--sans)}
+.ppleads>.ppf{margin-top:var(--s3)}
+.ppleads>.ppnm{margin-top:var(--s2);font:500 14px/18px var(--sans)}
+/* The wheel of the leadership stands in its arch, in the corner beside the second portrait. */
+.ppleads>.ppobj{position:absolute;top:48px;right:14px;width:76px;max-width:clamp(0px,(24px - 1em) * 999,76px);height:76px;object-position:center;filter:drop-shadow(0 3px 5px rgba(0,0,0,.3))}
+.ppleads>.plarch{top:22px;right:6px;bottom:auto;width:clamp(0px,(24px - 1em) * 999,92px);height:110px;border-radius:0 0 10px 10px}
+@media (max-width:379.98px){
+  .ppleads>.ppobj{top:52px;right:10px;width:56px;max-width:clamp(0px,(24px - 1em) * 999,56px);height:56px}
+  .ppleads>.plarch{top:26px;width:clamp(0px,(24px - 1em) * 999,64px);height:90px}
+}
+@media (max-width:359.98px){.ppleads>:is(.ppobj,.plarch){display:none}}
+
+/* A team's object: on a team's page it goes before a word does, since with text of 24px or more its width runs to
+   nothing. */
+.ppobj{flex:1 1 52px;min-width:0;max-width:clamp(0px,(24px - 1em) * 999,72px);height:72px;margin-left:auto;object-fit:contain;object-position:right;pointer-events:none;filter:drop-shadow(0 2px 2.5px rgba(0,0,0,.2))}
+
+/* Two to a row; a tile too narrow for its team's name and count, as with large text, takes a row of its own. */
+.ppteams{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.ppteams>.ppcell{flex:1 1 calc(50% - var(--s2));min-width:min-content;grid-template-columns:minmax(min-content,1fr)}
+.ppteams>.ppwide{flex-basis:100%;container:ppwide/inline-size}
+/* A team's tile: its object large in the middle, below it whoever leads the team and then the others. */
+.ui .ppage .ppteam{display:flex;flex-direction:column;min-height:226px;padding:14px 12px 12px}
+.ppteam>.pph{padding:0 2px}
+.ppmiddle{position:relative;display:flex;flex:1;align-items:center;justify-content:center;padding:2px 0 20px}
+.ppmiddle>.plarch{top:0;right:auto;bottom:10px;left:50%;width:min(148px,100% + 12px);translate:-50% 0;border-radius:0 0 10px 10px}
+.ppmiddle.ppunpictured{padding:0}
+.ppmiddle>.ppobj{flex:none;width:118px;max-width:100%;height:118px;margin:0;object-position:center;filter:drop-shadow(0 4px 6px rgba(0,0,0,.32))}
+.ppcrew{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-left:2px}
+.ppfaces{display:flex;align-items:center;min-height:48px}
+/* A circle grows with its initials, so large text is not cut. */
+.ppfaces>.ppf{--d:var(--s);width:max(var(--d),2.5em);height:max(var(--d),2.5em);margin-left:-4px;box-shadow:0 0 0 2px var(--g);font-size:11px}
+.ppfaces>.ppf:first-child{margin-left:0}
+.ppfaces>.ppf.ppboss{margin:2px 4px 2px 2px;box-shadow:0 0 0 2px var(--g),0 0 0 4px var(--on);font-size:14px}
+.ppfaces>.ppboss+.ppf{margin-left:0}
+.ppfaces>.ppf:is(.ppabsent,.ppempty){background:var(--g)}
+.ppfaces>.ppf.ppboss:is(.ppabsent,.ppempty){box-shadow:none}
+/* One mark, so its circle keeps its size with large text and Invite beside it keeps its place. */
+.ppfaces>.ppf.ppboss.ppempty{width:var(--d);height:var(--d);font-size:calc(var(--d) * .48)}
+.ui .ppage .ppfaces>.ppmore{width:auto;min-width:max(var(--d),2.5em);padding:0 3px;border-radius:999px;background:var(--on);color:var(--g);font:700 11px/1 var(--sans);letter-spacing:-.02em}
+@media (max-width:359.98px){
+  .ui .ppage .ppteam{padding-right:10px;padding-left:10px}
+  .ppfaces>.ppf{--d:26px}
+  .ppfaces>.ppf.ppboss{--d:40px}
+}
+/* A team without an object, as Other: its faces are large and carry the tile. */
+.ui .ppage .ppteam:not(:has(.ppmiddle)) .ppfaces{gap:12px;min-height:60px}
+.ui .ppage .ppteam:not(:has(.ppmiddle)) .ppfaces>.ppf{--d:56px;margin:0;font-size:17px}
+/* A lone last tile over the whole row: the words and the faces on the left, the object on the right. */
+@container ppwide (min-width:280px){
+  .ui .ppage .ppwide>.ppteam{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);column-gap:var(--s2);min-height:128px}
+  .ppwide .pph{grid-column:1;flex-wrap:wrap;justify-content:flex-start;gap:var(--s2)}
+  .ppwide .ppcrew{grid-column:1;grid-row:2;align-self:end;margin-top:10px}
+  .ppwide .ppcrew.ppalone{flex-direction:row;align-items:center;gap:10px}
+  .ppwide .ppmiddle{grid-column:2;grid-row:1/3;padding:0 4px 0 0}
+  .ppwide .ppmiddle>.ppobj{width:100px;max-width:clamp(0px,(24px - 1em) * 999,100px);height:100px}
+  .ppwide .ppmiddle>.plarch{top:-6px;bottom:calc(50% - 60px);left:calc(50% - 2px);width:clamp(0px,(24px - 1em) * 999,120px)}
+}
+.ui .ppage .ppfill{position:absolute;right:14px;bottom:14px;left:14px;display:flex;align-items:center;justify-content:center;height:44px;border:0;border-radius:22px;background:var(--on);color:var(--g);font:600 15px/20px var(--sans);cursor:pointer}
+/* On a country the Invite is a small pill at the bottom left, pressed on 44px. */
+.ui .ppage :is(.ppteams .ppfill,.pplead>.ppfill){right:auto;height:auto;min-height:32px;padding:0 14px;border-radius:16px;font:600 14px/18px var(--sans)}
+.ui .ppage :is(.ppteams .ppfill,.pplead>.ppfill)::after{content:"";position:absolute;inset:-6px -4px}
+.ui .ppage .pplead.ppfilling>.pptile{padding-bottom:54px}
+/* On a team it stands beside the empty circle. It shares the tile's cell, so that with large text the tile is as wide
+   as both. */
+.ppteams>.ppcell>*{grid-area:1/1}
+.ui .ppage .ppteams .ppfill{position:relative;inset:auto;align-self:end;justify-self:start;margin:0 4px 20px 72px}
+@media (max-width:359.98px){.ui .ppage .ppteams .ppfill{margin-left:62px;padding:0 12px}}
+
+/* A team's page: its band, then who works under whom, as nested lists with lines drawn between them. */
+.ppchart{--w:color-mix(in oklab,var(--g) 55%,#fff);padding:4px 0 var(--s2);container:ppchart/inline-size;font:400 13px/17px var(--sans)}
+html:not([data-scheme="dark"]) .ppchart{--w:color-mix(in oklab,var(--g) 85%,#000)}
+/* Darker for the leadership, so that its lines also show on its light sand. */
+html:not([data-scheme="dark"]) .ppchart.ppg-lead{--w:color-mix(in oklab,var(--g) 60%,#000)}
+.ppband{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:112px;margin-bottom:16px;padding:12px 20px;border-radius:24px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair)}
+.ppbandtext{display:flex;flex-direction:column;align-self:stretch;justify-content:center;gap:4px;min-width:0}
+.ppbandname{overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
+.ppbandsum{font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums}
+.ppband>.ppobj{flex:none;width:88px;max-width:clamp(0px,(24px - 1em) * 999,88px);height:88px;margin:0;object-position:center;filter:drop-shadow(0 4px 6px rgba(0,0,0,.32))}
+.ppband>.plarch{top:8px;right:10px;bottom:4px;width:clamp(0px,(24px - 1em) * 999,108px);border-radius:0 0 10px 10px}
+
+/* A band with no room for both, as on a phone at 200 % zoom, gives up its object, and the name stays in whole words. */
+@container ppchart (max-width:21.99em){
+  .ppband{padding-right:12px;padding-left:12px}
+  .ppband>:is(.ppobj,.plarch){display:none}
+  .ppbandname{font-size:min(28px,13.5cqw);line-height:1.21}
+}
+
+.ppage :is(.pptree,.pptree ul){margin:0;padding:0;list-style:none}
+.pptree li{position:relative;min-width:0}
+.ui .ppage .pptree .pprow{gap:0 10px;min-height:48px}
+.ui .ppage .pptree .ppopen{position:relative;flex:1 1 170px;gap:10px;min-height:48px;border-radius:14px}
+.ui .ppage .pptree .pptext{padding:2px 0}
+.ui .ppage .pptree .ppopen .ppnm{font:600 15px/19px var(--sans);color:var(--text)}
+.ui .ppage .pptree .ppopen :is(.pprole,.ppquiet){color:color-mix(in srgb,var(--text) 78%,transparent);font:400 13px/17px var(--sans)}
+.ui .ppage .pptree .ppchief>.pprow>.ppopen{min-height:64px}
+.ui .ppage .pptree .ppchief>.pprow .ppnm{font:600 17px/22px var(--sans)}
+.ui .ppage .pptree .ppchief>.pprow .pprole{font:400 14px/18px var(--sans)}
+.ppgo{flex:none;color:var(--muted)}
+/* A face stands over the line that starts behind it. */
+.ui .ppage .pptree .pprow .ppf{z-index:1;box-shadow:0 0 0 2px var(--ground),0 0 0 3.5px var(--w)}
+.ui .ppage .pptree .pprow .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,var(--shade,#000) 22%,var(--g))}
+.ui .ppage .pptree .pprow .ppf:is(.ppabsent,.ppempty){background:var(--ground);box-shadow:none}
+.ui .ppage .pptree .pprow .ppf.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent)}
+.ui .ppage .pptree .ppinv{margin-left:auto;background:color-mix(in srgb,var(--text) 12%,transparent);color:var(--text)}
+.ui .ppage .pptree .ppfill{position:static;inset:auto;flex:none;margin-left:auto;padding:0 16px;background:var(--text);color:var(--ground)}
+/* Somebody with a line under their face keeps Invite beside them. */
+.ui .ppage .pptree .pphas>.pprow{flex-wrap:nowrap}
+.ui .ppage .pptree .pphas>.pprow>.ppopen{flex:1 1 0}
+
+/* The lines. An elbow ends in the middle of the row or label it runs into, the trunk starts in the middle of a face. */
+.pptree ul.ppoffices{padding-top:16px}
+.pptree.ppoffices>li+li,.pptree ul.ppoffices>li+li{margin-top:16px}
+.ui .ppage .pptree.ppoffices>li>.pprow,.ui .ppage .pptree ul.ppoffices>li>.pprow{padding-left:4px}
+.pptree ul.ppbranchlist{padding-top:16px}
+.pptree ul.ppbranchlist>li{padding-left:48px}
+.pptree.ppbranchlist>li+li,.pptree ul.ppbranchlist>li+li{margin-top:12px}
+.pptree.ppbranchlist>.ppofficer+.ppofficer,.pptree ul.ppbranchlist>.ppofficer+.ppofficer{margin-top:8px}
+.pptree ul.ppleaves{padding-top:8px}
+.pptree ul.ppleaves>li{padding-left:36px}
+.pptree ul.ppleaves>li+li{margin-top:8px}
+.pptag{position:relative;display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:32px;margin:0;padding:0 14px;border-radius:16px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1.5px var(--w);font:600 14px/18px var(--sans);vertical-align:top}
+.pptag span{min-width:0;overflow-wrap:anywhere}
+.pptag i{font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}
+.pptree ul.ppbranchlist>li>.pptag::before,.pptree ul.ppbranchlist>li>.pprow>.ppopen::before,.pptree ul.ppleaves>li>.pprow>.ppopen::before{content:"";position:absolute;top:-16px;left:-21px;width:21px;height:calc(50% + 17px);border:solid var(--w);border-width:0 0 2px 2px;border-bottom-left-radius:12px}
+.pptree ul.ppleaves>li>.pprow>.ppopen::before{top:-8px;height:calc(50% + 9px);border-bottom-left-radius:10px}
+.pptree ul.ppoffices>li>.pprow>.ppopen::before{content:"";position:absolute;top:-16px;left:23px;height:calc(50% + 16px);border-left:2px solid var(--w)}
+.pptree li.pphas>.pprow>.ppopen::after{content:"";position:absolute;top:50%;bottom:0;left:27px;width:2px;background:var(--w)}
+.pptree.ppoffices>li.pphas>.pprow>.ppopen::after,.pptree ul.ppoffices>li.pphas>.pprow>.ppopen::after{left:23px}
+.pptree ul>li:not(:last-child)::after{content:"";position:absolute;top:0;bottom:-16px;left:27px;width:2px;background:var(--w)}
+.pptree ul.ppleaves>li:not(:last-child)::after{bottom:-8px;left:15px}
+
+.ppwaiting{margin-top:16px}
+
+/* A narrow page for its text, as with large text: shorter steps, and Invite under the words. */
+@container ppchart (max-width:20em){
+  .pptree ul.ppbranchlist>li{padding-left:36px}
+  .pptree ul.ppbranchlist>li>.pptag::before,.pptree ul.ppbranchlist>li>.pprow>.ppopen::before{left:-9px;width:9px}
+  .pptree ul.ppleaves>li{padding-left:20px}
+  .pptree ul.ppleaves>li>.pprow>.ppopen::before{left:-9px;width:9px}
+  .pptree ul.ppleaves>li:not(:last-child)::after{left:11px}
+  .ui .ppage .pptree ul.ppleaves .ppopen{gap:6px}
+  /* The executive's name has the width under their face, clear of the trunk. */
+  .ui .ppage .pptree .ppchief>.pprow>.ppopen{flex-direction:column;align-items:flex-start}
+  .ui .ppage .pptree .ppchief>.pprow .pptext{align-self:stretch;padding-left:36px}
+  .pptree li.ppchief.pphas>.pprow>.ppopen::after{top:28px}
+  .ppgo{display:none}
+  .ui .ppage .pptree .pprow{flex-direction:column;align-items:stretch}
+  .ui .ppage .pptree .pprow>.ppopen,.ui .ppage .pptree .pphas>.pprow>.ppopen{flex:none}
+  .ui .ppage .pptree .pprow>:is(.ppinv,.ppfill){position:relative;align-self:flex-start;margin:4px 0 0 42px}
+  .ui .ppage .pptree .ppofficer>.pprow>.ppinv{margin-left:50px}
+  .ui .ppage .pptree ul.ppleaves .ppinv{margin-left:38px}
+  .ui .ppage .pptree .ppoffices>li>.pprow>.ppinv{margin-left:58px}
+  .ui .ppage .pptree .ppchief>.pprow>:is(.ppinv,.ppfill){margin-left:66px}
+  /* The trunk runs on beside an Invite that stands under somebody. */
+  .pptree li.pphas>.pprow>:is(.ppinv,.ppfill)::before{content:"";position:absolute;top:-4px;bottom:0;left:-39px;width:2px;background:var(--w)}
+  .pptree .ppoffices>li.pphas>.pprow>.ppinv::before{left:-31px}
+}
+
+.pprows{display:flex;flex-direction:column;gap:var(--s2)}
+/* Where the words beside Invite would get too little room, Invite goes under them. */
+.pprow{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--s3);min-height:64px}
+.ui .ppage .ppopen{display:flex;flex:1 1 230px;align-items:center;gap:var(--s3);min-width:0;min-height:64px;margin:0;padding:0;border:0;border-radius:16px;background:none;color:var(--text);font-family:var(--sans);text-align:left}
+.ui .ppage button.ppopen{cursor:pointer}
+.pptext{display:block;flex:1;min-width:0}
+.ppopen .pptext>*{display:block;overflow-wrap:anywhere}
+.ppopen .ppnm{font:500 17px/22px var(--sans)}
+.ppopen .pprole{color:var(--muted);font:400 14px/18px var(--sans)}
+.ppopen .ppquiet{color:var(--muted);font:400 13px/18px var(--sans)}
+.ppgone .ppnm,.ppinvited .ppnm{color:var(--muted)}
+/* The pill beside a person is quiet; the white pill of the same name belongs on a tile. */
+.tkpill.ppyou{flex:none;margin:0;background:var(--card);color:var(--text)}
+.ppsent{flex:none;color:var(--muted);font:500 13px/18px var(--sans)}
+.ui .ppage .ppinv{flex:none;height:44px;margin-left:auto;padding:0 16px;border:0;border-radius:22px;background:var(--surface);color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .ppnobody{padding:40px 0;color:var(--muted);text-align:center}
+.ui .ppage .mbody>.rempty{min-height:0;padding-top:64px}
+.ui .ppage .mbody>.ppstale{margin:0 0 var(--s2)}
 
 .ppface{display:grid;place-items:center;flex:none;overflow:hidden;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 10%,var(--card));font:600 13px/18px var(--sans)}
 .ppface img{width:100%;height:100%;object-fit:cover}
-.ppmine .ppface{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--accent);color:var(--ink)}
 .ppface.ppempty{border:1.5px dashed var(--edge);background:none;color:var(--muted)}
 .ppface.ppbig{width:96px;height:96px;background:color-mix(in srgb,var(--text) 10%,var(--ground));font-size:30px}
-.ppface.ppbig.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent);color:var(--ink)}
 
 .ppstale{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);margin-top:16px;padding:6px 6px 6px 14px;border-radius:16px;background:var(--card);font:500 15px/20px var(--sans)}
 
+/* One person: the picture on the ground of the team, then each place as a way to that team. */
+.ui .ppage .ppportrait{--face:clamp(160px,calc(44vh - 90px),280px);display:grid;place-items:center;height:calc(var(--face) + 88px);margin-top:4px}
+.ppportrait .ppf{width:var(--face);height:var(--face);font-size:calc(var(--face) * .32);box-shadow:0 0 0 6px color-mix(in srgb,var(--on) 18%,transparent)}
+.ui .ppage .ppzoom{padding:0;border:0;border-radius:50%;background:none;cursor:zoom-in}
+.ui .ppage .ppzoom:disabled{cursor:default}
+.ui .ppv-person .ppname{margin:0;padding:18px 0 14px;font-size:27px}
+.ppplaces{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s2)}
+.ppplaces>:only-child{grid-column:1/-1}
+.ui .ppage .ppplace{display:flex;flex-direction:column;min-height:132px;padding:14px;border-radius:20px;overflow-wrap:anywhere}
+.ppplace b{font:600 17px/22px var(--sans)}
+.ppplace small{font:400 14px/18px var(--sans)}
+.ppplace .pprole{margin-top:auto;padding-top:10px;font:500 14px/18px var(--sans)}
+
+/* The head of an open invite's page. */
 .ppprofile{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px;padding:24px 0 28px;text-align:center}
 .ui .ppname{max-width:100%;margin-top:12px;overflow-wrap:anywhere;font:700 26px/32px var(--sans);letter-spacing:-.015em}
 .ui .ppprofile p{max-width:100%;overflow-wrap:anywhere;color:var(--muted);font:400 17px/24px var(--sans)}
-.ui .ppzoom{padding:0;border:0;border-radius:50%;background:none;cursor:zoom-in}
-.ui .ppzoom:disabled{cursor:default}
 .ppfacts+.ppfacts{margin-top:12px}
 .ppfacts .strow{justify-content:space-between;font:400 17px/24px var(--sans)}
 .ppfacts .strow+.strow::before{left:12px}
 .ppfacts span{flex:none;color:var(--muted)}
 .ppfacts b{min-width:0;overflow-wrap:anywhere;font-weight:400;text-align:right}
 .ppfoot{flex:none;padding:0 max(16px,calc((100% - 640px) / 2)) calc(20px + var(--safe));background:var(--ground)}
+.ppfoot[hidden]{display:none}
 .ppfoot .ppstale{margin:0}
 
 /* The one quiet action of another person's page. */
 .ui .ppage .ppremove{display:flex;margin:28px auto 0}
 .ui .ppage .ppleft{display:flex;margin:28px auto 0}
 .ui .ppage .ppremove+.ppleft{margin-top:var(--s2)}
+
+@media (prefers-reduced-motion:no-preference){
+  .ui .ppage :is(button.pptile,.ppfill,.ppinv)[data-press="down"]{scale:.97}
+}
+.ui .ppage button.ppopen[data-press="down"]{background:var(--box)}
+.ui .ppage button.pptile[data-press="down"],.ui .ppage :is(.ppfill,.ppinv)[data-press="down"]{filter:brightness(.92)}
+
+/* From a computer's width: the title in the head, the branches and teams side by side, and a team's list in two columns. */
+@media (min-width:1024px){
+  .ui .rtpage.ppage{container:pp/inline-size}
+  .ui .rtpage.ppage .mhead{justify-content:flex-start;gap:24px;height:72px;padding:0 24px;box-shadow:0 1px 0 var(--line)}
+  .ui .rtpage.ppage .pptop{display:flex;align-items:baseline;gap:var(--s2);min-width:0;overflow-wrap:anywhere;font:700 24px/30px var(--sans);letter-spacing:-.015em}
+  .pptop i{color:var(--muted);font:500 17px/22px var(--sans);font-style:normal}
+  .ppage .pptitle{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .ui .rtpage.ppage .mbody{padding:24px max(24px,calc((100% - 1136px) / 2))}
+
+  .ui .ppage .search{width:min(480px,100%);margin:0 auto 16px}
+  .ppbranches{display:grid;grid-template-columns:repeat(3,minmax(0,360px));justify-content:center;gap:16px}
+  .ui .ppage .ppbranch,.ui .ppage .ppbranch.ppfirst,.ppbranches .ppbone,.ppbranches .ppbone.ppfirst{height:232px}
+  .ui .ppage .ppscene{width:min(188px,calc(100% - 170px))}
+  .ui .ppage .ppscene>.plarch{top:18px}
+  .ppfound{width:min(480px,100%);margin:0 auto}
+
+  /* The leadership as a tile over the whole row of the teams, each portrait beside its name so that they stay in sight. */
+  .pplead{margin:0 0 16px}
+  .ui .ppage .ppleads{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;column-gap:16px;padding:16px 20px}
+  .ppleads>.pph,.pptwo{grid-column:1/-1}
+  .pptwo{gap:16px 48px;margin:0;padding:10px 0 0}
+  /* No narrower than the longest word of the name: a leader who does not fit goes to the next row. */
+  .ppone{flex:1 1 14.67em;flex-direction:row;align-items:center;gap:16px;max-width:20em}
+  .ppstage{flex:none;justify-content:center;align-items:center;width:80px;height:80px}
+  .ppstage>.ppf.ppboss:not(.ppabsent){margin-left:0}
+  .ppone br{display:none}
+  .ppone .ppnm{margin:0;font:600 17px/22px var(--sans)}
+  .ppleads>.ppf{margin-top:12px}
+  .ppleads>.ppnm{align-self:center;justify-self:start;margin-top:12px}
+  /* The wheel has the right end of the row, unless a third leader needs it. */
+  .ppmany>.pptwo{column-gap:24px}
+  .ppmany .ppone{flex-basis:20em}
+  .ppleads:not(.ppmany)>.pptwo{padding-right:100px}
+  .ppleads>.ppobj{top:38px;right:28px;width:92px;max-width:clamp(0px,(24px - 1em) * 999,92px);height:92px}
+  .ppleads>.plarch{top:8px;right:18px;width:clamp(0px,(24px - 1em) * 999,112px);height:130px}
+  .ppmany>:is(.ppobj,.plarch){display:none}
+
+  /* Four equal columns; with large text fewer and wider ones. */
+  .ppteams{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(25% - 12px,9em),1fr));gap:16px}
+  .ppteams>.ppwide:nth-child(4n+1){grid-column:1/-1}
+  .ui .ppage .ppteam{min-height:298px;padding:20px 18px 18px}
+  .ppteam .pph,.ppleads .pph{font-size:18px}
+  .ppmiddle{padding:6px 0 26px}
+  .ppmiddle>.ppobj{width:148px;height:148px}
+  .ppmiddle>.plarch{bottom:16px;width:min(178px,100% + 20px)}
+  .ppcrew{gap:10px}
+  .ppfaces{min-height:60px}
+  .ppfaces>.ppf{--d:36px;font-size:12px}
+  .ppfaces>.ppf.ppboss{--d:56px;font-size:18px}
+  .ui .ppage .ppfaces>.ppmore{font-size:13px}
+  @container ppwide (min-width:280px){
+    .ui .ppage .ppwide>.ppteam{min-height:132px}
+    .ppwide .ppmiddle>.ppobj{width:112px;max-width:clamp(0px,(24px - 1em) * 999,112px);height:112px}
+    .ppwide .ppmiddle>.plarch{bottom:calc(50% - 66px);width:clamp(0px,(24px - 1em) * 999,142px)}
+  }
+  .ui .ppage .ppfill{right:20px;bottom:20px;left:20px}
+  .ui .ppage .pplead>.ppfill{right:auto}
+  /* The pill stands higher from this width, and keeps clear of the empty circle above it. */
+  .ui .ppage .pplead.ppfilling>.pptile{padding-bottom:62px}
+  .ui .ppage .ppteams .ppfill{margin:0 8px 32px 90px}
+
+  /* A team's page says its name in the band. */
+  .ui .rtpage.ppv-team .pptop{display:none}
+  .ui .ppage .ppchart>*{max-width:32em;margin-right:auto;margin-left:auto}
+  /* Where the branches fit side by side the chart stands upright, its trunk under the executive's face. */
+  @container ppchart (min-width:40em){
+    .ui .ppage .ppfan>.ppband{max-width:25em}
+    .ui .ppage .ppfan>.pptree{max-width:none}
+    .ui .ppage .ppfan .ppchief>.pprow,.ui .ppage .ppfan .ppoffices>li>.pprow{width:25em;margin-right:auto;margin-left:auto}
+    .ppfan .pptree ul.ppbranchlist{position:relative;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,17em));justify-content:center;column-gap:8px;padding-top:32px}
+    .ppfan .pptree ul.ppbranchlist::before{content:"";position:absolute;top:0;left:calc(50% - 12.5em + 27px);width:2px;height:18px;background:var(--w)}
+    /* Named by class, which outranks the gap between two officers one under another. */
+    .ppfan .pptree ul.ppbranchlist>li:is(.ppofficer,.ppregion){margin:0;padding:0}
+    .ppfan .pptree ul.ppbranchlist>li>.pptag::before,.ppfan .pptree ul.ppbranchlist>li>.pprow>.ppopen::before{top:-16px;left:19px;width:0;height:calc(50% + 16px);border-width:0 0 0 2px;border-radius:0}
+    .ppfan .pptree ul.ppbranchlist>li>.pptag::before{height:16px}
+    .ppfan .pptree ul.ppbranchlist>li:not(:last-child)::after{top:-16px;right:-29px;bottom:auto;left:19px;width:auto;height:2px}
+    .ppfan .pptree ul.ppleaves>li{padding-left:16px}
+    .ppfan .pptree ul.ppleaves>li>.pprow>.ppopen::before{left:-12px;width:10px;border-bottom-left-radius:6px}
+    .ppfan .pptree ul.ppleaves>li:not(:last-child)::after{left:4px}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppf,.ppfan .ppgo{display:none}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppopen{flex-wrap:wrap;align-content:center;row-gap:2px}
+    .ui .ppage .ppfan .pptree ul.ppleaves .pptext{flex-basis:100%}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppgone>.ppopen{flex-basis:100%}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppinv{margin:2px auto 0 0}
+    .ui .ppage .ppfan .pptree ul.ppbranchlist .ppinv{padding:0 12px}
+    /* In a column "You" goes under the words and leaves them their width. */
+    /* Side by side the faces hang from the line at one height, however many lines the words under one of them take. */
+    .ui .ppage .ppfan .pptree .ppofficer>.pprow>.ppopen{flex-wrap:wrap;align-content:flex-start;align-items:flex-start;row-gap:2px}
+    .ppfan .pptree ul.ppbranchlist>li.ppofficer>.pprow>.ppopen::before{height:36px}
+    .ui .ppage .ppfan .pptree .ppofficer .pptext{flex-basis:calc(100% - 50px)}
+    .ppfan .pptree .ppofficer .ppyou{margin-left:50px}
+  }
+  /* Five and six branches stand in one row only where each column has about 144px. Below that they are two rows of three,
+     joined by a rail on the left. Six need more width than five. */
+  @container ppchart (min-width:40em) and (max-width:57.99em){
+    .ui .ppage .ppfold .pptree ul.ppbranchlist{grid-template-columns:repeat(3,minmax(0,17em));row-gap:32px;padding-left:12px}
+    .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:last-child)::after{left:-12px}
+    .ppfold .pptree ul.ppbranchlist>li:nth-child(3n)::after{display:none}
+    .ppfold .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:nth-last-child(-n+3))::before{content:"";position:absolute;top:-16px;bottom:-18px;left:-12px;width:2px;background:var(--w)}
+  }
+  @container ppchart (min-width:40em) and (max-width:69.49em){
+    .ui .ppage .ppfold.ppsix .pptree ul.ppbranchlist{grid-template-columns:repeat(3,minmax(0,17em));row-gap:32px;padding-left:12px}
+    .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:last-child)::after{left:-12px}
+    .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n)::after{display:none}
+    .ppfold.ppsix .pptree ul.ppbranchlist>li:nth-child(3n+1):not(:nth-last-child(-n+3))::before{content:"";position:absolute;top:-16px;bottom:-18px;left:-12px;width:2px;background:var(--w)}
+  }
+
+  .ui .rtpage.ppv-person .mbody,.ppv-person .ppfoot{padding-right:max(24px,calc((100% - 520px) / 2));padding-left:max(24px,calc((100% - 520px) / 2))}
+}
+@media (min-width:1024px){
+  @container pp (max-width:899px){
+    .ppteams{grid-template-columns:repeat(2,minmax(min-content,1fr))}
+    .ppteams>.ppwide{grid-column:1/-1}
+    /* Too narrow for three branches side by side with their emblems: one under another. */
+    .ppbranches{grid-template-columns:minmax(0,480px);gap:12px}
+    .ui .ppage .ppbranch,.ui .ppage .ppbranch.ppfirst,.ppbranches .ppbone,.ppbranches .ppbone.ppfirst{height:176px}
+    .ui .ppage .ppscene{width:160px}
+    .ui .ppage .ppscene>.plarch{top:14px}
+  }
+}
+
+/* A branch as a map: UzSU Global, under it the leadership, under that the departments. A department is a round picture
+   that opens into its panel, which is one shape with it. The lines lie under everything and are decoration. */
+.pptitle>.ppmland,.pptop>.ppmland{flex:none;align-self:center;width:40px;height:40px;object-fit:contain;pointer-events:none}
+/* In the header of a computer the title stands on a baseline: the landmark takes no more than the title's line, so both
+   are centred on the row of Back and Invite. */
+.pptop>.ppmland{margin-block:-5px}
+/* As on a phone at 200 % zoom, the landmark gives way to the word. */
+@media (max-width:299.98px){.pptitle>.ppmland{display:none}}
+.ui .ppage .ppview{display:grid;flex:none;place-items:center;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:50%;background:none;color:var(--ink);cursor:pointer}
+.ui .ppage .ppview[hidden]{display:none}
+.ui .ppage .ppview:not([hidden])~.ppinvite-head{margin-left:0}
+.ppage.ppm-on .mbody{overflow-anchor:none}
+.ppmap{--d:96px;--e:80px;--g1:34px;--g2:28px;--between:28px;--ppm-fade:.28;position:relative;margin-top:6px;font-family:var(--sans)}
+html[data-scheme="dark"] .ppmap{--ppm-fade:.58}
+.ppm-many{--d:86px;--g1:18px;--g2:16px;--between:16px}
+@media (max-width:379.98px){
+  .ppmap:not(.ppm-many){--d:92px}
+  .ppmap .ppmname{font-size:15px}
+}
+@media (max-width:339.98px){.ppmap,.ppmap.ppm-many{--d:80px;--e:72px}}
+.ppmworld{position:relative;padding-top:4px}
+.ppmlines{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.ppage :is(.ppmtree,.ppmtree ul){margin:0;padding:0;list-style:none}
+.ppmtree li{position:relative;min-width:0}
+
+/* The lines: each department in its colour, lifted on black so that navy and green still read. */
+.ppmlines path{--line:var(--g);fill:none}
+.ppmlines .ppmspine{--line:#9c7b38;stroke:var(--line);stroke-width:4}
+.ppmlines .ppmstrand{stroke:var(--line);stroke-width:3.2;stroke-linejoin:round;transition:opacity .25s ease-in-out}
+.ppm-many .ppmlines .ppmstrand{stroke-width:2.6}
+.ppm-wide .ppmlines .ppmstrand{stroke-width:4}
+.ppmlines .ppmshape{fill:var(--g)}
+html[data-scheme="dark"] .ppmlines .ppmspine{--line:#e6c793}
+html[data-scheme="dark"] .ppmlines path.ppg-green{--line:#488d74}
+html[data-scheme="dark"] .ppmlines path.ppg-brick{--line:#df6a55}
+html[data-scheme="dark"] .ppmlines path.ppg-ochre{--line:#d4994f}
+html[data-scheme="dark"] .ppmlines path.ppg-navy{--line:#4e649a}
+html[data-scheme="dark"] .ppmlines path.ppg-sage{--line:#8ea789}
+html[data-scheme="dark"] .ppmlines path.ppg-slate{--line:#72787e}
+
+.ui .ppage :is(.ppmnode,.ppmglobe){position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-width:44px;margin:0 auto;padding:0;border:0;border-radius:16px;background:none;color:var(--text);font-family:var(--sans);cursor:pointer}
+.ui .ppage :is(.ppmnode,.ppmglobe):focus-visible{outline:0}
+.ui .ppage .ppmnode:focus-visible>.ppmmed,.ui .ppage .ppmglobe:focus-visible>.ppmemblem{outline:2px solid var(--accent);outline-offset:3px;border-radius:50%}
+.ui .ppage .ppmnode{width:100%}
+.ppmmed{display:flex;flex:none;align-items:center;justify-content:center;width:var(--d);height:var(--d);border-radius:50%;background:var(--g);box-shadow:inset 0 0 0 1px var(--hair);color:var(--on);transition:opacity .25s ease-in-out}
+.ppmobj{width:68%;height:68%;object-fit:contain;filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))}
+.ppmobj-leadership{width:72%;height:72%}
+.ppmfaces>.ppf+.ppf{margin-left:-10px}
+.ppmmed>.ppf{background:color-mix(in srgb,#000 24%,var(--g));box-shadow:0 0 0 2px var(--g)}
+.ppmmed>.ppf.ppabsent{border-color:var(--on);color:var(--on)}
+.ppmname{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:5px;max-width:100%;margin-top:8px;font:600 16px/22px var(--sans);text-align:center;transition:opacity .25s ease-in-out,visibility .25s}
+.ppmname>span{min-width:0}
+.ppmnum{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
+.ppmnum i{font:500 15px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.ppmname svg{flex:none;color:var(--muted)}
+/* Whoever leads the department, on the lower edge of its circle, ringed as on the tiles; an empty place is a question
+   mark there. */
+.ppmedge{position:absolute;top:calc(var(--d) * .855 - 13px);left:calc(50% + var(--d) * .355 - 13px);display:flex;border-radius:50%;box-shadow:0 0 0 2px var(--g),0 0 0 3.5px var(--on);transition:opacity .25s ease-in-out,visibility .25s}
+.ppmedge>.ppf{background:color-mix(in srgb,#000 24%,var(--g));color:var(--on);font-size:11px}
+.ppmedge>.ppf.ppabsent{border-color:var(--on);background:var(--g)}
+.ppmedge>.ppf.ppempty{border:0;background:var(--g);color:var(--on);font-size:14px}
+.ppg-lead.ppmedge>.ppf{background:color-mix(in srgb,#fff 34%,var(--g))}
+.ppmyou{position:absolute;top:-3px;left:calc(50% + var(--d) * .2);padding:0 6px;border-radius:9px;background:var(--ground);box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--text);font:600 12px/17px var(--sans);white-space:nowrap;transition:opacity .25s ease-in-out,visibility .25s}
+.ppmneck{position:absolute;top:calc(var(--d) - 2px);left:50%;display:flex;translate:-50% 0;color:var(--on);visibility:hidden;opacity:0;transition:opacity .25s ease-in-out,visibility .25s}
+.ppmneck svg{rotate:180deg}
+.ppm-open>.ppmnode>.ppmmed{box-shadow:none}
+.ppm-open>.ppmnode>.ppmneck{visibility:visible;opacity:1}
+/* What the panel takes the place of fades with it, both ways. */
+.ppm-open>.ppmnode>:is(.ppmedge,.ppmyou,.ppmname){visibility:hidden;opacity:0}
+/* The others step back: the picture fades, the words stay readable. */
+.ppmap .ppm-dim>.ppmmed{opacity:.8}
+html[data-scheme="dark"] .ppmap .ppm-dim>.ppmmed{opacity:.42}
+.ppm-dim>.ppmname{color:var(--muted)}
+.ppm-dim>.ppmedge{opacity:0}
+.ui .ppage .ppm-dim>.ppmyou{box-shadow:inset 0 0 0 1.5px var(--edge);color:var(--muted)}
+
+/* The names of UzSU Global and the leadership stand beside their circles, so that no line passes through a word. */
+.ui .ppage .ppmglobe{width:var(--e);min-height:var(--e);margin-bottom:var(--g1)}
+/* The stand of the globe is a little left of the middle of its picture, and stands on the axis. */
+.ppmemblem{width:var(--e);height:var(--e);translate:4.3% 0;object-fit:contain}
+.ppmglobe>.ppmname,.ppmlead>.ppmnode>.ppmname{position:absolute;flex-wrap:wrap;justify-content:flex-start;margin:0;text-align:left;translate:0 -50%}
+.ppmglobe>.ppmname{top:calc(var(--e) / 2);left:var(--e);flex-wrap:nowrap;white-space:nowrap}
+.ui .ppage .ppmlead>.ppmnode{width:var(--d);min-height:var(--d)}
+.ppmlead>.ppmnode>.ppmname{top:calc(var(--d) / 2);left:calc(100% + 6px);width:max-content;max-width:calc(50cqw - var(--d) / 2 + 6px)}
+.ppmworld{container-type:inline-size}
+.ppmlead>.ppmbox{position:relative;z-index:2}
+.ppmteams{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;row-gap:var(--between);padding-top:var(--g2)!important}
+.ppm-open.ppmlead>.ppmteams{padding-top:calc(var(--g2) + 10px)!important}
+.ppmdept:last-child:nth-child(odd){grid-column:1/-1;width:50%;justify-self:center}
+.ppmdept>.ppmbox{position:absolute;z-index:2;overflow:hidden;pointer-events:none}
+.ppmbox{overflow:hidden}
+.ppmpanel{pointer-events:auto}
+.ui .ppage .ppmtree .ppfill{position:relative;z-index:1;display:flex;inset:auto;width:max-content;min-width:64px;height:32px;min-height:32px;margin:8px auto 4px;padding:0 14px;border-radius:16px;background:var(--g);color:var(--on);font:600 14px/18px var(--sans)}
+.ui .ppage .ppmtree .ppfill::after{content:"";position:absolute;inset:-6px -4px}
+.ui .ppage .ppmtree .ppm-dim+.ppfill{background:var(--surface);color:var(--muted)}
+/* The lines leave the leadership downwards, so its Invite stands beside its circle, on the side without the name. */
+.ui .ppage .ppmtree .ppmlead>.ppfill{position:absolute;top:calc(var(--d) / 2 - 16px);right:calc(50% + var(--d) / 2 + 10px);margin:0}
+
+/* A panel: the ground of its department, its ink, and its people in the order of its page. */
+.ppmpanel{padding:12px;border-radius:24px;background:var(--g);color:var(--on);text-align:left;container-type:normal}
+.ppage .ppmpanel h2{margin:0 0 4px;font:700 20px/24px var(--sans);letter-spacing:-.01em}
+.ui .ppage .ppmtitle{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;min-width:44px;min-height:44px;max-width:100%;padding:0 4px;border:0;border-radius:14px;background:none;color:var(--on);font:inherit;letter-spacing:inherit;text-align:left;cursor:pointer}
+.ppmtitle span{min-width:0;overflow-wrap:anywhere}
+.ppmtitle i{color:color-mix(in srgb,var(--on) 90%,var(--g));font:500 17px/22px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.ppmtitle svg{flex:none}
+.ppage ul.ppmpeople{margin:0;padding:0;list-style:none}
+.ppage ul.ppmpeople ul{margin:0;padding:0;list-style:none}
+.ui .ppage .ppmpanel .pprow{gap:2px 8px;min-height:44px}
+.ui .ppage .ppmpanel .ppopen{flex:1 1 100%;gap:8px;min-height:44px;padding:0 4px;border-radius:12px;color:var(--on)}
+.ui .ppage .ppmpanel button.ppopen[data-press="down"]{background:color-mix(in srgb,#000 18%,var(--g))}
+.ui .ppage .ppg-lead.ppmpanel button.ppopen[data-press="down"]{background:color-mix(in srgb,#fff 40%,var(--g))}
+.ui .ppage .ppmpanel .pptext{padding:4px 0}
+.ui .ppage .ppmpanel .ppopen .ppnm{color:var(--on);font:500 15px/18px var(--sans);overflow-wrap:anywhere}
+/* Ochre and sage are the lightest grounds: their quiet words are lighter, to stay at 4.5:1. */
+.ui .ppage :is(.ppg-ochre,.ppg-sage).ppmpanel :is(.pprole,.ppquiet,.ppsent,.ppmtitle i,h3){color:color-mix(in srgb,var(--on) 97%,var(--g))}
+.ui .ppage .ppmpanel .ppmboss .ppnm{font-weight:600}
+.ui .ppage .ppmpanel .ppopen :is(.pprole,.ppquiet),.ui .ppage .ppmpanel .ppsent{color:color-mix(in srgb,var(--on) 90%,var(--g));font:400 13px/17px var(--sans)}
+.ui .ppage .ppmpanel .ppgo{display:none}
+.ui .ppage .ppmpanel .pprow .ppf:not(.ppabsent,.ppempty){background:color-mix(in srgb,var(--shade,#000) 24%,var(--g));color:var(--on);box-shadow:none}
+.ui .ppage .ppmpanel .pprow .ppf:is(.ppabsent,.ppempty){border-color:var(--on);color:var(--on);box-shadow:none}
+.ui .ppage .ppmpanel .ppmboss .ppf:not(.ppabsent,.ppempty){margin:0 2px;box-shadow:0 0 0 2px var(--g),0 0 0 3.5px var(--on)}
+.ui .ppage .ppmpanel .tkpill.ppyou{display:inline-block;margin:0;padding:0 6px;border-radius:9px;background:var(--on);color:var(--g);font:600 12px/17px var(--sans);vertical-align:1px}
+.ui .ppage .ppmpanel :is(.ppinv,.ppfill){position:relative;inset:auto;display:inline-flex;align-items:center;flex:none;width:auto;height:32px;min-height:32px;margin:6px 0 8px 48px;padding:0 14px;border:0;border-radius:16px;background:var(--on);color:var(--g);font:600 14px/18px var(--sans);cursor:pointer}
+.ui .ppage .ppmpanel :is(.ppinv,.ppfill)::after{content:"";position:absolute;inset:-6px -4px}
+.ui .ppage .ppmpanel .ppmboss{margin-bottom:2px}
+.ui .ppage .ppmpanel .ppg-lead .tkpill.ppyou{color:var(--g)}
+/* On a phone whoever leads and the Head of Office stand taller than the rest, and the regions start under them. */
+.ui .ppage .ppmap:not(.ppm-wide) .ppmhead .pprow{min-height:52px}
+.ui .ppage .ppmap:not(.ppm-wide) .ppmhead .ppmboss{margin-bottom:0}
+.ppage .ppmap:not(.ppm-wide) ul.ppmrest{margin-top:6px}
+.ppmpeople.ppmtwo{columns:2;column-gap:8px}
+.ppmpeople.ppmrest>li{break-inside:avoid}
+.ppmtwo .ppmregion{padding-bottom:10px}
+.ppmregion{break-inside:avoid}
+.ppage .ppmpanel h3{margin:6px 0 2px;padding:0 4px;color:color-mix(in srgb,var(--on) 92%,var(--g));font:600 13px/18px var(--sans);overflow-wrap:anywhere}
+.ppmtwo .ppmregion h3{margin-top:0}
+.ui .ppage .ppmpanel .ppmtwo :is(.ppinv,.ppfill){margin-left:48px}
+.ui .ppage .ppmnobody{margin:0;padding:8px 4px 12px;color:var(--on)}
+
+/* The narrowest map, as on a phone at 200 % zoom: one column, the lines down the left side. */
+.ppm-rail{--d:72px;--e:64px;margin-inline:-6px}
+.ppm-rail .ppmtree{padding-left:28px!important}
+.ui .ppage .ppm-rail .ppmtree .ppmlead>.ppfill{position:relative;top:auto;right:auto;margin:8px auto 4px}
+.ppm-rail .ppmteams{display:flex;flex-direction:column;align-items:stretch}
+.ppm-rail .ppmdept:last-child:nth-child(odd){width:auto;align-self:stretch}
+.ppm-rail .ppmdept>.ppmbox{position:relative}
+.ui .ppage .ppm-rail .ppmglobe{display:flex;flex-direction:column-reverse;width:max-content;max-width:100%;margin-bottom:18px}
+.ppm-rail .ppmglobe>.ppmname,.ppm-rail .ppmlead>.ppmnode>.ppmname{position:static;width:auto;max-width:100%;margin:4px 0 0;justify-content:center;text-align:center;translate:none;white-space:normal}
+.ui .ppage .ppm-rail .ppmlead>.ppmnode{width:100%}
+.ppm-rail .ppmlead>.ppmnode>.ppmneck{top:calc(var(--d) - 2px)}
+.ppm-rail .ppm-open.ppmlead>.ppmnode>.ppmname{visibility:hidden}
+.ppm-rail :is(.ppmlead,.ppmdept)>.ppmbox{width:calc(100% + 28px);margin-left:-28px}
+.ppm-rail .ppmpanel{padding:10px 6px}
+.ui .ppage .ppm-rail .ppmpanel .ppopen .ppnm{font-size:14px}
+.ui .ppage .ppm-rail .ppmpanel .ppopen{padding:0 2px}
+.ppm-rail .ppmpanel .pprow .ppf{display:none}
+.ppm-rail .ppmpeople.ppmtwo{columns:1}
+.ppm-rail .ppmpanel .ppsr{position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:normal}
+.ui .ppage .ppm-rail .ppmpanel :is(.ppinv,.ppfill){margin-left:4px}
+
+/* From a computer's width: the departments in one row, several open at once, scrolling sideways where the row is wider
+   than the window. */
+.ppm-wide{--d:88px;--e:80px;--g1:16px}
+.ppm-wide .ppmscroll{overflow-x:auto;overflow-y:hidden;scroll-padding-inline:64px;padding-bottom:12px;scrollbar-width:thin}
+.ppm-wide .ppmscroll.ppm-more-r{mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent)}
+.ppm-wide .ppmscroll.ppm-more-l{mask-image:linear-gradient(90deg,transparent,#000 56px)}
+.ppm-wide .ppmscroll.ppm-more-l.ppm-more-r{mask-image:linear-gradient(90deg,transparent,#000 56px,#000 calc(100% - 56px),transparent)}
+.ppm-wide .ppmworld{box-sizing:content-box;width:max-content;min-width:100%;container-type:normal}
+.ppm-wide .ppmlead>.ppmnode>.ppmname{max-width:16em}
+.ppm-wide .ppmlead>.ppmbox{display:flex;justify-content:center}
+.ppm-wide .ppmteams{display:flex;justify-content:center;align-items:flex-start;gap:16px;padding:52px 12px 0!important}
+.ppm-wide .ppmdept{flex:0 1 192px;min-width:148px}
+.ppm-wide .ppmdept:last-child:nth-child(odd){width:auto}
+.ppm-wide .ppmdept>.ppmbox{position:relative;display:flex;align-items:flex-start;width:100%}
+.ui .ppage .ppm-wide .ppmdept>.ppmnode{margin-inline:auto}
+.ppm-wide .ppmpanel{flex:none;width:max-content;min-width:100%;max-width:18em;padding:16px;border-radius:20px}
+.ppm-wide .ppmpanel.ppmbroad{max-width:34em}
+.ppm-wide .ppmlead>.ppmbox>.ppmpanel{min-width:16em;max-width:min(44em,100%)}
+.ppm-wide .ppmleaders{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 24px}
+.ppage .ppm-wide .ppmpanel h2{font-size:17px;line-height:22px}
+.ui .ppage .ppm-wide .ppmpanel .ppopen .ppnm{font-size:14px}
+.ui .ppage .ppm-wide .ppmpanel .ppopen :is(.pprole,.ppquiet){font-size:12px;line-height:15px}
+.ui .ppage .ppm-wide .ppmpanel .pprow{min-height:36px}
+.ui .ppage .ppm-wide .ppmpanel .ppopen{min-height:44px}
+.ppm-wide .ppmpeople.ppmtwo{column-gap:16px}
+/* The two at the head stand in the same columns as the people below them. */
+.ppm-wide .ppmbroad>ul.ppmpeople:first-of-type{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;column-gap:16px}
+.ui .ppage .ppmap .ppmpeek{position:absolute;z-index:3;display:flex;align-items:center;gap:4px;min-height:44px;padding:0 10px;border:0;border-radius:22px;background:var(--g);color:var(--on);box-shadow:inset 0 0 0 1px var(--hair),0 2px 8px rgba(0,0,0,.3);font:600 14px/18px var(--sans);cursor:pointer}
+.ui .ppage .ppmap .ppmpeek[hidden]{display:none}
+.ppmpeek.ppm-l>svg:last-child,.ppmpeek.ppm-r>svg:first-child{display:none}
+
+@media (prefers-reduced-motion:reduce){
+  .ui .ppage .ppmap :is(.ppmmed,.ppmname,.ppmedge,.ppmyou,.ppmneck,.ppmstrand){transition:none}
+}
 
 /* The sheet of one's picture: the preview and the two buttons stand still, the avatars scroll, Save stays in reach. */
 /* A strip of the dimmed page stays above it to tap. */
@@ -107,189 +679,6 @@
 @media (prefers-reduced-motion:reduce){
   .ui :is(.sheet.pics,.pcrop) button[aria-busy="true"]::after{animation:none}
 }
-
-/* The switch between list and map, at the end of the head. */
-.ppend{display:flex;align-items:center;gap:var(--s2)}
-.ppseg{display:inline-grid;grid-template-columns:1fr 1fr;gap:2px;padding:3px;border-radius:20px;background:var(--card)}
-.ppseg[hidden]{display:none}
-.ui .ppseg button{position:relative;min-width:60px;height:34px;padding:0 10px;border:0;border-radius:17px;background:none;color:var(--muted);font:500 15px/20px var(--sans);cursor:pointer}
-.ppseg button::after{content:"";position:absolute;inset:-5px 0}
-.ui .ppseg button[aria-pressed="true"]{background:var(--raise);color:var(--text);font-weight:600;box-shadow:0 0 0 1px var(--line)}
-html[data-scheme="dark"] .ui .ppseg button[aria-pressed="true"]{background:color-mix(in srgb,var(--text) 16%,var(--ground));box-shadow:none}
-
-/* With the map the page has no scroller of its own: what stands over the map stays, and the map takes the rest. */
-.ui .ppage.ppmapped:not(.ppwide):not(.ppsearching) .mbody{display:flex;flex-direction:column;overflow:clip;padding:0}
-.ppage.ppmapped:not(.ppwide):not(.ppsearching) .mbody>:is(.tktitle,.tkchips){flex:none;margin-inline:16px}
-.ppage.ppmapped:not(.ppsearching) .ppslot{display:flex;flex:1;flex-direction:column;min-height:0}
-.ppage.ppmapped:not(.ppwide):not(.ppsearching) .search{display:none}
-.ppage.ppbranch:not(.ppwide) :is(.tktitle,.tkchips){display:none}
-/* The map has no padding of its own, so the line brings it; in the list it stands as wide as the rows. */
-:where(.ppmapped:not(.ppsearching)) .ppslot>.ppstale{flex:none;margin:0 16px 12px}
-
-.ppmap{position:relative;display:flex;flex:1;flex-direction:column;min-height:0}
-.pmtitle{display:flex;flex:none;align-items:baseline;gap:8px;padding:0 16px 14px}
-.pmtitle[hidden],.pmzoom[hidden]{display:none}
-.ui .pmtitle h1{min-width:0;margin:0;overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
-.pmtitle span{color:var(--muted);font:500 17px/22px var(--sans)}
-.pmview{position:relative;flex:1;min-height:0;overflow:clip;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
-.pmview:active{cursor:grabbing}
-.pmlayer{position:absolute;left:0;top:0;width:100%;transform-origin:0 0}
-.pmlayer.ease{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
-.pmlayer :is(ul,li,h3){margin:0;padding:0;list-style:none;font:inherit}
-.ui .pmlayer button{display:block;min-width:0;margin:0;padding:0;border:0;background:none;color:var(--text);font:inherit;cursor:pointer}
-.ui .pmlayer button:disabled{cursor:default}
-.pmlayer button>*{pointer-events:none}
-.pmzoom{position:absolute;right:12px;bottom:calc(20px + var(--safe));display:grid;width:44px;overflow:hidden;border-radius:22px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 6px 16px -8px rgba(0,0,0,.3)}
-.ui .pmzoom button{display:grid;place-items:center;height:44px;padding:0;border:0;background:none;color:var(--text);cursor:pointer}
-.ui .pmzoom button+button{border-top:1px solid var(--line)}
-.ui .pmzoom button:focus-visible{outline-offset:-4px;border-radius:22px}
-
-/* Faces on the map. */
-.pmlayer .ppface{pointer-events:none}
-.ppface.pm52{width:52px;height:52px;font-size:15px}
-.ppface.pm48{width:48px;height:48px;font-size:15px}
-.ppface.pm44{width:44px;height:44px;font-size:14px}
-.ppface.pm40{width:40px;height:40px}
-.ppface.pm32{width:32px;height:32px}
-.ppface.pm28{width:28px;height:28px;font-size:10px}
-.ppface.ppempty{background:var(--ground)}
-.pmmine>.ppface{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent);color:var(--ink)}
-.pmlabel>span,.pmlead>span:not(.ppface),.pmteambtn b>span,.pmcard b,.pmcard>.pmsub,.pmbrname>:is(b,span),.pmrootname>*,.pmcol>:is(b,span:not(.ppface,.pmlabel)){display:block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-/* The phone: the leaders, then the teams in two columns on one trunk. */
-.pmbranch{max-width:480px;margin:0 auto;padding:2px 0 100px}
-.pmleads{display:flex;flex-wrap:wrap;justify-content:center;row-gap:12px}
-.pmleads>li{position:relative;width:min(120px,(100% - 16px) / 3);height:94px}
-.pmleads>li.pmjoin::before{content:"";position:absolute;left:calc(-50% + 32px);width:calc(100% - 64px);top:23.25px;border-top:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
-.ui .pmlayer .pmlead{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:100%;padding:0 5px;text-align:center}
-.pmlead .ppface{margin-bottom:4px}
-.pmlead b{font:700 15px/22px var(--sans)}
-.pmlead>span:not(.ppface){font:400 13px/18px var(--sans)}
-.pmvacant b,.pmvacant>span:not(.ppface){color:var(--muted)}
-.pmlayer .pmteams{position:relative;margin-top:10px}
-.ui .pmteams::before{content:"";position:absolute;left:calc(50% - .75px);top:var(--pm-from);height:calc(var(--pm-to) - var(--pm-from));border-left:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
-.pmteams>li{position:absolute;width:calc(50% - 21px);border-radius:18px}
-.pmteams>li.pml{left:8px}
-.pmteams>li.pmr{right:8px}
-.pmteams>li.pmopened{background:var(--card)}
-.pmteams>li::after{content:"";position:absolute;top:31.25px;width:20px;border-top:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
-.pmteams>li.pml::after{left:calc(100% - 7px)}
-.pmteams>li.pmr::after{right:calc(100% - 7px)}
-.pmteams>li.pmopened.pml::after{left:100%;width:13px}
-.pmteams>li.pmopened.pmr::after{right:100%;width:13px}
-.pmteams h3,.pmteams>li>.ppface,.ui .pmlayer .pmhead{position:absolute;top:10px}
-.pml h3{left:0;right:58px}
-.pmr h3{left:59px;right:0}
-.pml>:is(.ppface,.pmhead){right:7px}
-.pmr>:is(.ppface,.pmhead){left:7px}
-.ui .pmlayer .pmhead{width:44px;height:44px;border-radius:50%}
-.ui .pmlayer .pmteambtn{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;width:100%;height:44px;border-radius:8px}
-.pml .pmteambtn{justify-items:end;text-align:right}
-.pmr .pmteambtn{justify-items:start;text-align:left}
-.pmteambtn b{display:flex;align-items:center;gap:6px;max-width:100%;font:700 15px/22px var(--sans)}
-.pml .pmteambtn b{flex-direction:row-reverse}
-.pmsub{display:flex;align-items:center;gap:6px;max-width:100%;font:400 13px/20px var(--sans)}
-.pmcnt{display:inline-flex;flex:none;align-items:center;gap:1px;height:20px;padding:0 7px;border-radius:10px;background:var(--card);color:var(--text);font:600 12px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
-.pmcnt:has(svg){padding-right:4px}
-.pmopened .pmcnt{background:var(--text);color:var(--ground)}
-.pmopened .pmcnt svg{transform:rotate(180deg)}
-.pmyou{flex:none;padding:0 7px;border-radius:9px;background:var(--accent);color:var(--on-accent);font:600 11px/18px var(--sans);font-style:normal}
-.ui .pmteams .pmmembers{position:absolute;left:0;right:0;top:78px;display:flex;flex-wrap:wrap;align-content:flex-start}
-.pmmembers>li{width:calc(100% / 3);height:60px}
-.pmmembers>li.pmrule{width:auto;flex:0 0 calc(100% - 28px);height:1px;margin:1px 14px 8px;background:var(--line)}
-.ui .pmlayer .pmmem{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:100%;padding:0 2px;border-radius:8px;text-align:center}
-.pmmem .pm36{margin-bottom:5px}
-.pmmem .pm32{margin-bottom:4px}
-.ui .pmmem>.ppface:not(.ppempty),.ui .pmopened .pmhead>.ppface{background:color-mix(in srgb,var(--text) 10%,var(--card))}
-.pmmem.pmmine>.ppface{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--accent)}
-.pmname{font:400 13px/16px var(--sans)}
-.pmmine .pmname{color:var(--ink);font-weight:650}
-.pmlayer .pmlabel{display:flex;justify-content:center;max-width:100%;min-width:0;white-space:nowrap}
-.pmlayer .pmlabel>i{flex:none;margin-left:.3em;font-style:normal}
-
-/* The phone: the whole of UzSU as cards. */
-.pmall{max-width:480px;margin:0 auto;padding-bottom:24px}
-.ui .pmlayer .pmcard{position:relative;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:start;width:100%;padding:16px 12px 10px;border-radius:22px;background:var(--card);text-align:center}
-.ui .pmlayer .pmglobal{width:calc(100% - 24px);min-height:180px;margin:0 12px;padding:12px 12px 14px}
-.pmcard b{margin-top:8px;font:700 19px/24px var(--sans)}
-.pmglobal b{margin-top:6px}
-.pmcard>.pmsub{margin-bottom:10px;color:var(--muted);font:400 13px/18px var(--sans)}
-.pmglobal>.pmsub{margin-bottom:8px}
-.ui .pmcard .ppface:not(.ppempty){background:color-mix(in srgb,var(--text) 10%,var(--card))}
-.ui .pmcard .ppempty{background:none}
-.pmcard.pmmine>.ppface{box-shadow:none}
-.pmgo{position:absolute;right:10px;top:10px;display:flex;color:var(--muted)}
-.pmcounts{display:block;align-self:stretch;justify-self:stretch;padding-top:4px;border-top:1px solid var(--line);text-align:left}
-.pmcounts>span{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;font:400 15px/20px var(--sans)}
-.pmcounts>span>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pmcounts i{color:var(--muted);font-style:normal;font-variant-numeric:tabular-nums}
-.pmglobal .pmcounts{display:flex;flex-wrap:wrap;justify-content:center;padding-top:8px}
-.pmglobal .pmcounts>span{justify-content:center;gap:6px;width:calc(100% / 3);min-width:0;min-height:20px}
-.pmglobal .pmcounts i{color:var(--text)}
-.pmglobal .pmcounts>span>span{color:var(--muted)}
-.pmcounts>span.pmmine,.pmcounts>span.pmmine :is(span,i){color:var(--ink);font-weight:650}
-.pmfork{position:relative;height:40px}
-.pmfork::before{content:"";position:absolute;left:calc(50% - .75px);top:0;height:20px;border-left:1.5px solid color-mix(in srgb,var(--text) 26%,var(--ground))}
-.pmfork::after{content:"";position:absolute;left:calc(25% + 2.25px);right:calc(25% + 2.25px);top:19.25px;bottom:0;border:solid color-mix(in srgb,var(--text) 26%,var(--ground));border-width:1.5px 1.5px 0}
-.pmlayer .pmcards{display:flex;align-items:flex-start;gap:12px;padding:0 12px}
-.pmcards>li{flex:1;min-width:0}
-
-/* The computer: the page is as wide as the window leaves it, so the head, the branches and the search share one bar. */
-.ui .rtpage.ppage.ppwide{display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto;grid-template-rows:68px auto minmax(0,1fr);column-gap:20px}
-.ui .rtpage.ppage.ppwide[hidden]{display:none}
-.ui .ppage.ppwide>:is(.mhead,.mbody){display:contents}
-.ppage.ppwide::before{content:"";grid-area:1 / 1 / 2 / -1;box-shadow:0 1px 0 var(--line)}
-.ui .ppage.ppwide .mback{grid-area:1 / 1;align-self:center;margin-right:-8px;margin-left:12px}
-.ui[data-side="closed"]>.ppage.ppwide .mback{margin-left:96px}
-.ppage.ppwide .mback span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.ui .ppage.ppwide .tktitle{grid-area:1 / 2;align-self:center;margin:0;font:700 22px/28px var(--sans)}
-.ui .ppage.ppwide .tkchips{grid-area:1 / 3;align-self:center;flex-wrap:nowrap;margin:0}
-.ui .ppage.ppwide .search{grid-area:1 / 4;align-self:center;justify-self:end;width:min(220px,100%);height:40px;margin:0}
-.ui .ppage.ppwide .ppend{grid-area:1 / 5;align-self:center;margin-right:20px}
-.ui .ppage.ppwide .ppslot{grid-area:3 / 1 / 4 / -1;display:flex;flex-direction:column;min-height:0}
-/* The room of the person beside it, only while there is one. */
-.ui .ppage.ppwide.ppbeside .ppslot{margin-right:316px}
-.ui .ppage.ppwide.ppsearching .ppslot{display:block;overflow-y:auto;padding:0 20px var(--s4)}
-.ppwide .ppslot>.ppstale{margin-top:12px}
-.ppwide .pmview{-webkit-user-select:none;user-select:none}
-.ui .rtpage.ppage.ppperson.ppaside{inset:68px 0 0 auto;width:316px;box-shadow:-1px 0 0 var(--line)}
-.ui .rtpage.ppage.ppperson.ppaside[hidden]{display:none}
-.ppaside .mhead{display:none}
-.ui .ppaside .mbody{padding:16px 16px 0}
-.ppaside .ppprofile{padding:0 0 24px}
-.ppaside .ppfoot{padding:12px 16px 16px}
-
-/* The computer's tree: names and lines where they were counted to stand. */
-.pmtree{position:relative}
-.pmline{position:absolute;background:color-mix(in srgb,var(--text) 26%,var(--ground))}
-.pmtree :is(.pmnode,.pmbrname,.pmrootname,.pmside,.pmcol,.pmrow,.ppempty.pm52){position:absolute}
-.ui .pmlayer .pmnode{border-radius:50%}
-.ui .pmlayer .pmbrname{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:start;border-radius:8px;text-align:center}
-.pmbrname b,.pmrootname b{font:700 17px/22px var(--sans)}
-.pmbrname>span,.pmrootname>span{font:400 13px/18px var(--sans)}
-.pmbrname .pmcnt{margin-top:2px}
-.ui .pmlayer .pmrootname{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;border-radius:8px;text-align:left}
-.ui .pmlayer .pmside{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:90px;border-radius:8px;text-align:center}
-.pmside>span:not(.ppface){margin-top:4px;font:400 13px/18px var(--sans)}
-.pmtree :is(.pmcol,.pmrow)>*{position:absolute}
-.ui .pmlayer .pmcol{border-radius:18px;text-align:left}
-.pmcol>b{font:700 15px/22px var(--sans)}
-.pmcol>span:not(.ppface){font:400 13px/18px var(--sans)}
-.ui .pmlayer .pmcol.pmpicked{background:var(--card);box-shadow:inset 0 0 0 1.5px var(--text)}
-.ui .pmlayer .pmrow{border-radius:16px;text-align:left}
-.pmrow>span:not(.ppface){font:400 13px/16px var(--sans)}
-.ui .pmlayer :is(.pmcol,.pmrow) .pmlabel{justify-content:flex-start}
-.pmrow.pmmine>span:not(.ppface),.pmside.pmmine>span:not(.ppface){color:var(--ink);font-weight:650}
-.ui .pmpicked>.ppface{background:color-mix(in srgb,var(--text) 18%,var(--card))}
-
-/* Invite at the end of the head, at an empty place, and the invites that are open. */
-.ui .ppage .ppinvite-head{display:flex;flex:none;align-items:center;justify-content:flex-end;min-width:44px;height:44px;padding:0 2px 0 4px;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
-.ui .ppage .ppinvite-head[hidden]{display:none}
-.ui .ppage .ppvacant:has(.ppfill){padding-right:0}
-.ui .ppage .ppfill{position:relative;flex:none;height:32px;padding:0 14px;border:0;border-radius:16px;background:var(--ground);color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
-.ppfill::after{content:"";position:absolute;inset:-6px 0}
-.ui .ppinvited .tkname{color:var(--muted)}
-.ppsent{flex:none;color:var(--muted);font:500 13px/18px var(--sans)}
 
 /* The page of an open invite. */
 .ivp-card{margin-top:16px}

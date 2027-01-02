@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fire } from '../helpers/fakeDom';
 import { flush, type Page, type Reply, formOpen } from '../helpers/miniApp';
+import { slides } from '../helpers/slides';
 import { ok, EXEC, MEMBER, chat, toTasks, command, isOpen, backName } from '../helpers/tasksPage';
 
 // My profile, the Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages
@@ -32,24 +33,31 @@ const fromMenu = async (page: Page): Promise<Page> => {
 
 const settings = (page: Page) => page.find('.stpage');
 const row = (page: Page, name: string) => page.find(`[data-action="st-open"][data-id="${name}"]`, settings(page));
-/** What stands on the page, top to bottom: each heading, and each row as its label and state. */
+/** What stands on the page, top to bottom: each tile and row as its label and state. */
 const shown = (page: Page): string[] =>
   settings(page)
-    .querySelectorAll('.sthead, .strow')
+    .querySelectorAll('.sttile, .strow')
     .map((node) => {
-      if (node.classList.contains('sthead')) return `# ${node.textContent}`;
       if (node.classList.contains('stwait')) return 'waiting';
-      return [page.find('.stname', node).textContent, page.find('.stval', node).textContent].filter((part) => part !== '').join(': ');
+      return [page.find('.stname', node).textContent, node.querySelector('.stval')?.textContent ?? ''].filter((part) => part !== '').join(': ');
     });
-/** What Rais can do, top to bottom: each heading and each sentence. */
+/** A Friday, 10:00 in Berlin. */
+const onFriday = (): void => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2027-01-01T09:00:00.000Z'));
+};
+const TODAY_AT_SIX = '2027-01-01T17:00:00.000Z';
+const A_MEMBER = { ...MEMBER, nextReminder: TODAY_AT_SIX };
+/** What Rais can do, as it stands on the Skills page: each heading and each sentence. */
 const sentences = (page: Page): string[] =>
   page
-    .find('.cdpage')
+    .find('.skpage')
     .querySelectorAll('.sthead, .strow')
     .map((node) => (node.classList.contains('sthead') ? `# ${node.textContent}` : node.textContent));
 
 describe('the Settings page', () => {
-  it('shows the rows everybody has at once and the others with the answer, from the name in the menu', async () => {
+  it('shows the tiles everybody has at once and the others with the answer, from the name in the menu', async () => {
+    onFriday();
     let answer = (_reply: Reply): void => {};
     const page = await chat({ '/api/chat/settings': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     await page.click(page.byId('menubtn'));
@@ -57,14 +65,35 @@ describe('the Settings page', () => {
 
     await page.click(page.find('.merow'));
     const before = shown(page);
-    answer(ok(EXEC));
+    answer(ok({ ...EXEC, nextReminder: TODAY_AT_SIX, stickers: true }));
     await flush();
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
-      menuRow: 'LLenaProfile and settings',
-      before: ['# About you', 'My details', 'Memory', '# Runs by itself', 'waiting', 'waiting', 'Reminders', '# More', 'Skills', 'What Rais can do', 'My feedback', 'Give feedback'],
-      after: ['# About you', 'My details', 'Memory: 4 notes', '# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# More', 'Skills: 3', 'What Rais can do', 'My feedback', 'Give feedback'],
+      menuRow: 'LLenaMy profile',
+      before: ['My details', 'waiting', 'Reminders', 'Memory', 'Skills', 'waiting', 'Feedback', 'What’s new'],
+      after: ['My details', 'Routines: 3 on', 'Reminders: Next 18:00', 'Memory: 4 notes', 'Skills: 3', 'Stickers from Rais', 'Feedback', 'What’s new'],
     });
+  });
+
+  it.each([
+    ['the time of one that comes later today', { nextReminder: TODAY_AT_SIX }, 'Reminders: Next 18:00'],
+    ['the time of one the clock of the phone has already left behind', { nextReminder: '2026-12-31T22:58:00.000Z' }, 'Reminders: Next 23:58'],
+    ['the day of one just past midnight in Berlin', { nextReminder: '2027-01-01T23:30:00.000Z' }, 'Reminders: Next Sat'],
+    ['the day of one six days on', { nextReminder: '2027-01-07T08:00:00.000Z' }, 'Reminders: Next Thu'],
+    ['the date of one a week on, whose weekday is today’s', { nextReminder: '2027-01-08T08:00:00.000Z' }, 'Reminders: Next 8 Jan'],
+    ['Due now where the active ones are all past due', { reminders: 1 }, 'Reminders: Due now'],
+    ['None without an active one', { reminders: 0 }, 'Reminders: None'],
+  ])('says on the tile Reminders %s', async (_, answered, said) => {
+    onFriday();
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, ...answered }) }));
+
+    expect(shown(page)[2]).toBe(said);
+  });
+
+  it('leaves the morning brief out of the count on the tile Routines while it is off', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, brief: { ...EXEC.brief, on: false } }) }));
+
+    expect(shown(page)[1]).toBe('Routines: 2 on');
   });
 
   it('is reached from the own row at the bottom of the menu, under People, My tasks, Notion pages, Questions and Main chat', async () => {
@@ -72,15 +101,17 @@ describe('the Settings page', () => {
 
     await page.click(page.byId('menubtn'));
 
-    expect(page.byId('drawer').children.map((node) => node.className)).toEqual(['searchslot', 'peoplerow', 'tasksrow', 'pagesrow', 'questionsrow', 'mainrow on', 'dlist', 'merow']);
+    expect(page.byId('drawer').children.map((node) => node.className.replace(/^pltile pl-\w+ /, ''))).toEqual(['searchslot', 'peoplerow', 'tasksrow', 'pagesrow', 'questionsrow', 'mainrow on', 'dlist', 'merow']);
   });
 
   it('shows a member only what a member has, opened by /settings', async () => {
-    const page = await chat({ '/api/chat/settings': () => ok(MEMBER) }, false);
+    onFriday();
+    const page = await chat({ '/api/chat/settings': () => ok(A_MEMBER) }, false);
 
     await command(page, '/settings');
 
-    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['# About you', 'My details', 'Memory: Off', '# Runs by itself', 'Reminders: 1', '# More', 'Skills: 1', 'What Rais can do']]);
+    // Feedback is off here, so its row is not there either.
+    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What’s new']]);
   });
 
   it('goes back one step to My profile by the button, Telegram’s Back and Escape, and names it', async () => {
@@ -89,10 +120,9 @@ describe('the Settings page', () => {
     const ways = [
       ['memory', '.mempage', () => page.click(page.find('[data-action="mem-back"]'))],
       ['reminders', '.rmpage', () => page.back()],
-      ['cases', '.fbmine', async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush())],
-      ['feedback', '.fbpage', () => page.back()],
+      ['feedback', '.fbmine', async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush())],
       ['skills', '.skpage', () => page.click(page.find('[data-action="sk-back"]', page.find('.skpage')))],
-      ['cando', '.cdpage', () => page.back()],
+      ['news', '.nwpage', () => page.back()],
     ] as const;
 
     for (const [name, selector, back] of ways) {
@@ -107,10 +137,9 @@ describe('the Settings page', () => {
       [
         ['memory', 'My profile', true, false, false, true],
         ['reminders', 'My profile', true, false, false, true],
-        ['cases', 'My profile', true, false, false, true],
         ['feedback', 'My profile', true, false, false, true],
         ['skills', 'My profile', true, false, false, true],
-        ['cando', 'My profile', true, false, false, true],
+        ['news', 'My profile', true, false, false, true],
       ],
       false,
     ]);
@@ -129,11 +158,11 @@ describe('the Settings page', () => {
     expect([named, isOpen(page, '.mempage'), isOpen(page, '.stpage')]).toEqual(['Chat', false, false]);
   });
 
-  it('gives the focus back to the row whose page was left', async () => {
+  it('gives the focus back to the tile whose page was left', async () => {
     const page = await fromMenu(await chat());
     const focused: unknown[] = [];
 
-    for (const [name, selector] of [['routines', '.rnpage'], ['memory', '.mempage'], ['feedback', '.fbpage']] as const) {
+    for (const [name, selector] of [['routines', '.rnpage'], ['memory', '.mempage'], ['feedback', '.fbmine'], ['news', '.nwpage']] as const) {
       await page.click(row(page, name));
       await page.back();
       focused.push([name, page.doc.activeElement === row(page, name), isOpen(page, selector)]);
@@ -143,6 +172,7 @@ describe('the Settings page', () => {
       ['routines', true, false],
       ['memory', true, false],
       ['feedback', true, false],
+      ['news', true, false],
     ]);
   });
 
@@ -152,7 +182,7 @@ describe('the Settings page', () => {
 
     await page.click(page.find('[data-action="rt-new"]'));
 
-    expect([isOpen(page, '.rmpage'), isOpen(page, '.stpage'), page.byId('text').value, page.doc.activeElement === page.byId('text')]).toEqual([false, false, 'Remind me every ', true]);
+    expect([isOpen(page, '.rmpage'), isOpen(page, '.stpage'), page.byId('text').value, page.doc.activeElement === page.byId('text')]).toEqual([false, false, 'Remind me ', true]);
   });
 
   it('takes no file dropped on the pages over the chat, and takes one once they are gone', async () => {
@@ -190,14 +220,14 @@ describe('the Settings page', () => {
   });
 
   it('reads the state again once a page on top has gone', async () => {
-    let reminders = 3;
-    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, reminders }) }));
+    let routines = 2;
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...EXEC, routines }) }));
     await page.click(row(page, 'reminders'));
 
-    reminders = 2;
+    routines = 3;
     await page.back();
 
-    expect(shown(page)[6]).toBe('Reminders: 2');
+    expect(shown(page)[1]).toBe('Routines: 4 on');
   });
 
   it.each(['its button', 'Telegram’s Back', 'Escape'])('opens My details over My profile and goes back to it by %s, without a load', async (way) => {
@@ -239,23 +269,24 @@ describe('the Settings page', () => {
     expect([after - before, page.doc.body.querySelectorAll('.dtpage').length, page.find('#name').value]).toEqual([0, 1, 'Lena']);
   });
 
-  it('has a member’s rows ready when the menu opens, so that no row waits and goes', async () => {
+  it('has a member’s tiles ready when the menu opens, so that no tile waits and goes', async () => {
+    onFriday();
     const held: Array<() => void> = [];
     const later = (body: unknown) => () => new Promise<Reply>((resolve) => held.push(() => resolve(ok(body))));
-    const page = await chat({ '/api/chat/settings': later(MEMBER) }, false);
+    const page = await chat({ '/api/chat/settings': later(A_MEMBER) }, false);
     await page.click(page.byId('menubtn'));
     for (const answer of held.splice(0)) answer();
     await flush();
 
     await page.click(page.find('.merow'));
 
-    expect(shown(page)).toEqual(['# About you', 'My details', 'Memory: Off', '# Runs by itself', 'Reminders: 1', '# More', 'Skills: 1', 'What Rais can do']);
+    expect(shown(page)).toEqual(['My details', 'Reminders: Next 18:00', 'Memory: Off', 'Skills: 1', 'What’s new']);
   });
 
-  it('lists every sentence of What Rais can do under its heading, without the place for a link', async () => {
+  it('lists every sentence of what Rais can do on the Skills page under its heading, without the place for a link', async () => {
     const page = await fromMenu(await chat({ '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }) }));
 
-    await page.click(row(page, 'cando'));
+    await page.click(row(page, 'skills'));
 
     expect(sentences(page)).toEqual([
       '# Tasks',
@@ -278,13 +309,51 @@ describe('the Settings page', () => {
     ]);
   });
 
+  it('stands the person’s own skills above what Rais can do', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/skills': () => ok({ skills: [{ id: 's1', name: 'monday', text: 'Write my update.' }], examples: EXAMPLES.slice(0, 1) }) }));
+
+    await page.click(row(page, 'skills'));
+
+    expect(page.find('.skpage').querySelectorAll('.rname, .sthead, .stex').map((node) => node.textContent)).toEqual(['/monday', 'UzSU', 'What is UzSU?']);
+  });
+
+  it('lists the release notes on What’s new, the newest on its tile and the older under their day, each with the picture of its place', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-02T10:00:00Z') });
+    const notes = [
+      { version: '0.3', date: '2 Jan 2027', day: '2027-01-02', place: 'tasks', title: 'Third', items: ['One thing.', 'Another thing.'] },
+      { version: '0.2', date: '1 Jan 2027', day: '2027-01-01', place: 'nowhere', title: 'Second', items: ['A step.'] },
+      { version: '0.1', date: '30 Dec 2026', day: '2026-12-30', title: 'First', items: ['A start.'] },
+    ];
+    const page = await fromMenu(await chat({ '/api/chat/news': () => ok({ notes }) }));
+
+    await page.click(row(page, 'news'));
+
+    const shown = page.find('.nwpage');
+    expect({ words: shown.querySelectorAll('h1, h2, h3, p, li').map((node) => node.textContent), pictures: shown.querySelectorAll('.art').map((node) => node.className) }).toEqual({
+      words: ['What’s new', 'Today · 0.3', 'Third', 'One thing.', 'Another thing.', 'Yesterday', 'Second', 'A step.', 'Wednesday 30 December', 'First', 'A start.'],
+      pictures: ['art art-tasks', 'art art-news art-sm', 'art art-news art-sm'],
+    });
+  });
+
+  it('says that What’s new could not be read, and reads it at a press on Try again', async () => {
+    let online = false;
+    const page = await fromMenu(await chat({ '/api/chat/news': () => (online ? ok({ notes: [{ version: '0.1', date: '1 Jan 2027', day: '2027-01-01', title: 'First', items: [] }] }) : { status: 0, body: null }) }));
+    await page.click(row(page, 'news'));
+    const offline = page.find('.nwpage .plbig').textContent;
+
+    online = true;
+    await page.click(page.find('[data-action="sk-retry"]', page.find('.nwpage')));
+
+    expect([offline, page.find('.nwpage .nwbig').textContent]).toEqual(['Couldn’t load what’s new', 'First']);
+  });
+
   it('writes a tapped sentence into the empty field and sends nothing, and leaves a draft as it is', async () => {
     const page = await chat({ '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }) });
     const tapped = async (words: string) => {
       await fromMenu(page);
-      await page.click(row(page, 'cando'));
-      await page.click(page.find('.cdpage').querySelectorAll('.strow').find((node) => node.textContent === words)!);
-      return [page.byId('text').value, isOpen(page, '.cdpage'), isOpen(page, '.stpage')];
+      await page.click(row(page, 'skills'));
+      await page.click(page.find('.skpage').querySelectorAll('.strow').find((node) => node.textContent === words)!);
+      return [page.byId('text').value, isOpen(page, '.skpage'), isOpen(page, '.stpage')];
     };
 
     const empty = await tapped('Summarise this doc:');
@@ -368,5 +437,58 @@ describe('the switch Stickers from Rais', () => {
     await page.click(toggle(page));
 
     expect(checked(page)).toBe('true');
+  });
+});
+
+describe('My profile and its pages while they slide in', () => {
+  const SAVED = { name: 'Lena Weber', email: 'lena@example.org', position: 'Volunteer', saved: true, place: { country: 'DE', team: 'it', position: 'member', title: '' } };
+  const within = (page: Page, selector: string, what: string) => page.find(what, page.find(selector));
+  /** Each page with its way back, one thing to press on it, and what that press changes. */
+  const PAGES: Array<[string, string | null, string, string, string, (page: Page) => unknown]> = [
+    ['My profile', null, '.stpage', '[data-action="st-back"]', '[data-id="memory"]', (page) => isOpen(page, '.mempage')],
+    ['My details', 'details', '.dtpage', '.mback', '[data-value="officer"]', (page) => within(page, '.dtpage', '[data-value="officer"]').getAttribute('aria-checked') === 'true'],
+    ['Routines', 'routines', '.rnpage', '[data-action="rt-back"]', '[data-action="rt-new"]', (page) => page.doc.body.querySelector('.sk-form') !== null],
+    ['Reminders', 'reminders', '.rmpage', '[data-action="rt-back"]', '[data-action="rt-new"]', (page) => !isOpen(page, '.rmpage')],
+    ['Memory', 'memory', '.mempage', '[data-action="mem-back"]', '[data-action="mem-pop"]', (page) => !page.find('.mempop').hidden],
+    ['Skills', 'skills', '.skpage', '[data-action="sk-back"]', '[data-action="sk-new"]', (page) => page.doc.body.querySelector('.sk-form') !== null],
+    ['What Rais can do', 'skills', '.skpage', '[data-action="sk-back"]', '.strow', (page) => !isOpen(page, '.skpage')],
+    ['What’s new', 'news', '.nwpage', '[data-action="sk-back"]', '[data-action="sk-retry"]', (page) => page.requests.filter(({ path }) => path === '/api/chat/news').length > 2],
+    ['Feedback', 'feedback', '.fbmine', '[data-action="fbc-back"]', '[data-action="fbc-key"]', (page) => within(page, '.fbmine', 'h2').textContent !== 'Feedback'],
+  ];
+
+  it.each(PAGES)('%s takes no press but Back until it has arrived, and holds the focus itself', async (_, tile, selector, back, control, changed) => {
+    const moving = slides();
+    const page = await chat({
+      '/api/details/get': () => ok(SAVED),
+      '/api/chat/notes': () => ok({ enabled: true, notes: [{ id: 'n1', text: 'Answers in Uzbek', at: '2026-12-01T10:00:00.000Z' }] }),
+      '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }),
+    });
+    const enter = async (): Promise<void> => {
+      if (tile === null) {
+        await page.click(page.byId('menubtn'));
+        await page.click(page.find('.merow'));
+        return;
+      }
+      await page.click(row(page, tile));
+    };
+    if (tile !== null) {
+      await page.click(page.byId('menubtn'));
+      await page.click(page.find('.merow'));
+      await moving.arrive();
+    }
+
+    await enter();
+    await page.click(within(page, selector, back));
+    const left = !isOpen(page, selector) || page.find(selector).inert === true;
+    await moving.arrive();
+
+    await enter();
+    const focused = page.doc.activeElement === page.find(selector);
+    await page.click(within(page, selector, control));
+    const early = changed(page);
+    await moving.arrive();
+    await page.click(within(page, selector, control));
+
+    expect({ left, focused, early, late: changed(page) }).toEqual({ left: true, focused: true, early: false, late: true });
   });
 });

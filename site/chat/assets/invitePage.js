@@ -1,12 +1,12 @@
 // One open invite, over the People list: whom it is for, when it was sent and when it ends, the one question before it
 // is withdrawn, and a new link to share, which ends the old one. A name reaches the page as text only.
 
-import { icon } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=301175e102a2';
-import { glyph, make, sheetFrame } from './formSheet.js?v=c06c213cca98';
-import { linkField, passOn } from './inviteSheet.js?v=0640c9a02027';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { initials } from './taskParts.js?v=100ac097b8ad';
+import { icon } from './common.js?v=7b3fe16f990a';
+import { arrival, movement } from './feedbackShared.js?v=4815e7d2ef56';
+import { glyph, make, sheetFrame } from './formSheet.js?v=b57ccf4131f3';
+import { linkField, passOn } from './inviteSheet.js?v=9fb23f2c7941';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { initials } from './taskParts.js?v=e35178db8616';
 
 const OLD_ENDS = 'The old link stops working';
 const day = (iso) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(new Date(iso));
@@ -22,6 +22,8 @@ export function invitePage({ root, behind, home, api, reduced, webApp, tell, mov
   let parts = null;
   /** The invite on the page, null while it is closed. */
   let current = null;
+  /** Whether the page has arrived; until then it takes no press but Back. */
+  let there = () => true;
   /** A link made for it, held while it waits for a press of its own; `waited` once it has been said to be ready. */
   let answer = null;
   let waited = false;
@@ -36,7 +38,7 @@ export function invitePage({ root, behind, home, api, reduced, webApp, tell, mov
     const manual = linkField();
     const line = make('p', { class: 'ivp-line', role: 'alert' });
     const share = make('button', { class: 'primary', type: 'button' }, glyph('post', 20), make('span', {}, 'Share link'));
-    const node = make('section', { class: 'rtpage ppage ppinvite', 'aria-label': 'Invite' }, make('header', { class: 'mhead' }, back), body, make('div', { class: 'ppfoot' }, note, manual, line, share));
+    const node = make('section', { class: 'rtpage ppage ppinvite', 'aria-label': 'Invite', tabindex: '-1' }, make('header', { class: 'mhead' }, back), body, make('div', { class: 'ppfoot' }, note, manual, line, share));
     node.hidden = true;
     root.append(node);
     node.addEventListener('click', (event) => event.stopPropagation());
@@ -80,9 +82,9 @@ export function invitePage({ root, behind, home, api, reduced, webApp, tell, mov
     draw();
     paint();
     parts.body.scrollTop = 0;
-    slide(parts.node, true);
+    const run = slide(parts.node, true);
     moved();
-    parts.back.focus({ preventScroll: true });
+    there = arrival(parts.node, run, parts.back);
   };
 
   const closeAsk = ({ exit, refocus = true } = {}) => {
@@ -130,7 +132,7 @@ export function invitePage({ root, behind, home, api, reduced, webApp, tell, mov
   };
 
   const shareAgain = async () => {
-    if (busy || current === null) return;
+    if (busy || current === null || !there()) return;
     const pressedAt = Date.now();
     if (answer !== null) return handOn(pressedAt);
     const { id, by } = current;
@@ -166,7 +168,7 @@ export function invitePage({ root, behind, home, api, reduced, webApp, tell, mov
   };
 
   const question = (from) => {
-    if (ask !== null || busy) return;
+    if (ask !== null || busy || !there()) return;
     const { id, firstName } = current;
     const line = make('p', { class: 'ta-too', role: 'status' }, 'The link stops working.');
     const keep = make('button', { type: 'button', class: 'mb sec' }, 'Keep');

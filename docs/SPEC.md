@@ -811,7 +811,8 @@ status message.
 The Mini App gets the same progress as data (`src/bot/liveWork.ts`). While a turn of a person's
 private chat runs, from Telegram or the web, `POST /api/chat/changes` and the first page of
 `POST /api/chat/history` carry `work: { verb, startedAt, steps? }` for that conversation, to its
-asker only. `verb` is a line of the same rotation. `steps` lists the tool calls from the third on
+asker only. `verb` is a line of the same rotation. `tool: true` is there while a tool runs.
+`steps` lists the tool calls from the third on
 (`STEPS_SHOWN_FROM`), each `{ id, text, state, note? }`: `text` is a fixed sentence per tool and
 never holds a word of the question or of what was found, a tool without one reads "Look something
 up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
@@ -831,6 +832,15 @@ the card folds to one line above the answer that opens again; without them (a se
 question asked in Telegram, a reload) the card makes way for the answer. The line also leaves when
 the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
 without news.
+
+**His face.** The chat's header shows Rais large in the middle (96 px, 104 px from a 1024 px window on) with no
+name under it, the heading "Rais" kept for screen readers (`site/chat/assets/face.js`). He folds to 44 px when
+messages run under him or the keyboard is up, and is large again when the chat is empty, at its top or while he
+works, the keyboard winning. Folding moves only transform and opacity: the list keeps the room of the large size.
+While a tool runs he shows the picture with the glass, otherwise the one at rest, each for at least 1.2 s; a check
+that does not reach the server brings back the one at rest. A chat with its own name shows him above its title only
+while he works or while nothing was said in it, a thread not at all. With reduced motion both pictures are stills
+and nothing moves. A picture that does not load gives way to the avatar.
 
 ## Memory notes
 
@@ -966,18 +976,18 @@ Then, always:
 
 **Storage.** `feedback_cases` (with the Telegram ids of the persons concerned, whether one is not known, and their common country, and at most five names as the sender wrote them, for persons whose account is not known; only the readers see these), `feedback_senders`, `feedback_events`, `feedback_copies` and `feedback_notices`.
 
-**The pages of the Mini App.** The plus menu holds "Feedback" and "My feedback" while `conversations` answers `feedback: true` (`site/chat/assets/feedbackForm.js`, `feedbackCases.js`, `feedbackShared.js`).
-- The form asks for text, kind, whom it is about, who sees it and whether it is anonymous. `/feedback` typed in the field opens it with the words behind the command, and nothing goes to the chat. While the form holds other words or a key, or something of it is being sent, the words of the command stay in the field and the form opens as it was. The server knows the command in every form as well, a spoken one included, and answers `{state: 'feedback'}`: nothing is stored, no model is asked, and the page opens the form. The answer page leads to the chat with the form open and empty, and the words stay in its own field. After "Send" a named case ends in a toast that leads to "My feedback". An anonymous one ends on a page headed "Sent" that offers its access key as an optional extra, "Want to read replies? Keep this key.", shown once, with "Copy key" and "Done" (D-129).
+**The pages of the Mini App.** While `conversations` answers `feedback: true`, My profile has a row "Feedback" (D-235). It opens the page "Feedback" with the button "Give feedback" and below it the person's own cases (`site/chat/assets/feedbackCases.js`, `feedbackForm.js`, `feedbackShared.js`). The form opens over that page and "Back" returns to it. While feedback is off, neither the row nor the page is there.
+- The form asks for text, kind, whom it is about, who sees it and whether it is anonymous. `/feedback` typed in the field opens it with the words behind the command, and nothing goes to the chat. While the form holds other words or a key, or something of it is being sent, the words of the command stay in the field and the form opens as it was. The server knows the command in every form as well, a spoken one included, and answers `{state: 'feedback'}`: nothing is stored, no model is asked, and the page opens the form. The answer page leads to the chat with the form open and empty, and the words stay in its own field. After "Send" a named case ends in a toast whose "My feedback" opens the Feedback page; when that page already lies under the form, the toast has no button. An anonymous one ends on a page headed "Sent" that offers its access key as an optional extra, "Want to read replies? Keep this key.", shown once, with "Copy key" and "Done" (D-129).
 - "Seen by" shortens the entries to first names only when the server says `named: true`, which it does when every entry is a person's name.
 - Leaving asks first while an anonymous text or added details are not sent. A key that was not copied asks nothing and does not hold Telegram (D-129). This holds for the back button, Escape, Telegram's own back button and another page or conversation from the menu. While something could be lost, a send runs or a key waits that was not on the page yet, Telegram asks before it closes the app and vertical swipes are off. A send that runs asks nothing inside the app, and the key of its case is offered when it arrives.
-- While a page of feedback is open, a pasted or dropped file is not taken. Past the daily limit of questions the plus menu still leads to "Feedback" and "My feedback".
+- While a page of feedback is open, a pasted or dropped file is not taken. Past the daily limit of questions the plus and the field are shut, and My profile still leads to "Feedback".
 - Every filled-in form has a random request id. A retry of the same report keeps it, so a lost answer never makes two cases; an edited report gets a new one.
-- "My feedback" lists the named cases. "Open with a key" opens an anonymous one. Both allow details, answers and "Withdraw". A change that fails after its case was left is said in a toast, unless the offer to undo a delete stands there.
+- The Feedback page lists the named cases. "Open with a key" opens an anonymous one. Both allow details, answers and "Withdraw". A change that fails after its case was left is said in a toast, unless the offer to undo a delete stands there.
 - An access key typed as a chat message is answered with `{state: 'access_key', keys}` and stored nowhere. `keys` says where each key starts and ends in the trimmed text, so the page never guesses; it is left out when the look failed, and the message then goes back whole. The page takes the message off the list and opens the key entry with the first key. Other words of the message go back into the field with the quoted reply. When a page of feedback is open by then, a toast offers the key entry instead.
 - An access key that is spoken gets the same answer, and the held recording and its transcript are let go. One in a note is refused with `note_refused` and the reason `secret`, one in the title of a chat with the refusal of `rename`; nothing of either is stored. A look that fails counts as a key.
 - Text, names, references and keys stay in the memory of the page, never in its storage, its address or the console. Text shaped like an access key is not saved as a draft or a waiting message either (`keyShaped` in `site/chat/assets/handoff.js`), and neither are the words that came back from a refused message. The answer page hands a follow-up to the chat through storage, so it first asks the server (`op: 'check'`) about text of that shape, and keeps it in its field when it holds a key or no answer comes. Ordinary words of that shape, such as two times of day, are not kept as a draft in the chat. A key the page does not recognise can still be in a saved draft until the server has refused it. A half-written named report survives closing the page until a reload; an anonymous one and a key are cleared when their page closes.
 
-**The Mini App call.** `POST /api/chat/feedback` serves the form and "My feedback", with `op` in the body saying what is asked (`src/web/feedbackCalls.ts`). The tier is checked fresh, and somebody without one gets the one refusal, as does everybody while feedback is off. The rules and the daily limit are those of the private chat, counted together. The readers the page showed come back as a seal, and when the readers of now are not the ones sealed, nothing is stored and the new ones are shown. A send that stored a case gives the same outcome to the same request id for 10 minutes, held in memory without who asked. An anonymous send answers with the key only. A wrong key or reference and one of somebody else get the one answer. The request line says event, action and status only.
+**The Mini App call.** `POST /api/chat/feedback` serves the form and the Feedback page, with `op` in the body saying what is asked (`src/web/feedbackCalls.ts`). The tier is checked fresh, and somebody without one gets the one refusal, as does everybody while feedback is off. The rules and the daily limit are those of the private chat, counted together. The readers the page showed come back as a seal, and when the readers of now are not the ones sealed, nothing is stored and the new ones are shown. A send that stored a case gives the same outcome to the same request id for 10 minutes, held in memory without who asked. An anonymous send answers with the key only. A wrong key or reference and one of somebody else get the one answer. The request line says event, action and status only.
 
 ## Discussion memory
 
@@ -1639,7 +1649,7 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   section or none it is a bubble. The cards are those of a thread, one step smaller, with the
   chat's text size; one function draws both (`cardsOf` in `site/chat/assets/markdown.js`) and
   one set of rules in `chat.css` styles both. The button into a thread and the sources line
-  stand under the last card, and the actions, reaction chip and highlight ring stay those of
+  stand under the last card, and the actions, reaction and highlight ring stay those of
   the one answer. Telegram messages and the answer page are not affected.
 - An offer does not come right after one that was ignored, which means that no thread was
   started from that answer before the next one came. A thread started later adds no offer
@@ -1848,6 +1858,16 @@ server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 �
 The first six are the quick row. It is one column, `chat_messages.reaction`: the
 person's reaction on Rais's row, Rais's reaction on the person's row, so purge
 and deletion cover it. A reaction sends no message to anyone.
+
+A reaction stands as a 32 px circle on an upper corner of its bubble, cut out of it
+by 3 px of the ground, with the emoji alone (D-234): the person's own top right on
+the answer, in the colour of their bubbles, and Rais's top left on the question, in
+the raised grey. An answer in cards carries it on its first bubble or card. The
+person's own is a button that takes it off, with 44 px to press that lie above and
+beside the circle, clear of the answer's words and links; Rais's is a picture with
+a spoken name and takes no tap. A bubble with a reaction keeps 34 px free above it,
+and the list is scrolled by what that changes, so the bubble a reader sees stays
+where it is when a reaction comes or goes.
 
 `POST /api/chat/react` takes `{ initData, messageId, emoji }`, `emoji: null`
 removing it, and answers `{ messageId, reaction }`. It is allowed only on an
@@ -2062,7 +2082,7 @@ typed behind the name added to it: `/monday only UK`. The code is `src/skills/` 
 
 **Everything in the "/" list.** The list also holds what the app does without the model: `/feedback`, `/my_feedback`, `/memory`,
 `/chat`, `/routines` and `/skills`. `/my_feedback`, `/cases`, `/my-cases` and spellings like them open the person's own
-feedback, and `/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message.
+feedback, and `/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message. The lines of the list read "My feedback", "Memory" and "Skills", and the rows under it "Routines" and "Reminders" (D-234). The words a line of the list had before still find its command.
 Under the rows of the list stand "Routines" (leadership, outside threads) and "Reminders", which open those two pages.
 `/reminders` itself is the built-in skill that asks for the reminders.
 In the private Telegram chat `/skills` answers with the list as text: the person's own skills first, then the built-in
@@ -2155,22 +2175,66 @@ the text changes.
 form: "What should Rais do?" (the skill's name for a skill routine, nothing for the brief), the days, the time, "Only when
 it matters" (not for the brief), Save, and a bin with Undo (not for the brief). "New routine" opens the same form empty,
 with three ideas. The Reminders page lists the private reminders, each with a switch; a row shows the whole text and
-Delete, which can be undone until the offer closes, and "New reminder" starts the sentence "Remind me every " in the
-field.
+Delete, which can be undone until the offer closes, and "New reminder" starts the sentence "Remind me " in the
+field, as "Reminder" in the plus does.
 
 A switched off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief`
 still answers who has switched the morning message off.
 
+**Where things live (D-235).** The side menu holds its four entries, the chats and the own row, whose second line is
+"My profile". The plus holds "Photo", "Camera" (touch devices), "File", a line, "Person or page" ("Page" for a person
+without people), "Task" and "Reminder".
+- "Task" stands for who gets the button on My tasks, a person `task_teams` names a team for. It opens the New task sheet
+  over the chat. After the save the chat is still there, and the toast "Task created" has "Open".
+- "Reminder" writes "Remind me " into the field with the cursor behind it. A draft stays behind these words, and a draft
+  that starts with "/" is left as it is.
+- My profile has the tiles "My details", "Routines", "Reminders", "Memory" and "Skills" and the rows "Stickers from
+  Rais", "Feedback" and "What's new".
+- The Skills page lists the own skills and below them the example requests under the headings of what Rais can do. A
+  press on an example writes it into an empty field.
+- The morning brief is the first row of the Routines page and counts in its tile while it is on. Who gets it is leadership
+  and so has that tile.
+- The page "What's new" lists every patch note of `src/patchNotes.ts`, newest first, the notes `/whatsnew` answers with.
+  The newest stands on a large tile with its lines below, the older ones under their day ("Today", "Yesterday", else the
+  weekday and date) with the picture of their place in the margin, every line written out. A note's optional `place`
+  (`people`, `tasks`, `pages`, `questions`, `skills`, `feedback`, `rais` or `mosh`) picks picture and colour; without one,
+  or with one the page does not know, a gift box.
+
+**Places and their tiles (D-236).** Each place has one deep colour, a second tone of it for a pointed arch and a painted
+picture: People, My tasks, Notion pages, Questions, Skills, Feedback and What's new. They stand as CSS custom properties
+in `chat.css`, the same in light and dark, and `placeTile` of `common.js` builds a tile of one. The pictures are the
+`tile-*.webp` files of the assets, each at most 25 KB, named by the stylesheet only, so nothing of them is asked for
+before a tile is on the page.
+- The four rows of the side menu are such tiles. Only "My tasks" (open tasks) and "Questions" (questions to this person
+  that wait for their answer) carry a number. A number that is not known yet, and none at all, show nothing.
+- The Questions page puts the first unanswered question to the person on a tile with "Answer", then "For you" and
+  "From you"; where none waits the tile says "Nothing to answer". Notion pages puts the home page of the branch on a
+  tile, and a tile with the branch's name where it has none. Skills has a tile with the number of own skills and
+  "New skill", Feedback one with the number of cases sent under the person's name and "Give feedback", with the cases
+  under "Yours" and "Open with a key" below.
+- The loading state of a page keeps the tile's colour and arch; a failed read and an empty list stand on the tile.
+- People and My profile wear the same look (owner, 2027-01-01: "make it default for RB app icons now and overall
+  design"). Every department and country has its deep colour and the tone of its arch in the same block of `chat.css`,
+  used by People, by the chips and the card of My details and by the tiles of My profile. The leadership is
+  light sand with dark words, the one light tile (owner, 2027-01-01). The landmarks of the countries stay,
+  the globe, the gate and Big Ben, each painted in an arch.
+- On People a country's landmark, a team's object, the leadership's wheel and the object in the band of a team's page
+  stand in an arch. A team without an object, Other, shows large faces instead. The tiles of My profile carry a painted
+  object instead of a glyph, My details in an arch; a loading tile of My profile is plain.
+- `node site/pictures.mjs <folder>` makes every size of the painted pictures from 1024 px PNG files named after what they
+  show, so exchanging an object is that one command. The objects of departments, places and My profile are modelled in 3D (D-238).
+
 **The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
-menu, which shows the person's picture and "Profile and settings". On top stand the picture, the name and, for a person who
+menu, which shows the person's picture and "My profile". On top stand the picture, the name and, for a person who
 holds a position, "<position>, <country>" and the camera button that opens the sheet of the own picture. All are POST with `initData`, for every tier, checked fresh. Apart from `on` of
 `stickerswitch` they read nothing of the body, so they act and answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
 `src/web/settingsCalls.ts`; `tasks` is in `src/web/taskCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, nextReminder?, notes: { enabled, count }, skills, people?, me?: { key, role, face }, stickers? }`. `people` says that the People page stands for the person. `me` is there only for who may have a picture: their own key on that page, their first place there in words and their picture; the page reads the bytes of an own photo with `people_faces` and `people_photo`. The chat makes this call once at its start, for the menu. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on (`routines` is without the morning brief, which the page adds to its tile while it is on), `skills` that of the own ones. `nextReminder` is when the soonest own private reminder that is on and still to come, by the server's clock, comes, absent without one; the page says its time in Berlin where that is today, else its weekday within a week, else its date. Without one it says "Due now" while `reminders` is above 0, since what is counted is then past due and waits for its delivery, else "None". `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
 | `stickerswitch` | `on` | `{ on }`. See "Stickers". |
+| `news` | none | `{ notes: [{ version, date, day, title, items, place? }] }`, every patch note, newest first, for every tier. `date` is written as `/whatsnew` writes it, `day` is the same day as `YYYY-MM-DD`, `place` as above. |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
@@ -2192,14 +2256,27 @@ second line. The parts of all main issues in the list are read with one `listPar
 that fails the list stands without the counts. The main task is never a row.
 
 **The rows of the side menu.** From the top the app's menu has "People", "My tasks" with the number of open tasks, "Notion
-pages", "Questions", the main chat, the other chats and at the bottom the own row. "People" stands as the call `settings`
+pages", "Questions" with the number that waits for the person's answer, the main chat, the other chats and at the bottom the own row. "People" stands as the call `settings`
 says, and its page goes back to the chat. The
 answer of `conversations` carries `pages: true` for a person who reads Notion pages and `tasks: true` for one `taskOwner`
 finds in Linear, from the cached list of Linear users, and for one with no linked Linear account, who reaches "Ask to be
 linked" there (the same rule as `nolink` of `board_teams`); either is left out otherwise, also when Linear is silent.
+`questions: true` stands for everybody but a member, and for a member with a question asked by or put to them; with it
+comes `toAnswer`, the open questions to the person that they have not answered. Where that read fails, a row that stands
+anyway comes without the number, and for a member whose row hangs on it the call fails and is made again, so the row is
+not lost. The Questions page says the number anew after each read of its list.
 Somebody without access to Rais gets no list at all. Settings has no row for My tasks. `none` is a person
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
 line has the number of open tasks only.
+
+**The My tasks page (D-236).** Search, filter and the plus stand as icons in the header; the search field takes the way
+back's place while it is used. Under the title are the progress line and "N of M done". The list is grouped by when a task
+is due, whatever its status: "Late", "Next 7 days" (today and the seven days after it), "Later", with the tasks without a
+date last in "Later", then "Done". The days and `late` are those of `taskParts.js` and the answer, in Berlin time. The
+most urgent open task of what is shown stands apart on a tile: a late one first, then the next date, then the priority.
+It follows the search and the filters. A row is one line with its status mark, title and day. The dots that open a task's
+menu are there for a keyboard and a screen reader at all times and show for a mouse on hover and focus; a finger holds the
+row.
 
 **Changing from the page.** A right click, a long press or the context menu key on a row, and "More" on the open task,
 open one menu: status, priority, assignee, deadline, labels, edit, Ask Rais, copy the link, open in Linear (the list
@@ -2215,7 +2292,7 @@ the server holds it, also under a pointer or the focus; for a delete the minute 
 with the keyboard the focus goes to Undo, then to the row that came back, or, when the note leaves instead, to the row in its
 place. An Undo refused for a task that can still be read says nothing wrong. A task whose choices are refused is gone: the
 delete question and the choices say so with Close, and the list is read again. For 350 ms after a sheet or a choice window
-closes, a tap lands on nothing, so a double tap never reaches what lay under it. The plus beside the filter makes a new
+closes, a tap lands on nothing, so a double tap never reaches what lay under it. The plus in the header makes a new
 task for somebody `task_teams` names a team for. Edit reads the task again as it opens; a title or text changed in Linear
 meanwhile is not overwritten without asking. A text too long for the app (`long`) is read only
 and only the title can be changed; words typed before the text grew that long stay in the field. The new task form is
@@ -3465,7 +3542,7 @@ Rais sends stickers of his own pack at fixed moments that code decides, never th
 - `peek`: once, after the private word that a newly confirmed person, known to no file and with no earlier position, has their position.
 - `reminder`, `sleeping`, `thinking` and `no_connection` are reserved.
 
-A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" in Settings, on by default, counts for private chats and for groups. The same switch is read and set by asking Rais (`sticker_switch`, every tier, without a card, only while a sticker is configured): only in the main private chat or a chat of the app, and it changes only on the person's own words, not in a turn with a file, a mail or words of others. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
+A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" on My profile, on by default, counts for private chats and for groups. The same switch is read and set by asking Rais (`sticker_switch`, every tier, without a card, only while a sticker is configured): only in the main private chat or a chat of the app, and it changes only on the person's own words, not in a turn with a file, a mail or words of others. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
 
 ## Polls and pins
 
@@ -3923,6 +4000,13 @@ fills the form with what the person typed before, else with their register entry
 email, answers `422` with the fields that do not pass, and resumes the held
 messages.
 
+**The page.** A card on top shows the person as the fields are filled: picture or
+initials, name, then position, team and country. Country, team and position are
+radios, a country with its emblem and a team with its object (the object
+is left out with large text); a position is asked once a team is chosen. Inside the app the page is
+titled "My details", and for somebody who may have a picture the card's button
+opens the sheet of the own picture.
+
 **The note.** After a delivered model answer in Telegram, a person whose need is
 `missing` gets one separate message with a "Complete your details" button, at
 most once in three days over all chats, with the texts taken in turn. It is
@@ -4023,11 +4107,65 @@ days, the owner is told after seven, and a claim never expires. A person makes a
 most three claims in seven days.
 
 **People page.** Read by whoever holds a confirmed position, by the exec groups
-unless a position was taken from the person, and by the owner. It lists the
-structure and draws it as a map, with vacancies (a team without an executive, a
-branch without leadership), each person's team, country, date and a button to
-write on Telegram, and a picture: an own photo, made small in the page before it
+unless a position was taken from the person, and by the owner. It starts at UzSU
+with a tile for each branch and a search by name over all of them. A branch
+shows its leadership as one tile over a tile for each team. A team's tile shows
+faces and no name: whoever leads it, ringed where they are on Rais, then all of
+up to three others, from four on two and the number of the rest; its spoken name
+says name, role and how many. An empty place is a dashed circle with a question
+mark, on a tile and on a page; a team's tile prints no word for it, its spoken
+name says Vacant, and Invite stands beside the circle in place of the other
+faces. It shows the vacancy (a team without an executive, Strategy with no Head
+of Strategy either, a branch without leadership, also one whose only leader
+stands in Strategy); a confirmed leadership position titled Head or Director of
+Strategy, or a deputy of either, stands in Strategy where no row of that country
+says otherwise, and a deputy does not fill its vacancy: the place stays empty,
+on the tile and on the page, and the deputy stands below it with the others. A
+decorative object leads a team's tile and stands in the band of its page (a
+toolbox for Operations, a megaphone for InfoCom, coins for Finance, a laptop
+for IT, a compass for Strategy), and a ship's wheel is on the leadership's
+tile. With large text the object stays on a team's tile and leaves the lone last
+tile, the leadership's tile and the page. The leadership and each team have a
+page of their own: a band with name and number, then their people as nested
+lists with lines, the executive first, the Head of Office under them, then the
+officers and each region with its number. Few branches stand side by side in a
+wide window; five or six fold into two rows where a column would be narrower
+than about 144 px. On a very narrow screen, as a phone at 200 % zoom,
+the object leaves the band. A leader who is not on Rais is invited to the
+leadership, a chairperson as "Something else" with the title. An Invite beside a
+name fills in the first name; while an invite of that place and first name is
+open, for a leader's role in their own words with that title, it reads "Invited"
+and opens it, and that invite is listed nowhere else in the country. A person's
+page shows the picture, each place with team, country and date, and a button to
+write on Telegram. A picture is an own photo, made small in the page before it
 is sent, or one of the avatars.
+
+**The map.** A country's page is tiles or a map, switched in place by a sign beside
+Invite; the choice is kept on the device (`pp-view`), which holds nothing about
+anybody. The map reads the same answer through the same views as the tiles and
+the department pages, so it shows nobody and offers nothing that they do not.
+From the top it has UzSU Global, which leads up to the UzSU page, then the
+leadership, then a round picture for each department with its number: whoever
+leads it ringed on the edge, a question mark where the lead's place is vacant
+with Invite for whoever may fill it, and "You" on the viewer's own. Lines in the
+departments' colours run from the leadership to each; they are decoration. The
+country's landmark stands before the title only, and Global has none, its globe
+being on top of the map. Every department starts closed. A press opens it into a
+panel of its colour, one shape with its circle, with the people of its page in
+the same order: executive, Head of Office, those without a region, each region,
+open invites. The panel's title leads to the department page. Below 1024 px one
+panel is open at a time, officers stand in two columns under their first names
+where those fit and tell apart, and a coordinator under a region's heading has no
+role line. From 1024 px several may be open, the departments stand in one row
+that scrolls sideways, and a department that is wholly off a side shows its name
+there as a button. Opening takes 250 ms and the pressed circle stays where it
+was; with reduced motion, and from the keyboard, it opens at once. Where a panel
+closes above the pressed circle and nothing is left to scroll back, the map is
+held down and the space above it is given back once it is scrolled past. Below
+about 270 px of map, as on a phone at 200 % zoom, it is one column with the
+lines down the left side. What is open stays open over a person's card and a
+department page. The map is a nested list in reading order. The UzSU start page
+has no map.
 
 **Invites.** Leadership and executives invite somebody to a place below their own
 with a first name, the place and, where known, an e-mail address. A link works
@@ -4106,9 +4244,15 @@ now, and never on the own page; with more than one branch in reach it reads
 "Left a branch" and the sheet asks which. The right is read when the page of the
 person is read (`leave` of `people_person`). The line opens the same card in a
 sheet (`leaving_card`, made by `LeavingDesk.draft`), which posts and ends
-nothing. "Remove" (`leaving_press`) asks the right again, posts that card into the
-private chat and presses it there, so that "Take back" is in the sheet, in the app
-chat and in Telegram. The person leaves the list and the map without a reload.
+nothing. "Remove" (`leaving_press`) asks the right again, posts that card into
+the private chat and presses it there, so that "Take back" is in the sheet, in
+the app chat and in Telegram. The person leaves the page without a reload, and a
+Structure page that still names them shows nothing of them: a row of somebody
+whose position in that country was ended as `removed`, and who holds no
+confirmed or listed position there now, is not shown, and an executive or
+leadership place they had counts as vacant. The row is theirs by the register's
+tie, or by the names as for listed people, but never by a name Telegram shows.
+Taking the leaving back brings it back.
 
 **Handing over the tasks.** Once somebody is out and nothing runs by itself, the
 card carries "Hand over 3 tasks" while open ones are there (`leavingTasks.ts`;
@@ -5376,7 +5520,7 @@ no assignee, or with no place, are counted and ignored.
   and a date; at every start each note not yet
   announced is sent once to the owner (claim key `patch-note:<id>`; only the
   newest on the very first run). The `whats_new` tool returns version and date
-  per note and accepts an optional version. The menu of each group that shows tasks is
+  per note and accepts an optional version; it leaves a note's `place` out. The menu of each group that shows tasks is
   `pause, resume, tasks, board, whatsnew, help`. The Goose's
   profile-text sync is not ported.
 

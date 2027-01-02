@@ -56,8 +56,11 @@ const picker = (page: Page): FakeElement | null => list(page).querySelectorAll('
 const reactButton = (page: Page, id: number): FakeElement => page.find(`[data-action="react"][data-id="${id}"]`);
 const option = (page: Page, name: string): FakeElement => page.find(`[aria-label="${name}"]`, picker(page)!);
 const optionNames = (page: Page) => (picker(page)?.querySelectorAll('.emo-b') ?? []).map((node) => node.getAttribute('aria-label'));
-const chips = (page: Page) => list(page).querySelectorAll('.rx').map((node) => node.getAttribute('aria-label'));
-const chip = (page: Page): FakeElement => page.find('.rx', list(page));
+/** The reactions that stand on bubbles, by their spoken names. */
+const marks = (page: Page) => list(page).querySelectorAll('.rmk').map((node) => node.getAttribute('aria-label'));
+const mark = (page: Page): FakeElement => page.find('.rmk', list(page));
+/** What each reaction stands on: the first class of that box and the message of its bubble. */
+const corners = (page: Page) => list(page).querySelectorAll('.rmk').map((node) => [node.parentElement!.className.split(' ')[0], node.parentElement!.closest('.ai, .me')!.getAttribute('data-id')]);
 const calls = (page: Page) => page.requests.filter((request) => request.path === '/api/chat/react').map((request) => request.body as { messageId: number; emoji: string | null });
 const emojisSent = (page: Page) => calls(page).map((body) => body.emoji);
 const toast = (page: Page): string | null => (page.byId('note').hidden ? null : page.byId('note').textContent);
@@ -86,23 +89,26 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
 
-describe('chat reactions: chips', () => {
+describe('chat reactions: on the corner of their bubble', () => {
   it('shows the reader’s and Rais’s reactions read from the history, named for a screen reader', async () => {
     const rows = [{ ...ROWS[0], reaction: '❤️' }, ROWS[1], ROWS[2], { ...ROWS[3], reaction: '👍' }];
     const page = await open({ rows });
 
-    expect(chips(page)).toEqual(['Rais reacted with heart', 'Reacted with thumbs up, remove']);
-    expect(list(page).querySelectorAll('.rx').map((node) => node.textContent)).toEqual(['❤️', '👍1']);
+    expect(marks(page)).toEqual(['Rais reacted with heart', 'Reacted with thumbs up, remove']);
+    // The emoji alone, without a count. Rais's is a picture, the reader's own a button.
+    expect(list(page).querySelectorAll('.rmk').map((node) => [node.textContent, node.tagName, node.getAttribute('role')])).toEqual([['❤️', 'SPAN', 'img'], ['👍', 'BUTTON', null]]);
+    expect(corners(page)).toEqual([['me', '1'], ['ai', '4']]);
   });
 
-  it('shows no chip for an emoji that is not one of the reactions', async () => {
+  it('shows nothing for an emoji that is not one of the reactions', async () => {
     const page = await open({ rows: reacted(4, '<b>') });
 
-    expect(chips(page)).toEqual([]);
+    expect(marks(page)).toEqual([]);
   });
 
   it('shows Rais’s reaction to the message just sent', async () => {
@@ -110,18 +116,43 @@ describe('chat reactions: chips', () => {
 
     await submit(page, 'We won');
 
-    expect(chips(page)).toEqual(['Rais reacted with party']);
-    const children = list(page).children;
-    const chipAt = children.findIndex((node) => node.className === 'rxs end');
-    expect([children[chipAt - 1]?.textContent, children[chipAt + 1]?.className, children[chipAt + 2]?.textContent]).toEqual(['We won', 'acts mine', 'The quick brown fox jumps over the lazy dog.']);
+    expect([marks(page), corners(page)]).toEqual([['Rais reacted with party'], [['me', '20']]]);
   });
 
-  it('gives the chip its own line between the answer and the action row', async () => {
+  it('moves the emoji by what this device paints it off centre', async () => {
+    const page = await open();
+    // A canvas of 192 px at three to one: the emoji, 21 px of room from 20, paints columns 63 to 107 instead of 69 to 113.
+    const data = new Uint8ClampedArray(192 * 192 * 4);
+    for (let column = 63; column < 108; column += 1) data[(96 * 192 + column) * 4 + 3] = 255;
+    page.doc.canvas = { scale: () => undefined, fillText: () => undefined, measureText: () => ({ width: 21 }), getImageData: () => ({ data }) };
+
+    await pick(page, 4, 'thumbs up');
+
+    expect(page.byId('root').style.getPropertyValue('--emo-dx')).toBe('2.00px');
+  });
+
+  it('takes no line of its own between the answer and the action row', async () => {
     const page = await open();
 
     await pick(page, 4, 'thumbs up');
 
-    expect(thread(page)).toEqual(['ts', 'me', 'acts', 'ai', 'acts', 'mrow', 'acts', 'ai', 'rxs', 'acts']);
+    expect([thread(page), corners(page)]).toEqual([['ts', 'me', 'acts', 'ai', 'acts', 'mrow', 'acts', 'ai', 'acts'], [['ai', '4']]]);
+  });
+
+  it.each([
+    ['the lead bubble of an answer in cards', 'Two points.\n\n## Hall\n\nBooked.\n\n## Food\n\nOpen.', 'rais'],
+    ['the first card of one without a lead', '## Hall\n\nBooked.\n\n## Food\n\nOpen.', 'card'],
+  ])('stands on %s, read with the history or picked on the page', async (_name, markdown, box) => {
+    const rows = ROWS.map((row) => (row.id === 4 ? { ...row, markdown } : row));
+    const read = await open({ rows: rows.map((row) => (row.id === 4 ? { ...row, reaction: '👍' } : row)) });
+    expect(corners(read)).toEqual([[box, '4']]);
+    const page = await open({ rows });
+
+    await pick(page, 4, 'thumbs up');
+
+    expect(corners(page)).toEqual([[box, '4']]);
+    await page.click(mark(page));
+    expect(marks(page)).toEqual([]);
   });
 
   it('keeps a reaction set on the page when a later message is sent', async () => {
@@ -130,18 +161,20 @@ describe('chat reactions: chips', () => {
 
     await submit(page, 'Thanks');
 
-    expect(chips(page)).toEqual(['Reacted with party, remove']);
+    expect(marks(page)).toEqual(['Reacted with party, remove']);
   });
 });
 
 describe('chat reactions: setting and removing', () => {
-  it('shows the chip and closes the picker at once, before the server answers', async () => {
+  it('shows the reaction and closes the picker at once, before the server answers, on the bubble that is there', async () => {
     const call = held();
     const page = await open({ react: [call.reply] });
+    const bubble = page.find('.ai[data-id="4"]');
 
     await pick(page, 4, 'heart');
 
-    expect([chips(page), picker(page), calls(page)]).toEqual([['Reacted with heart, remove'], null, [{ initData: 'query_id=TEST', messageId: 4, emoji: '❤️' }]]);
+    expect([marks(page), picker(page), calls(page)]).toEqual([['Reacted with heart, remove'], null, [{ initData: 'query_id=TEST', messageId: 4, emoji: '❤️' }]]);
+    expect(page.find('.ai[data-id="4"]') === bubble).toBe(true);
   });
 
   it('takes the reaction off when the emoji already set is chosen again', async () => {
@@ -149,15 +182,15 @@ describe('chat reactions: setting and removing', () => {
 
     await pick(page, 4, 'thumbs up');
 
-    expect([chips(page), emojisSent(page)]).toEqual([[], [null]]);
+    expect([marks(page), emojisSent(page)]).toEqual([[], [null]]);
   });
 
-  it('takes the reaction off on a tap on the chip', async () => {
+  it('takes the reaction off on a tap on it', async () => {
     const page = await open({ rows: reacted(2, '😂') });
 
-    await page.click(chip(page));
+    await page.click(mark(page));
 
-    expect([chips(page), calls(page).map((body) => [body.messageId, body.emoji])]).toEqual([[], [[2, null]]]);
+    expect([marks(page), calls(page).map((body) => [body.messageId, body.emoji])]).toEqual([[], [[2, null]]]);
   });
 
   it.each([
@@ -170,7 +203,7 @@ describe('chat reactions: setting and removing', () => {
 
     await pick(page, 4, 'thumbs up');
 
-    expect([chips(page), toast(page)]).toEqual([['Reacted with party, remove'], text]);
+    expect([marks(page), toast(page)]).toEqual([['Reacted with party, remove'], text]);
   });
 
   it('lets the toast pass at the daily limit and brings the limit note back', async () => {
@@ -191,11 +224,11 @@ describe('chat reactions: fast taps on one answer', () => {
     await pick(page, 4, 'thumbs up');
     await pick(page, 4, 'heart');
     await pick(page, 4, 'laughing');
-    expect([emojisSent(page), chips(page)]).toEqual([['👍'], ['Reacted with laughing, remove']]);
+    expect([emojisSent(page), marks(page)]).toEqual([['👍'], ['Reacted with laughing, remove']]);
 
     await first.answer(ok());
 
-    expect([emojisSent(page), chips(page), toast(page)]).toEqual([['👍', '😂'], ['Reacted with laughing, remove'], null]);
+    expect([emojisSent(page), marks(page), toast(page)]).toEqual([['👍', '😂'], ['Reacted with laughing, remove'], null]);
   });
 
   it('still sends the last choice after an earlier call failed, and keeps it', async () => {
@@ -206,7 +239,7 @@ describe('chat reactions: fast taps on one answer', () => {
 
     await first.answer(REFUSED);
 
-    expect([emojisSent(page), chips(page), toast(page)]).toEqual([['👍', '❤️'], ['Reacted with heart, remove'], null]);
+    expect([emojisSent(page), marks(page), toast(page)]).toEqual([['👍', '❤️'], ['Reacted with heart, remove'], null]);
   });
 
   it('puts back what the server holds when the last choice fails after an accepted one', async () => {
@@ -217,29 +250,29 @@ describe('chat reactions: fast taps on one answer', () => {
 
     await first.answer(ok());
 
-    expect([chips(page), toast(page)]).toEqual([['Reacted with thumbs up, remove'], 'Couldn’t react. Try again.']);
+    expect([marks(page), toast(page)]).toEqual([['Reacted with thumbs up, remove'], 'Couldn’t react. Try again.']);
   });
 
   it('sends the removal after a call that may have been written without an answer', async () => {
     const first = held();
     const page = await open({ react: [first.reply, ok()] });
     await pick(page, 4, 'thumbs up');
-    await page.click(chip(page));
+    await page.click(mark(page));
 
     await first.answer(FAILED);
 
-    expect([emojisSent(page), chips(page), toast(page)]).toEqual([['👍', null], [], null]);
+    expect([emojisSent(page), marks(page), toast(page)]).toEqual([['👍', null], [], null]);
   });
 
   it('does not call again when a refused choice was already taken back', async () => {
     const first = held();
     const page = await open({ react: [first.reply] });
     await pick(page, 4, 'thumbs up');
-    await page.click(chip(page));
+    await page.click(mark(page));
 
     await first.answer(REFUSED);
 
-    expect([emojisSent(page), chips(page), toast(page)]).toEqual([['👍'], [], null]);
+    expect([emojisSent(page), marks(page), toast(page)]).toEqual([['👍'], [], null]);
   });
 
   it('keeps the calls of two answers independent', async () => {
@@ -276,6 +309,9 @@ describe('chat reactions: where the React button is', () => {
     await submit(page, 'Tell me more');
     await page.click(reactButton(page, 21));
     expect([reactButton(page, 21).disabled, picker(page)]).toEqual([true, null]);
+    // A reaction on an older answer leaves the reveal of the new one running.
+    await pick(page, 2, 'thumbs up');
+    expect([marks(page), page.find('.ai[data-id="21"]').classList.contains('rv')]).toEqual([['Reacted with thumbs up, remove'], true]);
 
     await vi.advanceTimersByTimeAsync(1200);
     await page.click(reactButton(page, 21));
@@ -469,7 +505,7 @@ describe('chat reactions: the picker', () => {
   it('stays open when the list scrolls to hold the newest action row after a failed call', async () => {
     const call = held();
     const page = await open({ react: [call.reply] });
-    list(page).measure = () => 2000 + 34 * list(page).querySelectorAll('.rxs').length;
+    list(page).measure = () => 2000 + 18 * list(page).querySelectorAll('.rmk').length;
     list(page).clientHeight = 800;
     list(page).scrollTop = 1200;
     await pick(page, 4, 'thumbs up');
@@ -492,21 +528,21 @@ describe('chat reactions: the picker', () => {
 });
 
 describe('chat reactions: the thread stays put', () => {
-  /** A list of 2000 px on an 800 px view; a chip adds 34 px. */
+  /** A list of 2000 px on an 800 px view; a reaction takes 18 px more above its bubble. */
   async function measured(top: number): Promise<Page> {
     const page = await open();
-    list(page).measure = () => 2000 + 34 * list(page).querySelectorAll('.rxs').length;
+    list(page).measure = () => 2000 + 18 * list(page).querySelectorAll('.rmk').length;
     list(page).clientHeight = 800;
     list(page).scrollTop = top;
     return page;
   }
 
   it.each([
-    ['the newest answer, scrolled up: the action row holds still', 4, 1000, 1034],
-    ['the newest answer, at the bottom: the list stays at the bottom', 4, 1200, 1234],
-    ['an older answer, scrolled up: the position holds', 2, 1000, 1000],
-    ['an older answer, at the bottom: its toolbar holds still and the list does not follow the chip', 2, 1200, 1200],
-  ])('%s', async (_name, id, top, after) => {
+    ['the newest answer, scrolled up', 4, 1000, 1018],
+    ['the newest answer, at the bottom', 4, 1200, 1218],
+    ['an older answer, scrolled up', 2, 1000, 1018],
+    ['an older answer, at the bottom', 2, 1200, 1218],
+  ])('scrolls by the room made above the bubble, so that it stays where it is: %s', async (_name, id, top, after) => {
     const page = await measured(top);
 
     await pick(page, id, 'thumbs up');
@@ -514,101 +550,76 @@ describe('chat reactions: the thread stays put', () => {
     expect(list(page).scrollTop).toBe(after);
   });
 
-  /** Three answers, chips on those named, the reader at the bottom; the room set at the end counts into the height. */
-  async function atBottom(ids: number[]): Promise<Page> {
+  it('keeps the question where the reader sees it when Rais’s reaction arrives on it', async () => {
+    const reply = held();
+    const page = await open({ send: [reply.reply] });
+    const msgs = list(page);
+    // Every child of the list is 200 px high, a reaction takes 18 px more above its bubble, the list stands at the top.
+    const marked = (nodes: FakeElement[]) => nodes.filter((node) => node.querySelector('.rmk') !== null).length;
+    const topOf = (node: FakeElement): number => {
+      const at = msgs.children.findIndex((child) => child.contains(node));
+      return at * 200 + 18 * marked(msgs.children.slice(0, at + 1)) - msgs.scrollTop;
+    };
+    vi.spyOn(Object.getPrototypeOf(msgs) as FakeElement, 'getBoundingClientRect').mockImplementation(function (this: FakeElement) {
+      const top = this === msgs ? 0 : topOf(this);
+      return { top, bottom: top + 200, left: 0, right: 0, width: 0, height: 200 };
+    });
+    msgs.clientHeight = 100;
+    msgs.measure = () => msgs.children.length * 200 + 18 * marked(msgs.children);
+    await submit(page, 'We won');
+    const question = () => msgs.querySelectorAll('.me[data-id]').at(-1)!;
+    msgs.scrollTop += topOf(question()) - 40;
+    fire(msgs, 'scroll');
+
+    await reply.answer(answered({ reaction: '🎉' }));
+
+    expect([marks(page), topOf(question())]).toEqual([['Rais reacted with party'], 40]);
+  });
+
+  /** Three answers, reactions on those named, the reader at the bottom. `least` is the height a short thread still measures, as in a browser. */
+  async function atBottom(ids: number[], view = 800): Promise<Page> {
     const later = [
       { id: 5, role: 'user', at: '2026-03-10T09:14:00.000Z', markdown: 'And on Friday?' },
       { id: 6, role: 'rais', at: '2026-03-10T09:14:30.000Z', markdown: 'The office closes at 16:00.' },
     ];
     const page = await open({ rows: [...ROWS, ...later].map((row) => (ids.includes(row.id) ? { ...row, reaction: '👍' } : row)) });
-    const end = () => Number.parseFloat(list(page).lastElementChild!.style.marginBottom) || 0;
-    list(page).measure = () => 2000 + 34 * list(page).querySelectorAll('.rxs').length + end();
-    list(page).clientHeight = 800;
-    list(page).scrollTop = list(page).scrollHeight - 800;
+    list(page).measure = () => Math.max(view, 2000 + 18 * list(page).querySelectorAll('.rmk').length);
+    list(page).clientHeight = view;
+    list(page).scrollTop = list(page).scrollHeight - view;
     return page;
   }
 
-  const chipOf = (page: Page, id: number): FakeElement => page.find(`[data-action="react-chip"][data-id="${id}"]`);
+  const markOf = (page: Page, id: number): FakeElement => page.find(`.rmk[data-id="${id}"]`);
+  const standing = (page: Page) => [list(page).scrollTop, list(page).firstElementChild!.style.marginTop ?? ''];
 
-  it('holds the position when chips are taken off two older answers in turn', async () => {
+  it('gives the room back when reactions are taken off two answers in turn', async () => {
     const page = await atBottom([2, 4]);
-    expect(list(page).scrollTop).toBe(1268);
+    expect(list(page).scrollTop).toBe(1236);
 
-    await page.click(chipOf(page, 2));
-    await page.click(chipOf(page, 4));
+    await page.click(markOf(page, 2));
+    await page.click(markOf(page, 4));
 
-    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([1268, 2068]);
+    expect(standing(page)).toEqual([1200, '']);
   });
 
-  it('leaves no blank room at the end once a chip taken off an older answer is put back', async () => {
+  it('holds the bubble from above when there is nothing left to scroll by', async () => {
     const page = await atBottom([2]);
-    await page.click(chipOf(page, 2));
+    list(page).scrollTop = 0;
 
-    await pick(page, 2, 'thumbs up');
+    await page.click(markOf(page, 2));
 
-    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([1234, 2034]);
+    expect(standing(page)).toEqual([0, '18px']);
   });
 
-  /** As atBottom on a view of 2020 px, where, as in a browser, a thread shorter than the view still measures as the view. */
-  async function barelyScrolling(ids: number[]): Promise<Page> {
-    const page = await atBottom(ids);
-    const natural = list(page).measure!;
-    list(page).measure = () => Math.max(2020, natural());
-    list(page).clientHeight = 2020;
-    list(page).scrollTop = list(page).scrollHeight - 2020;
-    return page;
-  }
+  it.each([
+    ['the reader at the end: the auto margin of a short thread holds it', 8, [0, '']],
+    ['the reader above it: the first row holds it', 0, [0, '8px']],
+  ])('holds the bubble when the thread gets shorter than the view: %s', async (_name, top, after) => {
+    const page = await atBottom([2], 2010);
+    list(page).scrollTop = top;
 
-  it('holds the position when taking a chip off leaves the thread shorter than the view', async () => {
-    const page = await barelyScrolling([2]);
-    expect(list(page).scrollTop).toBe(14);
+    await page.click(markOf(page, 2));
 
-    await page.click(chipOf(page, 2));
-
-    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([14, 2034]);
-  });
-
-  it('keeps the action row still when the newest chip goes and the thread is shorter than the view without it', async () => {
-    const page = await barelyScrolling([2, 6]);
-    await page.click(chipOf(page, 2));
-    expect(list(page).scrollTop).toBe(48);
-
-    await page.click(chipOf(page, 6));
-
-    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([14, 2034]);
-  });
-
-  it('keeps the action row still when the newest answer gets a chip after an older one went from a short thread', async () => {
-    const page = await atBottom([2]);
-    const natural = list(page).measure!;
-    list(page).measure = () => Math.max(2100, natural());
-    list(page).clientHeight = 2100;
-    await page.click(chipOf(page, 2));
-    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([0, 2100]);
-
-    await pick(page, 6, 'thumbs up');
-
-    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([34, 2134]);
-  });
-
-  it('holds the newest action row from above when its chip goes in a short thread that an older chip was taken off', async () => {
-    const page = await atBottom([2, 6]);
-    const natural = list(page).measure!;
-    list(page).measure = () => Math.max(2100, natural());
-    list(page).clientHeight = 2100;
-    await page.click(chipOf(page, 2));
-
-    await page.click(chipOf(page, 6));
-
-    expect(list(page).firstElementChild!.style.marginTop).toBe('34px');
-  });
-
-  it('keeps the action row still when the newest chip goes after an older one', async () => {
-    const page = await atBottom([2, 6]);
-    await page.click(chipOf(page, 2));
-
-    await page.click(chipOf(page, 6));
-
-    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([1234, 2034]);
+    expect(standing(page)).toEqual(after);
   });
 });

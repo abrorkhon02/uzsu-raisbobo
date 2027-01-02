@@ -11,7 +11,7 @@ import { AMINA, answered, ask, BEK, BOAT, call, outcome, REFUSED, remove, seed, 
 interface Shown {
   answering?: true;
   mark?: string;
-  work?: { verb: string; startedAt: string; steps?: { id: string; text: string; state: string; note?: string }[] };
+  work?: { verb: string; startedAt: string; tool?: true; steps?: { id: string; text: string; state: string; note?: string }[] };
 }
 
 const changes = async (s: Started, body: object = {}, userId = AMINA): Promise<Shown> => {
@@ -163,6 +163,25 @@ describe('the work of a running answer', () => {
       { id: '2', text: 'Read a Linear task', state: 'failed', note: 'This did not work. The answer goes on without it.' },
       { id: '3', text: 'Prepare a new due date', state: 'waiting_for_you' },
     ]);
+
+    last.release();
+    await sent;
+  });
+
+  it('says that a tool runs, also with no steps listed, and no longer once it has ended', async () => {
+    const s = await start();
+    const reading = held();
+    const getIssue = s.h.linear.getIssue.bind(s.h.linear);
+    s.h.linear.getIssue = (id) => reading.wait().then(() => getIssue(id));
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tool('get_issue', { identifier: 'OPS-12' }), last.step);
+    const sent = ask(s, 'how is it going?');
+
+    await reading.arrived;
+    expect((await changes(s)).work?.tool).toBe(true);
+    reading.release();
+    await last.arrived;
+    expect((await changes(s)).work?.tool).toBeUndefined();
 
     last.release();
     await sent;

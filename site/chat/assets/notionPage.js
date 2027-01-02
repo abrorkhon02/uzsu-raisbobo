@@ -1,10 +1,10 @@
 // One Notion page, drawn from the blocks of the server, and the small parts the Pages layers share. A page is kept in
 // memory while the app is open; nothing of it is stored or logged.
 
-import { el, icon, reloadButton } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=301175e102a2';
-import { openLink, webAddress } from './links.js?v=32f0c3e17614';
-import { LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
+import { el, icon, reloadButton } from './common.js?v=7b3fe16f990a';
+import { dayOf } from './feedbackShared.js?v=4815e7d2ef56';
+import { openLink, webAddress } from './links.js?v=b84a66fccd49';
+import { LIMIT_LINE } from './taskParts.js?v=e35178db8616';
 
 /** A page read longer ago than this is read again when it is opened. */
 const FRESH_MS = 10 * 60_000;

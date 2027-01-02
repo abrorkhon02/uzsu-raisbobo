@@ -2,11 +2,11 @@
 // a sheet on a phone and a popover from POPOVER_FROM up; a number opens a small card at it, at any width. Rows are read
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
-import { el, icon } from './common.js?v=4c34d4c7f64a';
-import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=2406815bce6b';
-import { CALM_MS, wayOut } from './motion.js?v=ffc0f527e727';
-import { keepsVertical, sheetPull } from './sheet.js?v=7ae64fc6e1f9';
+import { el, icon } from './common.js?v=7b3fe16f990a';
+import { linkOf, linkQuestion, openLink } from './links.js?v=b84a66fccd49';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=c06235b31d11';
+import { CALM_MS, wayOut } from './motion.js?v=dc7539ad5c6e';
+import { keepsVertical, sheetPull } from './sheet.js?v=f4392ef90776';
 
 const POPOVER_FROM = '(min-width: 560px)';
 /** Room between a popover and the window's edges, and between it and what opened it. */

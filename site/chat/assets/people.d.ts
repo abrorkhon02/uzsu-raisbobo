@@ -1,4 +1,4 @@
-import type { PeopleDirectory } from '../../../src/positions/directory.js';
+import type { PeoplePageAnswer } from '../../../src/positions/structurePlaces.js';
 import type { PictureType } from '../../../src/pictures/types.js';
 
 /**
@@ -6,7 +6,7 @@ import type { PictureType } from '../../../src/pictures/types.js';
  * of the picture, and the call `settings` carries `people: true` for somebody who may read the list.
  */
 export interface PeopleReplies {
-  people: PeopleDirectory;
+  people: PeoplePageAnswer;
   /** Asked with `{ person }`. */
   people_person: { username: string | null };
   /** Asked with `{ people }`, at most 50 keys; `data` is the thumbnail in base64. A key without a photo is left out. */

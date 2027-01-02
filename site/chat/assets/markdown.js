@@ -2,7 +2,7 @@
 // into a plain node tree and mounted with createElement, createElementNS, setAttribute and createTextNode only:
 // answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { linkAttributes, taskKeyOf, webAddress } from './links.js?v=32f0c3e17614';
+import { linkAttributes, taskKeyOf, webAddress } from './links.js?v=b84a66fccd49';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_LIST_DEPTH = 6;

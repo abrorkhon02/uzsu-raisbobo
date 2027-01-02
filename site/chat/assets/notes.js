@@ -2,10 +2,11 @@
 // thread. Trees are mounted by the Markdown module and the edit field is created here, so the text of a note reaches
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
-import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { mount } from './markdown.js?v=2406815bce6b';
-import { CALM_MS, CURVE } from './motion.js?v=ffc0f527e727';
-import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=f563cedaf268';
+import { el, icon, reloadButton, reloading } from './common.js?v=7b3fe16f990a';
+import { arrival } from './feedbackShared.js?v=4815e7d2ef56';
+import { mount } from './markdown.js?v=c06235b31d11';
+import { CALM_MS, CURVE } from './motion.js?v=dc7539ad5c6e';
+import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=7418b04f45f1';
 
 const IN_MS = 320;
 const OUT_MS = 240;
@@ -70,6 +71,8 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
     ),
     make(el('div', { class: 'mbody' })),
   );
+  // Holds the focus while it slides in.
+  page.setAttribute('tabindex', '-1');
   root.append(page, popw, dlgw);
   const title = page.querySelector('h2');
   // Focused when the page comes in, and left out of Tab's round.
@@ -81,6 +84,8 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
   /** The edit field of the open note; one node for as long as it is open. */
   let area = null;
   let opener = null;
+  /** Whether the page has arrived. */
+  let there = () => true;
   /** Counts the openings, so that what an earlier one started does not land on a later one. */
   let visit = 0;
   /** The notes the standing toast can bring back, and that toast. */
@@ -531,10 +536,11 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
       done();
       running.cancel();
     };
-    if (calm) return;
+    if (calm) return running;
     const under = { transform: `translateX(-${UNDER * 100}%)`, filter: SHADED };
     const flat = { transform: 'none', filter: 'none' };
     for (const node of behind) node.animate(coming ? [flat, under] : [under, flat], timing);
+    return running;
   };
 
   const open = (from = document.activeElement) => {
@@ -550,9 +556,9 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
     root.classList.add('memoryon');
     draw();
     body.scrollTop = 0;
-    slide(true);
+    const run = slide(true);
     moved();
-    title.focus({ preventScroll: true });
+    there = arrival(page, run, title);
     void load();
   };
 
@@ -600,6 +606,8 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
     node.addEventListener('click', (event) => {
       event.stopPropagation();
       const target = event.target.closest('[data-action]');
+      // A page still sliding in takes no press but Back.
+      if (node === page && target?.dataset.action !== 'mem-back' && !there()) return;
       if (target !== null) act(target, event.detail === 0);
       else if (node === popw) closePop();
     });

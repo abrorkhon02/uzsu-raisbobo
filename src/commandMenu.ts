@@ -7,13 +7,13 @@ import { syncMenu, type Menu } from './reminders/profile';
 /** The menu of a private chat with anyone: /start, /skills and /whatsnew. */
 export const memberMenu: Menu = [
   { command: 'start', description: 'Meet RaisBobo' },
-  { command: 'skills', description: 'Everything Rais can do' },
+  { command: 'skills', description: 'Skills' },
   { command: 'whatsnew', description: 'What is new in Rais' },
 ];
 
 const feedbackEntries: Menu = [
   { command: 'feedback', description: feedbackCopy.command },
-  { command: 'my_feedback', description: 'Your feedback' },
+  { command: 'my_feedback', description: 'My feedback' },
 ];
 const calendarEntry = { command: 'calendar', description: 'Rais Google account' };
 const ideasEntry = { command: 'ideas', description: 'Ideas sent to the developer' };
@@ -32,7 +32,7 @@ export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = 
     ...(withCalendar ? [calendarEntry] : []),
     ...(withIdeas ? [ideasEntry, devEntry] : []),
     ...(withFeedback ? feedbackEntries : []),
-    { command: 'skills', description: 'Everything Rais can do' },
+    { command: 'skills', description: 'Skills' },
     { command: 'whatsnew', description: 'What is new in Rais' },
     { command: 'help', description: 'What I can do' },
   ];

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
@@ -87,10 +87,11 @@ describe('chat shell assets', () => {
       ...assetsNamedBy(readFileSync(path.join(CHAT_ASSETS, 'chat.css'), 'utf8')),
       ...assetsNamedBy(readFileSync(path.join(SITE, 'chat', 'details.html'), 'utf8')),
       ...assetsNamedBy(readFileSync(path.join(CHAT_ASSETS, 'details.css'), 'utf8')),
+      ...assetsNamedBy(readFileSync(path.join(CHAT_ASSETS, 'peopleData.js'), 'utf8')),
     ]);
 
-    expect([...named].sort()).toEqual(['board.css', 'chat.css', 'chat.js', 'details.css', 'details.js', 'linkQuestion.css', 'people.css', 'press.css', 'rais-avatar.png', 'sources.css']);
-    for (const [file, type] of [['press.js', 'text/javascript; charset=utf-8'], ['press.css', 'text/css; charset=utf-8'], ['linkQuestion.js', 'text/javascript; charset=utf-8'], ['linkQuestion.css', 'text/css; charset=utf-8'], ['chat.css', 'text/css; charset=utf-8'], ['people.js', 'text/javascript; charset=utf-8'], ['people.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.png', 'image/png'], ['files.js', 'text/javascript; charset=utf-8'], ['sources.js', 'text/javascript; charset=utf-8'], ['sources.css', 'text/css; charset=utf-8'], ['sync.js', 'text/javascript; charset=utf-8'], ['launchPlace.js', 'text/javascript; charset=utf-8'], ['writeAccess.js', 'text/javascript; charset=utf-8'], ['work.js', 'text/javascript; charset=utf-8'], ['cards.js', 'text/javascript; charset=utf-8'], ['items.js', 'text/javascript; charset=utf-8'], ['draw.js', 'text/javascript; charset=utf-8'], ['skillSheet.js', 'text/javascript; charset=utf-8'], ['routines.js', 'text/javascript; charset=utf-8'], ['brief.js', 'text/javascript; charset=utf-8'], ['fold.js', 'text/javascript; charset=utf-8'], ['markdown.js', 'text/javascript; charset=utf-8'], ['handoff.js', 'text/javascript; charset=utf-8'], ['common.js', 'text/javascript; charset=utf-8'], ['details.css', 'text/css; charset=utf-8'], ['details.js', 'text/javascript; charset=utf-8'], ['petMosh.js', 'text/javascript; charset=utf-8'], ['pet-mosh.json', 'application/json; charset=utf-8']] as const) {
+    expect([...named].sort()).toEqual(['board.css', 'chat.css', 'chat.js', 'details.css', 'details.js', 'emblem-germany.webp', 'emblem-global.webp', 'emblem-uk.webp', 'linkQuestion.css', 'look-312.webp', 'look-still-312.webp', 'people.css', 'press.css', 'rais-avatar.png', 'rest-312.webp', 'rest-still-312.webp', 'sources.css', 'team-finance-coop.webp', 'team-infocom.webp', 'team-it.webp', 'team-leadership.webp', 'team-operations.webp', 'team-strategy.webp']);
+    for (const [file, type] of [['press.js', 'text/javascript; charset=utf-8'], ['press.css', 'text/css; charset=utf-8'], ['linkQuestion.js', 'text/javascript; charset=utf-8'], ['linkQuestion.css', 'text/css; charset=utf-8'], ['chat.css', 'text/css; charset=utf-8'], ['people.js', 'text/javascript; charset=utf-8'], ['people.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.png', 'image/png'], ['files.js', 'text/javascript; charset=utf-8'], ['sources.js', 'text/javascript; charset=utf-8'], ['sources.css', 'text/css; charset=utf-8'], ['sync.js', 'text/javascript; charset=utf-8'], ['launchPlace.js', 'text/javascript; charset=utf-8'], ['writeAccess.js', 'text/javascript; charset=utf-8'], ['work.js', 'text/javascript; charset=utf-8'], ['cards.js', 'text/javascript; charset=utf-8'], ['items.js', 'text/javascript; charset=utf-8'], ['draw.js', 'text/javascript; charset=utf-8'], ['skillSheet.js', 'text/javascript; charset=utf-8'], ['routines.js', 'text/javascript; charset=utf-8'], ['brief.js', 'text/javascript; charset=utf-8'], ['fold.js', 'text/javascript; charset=utf-8'], ['markdown.js', 'text/javascript; charset=utf-8'], ['handoff.js', 'text/javascript; charset=utf-8'], ['common.js', 'text/javascript; charset=utf-8'], ['details.css', 'text/css; charset=utf-8'], ['details.js', 'text/javascript; charset=utf-8'], ['petMosh.js', 'text/javascript; charset=utf-8'], ['pet-mosh.json', 'application/json; charset=utf-8'], ['team-finance-coop.webp', 'image/webp'], ['team-infocom.webp', 'image/webp'], ['team-it.webp', 'image/webp'], ['team-leadership.webp', 'image/webp'], ['team-operations.webp', 'image/webp'], ['team-strategy.webp', 'image/webp'], ['face.js', 'text/javascript; charset=utf-8'], ['rest-312.webp', 'image/webp'], ['rest-still-312.webp', 'image/webp'], ['look-312.webp', 'image/webp'], ['look-still-312.webp', 'image/webp']] as const) {
       const res = await send(port, 'GET', `/app/assets/${file}`, null);
       expect([file, res.status, res.headers['content-type'], res.headers['content-security-policy']]).toEqual([file, 200, type, PAGE_CSP]);
       expect(res.body).toBe(readFileSync(path.join(CHAT_ASSETS, file), 'utf8'));
@@ -100,8 +101,12 @@ describe('chat shell assets', () => {
   it('loads no remote font, image or style: the stylesheet names no external address', () => {
     const css = readFileSync(path.join(CHAT_ASSETS, 'chat.css'), 'utf8');
 
-    expect(css.match(/(?:url\(|@import)[^;}]*/g) ?? []).toEqual([]);
-    expect(css).not.toMatch(/https?:\/\//);
+    // The pictures it names are our own: each resolves to a file of the assets, on the page's own address.
+    const base = new URL('https://rais.invalid/app/assets/chat.css');
+    const named = [...css.matchAll(/url\(\s*["']?([^"')]*)/g)].map((match) => new URL(match[1]!, base));
+    const foreign = named.filter((at) => at.origin !== base.origin || !existsSync(path.join(SITE, 'chat', at.pathname.replace(/^\/app\//, ''))));
+    expect([named.length > 0, foreign.map(String)]).toEqual([true, []]);
+    expect(css).not.toMatch(/@import|https?:\/\//);
   });
 });
 

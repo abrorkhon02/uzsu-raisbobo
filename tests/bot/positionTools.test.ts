@@ -1,5 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { send } from '../helpers/answerPageWeb';
+import { MAX_LISTED_HOLDERS } from '../../src/tools/positionTools';
+import type { StructureRoleInput } from '../../src/store/types';
 import { signed, TOKEN, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { everythingStored, GROUP_ID, START_TIME, submitDetails, testPrisma, usingPrisma, type Harness } from '../helpers/harness';
@@ -30,6 +32,9 @@ async function start(): Promise<Started> {
 
 type Who = typeof LENA;
 const UMID = { first_name: 'Umid', country: 'DE', team: 'finance-coop', position: 'officer' };
+
+/** Stores these rows as the Structure page of Germany. */
+const structure = (h: Harness, ...rows: Omit<StructureRoleInput, 'toConfirm'>[]) => h.rawStore.replaceStructureRoles('DE', rows.map((row) => ({ ...row, toConfirm: false })), h.now.value, h.now.value);
 
 const resultOf = (h: Harness): string => h.model.toolResults(h.model.requests.length - 1)[0]!.content as string;
 
@@ -66,7 +71,7 @@ describe('positions asked in the chat', () => {
     const toOfficer = JSON.parse(await asks(h, MALIKA, 'list_positions', { country: 'DE', team: 'finance-coop' })) as Record<string, unknown>;
     const toInviter = JSON.parse(await asks(h, LENA, 'list_positions', { country: 'DE', team: 'finance-coop', vacant: true })) as Record<string, unknown>;
 
-    const held = (name: string, position: string, rank: string) => ({ name, places: [{ position, country: 'DE', team: 'finance-coop', rank, since: '2026-11-08' }] });
+    const held = (name: string, position: string, rank: string) => ({ name, places: [{ position, country: 'DE', team: 'finance-coop', rank, level: rank, since: '2026-11-08' }] });
     expect(toOfficer).toEqual({
       counts: { people: 4, leadership: 0, executive: 2, officer: 2, member: 0 },
       people: [
@@ -79,6 +84,49 @@ describe('positions asked in the chat', () => {
       note: expect.any(String) as string,
     });
     expect(toInviter.open_invites).toEqual([{ first_name: 'Umid', place: 'Finance officer · Germany', sent: '2026-11-08', ends: '2026-11-15' }]);
+  });
+
+  it('answers from the page of the app, with those who hold no position apart', async () => {
+    const { h } = await start();
+    for (const [{ id }, name] of [[MALIKA, 'Malika Example'], [SABINA, 'Sabina Example']] as const) {
+      await h.rawStore.insertRegisterPerson({ name, telegramId: id, source: 'card', now: h.now.value });
+    }
+    await structure(
+      h,
+      { name: 'Malika Example', branch: 'DE', team: 'infocom', level: 'executive', role: 'InfoCom Executive' },
+      { name: 'Sabina Example', branch: 'DE', team: 'it', level: 'officer', role: 'IT Officer' },
+      { name: 'Bek Example @bek_secret 100000001', branch: 'UK', team: 'it', level: 'officer', role: 'Regional Coordinator (London) bek@uzsu.example' },
+    );
+    const read = async (input: Record<string, unknown>) => JSON.parse(await asks(h, LENA, 'list_positions', input)) as Record<string, unknown>;
+
+    const infocom = await read({ country: 'DE', team: 'infocom', rank: 'executive' });
+    const uk = await read({ country: 'UK', team: 'it' });
+    const named = await read({ name: 'sabina' });
+    const vacant = await read({ country: 'DE', team: 'infocom', vacant: true });
+
+    expect([infocom.counts, infocom.people, infocom.named_on_structure_page]).toEqual([
+      { people: 1, leadership: 0, executive: 1, officer: 0, member: 0 },
+      [{ name: 'Malika Karimov', places: [{ country: 'DE', team: 'infocom', rank: 'executive', level: 'executive', position: 'InfoCom Executive' }] }],
+      undefined,
+    ]);
+    expect([uk.counts, uk.people, uk.named_on_structure_page]).toStrictEqual([
+      { people: 0, leadership: 0, executive: 0, officer: 0, member: 0, named_on_structure_page: 1 },
+      [],
+      [{ name: 'Bek Example', country: 'UK', team: 'it', level: 'officer', position: 'Regional Coordinator', region: 'London', on_rais: false }],
+    ]);
+    expect(named.named_on_structure_page).toStrictEqual([{ name: 'Sabina Example', country: 'DE', team: 'it', level: 'officer', position: 'IT Officer', on_rais: true }]);
+    expect(vacant.vacancies).toEqual([]);
+    // A row gives nobody the right to read.
+    expect(await asks(h, SABINA, 'list_positions', {})).toContain('the People page is open to people with a confirmed position');
+  });
+
+  it(`lists ${MAX_LISTED_HOLDERS} of those without a position and counts the rest`, async () => {
+    const { h } = await start();
+    await structure(h, ...Array.from({ length: MAX_LISTED_HOLDERS + 1 }, (_, at) => ({ name: `Person Number${'a'.repeat(at + 1)}`, branch: 'UK', team: 'it', level: 'officer', role: 'IT Officer' }) as const));
+
+    const answer = JSON.parse(await asks(h, LENA, 'list_positions', { country: 'UK' })) as { counts: { named_on_structure_page: number }; named_on_structure_page: unknown[]; named_not_listed: number };
+
+    expect([answer.counts.named_on_structure_page, answer.named_on_structure_page.length, answer.named_not_listed]).toEqual([61, 60, 1]);
   });
 
   it('binds the answer to the person who asked', async () => {

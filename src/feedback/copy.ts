@@ -113,7 +113,7 @@ export const feedbackCopy = {
   ask: 'Write your feedback in one message.',
   askPerson: 'Who is it about? Write the name.',
   inPrivate: 'Feedback goes in our private chat. Write /feedback there.',
-  inApp: 'Open Feedback from the plus menu.',
+  inApp: 'Open My profile, then Feedback.',
   textOnly: 'Send it as text.',
   asText: 'Write it as text after /feedback.',
   offered: 'To send this as feedback, write /feedback with the text.',

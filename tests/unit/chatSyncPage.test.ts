@@ -293,7 +293,7 @@ describe('an open chat: what stays', () => {
     server.rows[0]!.reaction = '👍';
     await pass(4000);
 
-    expect(page.find('.rxs').textContent).toContain('👍');
+    expect(page.find('.rmk').textContent).toBe('👍');
     expect(page.byId('msgs').querySelectorAll('.moremenu')).toHaveLength(1);
     expect(page.find('.replybar').textContent).toBe(bar);
     expect(page.byId('text').value).toBe('half a thought');
@@ -395,14 +395,14 @@ describe('an open chat: what stays', () => {
     await page.click(page.find('[data-action="react-pick"]'));
     server.rows.push(q(3, 'Asked elsewhere'));
     await pass(8000);
-    const during = [page.byId('msgs').querySelectorAll('.rxs').map((node) => node.textContent), messages(page).length];
+    const during = [page.byId('msgs').querySelectorAll('.rmk').map((node) => node.textContent), messages(page).length];
 
     server.rows[1]!.reaction = '👍';
     arrive();
     await pass(4000);
 
-    expect(during).toEqual([['👍1'], 2]);
-    expect([page.find('.rxs').textContent, messages(page).at(-1)]).toEqual(['👍1', 'Asked elsewhere']);
+    expect(during).toEqual([['👍'], 2]);
+    expect([page.find('.rmk').textContent, messages(page).at(-1)]).toEqual(['👍', 'Asked elsewhere']);
   });
 
   it('reads no news while older messages load', async () => {

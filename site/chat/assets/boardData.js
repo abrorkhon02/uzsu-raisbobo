@@ -2,8 +2,8 @@
 // read, the columns they stand in, the words of a deadline and of the line under the team's name, and what the device
 // keeps. The one thing kept of a board is its last answer, for one person and one team.
 
-import { plain } from './taskFilter.js?v=a2648cde9937';
-import { addDays, lateDays } from './taskParts.js?v=100ac097b8ad';
+import { plain } from './taskFilter.js?v=21855941283a';
+import { addDays, lateDays } from './taskParts.js?v=e35178db8616';
 
 /** How many days without a change make a task in work a stuck one. */
 const STUCK_DAYS = 7;

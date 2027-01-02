@@ -110,6 +110,7 @@ const PAGE_CSS = 'answer-page/page.css';
 const SHELL = 'chat/index.html';
 const DETAILS_SHELL = 'chat/details.html';
 const WORK_JS = 'chat/assets/work.js';
+const FACE_JS = 'chat/assets/face.js';
 const DRAW_JS = 'chat/assets/draw.js';
 const STEPS_JS = 'chat/assets/steps.js';
 const ITEMS_JS = 'chat/assets/items.js';
@@ -123,6 +124,8 @@ const PEOPLE_JS = 'chat/assets/people.js';
 const PEOPLE_CSS = 'chat/assets/people.css';
 const PICTURE_SHEET_JS = 'chat/assets/pictureSheet.js';
 const POSITION_CARD_JS = 'chat/assets/positionCard.js';
+const PEOPLE_DATA_JS = 'chat/assets/peopleData.js';
+const PEOPLE_TILES_JS = 'chat/assets/peopleTiles.js';
 const PEOPLE_MAP_JS = 'chat/assets/peopleMap.js';
 const LEAVING_CARD_JS = 'chat/assets/leavingCard.js';
 const LEAVING_SHEET_JS = 'chat/assets/leavingSheet.js';
@@ -164,12 +167,11 @@ const leaves = {
   'steps.js': hash(read(STEPS_JS)),
 };
 const pickListJs = stamped(read(PICK_LIST_JS), leaves);
-const notesJs = stamped(read(NOTES_JS), leaves);
-const routinesJs = stamped(read(ROUTINES_JS), leaves);
-const briefJs = stamped(read(BRIEF_JS), leaves);
 const feedbackSharedJs = stamped(read(FEEDBACK_SHARED_JS), leaves);
 const feedbackPages = { ...leaves, 'feedbackShared.js': hash(feedbackSharedJs) };
-const skillsJs = stamped(read(SKILLS_JS), feedbackPages);
+const notesJs = stamped(read(NOTES_JS), feedbackPages);
+const routinesJs = stamped(read(ROUTINES_JS), feedbackPages);
+const briefJs = stamped(read(BRIEF_JS), leaves);
 const feedbackFormJs = stamped(read(FEEDBACK_FORM_JS), feedbackPages);
 const feedbackCasesJs = stamped(read(FEEDBACK_CASES_JS), feedbackPages);
 const quoteJs = stamped(read(QUOTE_JS), leaves);
@@ -194,6 +196,8 @@ const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': ha
 const formSheetJs = stamped(read(FORM_SHEET_JS), { ...leaves, 'sheet.js': hash(sheetJs), 'voice.js': hash(voiceJs) });
 const formPages = { ...leaves, 'formSheet.js': hash(formSheetJs) };
 const taskPartsJs = stamped(read(TASK_PARTS_JS), leaves);
+// skills.js takes the day rules of the task pages, so it is stamped after them.
+const skillsJs = stamped(read(SKILLS_JS), { ...feedbackPages, 'taskParts.js': hash(taskPartsJs) });
 const linkChoiceJs = stamped(read(LINK_CHOICE_JS), { ...leaves, 'taskParts.js': hash(taskPartsJs) });
 const taskChangesJs = read(TASK_CHANGES_JS);
 const taskBase = { ...feedbackPages, 'formSheet.js': hash(formSheetJs), 'taskParts.js': hash(taskPartsJs), 'taskChanges.js': hash(taskChangesJs) };
@@ -216,13 +220,12 @@ const boardJs = stamped(read(BOARD_JS), { ...boardBase, 'boardData.js': hash(boa
 const petFiles = ['pet-mosh.json', 'pet-mosh-sleep.webp', 'pet-mosh-wake.webp', 'pet-mosh-lean.webp', 'pet-mosh-enough.webp'];
 const petMoshJs = stamped(read(PET_MOSH_JS), Object.fromEntries(petFiles.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))])));
 const tasksJs = stamped(read(TASKS_JS), { ...taskBase, 'petMosh.js': hash(petMoshJs), 'task.js': hash(taskJs), 'taskFilter.js': hash(taskFilterJs), 'taskSurface.js': hash(taskSurfaceJs), 'taskForms.js': hash(taskFormsJs), 'taskActions.js': hash(taskActionsJs), 'board.js': hash(boardJs), 'boardData.js': hash(boardDataJs), 'boardMenu.js': hash(boardMenuJs) });
-const notionPageJs = stamped(read(NOTION_PAGE_JS), feedbackPages);
+const notionPageJs = stamped(read(NOTION_PAGE_JS), { ...feedbackPages, 'taskParts.js': hash(taskPartsJs) });
 const pagesJs = stamped(read(PAGES_JS), { ...feedbackPages, 'notionPage.js': hash(notionPageJs), 'pageAsk.js': hash(pageAskJs) });
 const questionFilesJs = stamped(read(QUESTION_FILES_JS), { ...leaves, 'files.js': hash(filesJs) });
 const questionBase = { ...taskBase, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'questionFiles.js': hash(questionFilesJs), 'taskSurface.js': hash(taskSurfaceJs) };
 const questionCardJs = stamped(read(QUESTION_CARD_JS), questionBase);
 const questionsJs = stamped(read(QUESTIONS_JS), questionBase);
-const peopleMapJs = stamped(read(PEOPLE_MAP_JS), formPages);
 // One version for all the avatars, whose addresses are put together while the page runs.
 const faces = readdirSync(path.join(root, 'chat/assets'))
   .filter((name) => /^face-[a-z0-9-]+\.webp$/.test(name))
@@ -233,29 +236,46 @@ const settingsJs = stamped(read(SETTINGS_JS), { ...feedbackPages, 'routines.js':
 const inviteBase = { ...feedbackPages, 'formSheet.js': hash(formSheetJs), 'taskParts.js': hash(taskPartsJs), 'formRules.js': hash(read(FORM_RULES_JS)) };
 const inviteSheetJs = stamped(read(INVITE_SHEET_JS), { ...inviteBase, 'pickList.js': hash(pickListJs) });
 const invitePageJs = stamped(read(INVITE_PAGE_JS), { ...inviteBase, 'inviteSheet.js': hash(inviteSheetJs) });
-const peopleJs = stamped(read(PEOPLE_JS), { ...inviteBase, 'pictureSheet.js': hash(pictureSheetJs), 'peopleMap.js': hash(peopleMapJs), 'inviteSheet.js': hash(inviteSheetJs), 'invitePage.js': hash(invitePageJs) });
+// The painted emblems of the branches, each under the hash of its own bytes.
+const emblems = ['emblem-global.webp', 'emblem-germany.webp', 'emblem-uk.webp'];
+const emblemStamps = Object.fromEntries(emblems.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
+// The objects of the teams, each under the hash of its own bytes.
+const objects = ['leadership', 'operations', 'infocom', 'finance-coop', 'it', 'strategy'].map((slot) => `team-${slot}.webp`);
+const objectStamps = Object.fromEntries(objects.map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
+const peopleDataJs = stamped(read(PEOPLE_DATA_JS), { ...inviteBase, ...emblemStamps, ...objectStamps });
+const peopleTilesJs = stamped(read(PEOPLE_TILES_JS), { ...inviteBase, 'peopleData.js': hash(peopleDataJs) });
+const peopleMapJs = stamped(read(PEOPLE_MAP_JS), { ...inviteBase, 'peopleData.js': hash(peopleDataJs), 'peopleTiles.js': hash(peopleTilesJs) });
+const peopleJs = stamped(read(PEOPLE_JS), { ...inviteBase, 'peopleMap.js': hash(peopleMapJs), 'pictureSheet.js': hash(pictureSheetJs), 'peopleData.js': hash(peopleDataJs), 'peopleTiles.js': hash(peopleTilesJs), 'inviteSheet.js': hash(inviteSheetJs), 'invitePage.js': hash(invitePageJs) });
 const skillSheetJs = stamped(read(SKILL_SHEET_JS), formPages);
 const routineSheetJs = stamped(read(ROUTINE_SHEET_JS), formPages);
 const positionCardJs = stamped(read(POSITION_CARD_JS), { ...taskBase, 'formRules.js': hash(read(FORM_RULES_JS)) });
 const leavingCardJs = stamped(read(LEAVING_CARD_JS), { ...formPages, 'taskParts.js': hash(taskPartsJs) });
 const leavingSheetJs = stamped(read(LEAVING_SHEET_JS), { ...taskBase, 'pickList.js': hash(pickListJs), 'leavingCard.js': hash(leavingCardJs) });
-const detailsJs = stamped(read(DETAILS_JS), { ...leaves, 'formRules.js': hash(read(FORM_RULES_JS)), 'pickList.js': hash(pickListJs) });
-const detailsViewJs = stamped(read(DETAILS_VIEW_JS), { ...leaves, 'details.js': hash(detailsJs), 'feedbackShared.js': hash(feedbackSharedJs) });
-const chatJs = stamped(read(CHAT_JS), { ...answering, 'micAccess.js': hash(micAccessJs), 'skillSheet.js': hash(skillSheetJs), 'formSheet.js': hash(formSheetJs), 'routineSheet.js': hash(routineSheetJs), 'notes.js': hash(notesJs), 'routines.js': hash(routinesJs), 'settings.js': hash(settingsJs), 'detailsView.js': hash(detailsViewJs), 'tasks.js': hash(tasksJs), 'pages.js': hash(pagesJs), 'skills.js': hash(skillsJs), 'brief.js': hash(briefJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'viewer.js': hash(viewerJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs), 'linkChoice.js': hash(linkChoiceJs), 'questionCard.js': hash(questionCardJs), 'questions.js': hash(questionsJs), 'people.js': hash(peopleJs), 'positionCard.js': hash(positionCardJs), 'leavingCard.js': hash(leavingCardJs), 'leavingSheet.js': hash(leavingSheetJs), 'inviteSheet.js': hash(inviteSheetJs) });
+const detailsJs = stamped(read(DETAILS_JS), { ...leaves, 'formRules.js': hash(read(FORM_RULES_JS)), 'peopleData.js': hash(peopleDataJs) });
+const detailsViewJs = stamped(read(DETAILS_VIEW_JS), { ...leaves, 'details.js': hash(detailsJs), 'feedbackShared.js': hash(feedbackSharedJs), 'pictureSheet.js': hash(pictureSheetJs) });
+const chatJs = stamped(read(CHAT_JS), { ...answering, 'micAccess.js': hash(micAccessJs), 'skillSheet.js': hash(skillSheetJs), 'formSheet.js': hash(formSheetJs), 'routineSheet.js': hash(routineSheetJs), 'notes.js': hash(notesJs), 'routines.js': hash(routinesJs), 'settings.js': hash(settingsJs), 'detailsView.js': hash(detailsViewJs), 'tasks.js': hash(tasksJs), 'pages.js': hash(pagesJs), 'skills.js': hash(skillsJs), 'brief.js': hash(briefJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'viewer.js': hash(viewerJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs), 'linkChoice.js': hash(linkChoiceJs), 'face.js': hash(read(FACE_JS)), 'questionCard.js': hash(questionCardJs), 'questions.js': hash(questionsJs), 'people.js': hash(peopleJs), 'positionCard.js': hash(positionCardJs), 'leavingCard.js': hash(leavingCardJs), 'leavingSheet.js': hash(leavingSheetJs), 'inviteSheet.js': hash(inviteSheetJs) });
 const pageJs = stamped(read(PAGE_JS), { ...answering, 'rais.png': hash(readFileSync(path.join(root, 'answer-page/rais.png'))) });
-const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)), 'people.css': hash(read(PEOPLE_CSS)), 'board.css': hash(read(BOARD_CSS)), 'details.css': hash(read(DETAILS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
+// His pictures at the top of the chat, each under the hash of its own bytes.
+const facePictures = Object.fromEntries(['rest-312.webp', 'rest-still-312.webp', 'look-312.webp', 'look-still-312.webp'].map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
+// The objects of the places, which the stylesheet names, and Rais's face as What's new shows it.
+const places = ['people', 'tasks', 'pages', 'questions', 'skills', 'feedback', 'news'].flatMap((place) => [`tile-${place}.webp`, `tile-${place}-s.webp`]);
+const profile = ['details', 'routines', 'reminders', 'memory'].map((name) => `tile-${name}.webp`);
+const tileStamps = Object.fromEntries([...places, ...profile, 'tile-mosh.webp', 'rest-still-312.webp'].map((name) => [name, hash(readFileSync(path.join(root, 'chat/assets', name)))]));
+const chatCss = stamped(read(CHAT_CSS), tileStamps);
+const shell = stamped(read(SHELL), { ...facePictures, 'chat.js': hash(chatJs), 'chat.css': hash(chatCss), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)), 'people.css': hash(read(PEOPLE_CSS)), 'board.css': hash(read(BOARD_CSS)), 'details.css': hash(read(DETAILS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
 
 const pageShell = stamped(read(PAGE_SHELL), { 'page.js': hash(pageJs), 'page.css': hash(read(PAGE_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)) });
 
 const detailsShell = stamped(read(DETAILS_SHELL), {
   'details.js': hash(detailsJs),
   'details.css': hash(read(DETAILS_CSS)),
-  'chat.css': hash(read(CHAT_CSS)),
+  'people.css': hash(read(PEOPLE_CSS)),
+  'chat.css': hash(chatCss),
   'press.css': hash(read(PRESS_CSS)),
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[BOARD_JS, boardJs], [BOARD_DATA_JS, boardDataJs], [BOARD_VIEW_JS, boardViewJs], [BOARD_MENU_JS, boardMenuJs], [BOARD_DRAG_JS, boardDragJs], [BOARD_NEW_JS, boardNewJs], [BOARD_KEYS_JS, boardKeysJs], [TASK_DRAWER_JS, taskDrawerJs], [PICK_LIST_JS, pickListJs], [INVITE_SHEET_JS, inviteSheetJs], [INVITE_PAGE_JS, invitePageJs], [QUESTION_FILES_JS, questionFilesJs], [QUESTION_CARD_JS, questionCardJs], [QUESTIONS_JS, questionsJs], [PICTURE_SHEET_JS, pictureSheetJs], [PEOPLE_MAP_JS, peopleMapJs], [PEOPLE_JS, peopleJs], [POSITION_CARD_JS, positionCardJs], [LEAVING_CARD_JS, leavingCardJs], [LEAVING_SHEET_JS, leavingSheetJs], [MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [PET_MOSH_JS, petMoshJs], [TASK_FILTER_JS, taskFilterJs], [TASK_PARTS_JS, taskPartsJs], [TASK_SURFACE_JS, taskSurfaceJs], [TASK_MOTION_JS, taskMotionJs], [TASK_FORMS_JS, taskFormsJs], [TASK_ACTIONS_JS, taskActionsJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [LINK_CHOICE_JS, linkChoiceJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [DETAILS_VIEW_JS, detailsViewJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[BOARD_JS, boardJs], [BOARD_DATA_JS, boardDataJs], [BOARD_VIEW_JS, boardViewJs], [BOARD_MENU_JS, boardMenuJs], [BOARD_DRAG_JS, boardDragJs], [BOARD_NEW_JS, boardNewJs], [BOARD_KEYS_JS, boardKeysJs], [TASK_DRAWER_JS, taskDrawerJs], [PICK_LIST_JS, pickListJs], [INVITE_SHEET_JS, inviteSheetJs], [INVITE_PAGE_JS, invitePageJs], [QUESTION_FILES_JS, questionFilesJs], [QUESTION_CARD_JS, questionCardJs], [QUESTIONS_JS, questionsJs], [PICTURE_SHEET_JS, pictureSheetJs], [PEOPLE_DATA_JS, peopleDataJs], [PEOPLE_TILES_JS, peopleTilesJs], [PEOPLE_MAP_JS, peopleMapJs], [PEOPLE_JS, peopleJs], [POSITION_CARD_JS, positionCardJs], [LEAVING_CARD_JS, leavingCardJs], [LEAVING_SHEET_JS, leavingSheetJs], [MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [PET_MOSH_JS, petMoshJs], [TASK_FILTER_JS, taskFilterJs], [TASK_PARTS_JS, taskPartsJs], [TASK_SURFACE_JS, taskSurfaceJs], [TASK_MOTION_JS, taskMotionJs], [TASK_FORMS_JS, taskFormsJs], [TASK_ACTIONS_JS, taskActionsJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [LINK_CHOICE_JS, linkChoiceJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [DETAILS_VIEW_JS, detailsViewJs], [PAGE_JS, pageJs], [CHAT_CSS, chatCss], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

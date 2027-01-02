@@ -17,7 +17,7 @@ const LINE = { delay: 60, duration: 160 };
 /** A row that comes back, or in between others, waits until these have made most of its room. */
 const COME = { delay: 120, duration: 160 };
 /** What leaves the list and is seen going. */
-const LEAVING = '.acts, .think, .rxs';
+const LEAVING = '.acts, .think';
 /** What stands around a question that was not sent; it comes and goes while the bubble stays. */
 const AROUND = '.fi, .retry, .why';
 const POP_MS = 160;
@@ -376,7 +376,7 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
     const news = [];
     /** Messages that come in with no entry of their own, such as one whose delete was taken back, and what is new around them. */
     const back = [...after].filter(([row, now]) => seen(now) && row.matches('.me, .ai') && !row.matches('.enter, .rev, .think') && !held.has(row) && !held.has(row.dataset.id));
-    const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .foot, .rxs, .tline, .tr')));
+    const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .foot, .tline, .tr')));
     let answer = null;
     const arrived = [...after].find(([row]) => !before.has(row) && row.matches('.ai.enter, .ai.rev'))?.[1];
     // A card that another row passes does not travel across it: it goes at once and comes in at its new place. One that
@@ -474,14 +474,6 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
     all.forEach(([row, was], at) => {
       if (row.parentNode !== null || !was.node.matches(LEAVING) || !seen(was)) return;
       const above = all.slice(at + 1).find(([other]) => shifts.has(other));
-      if (was.node.matches('.rxs')) {
-        // A chip goes with its message, and one that takes its place is seen instead.
-        const owner = all[at + 1];
-        if (owner === undefined || owner !== above || after.get(owner[0])?.node.nextElementSibling?.matches('.rxs')) return;
-        // Put back on the page, it would play its entry again.
-        for (const chip of was.node.children) chip.classList.remove('pop');
-        if (!calm) for (const chip of was.node.children) chip.animate([{ transform: 'scale(1)' }, { transform: 'scale(.82)' }], { duration: GONE_MS, easing: CURVE, fill: 'forwards' });
-      }
       // Under reduced motion the rows are in their places at once, and one may stand where this would fade.
       if (calm && [...after].some(([other, now]) => before.has(other) && !cards.includes(other) && now.top < was.top + was.height && now.top + now.height > was.top)) return;
       const shift = was === thought && answer !== null ? answer.top - was.top : (shifts.get(above?.[0]) ?? 0);
