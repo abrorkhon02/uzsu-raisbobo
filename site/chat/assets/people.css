@@ -330,6 +330,12 @@ html:not([data-scheme="dark"]) .ppchart.ppg-lead{--w:color-mix(in oklab,var(--g)
     .ui .ppage .ppfan .pptree ul.ppleaves .ppopen{flex-wrap:wrap;align-content:center;row-gap:2px}
     .ui .ppage .ppfan .pptree ul.ppleaves .pptext{flex-basis:100%}
     .ui .ppage .ppfan .pptree ul.ppleaves .ppgone>.ppopen{flex-basis:100%}
+    /* Without a face the plus of somebody to invite stands at the end of the line of their name. */
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppopen:has(>.ppbadged){display:grid;grid-template-columns:minmax(0,1fr) 20px;align-content:center;align-items:start;column-gap:0}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppbadged{grid-area:1/2}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppbadge{position:static;width:20px;height:20px}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppbadged+.pptext{grid-area:1/1/2/3}
+    .ui .ppage .ppfan .pptree ul.ppleaves .ppbadged+.pptext .ppnm{padding-right:26px}
     /* In a column "You" goes under the words and leaves them their width. */
     /* Side by side the faces hang from the line at one height, however many lines the words under one of them take. */
     .ui .ppage .ppfan .pptree .ppofficer>.pprow>.ppopen{flex-wrap:wrap;align-content:flex-start;align-items:flex-start;row-gap:2px}

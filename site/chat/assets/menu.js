@@ -591,7 +591,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (held === menubtn || held === newchat) focus(held);
     else if (inMenu) focus(wide ? held : menubtn);
     placePop();
-    if (beside()) opened();
+    // Only laid out anew, as at the start: nobody opened it.
+    if (beside()) opened(false);
   };
 
   /** Hides or shows the menu beside the chat: it slides, and the chat takes or gives up the room. */
@@ -617,7 +618,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       dress();
       draw();
     });
-    if (!tucked) opened();
+    if (!tucked) opened(true);
     const to = pill.getBoundingClientRect();
     const moved = from.left + from.width / 2 - (to.left + to.width / 2);
     // What makes room, or takes it, moves in the menu's own time.
@@ -642,7 +643,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     rise(from);
     focus(find(drawer, 'main'));
     syncBack();
-    opened();
+    opened(true);
   };
 
   /** `speed` is that of the finger that flicked the menu away, in px per ms. */

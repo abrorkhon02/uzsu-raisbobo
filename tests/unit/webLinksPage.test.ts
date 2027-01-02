@@ -4,7 +4,7 @@ import { KNOWN_SITES as SERVER_SITES, filterMarkdownLinks, knownSite as serverKn
 import { KNOWN_SITES as PAGE_SITES, knownSite as pageKnowsSite } from '../../site/chat/assets/links.js';
 import { FakeDocument, FakeElement, fire } from '../helpers/fakeDom';
 import { answerButton, lines, question } from '../helpers/linkQuestion';
-import { flush, openPage, stubPageWindow, type OpenOptions, type Reply } from '../helpers/miniApp';
+import { flush, openPage, stubPageWindow, windowOf, type OpenOptions, type Reply } from '../helpers/miniApp';
 
 // Web links on the Mini App pages: which open at once, which ask first, and which are no links.
 
@@ -618,20 +618,22 @@ describe('a link to a task or a page in a chat answer', () => {
 
   /** The app as a link of an answer page starts it, after that page was scrolled down: the launch names the answer. */
   const ANSWER = 'Abcd1234Efgh5678Ijkl90';
-  const fromAnswer = async (text: string | null = null) => {
+  const fromAnswer = async (text: string | null = null, target: Reply = read(TASK)) => {
     const stored = new Map([['rais.fromChat', ANSWER]]);
     const answer = await openAnswer(`[task](${TASK_URL})`, [], { id: ANSWER, stored, scrolledTo: 340 });
     await tap(answer.links()[0]!);
     const launch = { startParam: ANSWER, authDate: '7', storage: stored };
     vi.stubGlobal('history', { state: null, replaceState: () => {} });
-    const app = await startedAt({ ...launch, search: answer.navigations[0]!.slice('/app'.length).split('#')[0]! }, { '/api/chat/link_target': () => read(TASK), '/api/chat/task': () => read({ ...TASK_DETAIL, task: { ...TASK_DETAIL.task, text } }) });
+    const app = await startedAt({ ...launch, search: answer.navigations[0]!.slice('/app'.length).split('#')[0]! }, { '/api/chat/link_target': () => target, '/api/chat/task': () => read({ ...TASK_DETAIL, task: { ...TASK_DETAIL.task, text } }) });
     return { stored, launch, app };
   };
 
-  it.each<[string, (app: Chat) => Promise<void>]>([
-    ['Telegram’s Back', (app) => app.back()],
-    ['the back button of the page', (app) => tap(app.find('.mback', app.find('.tdpage')))],
-  ])('leads back to the answer it was opened from, where the reader stood, on %s', async (_how, goBack) => {
+  it.each<[string, (app: Chat) => Promise<void>, number]>([
+    ['Telegram’s Back', (app) => app.back(), 390],
+    ['the back button of the page', (app) => tap(app.find('.mback', app.find('.tdpage'))), 390],
+    ['Telegram’s Back beside the open menu of a wide window', (app) => app.back(), 1280],
+  ])('leads back to the answer it was opened from, where the reader stood, on %s', async (_how, goBack, width) => {
+    windowOf(width, 800);
     const { stored, launch, app } = await fromAnswer();
     expect(views(app, '.tdtitle')).toEqual([['Website texts in English', 'Answer']]);
 
@@ -644,6 +646,15 @@ describe('a link to a task or a page in a chat answer', () => {
     expect(answer.scrolls.at(-1)).toBe(340);
     const chat = await startedAt(launch, {});
     expect(chat.navigations).toEqual([]);
+  });
+
+  it('leads back to the answer once the word that its task is not open here is closed', async () => {
+    const { app } = await fromAnswer(null, REFUSED);
+    expect([question(app.doc.body)?.querySelector('.lq-name')?.textContent, app.navigations]).toEqual(['This one isn’t open to you in Rais', []]);
+
+    await app.back();
+
+    expect([question(app.doc.body), app.navigations]).toEqual([null, [`/a/${ANSWER}#tgWebAppData=TEST`]]);
   });
 
   it('closes what lies over the task first, and leads back to the answer after that', async () => {

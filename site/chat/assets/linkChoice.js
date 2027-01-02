@@ -18,7 +18,8 @@ const NOT_NOW = 'Rais couldn’t open this just now';
  * What follows a link of the chat: `follow(link, address, leave)`, where `leave` runs before the address opens either
  * way, for what stands over the chat and closes then. `api.routine` posts the call, and `open(target, from)` shows a
  * task or a page in the app; `from` takes the focus once it is left. `forget()` drops what was answered, as a task changes.
- * `arrive(address, stays, from)` shows what the app was started at, while `stays()` says the reader has not gone elsewhere.
+ * `arrive(address, stays, from, refusing)` shows what the app was started at, while `stays()` says the reader has not gone
+ * elsewhere. `refusing()` is called as the window says that it cannot, and gives what closing that window does.
  */
 export function linkChoice({ api, webApp, open }) {
   /** What the server answered by address: what the app can show, or null. */
@@ -68,11 +69,13 @@ export function linkChoice({ api, webApp, open }) {
     open(target, document.activeElement === document.body ? link : document.activeElement);
   };
 
-  const arrive = async (address, stays, from) => {
+  const arrive = async (address, stays, from, refusing) => {
     const { status, body } = await api.routine('link_target', { url: address });
     if (!stays()) return;
     if (status === 200 && body?.state === 'ok') return open(body, from);
+    const closed = refusing();
     if (await askBrowser(webApp, status === 403 ? NOT_OPEN : NOT_NOW)) await openLink(webApp, address);
+    else closed();
   };
 
   return { follow, arrive, forget: () => kept.clear() };

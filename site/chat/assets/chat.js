@@ -7,7 +7,7 @@ import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } fr
 import { cut, TEXT_MAX } from './formSheet.js?v=8c4e6ea50aeb';
 import { skillSheet } from './skillSheet.js?v=2168b2e9ec02';
 import { linkOf, linkQuestion, openLink } from './links.js?v=639101a03f4e';
-import { linkChoice } from './linkChoice.js?v=ee91ed153ef8';
+import { linkChoice } from './linkChoice.js?v=7a31ddafa816';
 import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=aec4a23e30e5';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=35121cd8a32a';
 import { sourceLayers, sourceRow } from './sources.js?v=604f81a02516';
@@ -42,7 +42,7 @@ import { chatCalls, conversationStore } from './conversations.js?v=c86ab23e629a'
 import { threadViews } from './thread.js?v=89e7e55ff071';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=bed8de9d731c';
 import { announcer, backSteps, pageHold } from './layers.js?v=18e5f0c1c4dc';
-import { DELETE_FAILED, navigation } from './menu.js?v=951125448820';
+import { DELETE_FAILED, navigation } from './menu.js?v=96c9b932dd8a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c0f52b3beb01';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=4a66dd4788a6';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -5595,9 +5595,9 @@ function boot() {
     chat.closePicker();
     chat.closeMenu();
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: () => {
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: (byPerson) => {
       // Also a pull from the edge, which presses nothing.
-      dropWayBack();
+      if (byPerson) dropWayBack();
       refreshList();
       if (store.hasTasks()) void myTasks.read();
       // The person's row in the menu leads to My profile; a read that failed at the start is asked again.
@@ -5658,8 +5658,8 @@ function boot() {
   const inThread = { open: () => entry.kind === 'thread', close: back };
   /** Whether what the app was started at still stands as it came, with the answer page as its way back. */
   const fromAnswer = () => wayBack !== null && (myTasks.isOpen() || notionPages.isOpen());
-  const returnToAnswer = () => {
-    const { page, y, chat: fromChat } = wayBack;
+  const returnToAnswer = (way = wayBack) => {
+    const { page, y, chat: fromChat } = way;
     wayBack = null;
     const { start_param: param, auth_date: at } = webApp?.initDataUnsafe ?? {};
     try {
@@ -6333,7 +6333,10 @@ function boot() {
     launchOpen = () => {
       launchOpen = null;
       // Not within the draw that calls it. Left again, the focus goes to the menu button, which brings up no keyboard.
-      globalThis.queueMicrotask(() => void linksInApp.arrive(address, stays, document.getElementById('menubtn') ?? text));
+      globalThis.queueMicrotask(() => void linksInApp.arrive(address, stays, document.getElementById('menubtn') ?? text, () => {
+        const way = wayBack;
+        return () => way !== null && returnToAnswer(way);
+      }));
     };
   }
   // A question or the list opens over the chat the same way; it needs nothing of the chat.
