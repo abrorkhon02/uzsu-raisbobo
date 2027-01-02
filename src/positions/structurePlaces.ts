@@ -199,7 +199,7 @@ const cleaned = (text: string): string =>
     .replace(/^[\s,;:\u2013\u2014-]+|[\s,;:\u2013\u2014-]+$/g, '');
 
 /** A part of a role that says its post is vacant, which says nothing of whoever holds the row. */
-const VACANT = /\bvacant\b|(?:^|[:;,\u2013\u2014-])\s*vacancy\s*(?:\(.*\))?\s*$/i;
+const VACANT = /\bvacant\b|\bvacancy\b\)?\s*(?:\(.*\))?\s*$/i;
 const withoutVacant = (role: string): string =>
   role
     .split('/')

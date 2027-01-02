@@ -2234,12 +2234,13 @@ before a tile is on the page.
   design"). Every department and country has its deep colour and the tone of its arch in the same block of `chat.css`,
   used by People, by the chips and the card of My details and by the tiles of My profile. The leadership is
   light sand with dark words, the one light tile (owner, 2027-01-01). The landmarks of the countries stay,
-  the globe, the gate and Big Ben, each painted in an arch.
+  the globe with a pin on Uzbekistan, the gate and Big Ben, each in an arch.
 - On People a country's landmark, a team's object, the leadership's wheel and the object in the band of a team's page
   stand in an arch. A team without an object, Other, shows large faces instead. The tiles of My profile carry a painted
   object instead of a glyph, My details in an arch; a loading tile of My profile is plain.
 - `node site/pictures.mjs <folder>` makes every size of the painted pictures from 1024 px PNG files named after what they
-  show, so exchanging an object is that one command. The objects of departments, places and My profile are modelled in 3D (D-238).
+  show, so exchanging an object is that one command. The objects of departments, places and My profile (D-238)
+  and the landmarks (D-243) are modelled in 3D.
 
 **The calls of the Settings page.** The page is titled "My profile" and opens from the own row at the bottom of the side
 menu, which shows the person's picture and "My profile". On top stand the picture, the name and, for a person who
@@ -5264,8 +5265,8 @@ converter (see "Answer format").
   message went out is not posted again.
 - One private message per person and day, with sound, for all their tasks of
   every board. One task: its line, link, team and date, with the four buttons and
-  `Open in Linear`; a part of a task for several people without a post to link also has `Open in Rais App`,
-  directly above it. Several tasks: the sections `Today`, `In 3 days`, `Late` and
+  `Open in Linear`, and `Open in Rais App` directly above it, which opens the task in the Mini App; without an address of
+  the app the button is left out. The same holds for the message about one new task without a post to link. Several tasks: the sections `Today`, `In 3 days`, `Late` and
   `Back from yesterday`, at most 15 tasks, then `and N more in Linear`, with the
   one button `Go through them`. The first message a person ever gets ends with one
   line that says why it comes and that `/pause` stops it.
@@ -5375,7 +5376,7 @@ message that lists several tasks the next task follows under that line.
 
 **Go through them.** A private message that lists several tasks has this one
 button. The same message then shows one task at a time, headed `1 of 3`, with the
-four buttons, `Open in Linear` (`Open in Rais App` above it where the message has that way), `Next` while there are more, and `Back to the
+four buttons, `Open in Linear` (`Open in Rais App` above it), `Next` while there are more, and `Back to the
 list` (callback data `w:<place>` and `l:`). The tasks are the reminders delivered in
 that message, read from the database, and the place is in the button, so a restart
 changes nothing. Each task is read from Linear when it comes up, and its wording

@@ -239,6 +239,9 @@ describe('the feedback pages', () => {
     });
     await fromChat(page, 'form');
     await pick(page, 'fb-kind', 'fb-set-kind', 'IDEA');
+    // The names before only fade out: nobody is told them as the readers of the new choice.
+    expect(page.find('[data-action="fb-seen"] .fbgone').getAttribute('aria-hidden')).toBe('true');
+    expect(page.find('[data-action="fb-seen"]').getAttribute('aria-label')).toBeNull();
     await pick(page, 'fb-kind', 'fb-set-kind', 'COMPLIANCE');
 
     release(ok({ readers: ['Emil Faber'], named: true, shown: 'shown-2' }));

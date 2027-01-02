@@ -13,7 +13,7 @@ const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
   "<b>Rais 0.62</b> · 2 Jan 2027 · Easier on the phone",
-  "<blockquote expandable>• Every task shows three dots again, the list stays where it is when you open them, and everything you press answers under your finger.\n• People shows calm faces, short roles and one plus to fill a free place.\n• The buttons at the top of the chat are easier to see, and drawers close softly.\n• Open in Rais App comes first under a task in a group, and task links in an answer open in Rais too.</blockquote>",
+  "<blockquote expandable>• Every task shows three dots again, the list stays where it is when you open them, and everything you press answers under your finger.\n• People shows calm faces, short roles and one plus to fill a free place.\n• The buttons at the top of the chat are easier to see, and drawers close softly.\n• Open in Rais App comes first under a task in Telegram, and task links in an answer open in Rais too.</blockquote>",
 ].join('\n');
 
 const VERSION_0_1_HTML = [

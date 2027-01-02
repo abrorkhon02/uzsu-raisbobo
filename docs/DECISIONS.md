@@ -1795,14 +1795,14 @@ Rules out: a surface with a leaving time of its own.
 Status: built, goes live with the next release. Status of the decision: active.
 
 ### D-242 2027-01-02 Links lead into Rais first
-Decision: under a message about a task in a group, and about a part of a shared task, "Open in Rais App" stands above "Open in Linear" and opens that task. A link to a task or a Notion page on an answer page opens it in the app, and Back leads to the same place in the answer while nothing else was done first.
-Decided by: owner on 2027-01-02 ("Open rais => Open in Rais App. Also put it above linear"; "Links here lead to linear instead of rais app").
+Decision: under a message about one task, in a group and in private, "Open in Rais App" stands above "Open in Linear" and opens that task. A link to a task or a Notion page on an answer page opens it in the app, and Back leads to the same place in the answer while nothing else was done first.
+Decided by: owner on 2027-01-02 ("Open rais => Open in Rais App. Also put it above linear"; "Links here lead to linear instead of rais app"; "yes" to the button in private reminders as drawn).
 Overrules: the label and order of D-119, and D-199 in that links on an answer page stayed as they were.
 Status: built, goes live with the next release. Status of the decision: active.
 
 ### D-243 2027-01-02 The landmarks are modelled too, the animals stay as they are
 Decision: the globe, the Brandenburg Gate and Big Ben are modelled 3D objects like the other pictures of the app, with a small pin on Uzbekistan on the globe. The animals people choose as their picture keep the generated pictures.
 Decided by: owner on 2027-01-02 ("we need to get rid of all older deep&rich ai slop icons even for landmarks"; the three pictures approved; "Animals, keep the generated ones").
-Overrules: D-238 in that the landmarks stay as they are and the animals follow in 3D.
+Overrules: D-238 in that the landmarks are modelled too and the animals keep the generated pictures.
 Rules out: 3D versions of the animals.
 Status: built, goes live with the next release. Status of the decision: active.

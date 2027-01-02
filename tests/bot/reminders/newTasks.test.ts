@@ -865,7 +865,7 @@ describe('a task for several people', () => {
     await h.app.reminders.run();
 
     expect(offered(TG.dilnoza)).toEqual([inApp, ['Open in Linear', 'group']]);
-    expect(offered(TG.amina).map(([words]) => words)).not.toContain('Open in Rais App');
+    expect(offered(TG.amina)).toEqual([['Open in Rais App', 'https://rais.example.org/app?target=t_example_OPS-21'], ['Open in Linear', 'group']]);
 
     // The task is for leadership now, which this group may not show: the post Amina was linked to is emptied.
     h.linear.labels.push({ id: 'lead', name: 'Leadership' });

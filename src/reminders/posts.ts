@@ -73,6 +73,12 @@ export class TaskPosts {
     return result;
   }
 
+  /** The way into the app for the one task a private message shows; none while the app has no address. */
+  appLink(issue: LinearIssue): AppLink[] {
+    const url = this.options.inApp(issue.url);
+    return url === undefined ? [] : [{ identifier: issue.identifier, url }];
+  }
+
   /**
    * For the parts of tasks for several people among these that the person is given no link to a post of: the way into
    * the app, where the part can be marked done. Never throws.

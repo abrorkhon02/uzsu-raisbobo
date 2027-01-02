@@ -51,7 +51,7 @@ const triedChats = (tg: TelegramStub): unknown[] => tg.calls.filter((c) => c.met
 
 describe('the morning message', () => {
   it('shows one task with its link, date and buttons, with sound, after a silent post in the group that it links', async () => {
-    const h = await createHarness({ started: EVERYBODY });
+    const h = await createHarness({ started: EVERYBODY, pages: { origin: 'rais.example.org', shortName: 'app' } });
     assign(h, { id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-31', url: 'https://linear.app/example/issue/OPS-1' });
 
     expect(await h.app.reminders.run()).toMatchObject({ people: 1, sent: 1, posted: 1, failures: 0 });
@@ -69,6 +69,7 @@ describe('the morning message', () => {
       { text: '👍 Got it', data: `g:${qid('i1')}` },
       { text: '💤 Tomorrow', data: `z:${qid('i1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('i1')}` },
+      { text: 'Open in Rais App', webApp: 'https://rais.example.org/app?target=t_example_OPS-1' },
       { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-1' },
     ]);
     expect(triedChats(h.tg)).toEqual([GROUP.chatId, TG.amina.id]);

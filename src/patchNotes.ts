@@ -751,7 +751,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Every task shows three dots again, the list stays where it is when you open them, and everything you press answers under your finger.',
       'People shows calm faces, short roles and one plus to fill a free place.',
       'The buttons at the top of the chat are easier to see, and drawers close softly.',
-      'Open in Rais App comes first under a task in a group, and task links in an answer open in Rais too.',
+      'Open in Rais App comes first under a task in Telegram, and task links in an answer open in Rais too.',
     ],
   },
 ];

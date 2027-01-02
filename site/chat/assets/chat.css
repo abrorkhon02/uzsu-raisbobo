@@ -2062,7 +2062,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .fbrow{display:grid;grid-template-columns:60px minmax(0,1fr) 16px;align-items:center;column-gap:10px;width:100%;min-height:50px;padding:10px 10px 10px var(--s3);border:0;background:none;text-align:left;cursor:pointer;font:400 15px/20px var(--sans)}
 .fbrow+.fbrow{border-top:1px solid var(--kline)}
 .ui .fbrow>.fbl,.fbrow>svg{color:var(--muted)}
-.fbv{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px var(--s2);font-weight:500;overflow-wrap:anywhere;text-wrap:balance}
+.fbv{position:relative;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px var(--s2);font-weight:500;overflow-wrap:anywhere;text-wrap:balance}
 .fbv>svg{flex:none;color:var(--muted)}
 .fbv>.tx{min-width:0}
 .ui .fbv>.tx.warn{color:var(--danger)}
@@ -2073,6 +2073,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .fbfaces i:nth-child(3){background:#2c7355;color:#fff}
 .fbfaces i:nth-child(4){background:#8a5527;color:#fff}
 .fbwait{display:block;width:60%;height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 14%,var(--kard));animation:skPulse 1.4s ease-in-out infinite alternate}
+/* The names before go at once; the bar comes only where the new ones are long in coming. */
+.fbgone{display:flex;align-items:center;flex-wrap:wrap;gap:inherit;min-width:0;animation:fadeIn .16s ease-out reverse both}
+.fbgone+.fbwait{position:absolute;top:calc(50% - 5px);left:0;animation:fadeIn .16s linear .24s both}
 .fbrow.anon{grid-template-columns:minmax(0,1fr) 51px;font-weight:500}
 .ui .fbrow.anon>.fbl{color:var(--text)}
 .fbfoot{flex:none;display:grid;gap:var(--s1);padding:var(--s2) max(16px,calc((100% - 560px) / 2)) calc(var(--s2) + var(--safe))}
@@ -2376,13 +2379,12 @@ html[data-scheme="dark"] .ui .pgswitch button[aria-pressed="true"]{background:co
 .pgcount{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:color-mix(in srgb,var(--text) 68%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgrows{margin-top:16px}
 .pgslot>.pgrows:first-child{margin-top:0}
-.ui .pgrow{display:flex;align-items:flex-start;gap:14px;width:100%;min-width:0;padding:16px 0;border:0;border-top:1px solid var(--line);background:none;color:var(--text);text-align:left;cursor:pointer}
+.ui .pgrow{display:flex;align-items:flex-start;gap:14px;min-width:0;padding-block:16px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
 .pgrow .pgname{font:650 17px/23px var(--sans)}
 .ui .pgslot>.tkhead{margin:14px 2px 6px}
 .ui .pgslot>.tkhead+.pgrows{margin-top:0}
 .pgcards{padding:0 14px;border-radius:18px;background:var(--card)}
-.ui .pgcards>.pgrow{align-items:center;gap:12px;padding:8px 0;border-top:0}
-.ui .pgcards>.pgrow+.pgrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.ui .pgcards>.pgrow{align-items:center;gap:12px;padding-block:8px}
 .pgcards .pgicon{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;background:none;color:var(--muted);font-size:18px}
 .pgcards .pgname{font:600 16px/21px var(--sans)}
 .pgcards .pgline{margin-top:0;font:400 13px/18px var(--sans)}
@@ -2536,7 +2538,17 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 #root:has(>.pgdoc.noted:not([hidden]))>.toastw{bottom:calc(82px + var(--safe))!important}
 /* The line over the composer stands above every page; here it would lie on the field or the note. */
 #root:has(>.pgpage:is(.asking,.noted):not([hidden])) .composer .note{visibility:hidden}
-@media (hover:hover) and (pointer:fine){.ui .pgtile:hover{background:color-mix(in srgb,var(--text) 8%,var(--card))}.ui .pgrow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}
+@media (hover:hover) and (pointer:fine){.ui .pgtile:hover{background:color-mix(in srgb,var(--text) 8%,var(--card))}}
+
+/* A row of pages or questions reaches past its words on both sides, as a task does, so that its colour under the pointer
+   or the finger has room and round corners; the line over it keeps to the words and goes while either row is coloured. */
+.ui :is(.pgrow,.qmine){position:relative;width:calc(100% + 16px);margin:0 -8px;padding-inline:8px;border-radius:12px}
+:is(.pgrows:not(.pgcards)>.pgrow,.pgcards>.pgrow+.pgrow,.qmine+.qmine)::before{content:"";position:absolute;top:0;right:8px;left:8px;height:1px;background:color-mix(in srgb,var(--text) 9%,transparent)}
+.ui :is(.pgrow,.qmine)[data-press="down"]::before,.ui :is(.pgrow,.qmine)[data-press="down"]+:is(.pgrow,.qmine)::before{background:none}
+@media (hover:hover) and (pointer:fine){
+  .ui :is(.pgrow,.qmine):hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
+  .ui :is(.pgrow,.qmine):hover::before,.ui :is(.pgrow,.qmine):hover+:is(.pgrow,.qmine)::before{background:none}
+}
 
 /* Questions: the list, one question and what a question card can still be changed in. */
 .ui .tktitle.qlisttitle{margin-bottom:12px}
@@ -2566,10 +2578,9 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 }
 .ui .qfrom{display:block;color:var(--muted);font:400 13px/18px var(--sans);overflow-wrap:anywhere}
 .ui .qrowtext{display:block;overflow-wrap:anywhere}
-.ui .qmine{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.ui .qmine{display:flex;align-items:center;gap:12px;min-height:52px;padding-block:8px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
 .ui .qmine>svg{flex:none;color:var(--muted)}
 .qtext,.qbody{flex:1;min-width:0}
-.qmine+.qmine{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
 .ui .qmine .qrowtext{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:600 16px/21px var(--sans)}
 .qkind{display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;font:400 14px/20px var(--sans);overflow-wrap:anywhere}
 .qkind svg{flex:none}

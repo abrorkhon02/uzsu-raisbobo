@@ -24,7 +24,7 @@ const FLYERS = '🕵️ 3 of 3. Is this one finished?\nOPS-3 Print flyers\nOpera
 
 /** Amina's morning message with three tasks. */
 async function morning(): Promise<Harness> {
-  const h = await createHarness({ started: Object.values(TG) });
+  const h = await createHarness({ started: Object.values(TG), pages: { origin: 'rais.example.org', shortName: 'app' } });
   for (const task of [flyers, hall, invoice]) assign(h, task);
   expect(await h.app.reminders.run()).toMatchObject({ sent: 1 });
   return h;
@@ -50,12 +50,12 @@ describe('going through the list', () => {
 
     await tap(h, 'Go through them');
     expect(shown(h).text).toBe(INVOICE);
-    expect(labels(h).filter((label) => label !== 'Open in Linear')).toEqual([...FOUR, 'Next', 'Back to the list']);
+    expect(labels(h)).toEqual([...FOUR, 'Open in Rais App', 'Open in Linear', 'Next', 'Back to the list']);
     await tap(h, 'Next');
     expect(shown(h).text).toBe(HALL);
     await tap(h, 'Next');
     expect(shown(h).text).toBe(FLYERS);
-    expect(labels(h).filter((label) => label !== 'Open in Linear')).toEqual([...FOUR, 'Back to the list']);
+    expect(labels(h)).toEqual([...FOUR, 'Open in Rais App', 'Open in Linear', 'Back to the list']);
     await tap(h, 'Back to the list');
 
     expect(shown(h).text).toBe(LIST);
